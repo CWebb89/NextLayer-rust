@@ -103,6 +103,9 @@ impl Field {
 
     /// How the value is written in the field and in the edit buffer.
     pub fn format(self, value: f32) -> String {
+        // A zero that arrived from a subtraction prints as `-0.0`, which reads as a bug in
+        // the transform rather than as zero.
+        let value = if value == 0.0 { 0.0 } else { value };
         match self {
             Field::Position(_) => format!("{value:.1}"),
             Field::Rotation(_) => format!("{value:.1}"),
@@ -462,6 +465,9 @@ impl Render for TransformPanel {
 
 /// The edit buffer for a value: as few characters as still mean the same number.
 fn format_edit(value: f32) -> String {
+    // `-0.0` is how f32 prints a zero that arrived from a subtraction; a field that says
+    // `-0.0` looks like a bug in the transform, not like zero.
+    let value = if value == 0.0 { 0.0 } else { value };
     let rounded = (value * 100.0).round() / 100.0;
     let text = format!("{rounded}");
     if text == "-0" { "0".to_string() } else { text }

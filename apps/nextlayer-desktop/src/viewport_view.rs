@@ -467,7 +467,7 @@ impl ViewportView {
     }
 
     /// Frames the selection when there is one, everything on the plate otherwise.
-    fn frame_all(&mut self, cx: &App) {
+    pub fn frame_all(&mut self, cx: &App) {
         let bounds = {
             let document = self.document.read(cx);
             match document.selected() {
@@ -792,7 +792,7 @@ impl ViewportView {
     }
 
     /// Shows or hides the toolpath preview (`T`).
-    fn toggle_preview(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn toggle_preview(&mut self, cx: &mut Context<Self>) -> bool {
         let has_preview = self.preview.read(cx).toolpath().is_some();
         if !has_preview {
             return false;
@@ -822,7 +822,7 @@ impl ViewportView {
         true
     }
 
-    fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.document.read(cx).selection() else {
             return false;
         };
@@ -834,7 +834,7 @@ impl ViewportView {
         true
     }
 
-    fn duplicate_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    pub fn duplicate_selection(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.document.read(cx).selection() else {
             return false;
         };
@@ -892,16 +892,19 @@ impl ViewportView {
         nudged
     }
 
+    /// The one line the viewport says about itself: what it is drawing and with what.
+    ///
+    /// The keys live in the footer and the meaning of the last action in the toast, so this
+    /// stays short enough to read at a glance: the Qt application's viewport says the same
+    /// thing in the same corner and no more.
     fn caption(&self) -> String {
         let device = self.adapter.as_deref().unwrap_or("no GPU context");
         let camera = self.camera();
-        let mode = camera.projection_mode();
         format!(
-            "{device} · {mode} · {:.0} mm · snap {:.0} mm — 1-7 views · F frame · P {next} · T toolpath · [ ] layers · B place on bed · mid-drag orbit · shift+mid pan · drag a gizmo handle to move (Alt = no snap)",
+            "{device} · {} · {:.0} mm · snap {:.0} mm",
+            camera.projection_mode().label(),
             camera.distance(),
             self.snap_mm,
-            mode = mode.label(),
-            next = mode.toggled().label(),
         )
     }
 

@@ -11,6 +11,7 @@
 //! line opens either.
 
 mod app;
+mod icons;
 mod model;
 mod picker;
 mod preview;
@@ -79,7 +80,6 @@ fn main() {
                         && previous != "--save-project"
                         && previous != "--set"
                 })
-                && *index != 0
         })
         .map(|(_, argument)| argument.clone())
         .next();
@@ -91,6 +91,12 @@ fn main() {
             // of parameters; the header's selector replaces it at run time.
             let theme = theme::Theme::load();
             eprintln!("nextlayer: theme {}", theme.scheme.label());
+            if !icons::available() {
+                eprintln!(
+                    "nextlayer: '{}' is not installed; the tool icons will draw as words",
+                    icons::ICON_FAMILY
+                );
+            }
             cx.set_global(theme);
             app::open_main_window(
                 cx,

@@ -16,6 +16,7 @@ use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 use nextlayer_core::{Document, ObjectId};
 
+use crate::icons;
 use crate::preview::ToolpathState;
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::SlicePanel;
@@ -226,9 +227,17 @@ impl Shell {
                     .text_color(rgb(palette.on_primary))
             })
             .cursor_pointer()
-            .child(label)
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_none()
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(if selected {
                         palette.on_primary
@@ -300,45 +309,298 @@ impl Shell {
         panel
     }
 
-    fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The footer: what the plate will cost on the left, the buttons on the right.
+    ///
+    /// The Qt application's footer is 64 px and carries the slice button; putting the one
+    /// action that matters beside the numbers it produces means a person never has to look
+    /// in two places to answer "what will this cost and how do I start it".
+    fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
-        let document = self.document.read(cx);
-        let objects = document.objects().len();
-        let undo = document.undo_depth();
-        let redo = document.redo_depth();
-        let next_undo = document
-            .next_undo_label()
-            .map(|label| format!("undo {label}"))
-            .unwrap_or_else(|| "no history".to_string());
-        let status = self.viewport.read(cx).status_text(cx);
-        let slicing = self.slice.read(cx).status_text(cx);
+        let slice = self.slice.read(cx);
+        let running = slice.is_running();
+        let can_save = slice.result().is_some();
+        let has_objects = !self.document.read(cx).objects().is_empty();
+        let status = slice.status_text(cx);
+        // The first line is the summary; this one is the numbers that only matter when
+        // something looks wrong, which is the order the Qt footer prints them in.
+        let cost = slice.result().map(|result| {
+            format!(
+                "{} moves  ·  {:.0} ms planning  ·  {}",
+                result.report.moves,
+                result.elapsed_ms,
+                result.verification()
+            )
+        });
         let preview = self.preview.read(cx).summary();
         let notice = self.notice.clone();
+        let objects = self.document.read(cx).objects().len();
+
+        let button = |id: &'static str, label: String, primary: bool, enabled: bool| {
+            div()
+                .id(id)
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .flex()
+                .items_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(if primary && enabled {
+                    palette.primary
+                } else {
+                    palette.surface_container
+                }))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if primary && enabled {
+                    palette.on_primary
+                } else if enabled {
+                    palette.text
+                } else {
+                    palette.text_muted
+                }))
+                .when(enabled, |button| button.cursor_pointer())
+                .child(label)
+        };
+
         div()
-            .h(px(Metrics::STATUS_BAR_HEIGHT))
+            .h(px(Metrics::FOOTER_HEIGHT))
             .flex()
             .items_center()
             .justify_between()
             .px(px(Metrics::PANEL_MARGIN))
-            .bg(rgb(palette.surface_low))
+            .gap(px(Metrics::SPACING))
+            .bg(rgb(palette.surface))
             .border_t_1()
             .border_color(rgb(palette.edge))
-            .text_size(px(TypeScale::CAPTION))
-            .text_color(rgb(palette.text_dim))
             .child(
                 div()
                     .flex()
-                    .gap_4()
-                    .text_size(px(TypeScale::BODY))
-                    .child(status)
-                    .child(slicing)
-                    .when_some(notice, |row, notice| row.child(notice))
-                    .when_some(preview, |row, preview| row.child(preview))
-                    .child(format!("Plate: {objects}"))
-                    .child(format!("Undo: {undo} · Redo: {redo} ({next_undo})")),
+                    .flex_col()
+                    .gap(px(2.0))
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::BODY))
+                            .text_color(rgb(palette.text))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(status),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(
+                                cost.or_else(|| preview.clone())
+                                    .or_else(|| notice.clone())
+                                    .unwrap_or_else(|| {
+                                        format!("{objects} object(s) on the plate · ready to slice")
+                                    }),
+                            ),
+                    ),
             )
-            .child("Del delete · Ctrl+D duplicate · Ctrl+Z undo · Ctrl+Shift+Z redo")
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .child(
+                        div()
+                            .id("footer-save-gcode")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_gcode_dialog(window, cx);
+                                });
+                            }))
+                            .child(button(
+                                "footer-save-gcode",
+                                "Save G-code".into(),
+                                false,
+                                can_save,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("footer-save-project")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_project_dialog(window, cx);
+                                });
+                            }))
+                            .child(button(
+                                "footer-save-project",
+                                "Save project".into(),
+                                false,
+                                has_objects,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("footer-cancel")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.slice.update(cx, |slice, cx| slice.cancel(cx));
+                            }))
+                            .child(button("footer-cancel", "Cancel".into(), false, running)),
+                    )
+                    .child(
+                        div()
+                            .id("footer-slice")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.slice.update(cx, |slice, cx| slice.start(cx));
+                            }))
+                            .child(button("footer-slice", "Slice".into(), true, !running)),
+                    ),
+            )
+    }
+
+    /// The tools, as a column down the left edge of the viewport.
+    ///
+    /// The Qt application keeps fourteen tools here and none of them in the strip; this
+    /// version draws the ones that work against the engine and the document today, because
+    /// a button that does nothing is not a roadmap. Groups are separated the same way, and
+    /// every button says what it did in the toast below it.
+    fn tool_rail(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let has_objects = !self.document.read(cx).objects().is_empty();
+        let has_preview = self.preview.read(cx).toolpath().is_some();
+        let showing = self.preview.read(cx).show();
+        let (surface, accent, on_accent, text) = (
+            palette.surface_high,
+            palette.primary,
+            palette.on_primary,
+            palette.text_dim,
+        );
+
+        let button = |id: &'static str, name: &'static str, active: bool| {
+            icons::rail_button(id, name, active, surface, accent, on_accent, text)
+        };
+        let divider = || div().h(px(1.0)).mx(px(9.0)).bg(rgb(palette.edge));
+
+        div()
+            .absolute()
+            .left(px(12.0))
+            .top(px(56.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .p(px(4.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_low))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .child(
+                div()
+                    .id("rail-bed")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let moved = this
+                            .viewport
+                            .update(cx, |viewport, cx| viewport.place_on_bed(cx));
+                        this.notice = Some(if moved {
+                            "put every object back on the plate".to_string()
+                        } else {
+                            "every object already sits on the plate".to_string()
+                        });
+                        cx.notify();
+                    }))
+                    .child(button("rail-bed", "vertical_align_bottom", false)),
+            )
+            .child(
+                div()
+                    .id("rail-copy")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let copied = this
+                            .viewport
+                            .update(cx, |viewport, cx| viewport.duplicate_selection(cx));
+                        this.notice = Some(if copied {
+                            "duplicated the selection".to_string()
+                        } else {
+                            "nothing is selected to duplicate".to_string()
+                        });
+                        cx.notify();
+                    }))
+                    .child(button("rail-copy", "content_copy", false)),
+            )
+            .child(
+                div()
+                    .id("rail-delete")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let deleted = this
+                            .viewport
+                            .update(cx, |viewport, cx| viewport.delete_selection(cx));
+                        this.notice = Some(if deleted {
+                            "deleted the selection".to_string()
+                        } else {
+                            "nothing is selected to delete".to_string()
+                        });
+                        cx.notify();
+                    }))
+                    .child(button("rail-delete", "delete", false)),
+            )
+            .when(has_objects, |rail| rail.child(divider()))
+            .when(has_objects, |rail| {
+                rail.child(
+                    div()
+                        .id("rail-fit")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.viewport.update(cx, |viewport, cx| {
+                                viewport.frame_all(cx);
+                            });
+                            this.notice = Some("framed the plate".to_string());
+                            cx.notify();
+                        }))
+                        .child(button("rail-fit", "center_focus_strong", false)),
+                )
+            })
+            .when(has_preview, |rail| {
+                rail.child(divider()).child(
+                    div()
+                        .id("rail-preview")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.viewport.update(cx, |viewport, cx| {
+                                viewport.toggle_preview(cx);
+                            });
+                            cx.notify();
+                        }))
+                        .child(button("rail-preview", "layers", showing)),
+                )
+            })
+    }
+
+    /// What the last action did, in the corner the rail lives in.
+    fn status_toast(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let text = self
+            .notice
+            .clone()
+            .or_else(|| self.viewport.read(cx).status_text(cx).into());
+        div()
+            .absolute()
+            .left(px(12.0))
+            .bottom(px(12.0))
+            .when_some(text, |toast, text| {
+                toast
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .right(px(12.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.surface_low))
+                    .border_1()
+                    .border_color(rgb(palette.edge))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(text),
+                    )
+            })
     }
 }
 
@@ -371,11 +633,17 @@ impl Render for Shell {
                     // not "what is left".
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .h_full()
                             .min_w(px(Metrics::VIEWPORT_MIN_WIDTH))
                             .overflow_hidden()
-                            .child(self.viewport.clone()),
+                            .child(self.viewport.clone())
+                            // The chrome floats over the viewport, as the Qt
+                            // application's does: the tool rail down the left edge and
+                            // the status toast in the bottom-left corner.
+                            .child(self.tool_rail(cx))
+                            .child(self.status_toast(cx)),
                     )
                     .when(self.settings_open, |row| row.child(self.settings.clone()))
                     .when(!self.settings_open, |row| {
@@ -393,7 +661,7 @@ impl Render for Shell {
                         )
                     }),
             )
-            .child(self.status_bar(cx))
+            .child(self.footer(cx))
     }
 }
 

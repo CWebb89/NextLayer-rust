@@ -42,9 +42,9 @@ impl Metrics {
     pub const ROW_HEIGHT: f32 = 40.0;
     pub const CONTROL_PADDING_X: f32 = 16.0;
     pub const HEADER_HEIGHT: f32 = 56.0;
-    /// The Qt application's footer is 64 px because it carries controls; this one is a
-    /// status line, so it is shorter — the one place the two deliberately differ.
-    pub const STATUS_BAR_HEIGHT: f32 = 44.0;
+    /// The Qt application's footer: the slice button and what the plate will cost. 64 px,
+    /// because it carries the action rather than a line of text.
+    pub const FOOTER_HEIGHT: f32 = 64.0;
     /// The properties panel (transform + slice).
     ///
     /// The Qt application's *settings page* is 514 px wide, but that panel holds a list

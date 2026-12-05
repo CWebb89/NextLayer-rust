@@ -1013,3 +1013,57 @@ Two smaller decisions, both from looking at the page:
 The page is 514 px wide — the Qt application's settings width, finally used for the panel
 it was measured for — and it takes the objects list's space as well as the properties
 column's, because 280 + 514 in a tiled 948 px window leaves no viewport.
+
+## D46 — The workspace chrome is a footer and things floating over the viewport
+
+The Qt application's chrome, read out of `main.qml`, in the order it sits on screen:
+
+| where | what | size |
+| --- | --- | --- |
+| top | header: title, Open, file name, mode tabs, Settings | 56 px |
+| top of the viewport, floating | `ViewportToolbar`: plate selector, object actions, Slice, Export | 40 + padding |
+| left of the viewport, floating | `ToolRail`: fourteen tools in five groups, dividers between | 40 + padding |
+| right of the viewport, floating | `PreviewLegend` + `GcodeWindow`, and a vertical `LayerSlider` at the edge | 430 / 132 |
+| bottom-left of the viewport, floating | the status toast: what the last action did | 40 |
+| left or right, docked | `SettingsPanel`, 514 px, draggable to either side (`panelOnLeft`) | 514 |
+| right of the viewport, only on request | `ObjectListPanel` drawer | 386 |
+| bottom | footer: cost line left, Slice + Export right | 64 |
+
+This stage builds the footer, the tool rail and the status toast, because they are what
+every later panel reads from: the footer owns the one action that matters and the numbers
+it produces, the rail is where tools will accumulate, and the toast is where every action
+reports. Two deviations, both deliberate:
+
+* **The rail carries only tools that work.** Qt draws fourteen and routes each to a tool
+  handler; this version has place-on-bed, duplicate, delete, frame and the toolpath toggle,
+  and draws those. A button that does nothing is not a roadmap — the same rule the settings
+  page applies to settings the engine does not implement.
+* **Icons come from the same font.** `Material Symbols Outlined` is installed system-wide,
+  so `icon("content_copy")` draws the identical glyph the Qt application draws, through the
+  same ligature table. In GPUI that needs the line box pinned to the glyph's own size:
+  Material Symbols reports a line height of nearly twice its point size and the first
+  attempt pushed every glyph out of its button and into the one above it.
+
+The status bar that used to carry the slice state, the undo depth and a key legend is gone.
+The key legend was a paragraph in a 44 px strip; the footer says what the plate will cost
+and the toast says what just happened, which is what a person reads.
+
+## What is left for parity, in the order it matters
+
+1. **Preset scopes.** The Qt application edits the machine, the filament and the process as
+   three presets, each with its own settings window, because they are three different files
+   with three different lifetimes: the process describes *this print*, the filament outlives
+   it, and the machine outlives both. Its settings panel therefore shows **process** settings
+   only, with printer and filament settings behind the gears beside their rows. This version
+   has one page with four locations and no per-scope editing, and the slice panel still
+   cycles preset names with `‹ ›` instead of a combo box. That is the largest remaining
+   functional difference, and the next stage.
+2. **The viewport's right-hand stack**: role legend, G-code window, vertical layer slider
+   with its RANGE/ALL/1 LAYER mode chip. Needs the toolpath roles surfaced from
+   `ToolpathState` (they are already there) and a slider widget.
+3. **Plates**: the Qt strip selects between plates in one project; this version has one
+   plate.
+4. **The object drawer** at 386 px with the chip-collapse behaviour, replacing the fixed
+   280 px list.
+5. **Menus** (File/Edit/View), the title bar naming the open file, and the keymap with
+   `Ctrl+O`/`Ctrl+S` and an unsaved-changes prompt.

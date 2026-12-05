@@ -105,6 +105,13 @@ output_path = '~/.cache/matugen/nextlayer-colors.json'
 Then re-run matugen and start the application: with no saved choice it picks `System
 (matugen)` by itself. Check it with the first line on stderr (`nextlayer: theme …`).
 
+## Where things are on screen
+
+Header (56 px) → workspace → footer (64 px). The **footer** holds the slice action and what
+the plate costs; the **rail** down the left of the viewport floats over it, as does the
+status toast in its bottom-left corner. The **Settings** button in the header reveals the
+514 px settings page in place of the object list and properties column.
+
 ## Changing a setting
 
 The **Settings** button in the header opens the settings page (`--settings` opens with it

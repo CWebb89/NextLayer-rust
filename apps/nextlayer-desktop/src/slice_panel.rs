@@ -799,92 +799,70 @@ fn pick(names: &[String], preferred: &str) -> String {
         .unwrap_or_default()
 }
 
-/// One clickable chip: the accent when it does something, a quiet surface when not.
-fn chip(label: &str, enabled: bool, theme: &Theme) -> impl IntoElement {
-    let palette = theme.palette;
+/// `Machine  ‹ Demo Klipper 220 ›`, with the arrows cycling the bundle.
+fn preset_row(
+    kind: PresetKind,
+    name: &str,
+    available: bool,
+    palette: crate::theme::Palette,
+    cx: &Context<SlicePanel>,
+) -> impl IntoElement {
+    let step = |direction: i32| {
+        cx.listener(move |this: &mut SlicePanel, _: &ClickEvent, _window, cx| {
+            this.cycle_preset(kind, direction, cx);
+            cx.notify();
+        })
+    };
+    let arrow = |id: (&'static str, usize), glyph: &'static str| {
+        div()
+            .id(id)
+            .px(px(8.0))
+            .py(px(2.0))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_container))
+            .text_size(px(TypeScale::SMALL))
+            .text_color(rgb(if available {
+                palette.text
+            } else {
+                palette.text_muted
+            }))
+            .cursor_pointer()
+            .child(glyph)
+    };
     div()
-        .px(px(Metrics::CONTROL_PADDING_X))
-        .h(px(Metrics::CONTROL_HEIGHT))
         .flex()
+        .flex_row()
         .items_center()
-        .rounded(px(Metrics::RADIUS_SMALL))
-        .bg(rgb(if enabled {
-            palette.primary
-        } else {
-            palette.surface_container
-        }))
-        .text_color(rgb(if enabled {
-            palette.on_primary
-        } else {
-            palette.text_muted
-        }))
-        .text_size(px(TypeScale::CAPTION))
-        .cursor_pointer()
-        .child(label.to_string())
-}
-
-impl SlicePanel {
-    /// `Machine  ‹ Demo Klipper 220 ›`, with the arrows cycling the bundle.
-    fn preset_row(&self, kind: PresetKind, name: &str, cx: &Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let palette = theme.palette;
-        let available = self.library.as_ref().is_ok();
-        let step = |direction: i32| {
-            cx.listener(move |this: &mut Self, _: &ClickEvent, _window, cx| {
-                this.cycle_preset(kind, direction, cx);
-                cx.notify();
-            })
-        };
-        let arrow = |id: (&'static str, usize), glyph: &'static str| {
+        .gap(px(Metrics::SPACING))
+        .child(
             div()
-                .id(id)
-                .px(px(8.0))
-                .py(px(2.0))
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(palette.surface_container))
-                .text_size(px(TypeScale::SMALL))
+                .w(px(64.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_dim))
+                .child(kind.label()),
+        )
+        .child(arrow(("preset-prev", kind as usize), "‹").on_click(step(-1)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_size(px(TypeScale::CAPTION))
                 .text_color(rgb(if available {
                     palette.text
                 } else {
-                    palette.text_muted
+                    palette.error
                 }))
-                .cursor_pointer()
-                .child(glyph)
-        };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(Metrics::SPACING))
-            .child(
-                div()
-                    .w(px(64.0))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_dim))
-                    .child(kind.label()),
-            )
-            .child(arrow(("preset-prev", kind as usize), "‹").on_click(step(-1)))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if available {
-                        palette.text
-                    } else {
-                        palette.error
-                    }))
-                    .child(name.to_string()),
-            )
-            .child(arrow(("preset-next", kind as usize), "›").on_click(step(1)))
-    }
+                .child(name.to_string()),
+        )
+        .child(arrow(("preset-next", kind as usize), "›").on_click(step(1)))
 }
 
 impl Render for SlicePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
-        let running = self.is_running();
-        let can_save = self.result().is_some();
         let status = self.status_text(cx);
         let profile = self.profile_label();
 
@@ -904,9 +882,27 @@ impl Render for SlicePanel {
             .border_t_1()
             .border_color(rgb(palette.edge))
             .child(heading("PROFILE"))
-            .child(self.preset_row(PresetKind::Machine, &self.machine, cx))
-            .child(self.preset_row(PresetKind::Process, &self.process, cx))
-            .child(self.preset_row(PresetKind::Filament, &self.filament, cx))
+            .child(preset_row(
+                PresetKind::Machine,
+                &self.machine,
+                self.library.is_ok(),
+                palette,
+                cx,
+            ))
+            .child(preset_row(
+                PresetKind::Process,
+                &self.process,
+                self.library.is_ok(),
+                palette,
+                cx,
+            ))
+            .child(preset_row(
+                PresetKind::Filament,
+                &self.filament,
+                self.library.is_ok(),
+                palette,
+                cx,
+            ))
             .child(
                 div()
                     .text_size(px(TypeScale::CAPTION))
@@ -914,45 +910,8 @@ impl Render for SlicePanel {
                     .child(profile),
             )
             .child(heading("SLICE"))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(Metrics::SPACING))
-                    .child(
-                        div()
-                            .id("slice-run")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.start(cx);
-                            }))
-                            .child(chip("Slice", !running, &theme)),
-                    )
-                    .child(
-                        div()
-                            .id("slice-cancel")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.cancel(cx);
-                            }))
-                            .child(chip("Cancel", running, &theme)),
-                    )
-                    .child(
-                        div()
-                            .id("slice-save")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.save_gcode_dialog(window, cx);
-                            }))
-                            .child(chip("Save G-code", can_save, &theme)),
-                    )
-                    .child(
-                        div()
-                            .id("slice-save-project")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.save_project_dialog(window, cx);
-                            }))
-                            .child(chip("Save project", true, &theme)),
-                    ),
-            )
+            // The buttons are in the footer, next to the cost they produce; the panel
+            // keeps the profile and what the last job said.
             .child(
                 div()
                     .text_size(px(TypeScale::SMALL))
