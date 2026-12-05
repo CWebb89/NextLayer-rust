@@ -1811,3 +1811,23 @@ Gate: 298 tests.
 (`Print_Infill`, `Print_Supports`, …) above the rows, with a dot on any category holding a
 changed setting; ours uses section headings inside the one scroll. That strip is the next
 visible difference in this panel, and it needs the category list the page already computes.
+
+## D67 — The process categories, as a strip over the rows
+
+The last visible difference in the docked panel (D66 said so): Qt's process page carries a
+strip of the process categories above the rows, with a dot on any category that holds a
+changed setting.
+
+- Categories come from the rows the page is already showing, in row order, so the strip and
+  the sections inside the scroll can never disagree.
+- A chip is `short_group(...)`: `Print_Infill` reads `Infill`, because the location is the
+  page; a spaced group (`Bed Adhesion`) is kept whole.
+- A **press scrolls** to that section, using the same `LINE_HEIGHT` the windowing already
+  depends on — it does not filter. Filtering would change what the page means, and the
+  sections are already in one scroll.
+- The category the scroll is currently inside is drawn on `surface_high`, the changed ones in
+  the accent colour with a dot, so the strip answers "where am I" and "what have I changed"
+  without opening anything.
+
+Verified by photograph with `brim_width` changed: `Bed Adhesion •` first and in the accent
+colour, the rest in dim text. Gate: 298 tests.

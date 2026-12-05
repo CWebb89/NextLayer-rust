@@ -406,6 +406,111 @@ impl SettingsPage {
     /// Pills were the wrong shape here. A pill says "a button you may press"; this strip says
     /// "which page you are on", and the Qt application has said it with an underline since the
     /// first mockup.
+    /// The process categories, as a strip over the rows: the Qt application's category row.
+    ///
+    /// A category holding a changed setting carries a dot, so the one place that lists them
+    /// all also says which of them is not at its preset value. A press scrolls to that
+    /// section rather than filtering the list: filtering would change what the page means,
+    /// and the sections are already in the scroll.
+    fn category_strip(
+        &self,
+        rows: &[&'static SettingRow],
+        cx: &Context<Self>,
+        palette: crate::theme::Palette,
+    ) -> impl IntoElement {
+        let slice = self.slice.read(cx);
+        let mut categories: Vec<(String, bool)> = Vec::new();
+        for row in rows {
+            let changed = slice.overrides().is_set(&row.name);
+            match categories.last_mut() {
+                Some((name, any)) if *name == row.group() => *any = *any || changed,
+                _ => categories.push((row.group().to_string(), changed)),
+            }
+        }
+        let height = self.list_height.get();
+        let offset = f32::from(self.scroll.offset().y).max(0.0);
+        let mut strip = div()
+            .id("settings-categories")
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(4.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .pt(px(Metrics::SPACING))
+            .flex_none();
+        for (index, (name, changed)) in categories.iter().enumerate() {
+            // The strip scrolls the page to the section by index, so the click does not need
+            // the row's measured position — only the line height the page already uses.
+            let line = self.line_of_group(rows, name).unwrap_or(0) as f32;
+            let _ = (height, offset);
+            let is_current = (line * LINE_HEIGHT - offset).abs() < LINE_HEIGHT * 1.5;
+            let style = div()
+                .id(format!("category-{index}"))
+                .flex_none()
+                .h(px(22.0))
+                .px(px(6.0))
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(if is_current {
+                    palette.surface_high
+                } else {
+                    palette.surface_container
+                }))
+                .text_size(px(TypeScale::CAPTION - 2.0))
+                .text_color(rgb(if *changed {
+                    palette.primary
+                } else {
+                    palette.text_dim
+                }))
+                .cursor_pointer()
+                .child(short_group(name))
+                .when(*changed, |chip| {
+                    chip.child(
+                        div()
+                            .w(px(4.0))
+                            .h(px(4.0))
+                            .rounded(px(2.0))
+                            .bg(rgb(palette.primary)),
+                    )
+                });
+            let offset_to = self.scroll.clone();
+            strip = strip.child(style.on_click(cx.listener(
+                move |this, _: &ClickEvent, _window, cx| {
+                    let _ = offset_to;
+                    let target = (line * LINE_HEIGHT).max(0.0);
+                    this.scroll.set_offset(gpui::point(px(0.0), px(-target)));
+                    cx.notify();
+                },
+            )));
+        }
+        strip
+    }
+
+    /// Which line of the built list a category starts on, counted the way `render` builds it.
+    fn line_of_group(&self, rows: &[&'static SettingRow], group: &str) -> Option<usize> {
+        let searching = !self.search.text().is_empty();
+        let mut line = 0;
+        let mut current = String::new();
+        for row in rows {
+            let heading = if searching {
+                format!("{} › {}", row.location, row.group())
+            } else {
+                row.group().to_string()
+            };
+            if heading != current {
+                if row.group() == group {
+                    return Some(line);
+                }
+                current = heading;
+                line += 1;
+            }
+            line += 1;
+        }
+        None
+    }
+
     fn row(&self, row: &'static SettingRow, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let overrides_changed = self.slice.read(cx).overrides().is_set(&row.name);
@@ -662,6 +767,15 @@ fn step_button(
             this.bump(&name, direction, cx);
         }))
         .into_any_element()
+}
+
+/// A category name as a chip reads it: `Print_Infill` → `Infill`, `Bed Adhesion` → `Bed
+/// Adhesion`. Qt's strip shows the bare category, and the location is already the page.
+fn short_group(group: &str) -> String {
+    group
+        .rsplit_once('_')
+        .map(|(_, rest)| rest.to_string())
+        .unwrap_or_else(|| group.to_string())
 }
 
 /// What one press of a stepper does to a value, as the text to write.
@@ -1024,6 +1138,9 @@ impl Render for SettingsPage {
                         })),
                 )
             })
+            .when(!self.compact, |page| {
+                page.child(self.category_strip(&visible, cx, palette))
+            })
             .child(div().h(px(Metrics::SPACING)).flex_none())
             .child(list)
             // What the numbers mean while they are changed, and the one click that puts every
@@ -1107,6 +1224,15 @@ mod tests {
             let page = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
             (page, slice)
         })
+    }
+
+    #[test]
+    fn a_category_chip_drops_the_location_prefix() {
+        // Qt's strip shows the category, not `Print_Infill`: the location is the page.
+        assert_eq!(short_group("Print_Infill"), "Infill");
+        assert_eq!(short_group("Filament_Cooling"), "Cooling");
+        assert_eq!(short_group("Bed Adhesion"), "Bed Adhesion");
+        assert_eq!(short_group(""), "");
     }
 
     #[test]

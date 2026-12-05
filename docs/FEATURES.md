@@ -61,7 +61,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Palette, type scale, metrics from Qt's tokens | implemented | `theme.rs` mirrors `Theme.qml` values |
 | Docked sidebar: Printer / Process / Filament rows, a gear each | implemented | D66; the row is labelled "Printer", the store's kind stays `machine` |
 | Docked page is **process only**; filament and printer live in the gear windows | implemented | D66; the location strip was deleted, matching `SettingsPanel.qml` |
-| Process **category strip** above the rows, with a dot per changed category | not started | Qt has it; ours uses section headings inside the scroll |
+| Process category strip above the rows, dot per changed category | implemented | `category_strip` (D67): chips from the visible rows, a press scrolls to the section, the current one is highlighted |
 | Plate toolbar over the viewport | implemented | `Plate 1 ⌄ · + copy delete · Slice plate ⌄ · Export G-code` |
 | Build plate: rounded, chamfered, 4 mm, unlit top | implemented | `scene::push_bed`, `PLATE_*`; screenshot |
 | Plate artwork: a bed picture on the plate's top face | implemented | `plate_asset.rs` + UVs + `mesh.wgsl` sampling; drop a PNG in `~/.local/share/nextlayer-rust/bed/` (D58). Verified with a 4-quadrant image: each colour on its designed corner |
