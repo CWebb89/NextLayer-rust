@@ -240,8 +240,9 @@ nextlayer_core::Toolpath { layers: [{print_z, first_move, move_count}], moves: [
   │   Toolpath::moves_in_layers(n)   the layer range a preview shows
   ▼
 Scene::push_toolpath(&toolpath, visible_layers)
-  │   one solid bead per move (top + two long sides, layer height deep), width
-  │   honoured, colour by role (the palette lives in the renderer, not the engine)
+  │   one solid bead per move (top + two long sides, layer height deep), square-
+  │   capped by half a width so bends have no notch, width honoured, colour by role
+  │   (the palette lives in the renderer, not the engine)
   ▼
 wgpu: the same mesh pipeline as models, so no new shader and no new pass
 ```

@@ -254,3 +254,190 @@ mod tests {
         assert!((toolpath.moves[1].width_end_mm - 0.4).abs() < 1e-5);
     }
 }
+
+#[cfg(test)]
+mod diagnose_benchy {
+    use crate::load_model;
+    use nextlayer_core::Placement;
+    use std::collections::BTreeMap;
+
+    /// Slices a model on the demo profile and reports what the *plan* looks like: how
+    /// many beads per role, their widths, and the spacings between wall loops. This is
+    /// the tool that answered "is the blockiness the engine or the renderer?": a plan
+    /// with 0.4 mm beads spaced 0.4 mm tiles exactly, so the renderer is at fault, not
+    /// HFW.
+    ///
+    /// Run it with
+    /// `NEXTLAYER_DIAG_MODEL=~/Downloads/3DBenchy.stl \
+    ///  cargo test -p nextlayer-hfw diagnose_benchy -- --ignored --nocapture`.
+    /// A cube has four straight sides, so the spacing between wall loops is readable
+    /// directly: the perpendicular offsets of one side's beads, sorted.
+    #[test]
+    #[ignore]
+    fn wall_loop_spacing_on_a_cube() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mesh = load_model(diagnostic_model()).expect("the diagnostic model should load");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("cube.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let toolpath = &result.toolpath;
+        let layer = toolpath.layer(20).expect("layer");
+        println!("layer 20 beads {}", layer.move_count);
+        // beads whose path runs along +X (the cube's sides) and near y = 100 (a fixed side)
+        let mut offsets: Vec<f32> = Vec::new();
+        for bead in toolpath.moves.iter().filter(|bead| bead.layer == 20) {
+            let along = (bead.end - bead.start).normalize_or_zero();
+            if along.x.abs() > 0.95 && (bead.start.x - 100.0).abs() < 30.0 {
+                offsets.push(bead.start.y - 100.0);
+            }
+        }
+        offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let mut unique: Vec<f32> = Vec::new();
+        for offset in &offsets {
+            if unique
+                .last()
+                .is_none_or(|last: &f32| (last - offset).abs() > 0.02)
+            {
+                unique.push(*offset);
+            }
+        }
+        println!("distinct y offsets from 100: {:?}", unique);
+        let mut differences: Vec<f32> = unique.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        differences.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("spacings between wall loops: {:?}", differences);
+    }
+
+    /// The model a diagnostic slices: `NEXTLAYER_DIAG_MODEL`, else the checked-in cube.
+    fn diagnostic_model() -> std::path::PathBuf {
+        std::env::var_os("NEXTLAYER_DIAG_MODEL")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../fixtures/models/cube_20mm_binary.stl")
+            })
+    }
+
+    #[test]
+    #[ignore]
+    fn what_the_plan_looks_like() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mesh =
+            load_model(std::path::Path::new("/home/cwebb/downloads/3DBenchy.stl")).expect("benchy");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("3DBenchy.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let toolpath = &result.toolpath;
+        println!(
+            "layers {} beads {} roles {:?}",
+            toolpath.layer_count(),
+            toolpath.move_count(),
+            toolpath.roles_used()
+        );
+
+        // Per-role bead widths: if a bead is narrower than the spacing the layer looks
+        // striped.
+        let mut widths: BTreeMap<&str, Vec<f32>> = BTreeMap::new();
+        for bead in &toolpath.moves {
+            widths
+                .entry(bead.role.label())
+                .or_default()
+                .push(bead.max_width_mm());
+        }
+        for (role, values) in &widths {
+            let mut sorted = values.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let median = sorted[sorted.len() / 2];
+            println!(
+                "{role:18} beads {:6} width min {:.3} median {:.3} max {:.3}",
+                values.len(),
+                sorted.first().copied().unwrap_or(0.0),
+                median,
+                sorted.last().copied().unwrap_or(0.0)
+            );
+        }
+
+        // Does the plan leave seams? For one layer, the perpendicular distance between
+        // *adjacent parallel* beads of the same role, minus their widths, is the gap a
+        // preview would show as a stripe. Negative means they overlap.
+        let layer_index = 120.min(toolpath.layer_count().saturating_sub(1));
+        let layer = toolpath.layer(layer_index as u32).expect("layer");
+        println!(
+            "\nlayer {layer_index}: print_z {:.2} bottom_z {:.2} beads {}",
+            layer.print_z, layer.bottom_z, layer.move_count
+        );
+        let mut by_role: BTreeMap<&str, Vec<&nextlayer_core::ToolpathMove>> = BTreeMap::new();
+        for bead in toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer as usize == layer_index)
+        {
+            by_role.entry(bead.role.label()).or_default().push(bead);
+        }
+        for (role, beads) in &by_role {
+            let mut gaps: Vec<f32> = Vec::new();
+            for (index, bead) in beads.iter().enumerate() {
+                let along = (bead.end - bead.start).normalize_or_zero();
+                if along.length_squared() < 0.5 {
+                    continue;
+                }
+                let perp = glam::Vec2::new(-along.y, along.x);
+                let span_a = (bead.end - bead.start).length();
+                for (other_index, other) in beads.iter().enumerate() {
+                    if other_index == index {
+                        continue;
+                    }
+                    let other_along = (other.end - other.start).normalize_or_zero();
+                    if other_along.dot(along).abs() < 0.9 {
+                        continue;
+                    }
+                    // Is the other bead *alongside* this one, not after it?
+                    let offset = other.start - bead.start;
+                    let side = offset.x * perp.x + offset.y * perp.y;
+                    let ahead = offset.x * along.x + offset.y * along.y;
+                    if side.abs() < 1e-3 {
+                        continue; // collinear: the next bead of the same path
+                    }
+                    if ahead > span_a * 0.5 || ahead < -span_a * 1.5 {
+                        continue; // not side by side
+                    }
+                    let widths = 0.5 * (bead.max_width_mm() + other.max_width_mm());
+                    gaps.push(side.abs() - widths);
+                }
+            }
+            if gaps.is_empty() {
+                println!("{role:18} no adjacent parallel bead in this layer");
+                continue;
+            }
+            gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            println!(
+                "{role:18} adjacent gaps: min {:+.3} median {:+.3} max {:+.3} mm (n={})",
+                gaps.first().copied().unwrap_or(0.0),
+                gaps[gaps.len() / 2],
+                gaps.last().copied().unwrap_or(0.0),
+                gaps.len()
+            );
+        }
+    }
+}

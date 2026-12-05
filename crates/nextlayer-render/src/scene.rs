@@ -18,14 +18,21 @@ pub const TEST_CUBE_MM: f32 = 30.0;
 /// them and the viewport looks like it has no axes at all.
 pub const AXIS_LENGTH_MM: f32 = 60.0;
 
-/// How much each preview bead is lengthened along its own path, in millimetres.
+/// How far past each end a bead is drawn, as a fraction of its width.
 ///
-/// Beads are butt-jointed: one ends where the next begins. At a bend the two butt ends
-/// leave a hairline notch on the outside of the corner, and through it you see whatever
-/// is behind — which reads as a speckle of a different colour. Overlapping the joint by a
-/// micrometre closes the notch, and the overlap is a thousandth of a pixel wide, so the
-/// coplanar faces it creates cannot fight visibly.
-pub const BEAD_JOINT_OVERLAP_MM: f32 = 0.001;
+/// A bead is a rectangle swept along one segment of a polyline, and polylines turn. With
+/// butt ends, every vertex leaves a square notch as deep as half a bead width on the
+/// outside of the bend — on a hull of 2 mm chords at a 0.4 mm width, that is a ragged,
+/// sawtooth edge that no other slicer shows, because they stroke a path with **square
+/// caps** rather than emitting disjoint rectangles.
+///
+/// Half a width is exactly a square cap: the two beads meeting at a vertex then overlap,
+/// and the notch disappears. The overlap is between surfaces of the same colour and the
+/// same normal, so the depth fight it creates is invisible.
+pub const BEAD_CAP_FRACTION: f32 = 0.5;
+
+/// Smallest cap, so a zero-width or degenerate bead still overlaps its neighbour.
+const BEAD_CAP_MIN_MM: f32 = 0.001;
 
 /// How far above the bed the axes are drawn, in millimetres.
 ///
@@ -196,15 +203,17 @@ impl Scene {
             let across = Vec3::new(-along.y, along.x, 0.0);
             let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
             let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
-            // Reach a hair past each end and a hair below the layer floor, so joints and
-            // layer seams close instead of leaking single-pixel speckles.
-            let reach = along * BEAD_JOINT_OVERLAP_MM;
+            // A square cap: reach half a width past each end, so a bend has no notch.
+            let cap = (bead.max_width_mm() * BEAD_CAP_FRACTION).max(BEAD_CAP_MIN_MM);
+            let reach = along * cap;
             let height = toolpath
                 .layer(bead.layer)
                 .map(|layer| layer.height_mm())
                 .unwrap_or(0.2)
                 .max(1e-3)
-                + BEAD_JOINT_OVERLAP_MM;
+                // A hair of vertical overlap so consecutive layers cannot show a seam
+                // either; the same-colour argument as the caps applies.
+                + BEAD_CAP_MIN_MM;
             let color = role_color(bead.role);
 
             let start = bead.start - reach;
@@ -724,14 +733,14 @@ mod tests {
     }
 
     #[test]
-    fn beads_reach_a_hair_past_their_joints_so_cracks_close() {
-        // The overlap is what stops a bend from leaking a speckle of background. It has
-        // to stay far below a pixel: a thousandth of a millimetre at any sane zoom is
-        // invisible, and the coplanar faces it creates cannot fight visibly.
+    fn beads_are_capped_by_half_a_width_so_bends_have_no_notch() {
+        // A butt joint at a bend leaves a notch as deep as half a bead width. A square
+        // cap — half a width past each end — is what fills it, and what every other
+        // slicer's preview does when it strokes a path.
         const {
             assert!(
-                BEAD_JOINT_OVERLAP_MM > 0.0 && BEAD_JOINT_OVERLAP_MM < 0.01,
-                "a joint overlap must be positive and far below a pixel"
+                BEAD_CAP_FRACTION >= 0.5,
+                "a cap shorter than half a width cannot fill a square corner"
             )
         };
         let mut scene = Scene::default();
@@ -755,11 +764,12 @@ mod tests {
         let xs: Vec<f32> = scene.mesh.iter().map(|v| v.position[0]).collect();
         let low = xs.iter().cloned().fold(f32::INFINITY, f32::min);
         let high = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        let cap = 0.45 * BEAD_CAP_FRACTION;
         assert!(
-            (low - (10.0 - BEAD_JOINT_OVERLAP_MM)).abs() < 1e-6,
-            "the bead did not reach past its start: {low}"
+            (low - (10.0 - cap)).abs() < 1e-5,
+            "the bead should reach half a width past its start: {low}"
         );
-        assert!((high - (20.0 + BEAD_JOINT_OVERLAP_MM)).abs() < 1e-6);
+        assert!((high - (20.0 + cap)).abs() < 1e-5);
     }
 
     #[test]
@@ -790,7 +800,7 @@ mod tests {
         let high = zs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         assert!((high - 0.4).abs() < 1e-5, "top of the bead at {high}");
         assert!(
-            (low - (0.2 - BEAD_JOINT_OVERLAP_MM)).abs() < 1e-5,
+            (low - (0.2 - BEAD_CAP_MIN_MM)).abs() < 1e-5,
             "sides should reach the layer bottom (plus the seam overlap): {low}"
         );
         // Three faces with three different normals: top up, and one side each way.

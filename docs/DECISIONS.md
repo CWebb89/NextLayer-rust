@@ -820,3 +820,42 @@ Deliberately not done yet: `Ctrl+O` / `Ctrl+S` shortcuts (the viewport owns the 
 and routing an app-level action to the shell needs a keymap action rather than a key
 handler), and a "you have unsaved work" prompt. Both belong with the workspace/titlebar
 work, not smuggled into the dialog change.
+
+## D41 — "Blocky compared to Prusa" was the renderer's bead joins, not the engine
+
+Measured on the owner's file (`~/Downloads/3DBenchy.stl`, 225,706 triangles, demo
+profile) with the diagnostic in `nextlayer-hfw`'s toolpath tests
+(`NEXTLAYER_DIAG_MODEL=… cargo test -p nextlayer-hfw diagnose_benchy -- --ignored
+--nocapture`):
+
+| what | value |
+| --- | --- |
+| plan | 240 layers, 77,492 beads, 8 roles |
+| bead width | **0.400 mm for every role** (min = median = max) |
+| wall loops on a cube | centres at 0.2 / 0.6 / 1.0 mm from the face, i.e. **0.4 mm spacing with 0.4 mm beads — they touch** |
+| G-code | 90,452 moves, verified, one warning |
+
+So HFW's plan tiles: it is not the engine leaving stripes, and the profile is not
+producing a sparse fill. The gaps in the picture were ours.
+
+**Cause.** A bead was a rectangle per *polyline segment* with butt ends. Polylines turn,
+and a butt joint at a bend leaves a square notch whose depth is
+`(width/2)·tan(bend/2)` on the outside of the corner: for a 0.4 mm bead that is up to
+0.2 mm, several pixels at the zoomes a user inspects a hull at, and repeated at every
+vertex of a curved wall. That is the sawtooth. Every other slicer's preview strokes a
+path with **square caps**, so it never shows one.
+
+**Fix.** `BEAD_CAP_FRACTION = 0.5`: each bead is drawn half a width past each end, so
+consecutive beads overlap and the notch is filled. The overlap is between surfaces of
+the same colour and the same normal, so the depth fight it introduces is invisible. The
+1 µm vertical overlap stays, for the same reason between layers.
+
+What this does **not** change: 0.2 mm layer steps stay visible at close zoom, because
+they are what a print looks like; Prusa shows them too. What is gone is the ragged edge
+that came from disjoint rectangles.
+
+Honest note on evidence: the A/B screenshots I tried to compare were invalid — the
+"before" capture happened before its slice had finished, so it showed the model rather
+than beads. The geometric argument above is what the change rests on, plus the owner's
+eyes. A measured before/after needs two captures of a finished preview, which is a
+minute of slicing each and cannot be driven by the assistant (no pointer injection).

@@ -231,6 +231,20 @@ print("grid", c[(51, 56, 66)], "bed", c[(106, 114, 127)], "cube", c[(216, 149, 6
 EOF
 ```
 
+## Is a bad-looking preview the plan or the renderer?
+
+Ask the adapter, not the screen:
+
+```fish
+NEXTLAYER_DIAG_MODEL=~/Downloads/3DBenchy.stl \
+  cargo test -p nextlayer-hfw diagnose_benchy -- --ignored --nocapture
+```
+
+It prints the beads per role, their widths, and the spacings between wall loops. If
+widths are uniform and loop spacing equals the width, the plan tiles and the picture is
+the renderer's problem (joins, layer steps, colour); if beads are thinner than their
+spacing, the profile is asking for a sparse fill.
+
 ## Speckles on the toolpath
 
 The preview is 4x multisampled and beads overlap their joints by a micrometre. If
