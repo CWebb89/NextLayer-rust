@@ -105,6 +105,20 @@ output_path = '~/.cache/matugen/nextlayer-colors.json'
 Then re-run matugen and start the application: with no saved choice it picks `System
 (matugen)` by itself. Check it with the first line on stderr (`nextlayer: theme …`).
 
+## Timing a slice
+
+Where a slice's time actually goes, phase by phase, on a real model:
+
+```fish
+NEXTLAYER_DIAG_MODEL=$HOME/downloads/3DBenchy.stl \
+    cargo test -p nextlayer-hfw time_benchy -- --ignored --nocapture
+```
+
+It prints the plate build, HFW's planner, the G-code writer, HFW's verifier and the preview
+conversion. On this machine, a dev build takes ~8 s of which the planner is ~7 s; a release
+build takes ~6 s. If slicing ever feels slow, this is the measurement to run first — it is
+how the debug-versus-release difference was found (`DECISIONS.md` D47).
+
 ## Where things are on screen
 
 Header (56 px) → workspace → footer (64 px). The **footer** holds the slice action and what

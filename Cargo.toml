@@ -14,6 +14,18 @@ edition = "2024"
 rust-version = "1.95"
 publish = false
 
+# Dependencies — HFW above all — are optimised even in a `dev` build.
+#
+# A slice of `3DBenchy.stl` at 0.2 mm takes 49 s in a plain dev build and 6 s in a release
+# one, and 43 s of that difference is HFW's planner compiled unoptimised. Development
+# builds are for this application's own code, which stays at `opt-level = 0` and stays
+# fast to rebuild; the engine is not code anybody here is stepping through.
+#
+# Measured with `cargo test -p nextlayer-hfw time_benchy -- --ignored --nocapture`, which
+# prints every phase.
+[profile.dev.package."*"]
+opt-level = 3
+
 [workspace.dependencies]
 # 3D maths. Chosen over hand-rolled matrices because camera bugs are expensive
 # to find and glam is the de facto standard in the wgpu ecosystem.

@@ -1067,3 +1067,34 @@ and the toast says what just happened, which is what a person reads.
    280 px list.
 5. **Menus** (File/Edit/View), the title bar naming the open file, and the keymap with
    `Ctrl+O`/`Ctrl+S` and an unsaved-changes prompt.
+
+## D47 — The engine is compiled optimised, even in a dev build
+
+"Isn't slicing a Benchy supposed to be quicker?" It is. Measured with
+`cargo test -p nextlayer-hfw time_benchy -- --ignored --nocapture`, which prints every
+phase of a real slice of `3DBenchy.stl` at 0.2 mm (240 layers, 90 296 G-code moves,
+2.7 MB of G-code):
+
+| phase | dev build | release | dev + optimised dependencies |
+| --- | --- | --- | --- |
+| plate build | 71 ms | 15 ms | 36 ms |
+| **plan** (HFW's kernel) | **43.3 s** | **5.43 s** | **7.09 s** |
+| write (HFW's writer) | 5.41 s | 0.74 s | 0.84 s |
+| verify (HFW's checker) | 340 ms | 30 ms | 44 ms |
+| preview toolpath | 6 ms | 2 ms | 7 ms |
+| **total** | **≈49 s** | **≈6.2 s** | **≈8 s** |
+
+Eight times the time, and every second of the difference is in HFW: this application's own
+work is the 7 ms preview conversion. The cause is that a `dev` build compiles *dependencies*
+unoptimised too, and HFW is a dependency here — 225 706 triangles × 240 layers of planner is
+exactly the code that cannot afford to be unoptimised.
+
+So `Cargo.toml` sets `[profile.dev.package."*"] opt-level = 3`: dependencies are optimised,
+this repository's own crates stay at `opt-level = 0` and stay fast to rebuild. A dev-build
+slice of the Benchy then takes 8 s, and the application end to end — launch, load the model,
+slice, write 2.7 MB — 9.5 s wall clock (measured with `date +%s%3N` around `--slice
+--save-gcode`). The gate's own slicing drops from 30.6 s to 6.7 s for the same reason.
+
+Two things this does not explain away: 5–7 s of planner for a Benchy is slower than the
+reference slicers, and that number belongs to HFW, not to this application. If it is worth
+chasing, it is worth chasing there, with the same phase timing.

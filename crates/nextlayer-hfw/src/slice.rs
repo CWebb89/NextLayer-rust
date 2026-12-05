@@ -519,6 +519,117 @@ pub fn slice_document_with_progress(
 }
 
 #[cfg(test)]
+mod timing {
+    //! Where a slice's time goes, phase by phase, on a real model.
+    //!
+    //! Ignored by default: it slices 3DBenchy for real (half a minute or more). Run it with
+    //! `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl cargo test -p nextlayer-hfw \
+    //! time_benchy -- --ignored --nocapture`.
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+    }
+
+    #[test]
+    #[ignore = "slices a real model; run by hand"]
+    fn time_benchy() {
+        let model = std::env::var("NEXTLAYER_DIAG_MODEL")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                Path::new(&std::env::var("HOME").unwrap_or_default()).join("downloads/3DBenchy.stl")
+            });
+        let mesh = match crate::load_model(&model) {
+            Ok(mesh) => mesh,
+            Err(error) => {
+                eprintln!("no model at {}: {error}", model.display());
+                return;
+            }
+        };
+        let profile = Profile::from_bundle(
+            fixtures().join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("the demo bundle should resolve");
+        let mut document = nextlayer_core::Document::new();
+        let bed = nextlayer_core::Bed::new(220.0, 220.0);
+        document.set_bed(bed);
+        let placement = nextlayer_core::Placement {
+            translation_mm: glam::Vec3::new(110.0, 110.0, 0.0),
+            ..nextlayer_core::Placement::IDENTITY
+        };
+        document.add_placed("benchy", mesh, placement);
+
+        let started = std::time::Instant::now();
+        let plate = plate_from_document(&document, profile.settings())
+            .expect("the plate should build")
+            .expect("the plate should not be empty");
+        let built = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let job = plate
+            .slice_using(
+                profile.settings(),
+                profile.first_layer_height_mm(),
+                profile.layer_height_mm(),
+                profile.order(),
+            )
+            .expect("the plate should slice");
+        let planned = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let mut config = profile.config().clone();
+        config.keep_position = true;
+        let written = hfw_gcode::generate_with_extras(
+            &job.layers,
+            &config,
+            Some("benchy"),
+            &hfw_gcode::Extras {
+                seam_paint: &job.seam_paint,
+                markers: &job.markers,
+                in_layer: &job.in_layer,
+            },
+        )
+        .expect("the G-code should write");
+        let written_at = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let report = hfw_gcode::verify(&written.text, &config);
+        let verified = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let toolpath = crate::toolpath::toolpath_from_job(&job);
+        let converted = started.elapsed();
+
+        eprintln!(
+            "benchy: {} layers, {} beads, {} gcode moves, {} gcode bytes\n\
+             plate build {:?}\n\
+             plan        {:?}\n\
+             write       {:?}\n\
+             verify      {:?}   ({} layers seen)\n\
+             toolpath    {:?}   ({} beads drawn)",
+            job.layers.len(),
+            job.layers
+                .iter()
+                .map(|layer| layer.paths.len())
+                .sum::<usize>(),
+            report.moves,
+            written.text.len(),
+            built,
+            planned,
+            written_at,
+            verified,
+            report.layers,
+            converted,
+            toolpath.moves.len(),
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::load_model;
     use super::*;
