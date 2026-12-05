@@ -31,6 +31,7 @@ use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
 use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transformed};
 
 use crate::model;
+use crate::preview::ToolpathState;
 
 const TEXT_DIM: u32 = 0x9aa2af;
 const CHIP_BG: u32 = 0x23272f;
@@ -93,6 +94,9 @@ pub struct ViewportView {
     /// The plate. Shared with the panels, which is why it is an entity.
     document: Entity<Document>,
     _document_subscription: Subscription,
+    /// The toolpath a slice produced, drawn instead of the models when it is shown.
+    preview: Entity<ToolpathState>,
+    _preview_subscription: Subscription,
     camera: Camera,
     /// The preset the camera currently sits at, if the user has not orbited away.
     preset: Option<ViewPreset>,
@@ -117,10 +121,18 @@ pub struct ViewportView {
 }
 
 impl ViewportView {
-    pub fn new(cx: &mut Context<Self>, document: Entity<Document>) -> Self {
+    pub fn new(
+        cx: &mut Context<Self>,
+        document: Entity<Document>,
+        preview: Entity<ToolpathState>,
+    ) -> Self {
         // Any command from a panel, a shortcut or a drag ends up here: mark the
         // buffers dirty instead of re-uploading on every frame.
         let subscription = cx.observe(&document, |view, _, cx| {
+            view.scene_dirty = true;
+            cx.notify();
+        });
+        let preview_subscription = cx.observe(&preview, |view, _, cx| {
             view.scene_dirty = true;
             cx.notify();
         });
@@ -128,6 +140,8 @@ impl ViewportView {
         Self {
             document,
             _document_subscription: subscription,
+            preview,
+            _preview_subscription: preview_subscription,
             camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
             preset: Some(ViewPreset::Isometric),
             drag: None,
@@ -263,6 +277,28 @@ impl ViewportView {
         let document = self.document.read(cx);
         let bed = document.bed();
         let mut scene = Scene::stage(bed.width_mm, bed.depth_mm);
+
+        // A preview replaces the models: the beads sit *inside* the mesh, so drawing
+        // both would show only the solid shell. It is checked before the empty-plate
+        // placeholder because a preview outlives the object it came from — it is the
+        // plan of a slice, not part of the document.
+        let preview = self.preview.read(cx);
+        if preview.show()
+            && let Some(toolpath) = preview.toolpath()
+        {
+            scene.push_toolpath(toolpath, preview.visible_layers());
+            let active = self
+                .object_drag
+                .as_ref()
+                .and_then(|drag| drag.source.handle());
+            if let Some((_object, gizmo)) = self.selection_gizmo(width_px, height_px, cx) {
+                for (start, end, color) in gizmo.handle_lines(active, &self.camera) {
+                    scene.push_overlay_line(start, end, color);
+                }
+            }
+            return scene;
+        }
+
         if document.objects().is_empty() {
             // Nothing imported yet: keep the Stage 2 test cube so the viewport is
             // not an empty grid.
@@ -708,10 +744,53 @@ impl ViewportView {
                         self.toggle_projection();
                         true
                     }
+                    "t" => {
+                        self.toggle_preview(cx);
+                        true
+                    }
+                    "[" => {
+                        self.step_preview_layers(-1, cx);
+                        true
+                    }
+                    "]" => {
+                        self.step_preview_layers(1, cx);
+                        true
+                    }
                     _ => false,
                 }
             }
         }
+    }
+
+    /// Shows or hides the toolpath preview (`T`).
+    fn toggle_preview(&mut self, cx: &mut Context<Self>) -> bool {
+        let has_preview = self.preview.read(cx).toolpath().is_some();
+        if !has_preview {
+            return false;
+        }
+        self.preview.update(cx, |preview, cx| {
+            preview.toggle_show();
+            cx.notify();
+        });
+        self.scene_dirty = true;
+        true
+    }
+
+    /// Adds or removes one visible layer of the preview (`[` and `]`).
+    fn step_preview_layers(&mut self, direction: i32, cx: &mut Context<Self>) -> bool {
+        if self.preview.read(cx).toolpath().is_none() {
+            return false;
+        }
+        self.preview.update(cx, |preview, cx| {
+            if direction < 0 {
+                preview.fewer_layers();
+            } else {
+                preview.more_layers();
+            }
+            cx.notify();
+        });
+        self.scene_dirty = true;
+        true
     }
 
     fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
@@ -789,7 +868,7 @@ impl ViewportView {
         let camera = self.camera();
         let mode = camera.projection_mode();
         format!(
-            "{device} · {mode} · {:.0} mm · snap {:.0} mm — 1-7 views · F frame · P {next} · mid-drag orbit · shift+mid pan · drag a gizmo handle to move (Alt = no snap)",
+            "{device} · {mode} · {:.0} mm · snap {:.0} mm — 1-7 views · F frame · P {next} · T toolpath · [ ] layers · mid-drag orbit · shift+mid pan · drag a gizmo handle to move (Alt = no snap)",
             camera.distance(),
             self.snap_mm,
             mode = mode.label(),
@@ -840,6 +919,34 @@ impl ViewportView {
             }))
     }
 
+    /// A chip whose action needs the entity's context (to update another entity).
+    fn action_chip(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        active: bool,
+        width: f32,
+        cx: &Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .w(gpui::px(width))
+            .h(gpui::px(20.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .bg(rgb(if active { CHIP_ACTIVE_BG } else { CHIP_BG }))
+            .text_color(rgb(if active { CHIP_ACTIVE_TEXT } else { TEXT_DIM }))
+            .text_xs()
+            .child(label)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                on_click(this, cx);
+                cx.notify();
+            }))
+    }
+
     fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
         let mut bar = div()
             .absolute()
@@ -858,6 +965,20 @@ impl ViewportView {
                 44.0,
                 cx,
                 move |view| view.apply_preset(preset),
+            ));
+        }
+
+        if self.preview.read(cx).toolpath().is_some() {
+            let showing = self.preview.read(cx).show();
+            bar = bar.child(self.action_chip(
+                "toolpath",
+                if showing { "Toolpath" } else { "Model" },
+                showing,
+                60.0,
+                cx,
+                |view, cx| {
+                    view.toggle_preview(cx);
+                },
             ));
         }
 
@@ -1107,13 +1228,20 @@ mod tests {
 
     /// Opens the viewport in a headless window and paints one frame, so the canvas
     /// has bounds and a hitbox for the pointer events to land on.
-    fn open_viewport() -> (TestApp, gpui::TestAppWindow<ViewportView>, Entity<Document>) {
+    fn open_viewport() -> (
+        TestApp,
+        gpui::TestAppWindow<ViewportView>,
+        Entity<Document>,
+        Entity<ToolpathState>,
+    ) {
         let mut app = TestApp::new();
         let document = app.new_entity(|_| Document::new());
-        let for_window = document.clone();
-        let mut window = app.open_window(move |_, cx| ViewportView::new(cx, for_window));
+        let preview = app.new_entity(|_| ToolpathState::new());
+        let (for_window, preview_for_window) = (document.clone(), preview.clone());
+        let mut window =
+            app.open_window(move |_, cx| ViewportView::new(cx, for_window, preview_for_window));
         window.draw();
-        (app, window, document)
+        (app, window, document, preview)
     }
 
     fn load(
@@ -1162,7 +1290,7 @@ mod tests {
     #[test]
     fn loading_a_model_adds_one_object_and_selects_it() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
 
         let (count, selection, status) = window.read(|view, cx| {
@@ -1182,14 +1310,14 @@ mod tests {
     #[test]
     fn an_import_is_one_undo_step() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.read(|_, cx| assert_eq!(document.read(cx).undo_depth(), 1));
     }
 
     #[test]
     fn loading_a_broken_path_reports_an_error_and_keeps_the_previous_scene() {
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         let result = load(
             &mut window,
             std::path::Path::new("/definitely/not/here.stl"),
@@ -1220,7 +1348,7 @@ mod tests {
     #[test]
     fn clicking_the_model_selects_it_and_clicking_empty_space_clears_it() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         // Deselect so the click has something to do.
         window.update(|view, _window, cx| {
@@ -1263,7 +1391,7 @@ mod tests {
     #[test]
     fn escape_clears_the_selection() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.read(|_, cx| assert!(document.read(cx).selection().is_some()));
 
@@ -1276,7 +1404,7 @@ mod tests {
     #[test]
     fn middle_drag_orbits_without_moving_the_model() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         let start = window.read(|view, _| view.camera());
         let placement = window.read(|_, cx| object_placement(&document, cx));
@@ -1310,7 +1438,7 @@ mod tests {
 
     #[test]
     fn shift_middle_drag_pans_the_view() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         let start = window.read(|view, _| view.camera());
         let shift = Modifiers {
             shift: true,
@@ -1331,7 +1459,7 @@ mod tests {
 
     #[test]
     fn a_left_drag_does_not_move_the_camera() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         let start = window.read(|view, _| view.camera());
 
         window.simulate_mouse_move(point(px(300.0), px(300.0)));
@@ -1348,7 +1476,7 @@ mod tests {
 
     #[test]
     fn scrolling_zooms_towards_the_pointer_target() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         let start = window.read(|view, _| view.camera());
 
         window.simulate_mouse_move(point(px(300.0), px(300.0)));
@@ -1368,7 +1496,7 @@ mod tests {
 
     #[test]
     fn resizing_keeps_the_camera_and_still_paints() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         let start = window.read(|view, _| view.camera());
 
         window.simulate_resize(size(px(900.0), px(600.0)));
@@ -1379,7 +1507,7 @@ mod tests {
 
     #[test]
     fn number_keys_select_the_view_presets() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
 
         for preset in ViewPreset::ALL {
             window.simulate_keystroke(&preset.digit().to_string());
@@ -1411,7 +1539,7 @@ mod tests {
 
     #[test]
     fn p_toggles_between_perspective_and_orthographic() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         assert_eq!(
             window.read(|view, _| view.camera().projection_mode()),
             Projection::Perspective
@@ -1433,7 +1561,7 @@ mod tests {
     #[test]
     fn f_frames_the_selected_model_rather_than_the_bed() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         drag(
             &mut window,
@@ -1460,7 +1588,7 @@ mod tests {
     #[test]
     fn delete_removes_the_selection_and_undo_puts_it_back() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
 
         window.simulate_keystroke("delete");
@@ -1479,7 +1607,7 @@ mod tests {
     #[test]
     fn ctrl_d_duplicates_the_selection_and_selects_the_copy() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
 
         window.simulate_keystroke("ctrl-d");
@@ -1502,7 +1630,7 @@ mod tests {
     #[test]
     fn ctrl_z_undoes_and_ctrl_shift_z_redoes() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
 
         // Two 1 mm nudges along X.
@@ -1549,7 +1677,7 @@ mod tests {
     #[test]
     fn a_gizmo_drag_moves_the_object_and_records_one_undo_step() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
 
@@ -1588,7 +1716,7 @@ mod tests {
     #[test]
     fn escape_during_a_gizmo_drag_leaves_the_object_where_it_was() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
         let before = window.read(|_, cx| object_placement(&document, cx));
@@ -1627,7 +1755,7 @@ mod tests {
         // Stage 5, the one HFW slices). Compare the drawn vertices against the
         // document's own matrix instead of trusting both call sites.
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
 
@@ -1667,7 +1795,7 @@ mod tests {
 
     #[test]
     fn an_empty_plate_draws_the_reference_cube() {
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         window.draw();
         let (width, height) = window
             .read(|view, _| view.canvas_size())
@@ -1680,7 +1808,7 @@ mod tests {
     #[test]
     fn selecting_draws_the_gizmo_as_overlay_lines() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
 
@@ -1742,7 +1870,7 @@ mod tests {
     #[test]
     fn dragging_the_model_body_slides_it_across_the_bed() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
 
@@ -1781,7 +1909,7 @@ mod tests {
     #[test]
     fn pressing_a_model_selects_it_even_without_moving() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.update(|view, _window, cx| {
             view.document.update(cx, |document, cx| {
@@ -1814,7 +1942,7 @@ mod tests {
     #[test]
     fn escape_during_a_body_drag_leaves_the_model_where_it_was() {
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
 
@@ -1853,7 +1981,7 @@ mod tests {
         // Two drags by the same number of pixels, one with Alt. The snapped one must
         // land on whole millimetres; the free one must not be forced onto them.
         let (_dir, path) = write_plate();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
         window.draw();
 
@@ -1893,7 +2021,7 @@ mod tests {
         // The plate is printer state, not a constant in the renderer: set a 350 mm
         // bed and the stage has to follow it, or a bigger machine would draw a
         // smaller plate than it prints.
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         window.update(|view, _window, cx| {
             view.document.update(cx, |document, cx| {
                 document.set_bed(nextlayer_core::Bed::new(350.0, 350.0));
@@ -1969,7 +2097,7 @@ mod tests {
     #[test]
     fn importing_a_model_drops_it_on_the_middle_of_the_bed() {
         let (_dir, path) = write_corner_cube();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("cube should load");
 
         let (centre, min_z, bed_centre) = window.read(|_, cx| {
@@ -1991,7 +2119,7 @@ mod tests {
     #[test]
     fn importing_keeps_the_whole_plate_in_view() {
         let (_dir, path) = write_corner_cube();
-        let (_app, mut window, _document) = open_viewport();
+        let (_app, mut window, _document, _preview) = open_viewport();
         load(&mut window, &path).expect("cube should load");
 
         let (width, height, camera) = window.read(|view, _| {
@@ -2020,11 +2148,95 @@ mod tests {
     fn an_import_is_one_undo_step_even_when_it_places_the_model() {
         // Add-then-move would need two presses to undo one import.
         let (_dir, path) = write_corner_cube();
-        let (_app, mut window, document) = open_viewport();
+        let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("cube should load");
         window.read(|_, cx| assert_eq!(document.read(cx).undo_depth(), 1));
 
         window.simulate_keystroke("ctrl-z");
         window.read(|_, cx| assert!(document.read(cx).objects().is_empty()));
+    }
+
+    // ---- Stage 6: the toolpath preview ----
+
+    /// A preview states the way a slice leaves it: four layers of two beads.
+    fn sample_toolpath() -> nextlayer_core::Toolpath {
+        use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+        let mut moves = Vec::new();
+        let mut layers = Vec::new();
+        for layer in 0..4u32 {
+            let first_move = moves.len() as u32;
+            for step in 0..2 {
+                let z = layer as f32 * 0.2 + 0.2;
+                let x = 100.0 + step as f32 * 5.0;
+                moves.push(ToolpathMove {
+                    start: glam::Vec3::new(x, 110.0, z),
+                    end: glam::Vec3::new(x + 10.0, 110.0, z),
+                    width_start_mm: 0.45,
+                    width_end_mm: 0.45,
+                    role: ToolpathRole::OuterWall,
+                    layer,
+                });
+            }
+            layers.push(ToolpathLayer {
+                print_z: layer as f32 * 0.2 + 0.2,
+                first_move,
+                move_count: 2,
+            });
+        }
+        Toolpath { layers, moves }
+    }
+
+    #[test]
+    fn a_preview_draws_beads_instead_of_the_model() {
+        let (_app, mut window, _document, preview) = open_viewport();
+        window.update(|_view, _window, cx| {
+            preview.update(cx, |preview, cx| {
+                preview.set(sample_toolpath());
+                cx.notify();
+            });
+        });
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        // Eight beads, two triangles each, and no model mesh in sight.
+        assert_eq!(scene.mesh.len(), 8 * 6);
+        let colour = scene.mesh[0].color;
+        assert_eq!(
+            colour,
+            nextlayer_render::scene::role_color(nextlayer_core::ToolpathRole::OuterWall)
+        );
+    }
+
+    #[test]
+    fn t_toggles_the_preview_and_brackets_step_its_layers() {
+        let (_app, mut window, _document, preview) = open_viewport();
+        window.update(|_view, _window, cx| {
+            preview.update(cx, |preview, cx| {
+                preview.set(sample_toolpath());
+                cx.notify();
+            });
+        });
+        window.draw();
+
+        window.simulate_keystroke("t");
+        window.read(|_, cx| assert!(!preview.read(cx).show(), "T did not hide it"));
+        window.simulate_keystroke("t");
+        window.read(|_, cx| assert!(preview.read(cx).show(), "T did not show it"));
+
+        window.simulate_keystroke("[");
+        window.simulate_keystroke("[");
+        window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 2));
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert_eq!(scene.mesh.len(), 2 * 2 * 6, "two layers of two beads");
+
+        window.simulate_keystroke("]");
+        window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 3));
     }
 }

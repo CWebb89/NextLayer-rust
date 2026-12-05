@@ -15,8 +15,10 @@ pub mod bed;
 pub mod document;
 pub mod mesh;
 pub mod placement;
+pub mod toolpath;
 
 pub use bed::Bed;
 pub use document::{Command, Document, Object, ObjectId};
 pub use mesh::ModelMesh;
 pub use placement::{Axis, Placement};
+pub use toolpath::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};

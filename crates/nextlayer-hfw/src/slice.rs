@@ -25,7 +25,7 @@ use hfw_engine::{MeshTransform, PlateOrder, Settings};
 use hfw_gcode::VerifyReport;
 use hfw_mesh::{Mesh, Point3, Triangle};
 use hfw_plate::{Plate, PlateError};
-use nextlayer_core::{Document, ModelMesh, Object};
+use nextlayer_core::{Document, ModelMesh, Object, Toolpath};
 
 /// Everything a slice needs that is not geometry: the printer, the process and the
 /// material, resolved from a preset bundle.
@@ -122,6 +122,8 @@ impl Profile {
 pub struct SliceResult {
     /// Layers in the job.
     pub layers: usize,
+    /// The planned beads, ready to draw: real widths, roles, layer table.
+    pub toolpath: Toolpath,
     /// The G-code file contents.
     pub gcode: String,
     /// HFW's independent check of that text against the profile.
@@ -356,8 +358,12 @@ pub fn slice_document_with_progress(
         },
     )?;
     let report = hfw_gcode::verify(&written.text, &config);
+    // The preview comes from the same job the file was written from, so the picture
+    // and the G-code cannot describe different plans.
+    let toolpath = crate::toolpath::toolpath_from_job(&job);
     Ok(SliceResult {
         layers: job.layers.len(),
+        toolpath,
         gcode: written.text,
         filament_mm: report.filament_mm,
         est_seconds: report.est_seconds,
@@ -525,6 +531,24 @@ mod tests {
         assert!(result.est_seconds > 0.0, "no print time reported");
         assert!(result.is_verified());
         assert!(result.summary().contains("layers"));
+        assert!(result.toolpath.move_count() > 0, "the preview has no beads");
+        assert_eq!(
+            result.toolpath.layer_count(),
+            result.layers,
+            "the preview disagrees with the job about how many layers there are"
+        );
+        assert!(
+            result
+                .toolpath
+                .moves
+                .iter()
+                .all(|bead| bead.max_width_mm() > 0.0),
+            "a bead has no width"
+        );
+        assert!(
+            !result.toolpath.roles_used().is_empty(),
+            "no roles in the preview"
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
+use nextlayer_core::{Toolpath, ToolpathRole};
 
 /// Grid spacing in millimetres. Every fifth line is drawn brighter.
 pub const GRID_MM: f32 = 10.0;
@@ -32,6 +33,29 @@ const AXIS_X_COLOR: [f32; 3] = [0.85, 0.25, 0.25];
 const AXIS_Y_COLOR: [f32; 3] = [0.30, 0.75, 0.35];
 const AXIS_Z_COLOR: [f32; 3] = [0.30, 0.50, 0.95];
 const CUBE_COLOR: [f32; 3] = [0.90, 0.62, 0.26];
+
+/// Colour of one preview role, in the order a legend reads them.
+///
+/// These are the application's colours, not HFW's: the engine says *what* a bead is,
+/// the renderer decides what that looks like. Outer walls are the brightest so a
+/// print's silhouette reads at a glance; scaffolding is desaturated so it recedes.
+pub fn role_color(role: ToolpathRole) -> [f32; 3] {
+    match role {
+        ToolpathRole::OuterWall => [1.00, 0.55, 0.20],
+        ToolpathRole::InnerWall => [0.98, 0.75, 0.30],
+        ToolpathRole::Thin => [0.85, 0.65, 0.55],
+        ToolpathRole::Solid => [0.35, 0.65, 0.95],
+        ToolpathRole::TopSolid => [0.30, 0.50, 0.85],
+        ToolpathRole::Sparse => [0.32, 0.78, 0.62],
+        ToolpathRole::Bridge => [0.75, 0.45, 0.90],
+        ToolpathRole::Support => [0.55, 0.55, 0.60],
+        ToolpathRole::SupportInterface => [0.70, 0.70, 0.75],
+        ToolpathRole::Skirt => [0.55, 0.45, 0.35],
+        ToolpathRole::Brim => [0.65, 0.40, 0.30],
+        ToolpathRole::Ironing => [0.85, 0.85, 0.90],
+        ToolpathRole::Custom => [0.80, 0.80, 0.80],
+    }
+}
 
 /// A vertex of a lit mesh.
 #[repr(C)]
@@ -136,6 +160,48 @@ impl Scene {
                     .to_array(),
                 color,
             });
+        }
+    }
+
+    /// Appends a preview of the planned toolpath: one flat ribbon per bead.
+    ///
+    /// A bead is a real extrusion: it has a width, it changes width along its length
+    /// (a tapered wall, a gap fill), and it sits at its layer's print height. Drawing
+    /// it as a line would throw that away and make a thin wall look like a fat one.
+    ///
+    /// `visible_layers` shows only the first N layers — a whole print as ribbons is a
+    /// solid block, and the layer range is how a slicer lets you see inside.
+    ///
+    /// The ribbon is the bead's **top face**; its vertical sides are not drawn. At the
+    /// viewing angles a slicer uses that is what reads as a printed layer, and it
+    /// halves the geometry.
+    pub fn push_toolpath(&mut self, toolpath: &Toolpath, visible_layers: usize) {
+        let moves = toolpath.moves_in_layers(visible_layers);
+        self.mesh.reserve(moves.len() * 6);
+        for bead in moves {
+            let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
+            if flat.length_squared() <= 1e-12 {
+                continue;
+            }
+            let along = flat.normalize();
+            // The bead's width is measured across the path, in the plate plane.
+            let across = Vec3::new(-along.y, along.x, 0.0);
+            let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
+            let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
+            let color = role_color(bead.role);
+            let normal = [0.0, 0.0, 1.0];
+
+            let a = bead.start - half_start;
+            let b = bead.start + half_start;
+            let c = bead.end + half_end;
+            let d = bead.end - half_end;
+            for position in [a, b, c, a, c, d] {
+                self.mesh.push(MeshVertex {
+                    position: position.to_array(),
+                    normal,
+                    color,
+                });
+            }
         }
     }
 
@@ -286,6 +352,7 @@ pub fn cube(center: [f32; 3], size: f32, color: [f32; 3]) -> Vec<MeshVertex> {
 mod tests {
     use super::*;
     use glam::Vec3;
+    use nextlayer_core::{ToolpathLayer, ToolpathMove};
 
     #[test]
     fn reference_scene_has_geometry_to_draw() {
@@ -553,6 +620,97 @@ mod tests {
         assert!((min.x - 95.0).abs() < 1e-4, "cube left edge at {}", min.x);
         assert!((max.x - 125.0).abs() < 1e-4);
         assert!((min.y - 95.0).abs() < 1e-4);
+    }
+
+    /// Two beads on one layer, the second twice as wide.
+    fn two_beads() -> Toolpath {
+        Toolpath {
+            layers: vec![ToolpathLayer {
+                print_z: 0.2,
+                first_move: 0,
+                move_count: 2,
+            }],
+            moves: vec![
+                ToolpathMove {
+                    start: Vec3::new(10.0, 10.0, 0.2),
+                    end: Vec3::new(20.0, 10.0, 0.2),
+                    width_start_mm: 0.4,
+                    width_end_mm: 0.4,
+                    role: ToolpathRole::OuterWall,
+                    layer: 0,
+                },
+                ToolpathMove {
+                    start: Vec3::new(10.0, 20.0, 0.2),
+                    end: Vec3::new(20.0, 20.0, 0.2),
+                    width_start_mm: 0.8,
+                    width_end_mm: 0.8,
+                    role: ToolpathRole::Sparse,
+                    layer: 0,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn a_bead_becomes_two_triangles_as_wide_as_the_extrusion() {
+        let mut scene = Scene::default();
+        scene.push_toolpath(&two_beads(), 10);
+        assert_eq!(scene.mesh.len(), 12, "two beads, two triangles each");
+
+        // The first bead lies along X at y = 10 with a 0.4 mm width: its vertices
+        // straddle that line by 0.2 mm.
+        let ys: Vec<f32> = scene.mesh[..6].iter().map(|v| v.position[1]).collect();
+        assert!((ys.iter().cloned().fold(f32::INFINITY, f32::min) - 9.8).abs() < 1e-4);
+        assert!((ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max) - 10.2).abs() < 1e-4);
+
+        // The second is 0.8 mm wide, so twice the spread — the whole point of
+        // drawing beads instead of lines.
+        let ys: Vec<f32> = scene.mesh[6..].iter().map(|v| v.position[1]).collect();
+        assert!((ys.iter().cloned().fold(f32::INFINITY, f32::min) - 19.6).abs() < 1e-4);
+        assert!((ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max) - 20.4).abs() < 1e-4);
+    }
+
+    #[test]
+    fn roles_get_their_own_colour_so_the_preview_can_be_read() {
+        let mut scene = Scene::default();
+        scene.push_toolpath(&two_beads(), 10);
+        assert_eq!(scene.mesh[0].color, role_color(ToolpathRole::OuterWall));
+        assert_eq!(scene.mesh[6].color, role_color(ToolpathRole::Sparse));
+        assert_ne!(
+            role_color(ToolpathRole::OuterWall),
+            role_color(ToolpathRole::Sparse)
+        );
+    }
+
+    #[test]
+    fn the_layer_range_hides_the_layers_above_it() {
+        let mut scene = Scene::default();
+        scene.push_toolpath(&two_beads(), 0);
+        assert!(scene.mesh.is_empty(), "zero layers shows nothing");
+        scene.push_toolpath(&two_beads(), 1);
+        assert_eq!(scene.mesh.len(), 12);
+    }
+
+    #[test]
+    fn a_zero_length_bead_draws_nothing_instead_of_a_black_speck() {
+        let toolpath = Toolpath {
+            layers: vec![ToolpathLayer {
+                print_z: 0.2,
+                first_move: 0,
+                move_count: 1,
+            }],
+            moves: vec![ToolpathMove {
+                start: Vec3::ZERO,
+                end: Vec3::ZERO,
+                width_start_mm: 0.4,
+                width_end_mm: 0.4,
+                role: ToolpathRole::Solid,
+                layer: 0,
+            }],
+        };
+        let mut scene = Scene::default();
+        scene.push_toolpath(&toolpath, 10);
+        assert!(scene.mesh.is_empty());
     }
 
     #[test]

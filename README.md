@@ -3,15 +3,17 @@
 A standalone Rust desktop slicer, built on the HFW slicing engine, replacing the
 Qt/QML NextLayer application over time.
 
-Status: **Stages 1–5B complete** — the application shell, a
+Status: **Stages 1–6 complete** — the application shell, a
 wgpu viewport with orbit/pan/zoom, named views, perspective/orthographic, a **real
 STL/3MF/OBJ loaded through HFW's mesh importer** (dropped onto the middle of the
 bed), click selection, a **translate gizmo with 1 mm snapping**, **drag-the-model
 bed moves**, **numeric position/rotation/scale fields** and **undo/redo**. Slicing
 works: the **Slice** button runs HFW on a worker thread, shows layers, filament and
 print time, reports HFW's own verification of the G-code, saves it to
-`~/Downloads`, and marks the result stale if the plate changes. Slicing uses the
-demo preset bundle shipped in `fixtures/` until profile selection exists.
+`~/Downloads`, and marks the result stale if the plate changes. The preview draws the
+**planned beads** — real extrusion widths, coloured by role — with `T` switching
+between toolpath and model and `[` / `]` moving the visible layer range. Slicing uses
+the demo preset bundle shipped in `fixtures/` until profile selection exists.
 
 Coordinates are the printer's: the bed spans `0..220 mm` with its origin at the
 front-left corner, the same frame HFW and the G-code use.

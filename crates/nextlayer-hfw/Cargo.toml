@@ -7,7 +7,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The document's mesh type: importing produces it, slicing consumes it.
+glam.workspace = true
+# The document's mesh and toolpath types: this adapter produces both.
 nextlayer-core = { path = "../nextlayer-core" }
 # HFW is pinned by revision, not by a path: a path dependency is not portable and
 # would make this repository buildable only on the machine it was written on
@@ -23,6 +24,3 @@ hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c5
 hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-engine" }
 hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-config" }
 hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-gcode" }
-
-[dev-dependencies]
-glam.workspace = true

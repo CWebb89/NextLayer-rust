@@ -31,6 +31,8 @@ use gpui::{
 use nextlayer_core::Document;
 use nextlayer_hfw::slice::{Profile, SliceResult, slice_document_with_progress};
 
+use crate::preview::ToolpathState;
+
 /// How often the running panel looks for a result, in milliseconds.
 const TICK_MS: u64 = 120;
 
@@ -61,6 +63,8 @@ pub fn default_bundle() -> PathBuf {
 
 pub struct SlicePanel {
     document: Entity<Document>,
+    /// Where a finished preview goes: the viewport draws it.
+    preview: Entity<ToolpathState>,
     /// The profile to slice with, or why it could not be loaded.
     profile: Result<Profile, String>,
     state: State,
@@ -115,7 +119,11 @@ struct Done {
 
 impl SlicePanel {
     /// Builds the panel and resolves the profile from the shipped bundle.
-    pub fn new(_cx: &mut Context<Self>, document: Entity<Document>) -> Self {
+    pub fn new(
+        _cx: &mut Context<Self>,
+        document: Entity<Document>,
+        preview: Entity<ToolpathState>,
+    ) -> Self {
         let profile = Profile::from_bundle(
             default_bundle(),
             DEFAULT_MACHINE,
@@ -123,13 +131,18 @@ impl SlicePanel {
             DEFAULT_FILAMENT,
         )
         .map_err(|error| error.to_string());
-        Self::with_profile(document, profile)
+        Self::with_profile(document, preview, profile)
     }
 
     /// A panel that slices with an already-resolved profile, for the tests.
-    fn with_profile(document: Entity<Document>, profile: Result<Profile, String>) -> Self {
+    fn with_profile(
+        document: Entity<Document>,
+        preview: Entity<ToolpathState>,
+        profile: Result<Profile, String>,
+    ) -> Self {
         Self {
             document,
+            preview,
             profile,
             state: State::Idle,
             saved_path: None,
@@ -169,6 +182,12 @@ impl SlicePanel {
             }
             (document.clone(), document.revision())
         };
+
+        // A new job invalidates the preview on screen: it describes the previous plan.
+        self.preview.update(cx, |preview, cx| {
+            preview.clear();
+            cx.notify();
+        });
 
         let (tx, rx) = mpsc::channel();
         let progress = Arc::new(Progress::default());
@@ -237,7 +256,7 @@ impl SlicePanel {
     }
 
     /// Collects the result if it has arrived. Returns whether the job is over.
-    pub fn poll(&mut self, cx: &App) -> bool {
+    pub fn poll(&mut self, cx: &mut Context<Self>) -> bool {
         let State::Running(running) = &self.state else {
             return true;
         };
@@ -248,7 +267,14 @@ impl SlicePanel {
         };
         let started_revision = running.started_revision;
         let cancelled = running.cancel.load(Ordering::Relaxed);
-        let _ = cx;
+        if let Ok(result) = &outcome {
+            // One slice, one truth: the preview and the file come from the same job.
+            let toolpath = result.toolpath.clone();
+            self.preview.update(cx, |preview, cx| {
+                preview.set(toolpath);
+                cx.notify();
+            });
+        }
         self.state = State::Done(Done {
             result: outcome,
             cancelled,
@@ -521,11 +547,12 @@ mod tests {
     fn open_panel(
         app: &mut TestApp,
         document: Entity<Document>,
-    ) -> gpui::TestAppWindow<SlicePanel> {
-        let for_window = document;
-        let mut window = app.open_window(move |_, cx| SlicePanel::new(cx, for_window));
+    ) -> (gpui::TestAppWindow<SlicePanel>, Entity<ToolpathState>) {
+        let preview = app.new_entity(|_| ToolpathState::new());
+        let (for_window, for_panel) = (document, preview.clone());
+        let mut window = app.open_window(move |_, cx| SlicePanel::new(cx, for_window, for_panel));
         window.draw();
-        window
+        (window, preview)
     }
 
     /// Polls the panel until the job is over, the way the ticker would.
@@ -548,7 +575,7 @@ mod tests {
     fn the_shipped_bundle_loads_a_profile() {
         let mut app = TestApp::new();
         let document = app.new_entity(|_| Document::new());
-        let window = open_panel(&mut app, document);
+        let (window, _preview) = open_panel(&mut app, document);
         let label = window.read(|panel, _| panel.profile_label());
         assert!(label.contains("Demo Klipper 220"), "label was {label}");
         assert!(!label.contains("no profile"), "profile failed: {label}");
@@ -558,7 +585,7 @@ mod tests {
     fn slicing_reports_layers_and_a_verified_file() {
         let mut app = TestApp::new();
         let document = document_with_cube(&mut app);
-        let mut window = open_panel(&mut app, document);
+        let (mut window, preview) = open_panel(&mut app, document);
 
         window.update(|panel, _window, cx| panel.start(cx));
         assert!(
@@ -578,13 +605,22 @@ mod tests {
             !window.read(|panel, _| panel.is_running()),
             "the panel is still running after a result"
         );
+
+        // The preview the viewport draws comes from the same job as the file.
+        app.update(|cx| {
+            let state = preview.read(cx);
+            let toolpath = state.toolpath().expect("the preview should be filled");
+            assert_eq!(toolpath.layer_count(), layers, "preview layers differ");
+            assert!(toolpath.move_count() > 0, "preview has no beads");
+            assert!(state.show(), "a fresh preview should be shown");
+        });
     }
 
     #[test]
     fn saving_writes_the_text_that_was_verified() {
         let mut app = TestApp::new();
         let document = document_with_cube(&mut app);
-        let mut window = open_panel(&mut app, document);
+        let (mut window, _preview) = open_panel(&mut app, document);
         window.update(|panel, _window, cx| panel.start(cx));
         wait_for_result(&mut window, Duration::from_secs(120));
 
@@ -626,7 +662,7 @@ mod tests {
     fn an_empty_plate_says_so_instead_of_starting_a_job() {
         let mut app = TestApp::new();
         let document = app.new_entity(|_| Document::new());
-        let mut window = open_panel(&mut app, document);
+        let (mut window, _preview) = open_panel(&mut app, document);
 
         window.update(|panel, _window, cx| panel.start(cx));
         assert!(!window.read(|panel, _| panel.is_running()));
@@ -639,7 +675,7 @@ mod tests {
     fn a_result_goes_stale_when_the_plate_changes_afterwards() {
         let mut app = TestApp::new();
         let document = document_with_cube(&mut app);
-        let mut window = open_panel(&mut app, document.clone());
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
         window.update(|panel, _window, cx| panel.start(cx));
         wait_for_result(&mut window, Duration::from_secs(120));
         window.read(|panel, cx| {
@@ -662,7 +698,7 @@ mod tests {
     fn cancelling_never_leaves_the_panel_stuck() {
         let mut app = TestApp::new();
         let document = document_with_cube(&mut app);
-        let mut window = open_panel(&mut app, document);
+        let (mut window, _preview) = open_panel(&mut app, document);
         window.update(|panel, _window, cx| {
             panel.start(cx);
             // Ask to stop immediately. HFW checks between objects, so this may land

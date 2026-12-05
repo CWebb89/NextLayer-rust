@@ -583,3 +583,48 @@ that "removes a magic number".
 
 Cost: the axes are no longer coplanar with the plate, which matters if something
 later does exact plane maths on them. Nothing does.
+
+## D34 — The preview is built from the plan, not from HFW's C preview buffer
+
+HFW has a renderer-shaped preview: a flat buffer, 32 bytes per move, endpoints in mm,
+bead width per end in µm, role index and a layer table
+(`crates/capi/src/preview.rs`, documented in HFW's `docs/PREVIEW-RENDERER.md`). It is
+published through `hfw-capi` only, and this application does not touch the C ABI.
+
+Stage 6 therefore converts HFW's **planned job** (`hfw_engine::Job` → `PlannedLayer`
+→ `Path { pts, width, kind, closed }`) into our own
+`nextlayer_core::Toolpath`:
+
+- one bead per segment, per-vertex widths kept, closed paths closing the loop;
+- the role comes from `hfw_gcode::feature_of(kind)` — the function the writer itself
+  uses to label a bead, so a colour and a `;TYPE:` comment cannot disagree;
+- the layer table keeps `print_z`, `first_move` and `move_count`, which is what a
+  layer range needs.
+
+Why not the C buffer: using it would mean linking `hfw-capi` (forbidden by the brief
+and by `nextlayer-hfw`'s own rule) or asking HFW for a moved module. Neither is
+needed: the buffer is a flattening of the job we already hold, and the classification
+we need is a public function. If a future preview needs data the plan does not carry
+(travel, seams, speed ramps), the honest move is to propose the smallest Rust API
+addition in HFW — not to reach through the C ABI.
+
+Rejected: drawing a bead as a line. HFW plans *variable* width, and a line throws away
+the difference between a 0.4 mm wall and a 0.8 mm gap fill.
+
+What is drawn: the bead's **top face** as a ribbon (two triangles), at its layer's
+print Z. Its vertical sides are not drawn — at a slicer's viewing angles the top face
+is what reads as a printed layer, and it halves the geometry. Devanning a bead into a
+box is a later visual improvement, not a correctness fix.
+
+Colours live in the renderer (`role_color`), not in the engine: HFW says *what* a bead
+is, the application decides what that looks like. The palette puts outer walls first,
+then inner walls, then skin, then infill, and desaturates scaffolding.
+
+Layer range: `[` and `]` move it and the default is every layer. A whole print as
+ribbons is a solid block, so the range is how a user sees inside — the same idea as
+PrusaSlicer's layer slider, without the slider widget yet.
+
+Cost: the preview is rebuilt on every slice (no incremental update), and a large print
+(500k beads) becomes 3M vertices — fine for wgpu, but the scene is re-uploaded when
+the layer range changes. The fix, if it ever matters, is a vertex buffer per layer
+range or an index range, not a new design.

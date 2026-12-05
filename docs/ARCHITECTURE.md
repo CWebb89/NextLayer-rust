@@ -24,14 +24,16 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── app.rs                    window options (title, app id, 1280x800 centred)
 ├── model.rs                  load a file through HFW -> name + mesh
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
+├── preview.rs                the toolpath the panel produced, and which layers show
 ├── shell.rs                  header / Objects | viewport | Transform / status bar
 ├── transform_panel.rs        numeric position/rotation/scale fields (entity)
 └── viewport_view.rs          the 3D panel: GPU context, gizmo drag, paint_surface
 
 crates/nextlayer-core         document: objects, one Placement each, the mesh type,
-                              the bed, selection, commands, undo
+                              the bed, selection, commands, undo, toolpath data
 crates/nextlayer-viewport     camera, presets, projection, screen<->world, gizmo maths
-crates/nextlayer-render       wgpu pipelines: bed, grid, axes, model mesh, overlay lines
+crates/nextlayer-render       wgpu pipelines: bed, grid, axes, model mesh, toolpath
+                              ribbons, overlay lines
 └── src/shaders/*.wgsl        two small shaders (lit mesh, unlit lines)
 crates/nextlayer-hfw          HFW adapter: import (HFW -> mm triangles) and slicing
                               (document -> HFW plate -> G-code -> verification)
@@ -187,6 +189,37 @@ land on each other and one object would ignore the position the user dragged it 
 So the adapter sets `keep_position`; HFW then refuses an object that is off the bed
 (`OutsideBedShape`) instead of quietly moving it — a test pins that down.
 
+### The toolpath preview (Stage 6)
+
+```
+HFW Job.layers[].paths: Line { pts, width per vertex, kind, closed }
+  │   nextlayer-hfw::toolpath::toolpath_from_job
+  │     ├─ one bead per segment (closed paths include the closing segment)
+  │     ├─ width kept per end, because HFW plans tapered beads
+  │     └─ role from hfw_gcode::feature_of(kind)  — the writer's own classifier
+  ▼
+nextlayer_core::Toolpath { layers: [{print_z, first_move, move_count}], moves: [bead] }
+  │   Toolpath::moves_in_layers(n)   the layer range a preview shows
+  ▼
+Scene::push_toolpath(&toolpath, visible_layers)
+  │   one flat ribbon (2 triangles) per bead at its layer's Z, width honoured,
+  │   colour by role (the palette lives in the renderer, not the engine)
+  ▼
+wgpu: the same mesh pipeline as models, so no new shader and no new pass
+```
+
+The preview is **not** part of the document: it is the plan of a slice, held by its
+own `ToolpathState` entity, written by the slice panel and read by the viewport.
+Showing it draws beads *instead of* the models, because the beads sit inside the
+shell. `T` toggles it, `[` and `]` move the visible layer count, and the toolbar
+chip says which state it is in.
+
+HFW already publishes a renderer-shaped preview (`hfw-capi`'s 32-byte-per-move
+buffer, `docs/PREVIEW-RENDERER.md` there). It is behind the C ABI, which this
+application does not touch, and its data is a flattening of exactly the `Job` we
+already hold — so the conversion is done here, from the same plan the G-code was
+written from, with the same `feature_of` classifier. See `DECISIONS.md` D34.
+
 ## Camera surface (Stage 3)
 
 | Need | API |
@@ -280,11 +313,12 @@ is safe Rust.
 
 ## Verification today
 
-- **151 tests** (`cargo test --workspace`): bed/document/placement/undo (25),
-  camera/presets/projection/picking/gizmo and bed-drag maths (45), scene and GPU
-  layout (19), HFW import + unit conversion + slicing, progress, cancellation and
-  G-code verification (18), GPUI input, shortcuts, selection, gizmo drag, body drag,
-  edit keys, import placement, numeric fields and the slice panel (44).
+- **173 tests** (`cargo test --workspace`): bed/document/placement/undo/toolpath
+  data (30), camera/presets/projection/picking/gizmo and bed-drag maths (45), scene,
+  GPU layout and bead geometry (23), HFW import + slicing + preview conversion +
+  progress/cancellation + G-code verification (24), GPUI input, shortcuts,
+  selection, gizmo drag, body drag, edit keys, import placement, numeric fields,
+  slice panel and preview state (51).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a

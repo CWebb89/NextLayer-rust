@@ -8,6 +8,7 @@
 
 mod app;
 mod model;
+mod preview;
 mod shell;
 mod slice_panel;
 mod transform_panel;

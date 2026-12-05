@@ -13,6 +13,7 @@ use gpui::{
 
 use nextlayer_core::{Document, ObjectId};
 
+use crate::preview::ToolpathState;
 use crate::slice_panel::SlicePanel;
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
@@ -34,14 +35,16 @@ pub struct Shell {
     viewport: Entity<ViewportView>,
     panel: Entity<TransformPanel>,
     slice: Entity<SlicePanel>,
+    preview: Entity<ToolpathState>,
 }
 
 impl Shell {
     pub fn new(cx: &mut Context<Self>, model: Option<PathBuf>) -> Self {
         let document = cx.new(|_| Document::new());
-        let viewport = cx.new(|cx| ViewportView::new(cx, document.clone()));
+        let preview = cx.new(|_| ToolpathState::new());
+        let viewport = cx.new(|cx| ViewportView::new(cx, document.clone(), preview.clone()));
         let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
-        let slice = cx.new(|cx| SlicePanel::new(cx, document.clone()));
+        let slice = cx.new(|cx| SlicePanel::new(cx, document.clone(), preview.clone()));
 
         if let Some(path) = model {
             viewport.update(cx, |viewport, cx| {
@@ -59,6 +62,7 @@ impl Shell {
             viewport,
             panel,
             slice,
+            preview,
         }
     }
 
@@ -157,6 +161,7 @@ impl Shell {
             .unwrap_or_else(|| "no history".to_string());
         let status = self.viewport.read(cx).status_text(cx);
         let slicing = self.slice.read(cx).status_text(cx);
+        let preview = self.preview.read(cx).summary();
         div()
             .h(px(STATUS_H))
             .flex()
@@ -174,6 +179,7 @@ impl Shell {
                     .gap_4()
                     .child(status)
                     .child(slicing)
+                    .when_some(preview, |row, preview| row.child(preview))
                     .child(format!("Plate: {objects}"))
                     .child(format!("Undo: {undo} · Redo: {redo} ({next_undo})")),
             )

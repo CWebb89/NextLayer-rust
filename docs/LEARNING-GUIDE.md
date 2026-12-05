@@ -198,6 +198,23 @@ The gizmo's handles are sized from the camera so they look the same at any zoom,
 and picking compares screen pixels (9 px from a line), which is why a handle is
 equally easy to grab when you are zoomed out.
 
+## How the toolpath preview is drawn
+
+A finished slice leaves two things: a G-code file, and a **plan** —
+`Job.layers[].paths`, each path a polyline with a width at every vertex and a `kind`
+(outer wall, infill, support…). The preview is that plan turned into geometry:
+
+1. `nextlayer-hfw` walks the plan and emits one **bead** per segment, keeping the
+   width at each end (beads taper) and the role the writer would label it with.
+2. `nextlayer_core::Toolpath` stores them as plain data with a layer table, so the
+   renderer can draw "the first N layers" without sorting anything.
+3. `Scene::push_toolpath` turns each bead into a flat ribbon — a rectangle as wide as
+   the extrusion, at its layer's height — and colours it by role.
+
+That is why a preview shows a thin wall as thin and an infill line as fat: the width
+is real data from the engine, not a line style. The model is hidden while the preview
+shows because beads sit *inside* the shell; `T` switches back.
+
 ## How clicking works
 
 `Camera::pixel_ray` turns the pixel you clicked into a line through the 3D scene —

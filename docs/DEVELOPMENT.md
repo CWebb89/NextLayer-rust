@@ -37,12 +37,13 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **151** — `nextlayer-core` (bed, document, placement,
-undo, revision) 25, `nextlayer-viewport` (camera, projection, picking, gizmo and
-bed-drag maths) 45, `nextlayer-render` (scene, GPU layout) 19, `nextlayer-hfw`
-(import, units, slicing, progress, cancellation, G-code verification) 18, and
-`nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo drag, body drag, edit
-keys, bed following, import placement, slice panel) 36 plus its transform panel 8.
+Expected test count today: **173** — `nextlayer-core` (bed, document, placement,
+undo, revision, toolpath data) 30, `nextlayer-viewport` (camera, projection,
+picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU layout, bead
+geometry) 23, `nextlayer-hfw` (import, units, slicing, preview conversion,
+progress, cancellation, G-code verification) 24, and `nextlayer-desktop` (GPUI
+input, shortcuts, selection, gizmo drag, body drag, edit keys, bed following,
+import placement, slice panel, preview state) 43 plus its transform panel 8.
 
 The `nextlayer-hfw` suite takes ~20 s because six of its tests really slice: HFW's
 cost is roughly triangles x layers. They use this repository's `fixtures/`
@@ -58,10 +59,14 @@ checkout — only the pinned HFW revision, which Cargo fetches from GitHub.
    verdict (`verified: … layers, … moves, … warnings`), and the slice time.
 4. **Save G-code** writes `~/Downloads/cone.gcode` (or `$XDG_DOWNLOAD_DIR`) and the
    panel prints the path. `head -20` on that file shows HFW's header.
-5. Move the object after slicing: the status bar says
+5. The viewport now shows **beads, not the model**: coloured ribbons, 0.4 mm and up
+   wide, one per planned move. `T` shows the model again; `[` / `]` hide or reveal a
+   layer at a time and the status bar reads
+   `Toolpath: 12 of 25 layers · 1250 beads · 4 roles · shown · top 2.60 mm`.
+6. Move the object after slicing: the status bar says
    `… — stale: the plate changed since this slice`. That is the intended behaviour,
    not a bug.
-6. **Cancel** stops the job between objects. With one object it cannot interrupt
+7. **Cancel** stops the job between objects. With one object it cannot interrupt
    that object's planning (HFW's progress granularity); it prevents the file being
    written.
 
@@ -203,12 +208,14 @@ EOF
 
 ## Known state
 
-- Stages 1–5B complete: shell, viewport, camera controls, model import through
-  HFW, selection, translate gizmo and bed drag, numeric transform fields, snapping,
-  undo/redo, and slicing through HFW to verified G-code saved as a file.
+- Stages 1–6 complete: shell, viewport, camera controls, model import through HFW,
+  selection, translate gizmo and bed drag, numeric transform fields, snapping,
+  undo/redo, slicing through HFW to verified G-code saved as a file, and a toolpath
+  preview drawn from the planned beads with a layer range.
 - Translate is the only gizmo mode; rotation and scale are numeric fields.
 - Slicing uses the demo preset bundle in `fixtures/bundle`; profile selection, a
-  file dialog for saving, toolpath preview and project files are still missing.
+  file dialog for saving, travel moves in the preview, a layer *slider* and project
+  files are still missing.
 - Cancel stops between objects, not mid-object (HFW's progress granularity).
 - `Cargo.lock` is kept (binary workspace): versions are deliberate.
 - The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is
