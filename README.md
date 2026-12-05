@@ -1,85 +1,76 @@
 # NextLayer-Rust
 
-A standalone Rust desktop slicer, built on the HFW slicing engine, replacing the
-Qt/QML NextLayer application over time.
+A standalone Rust desktop slicer built on the **HFW** slicing engine, replacing the Qt/QML
+NextLayer application over time. The goal is the owner's own requirement: it should look and
+behave like the Qt application, and then go past it where the Qt one is stuck.
 
-Status: **Stages 1–8 complete** — the application shell, a
-wgpu viewport with orbit/pan/zoom, named views, perspective/orthographic, a **real
-STL/3MF/OBJ loaded through HFW's mesh importer** (dropped onto the middle of the
-bed), click selection, a **translate gizmo with 1 mm snapping**, **drag-the-model
-bed moves**, **numeric position/rotation/scale fields** and **undo/redo**. Slicing
-works: the **Slice** button runs HFW on a worker thread, shows layers, filament and
-print time, reports HFW's own verification of the G-code, saves it to
-your XDG download folder (`~/downloads` here), and marks the result stale if the plate
-changes. The preview draws the
-**planned beads** as solid extrusions — real widths, real layer height, coloured by
-role — with `T` switching
-between toolpath and model and `[` / `]` moving the visible layer range. The profile is picked from a preset bundle (the one shipped in `fixtures/`, or
-`NEXTLAYER_BUNDLE`): cycle the machine, process and filament rows and the plate
-resizes to the printer you chose.
+**Where it is now** (the inventory with evidence is `docs/FEATURES.md`):
 
-Every setting the engine understands is editable in a settings page built from HFW's own
-settings surface (383 rows, grouped, searchable, with the engine's defaults and a mark on
-anything it does not implement), and what the page shows is what slices.
+- The workspace: header, docked settings sidebar from HFW's own 383-setting surface, viewport,
+  footer, and the preview chrome — legend, layer slider with Qt's `RANGE / ALL / 1 LAYER` chip,
+  moves slider, G-code window.
+- **Slicing**: `Slice plate` and `Slice all plates` run HFW on a worker thread, show layers,
+  filament and time, report HFW's own verification, save the file the verifier accepted, and
+  mark a result stale when the plate changes.
+- **Preview**: the planned beads as real extrusions, coloured by role, with the layer band, the
+  move span, hidden line types and the G-code window all wired to the same `ToolpathView`.
+- **Multi-plate**: every plate drawn four to a row with its name and Qt's six buttons lying on
+  its bed; per-plate results from a batch; projects hold every plate, its name and its lock.
+- **Model workspace**: a real STL/3MF/OBJ through HFW's importer, click selection, a translate
+  gizmo with 1 mm snapping, drag-the-body moves, numeric position/rotation/scale, undo/redo,
+  auto-orient, arrange.
+- **Presets** from HFW's store or the demo bundle, and the matugen palette with five schemes.
 
-Two tools live in `tools/`: `nl-build` (every build command, memory-capped) and `nl-cockpit`
-which drives the running window over a text socket and photographs it — `state`, `open`,
-`preset`, `set`, `slice`, `wait`, `save`, `shot`. Nothing on this machine can inject pointer
-input, so that socket is how a change is checked.
-
-The look follows the desktop: **matugen** palettes are read from
-`~/.cache/matugen/nextlayer-colors.json` (template in `assets/matugen/`), and five schemes
-ship in the binary — Catppuccin, Nord, Gruvbox, Dracula and Tokyo Night — chosen from the
-header button and remembered in `~/.config/nextlayer-rust/ui.conf`. Metrics and the
-typeface (JetBrains Mono Nerd Font Mono) are the Qt application's own.
-
-Coordinates are the printer's: the bed spans `0..220 mm` with its origin at the
-front-left corner, the same frame HFW and the G-code use.
-
-- Brief: `NextLayer-Rust-Pi-Agent-Start.md` (the contract for this repo)
-- `docs/ARCHITECTURE.md` — what exists, how data will flow
-- `docs/DECISIONS.md` — choices, evidence, open questions
-- `docs/DEVELOPMENT.md` — build/run/test commands for this machine
-- `docs/LEARNING-GUIDE.md` — plain-language tour of the code and vocabulary
+## Build and run
 
 ```fish
 cd ~/dev/NextLayer-rust
-./run.sh                                         # empty plate + test cube
-./run.sh ~/dev/HFW/fixtures/cone.stl             # any stl, 3mf or obj
-./run.sh fixtures/projects/plate-overrides.3mf   # a saved project
-./run.sh --slice ~/dev/HFW/fixtures/cone.stl     # open and slice straight away
-# slice and write the files, no clicks (about a minute for a benchy)
-./run.sh --slice --save-gcode ~/downloads/benchy.gcode \
-         --save-project ~/downloads/benchy.3mf ~/downloads/3DBenchy.stl
+./run.sh                                   # empty plate + the reference cube
+./run.sh ~/downloads/3DBenchy.stl          # any stl, 3mf or obj
+./run.sh --slice --save-gcode /tmp/b.gcode ~/downloads/3DBenchy.stl
 ```
 
-Controls: **middle-drag** orbits, **shift + middle-drag** pans, **wheel** zooms,
-**1–7** select views (iso, top, bottom, front, back, left, right), **F** frames the
-selection (or the plate), **P** toggles perspective/orthographic, **left click**
-selects an object, **drag a gizmo handle** moves it along an axis or plane,
-**drag the model body** slides it across the bed (hold **Alt** to disable the
-1 mm snap), **Delete** removes, **Ctrl+D** duplicates, **Ctrl+Z**/**Ctrl+Shift+Z**
-undo/redo, **Escape** cancels a drag or clears the selection. The right panel edits
-position, rotation and scale numerically: click a value and type. The same view
-actions are buttons in the toolbar at the top-left of the viewport.
+Heavy commands go through `tools/nl-build` (16 GB machine, zram-only swap); the gate is
+`tools/nl-build gate` — `fmt --check`, `clippy -D warnings`, then the workspace tests.
+
+Nothing here can inject pointer input, so `tools/nl-cockpit` is how a change is checked: it
+drives the window over a text socket (`state`, `open`, `preset`, `set`, `slice`, `wait`,
+`save`, `shot`) and photographs it. A UI change that was not photographed was not checked.
+
+## Controls
+
+**middle-drag** orbits, **shift + middle-drag** pans, **wheel** zooms, **1–7** pick a view
+(iso, top, bottom, front, back, left, right), **F** frames the selection or the plate, **P**
+toggles perspective/orthographic, **left click** selects, **drag a gizmo handle** moves along an
+axis or plane, **drag the body** slides it across the bed (**Alt** disables the snap),
+**Delete** removes, **Ctrl+D** duplicates, **Ctrl+Z**/**Ctrl+Shift+Z** undo/redo, **Escape**
+cancels a drag or clears the selection. View actions are also buttons over the viewport.
+
+Coordinates are the printer's: the bed spans `0..<width> mm` from its front-left corner, the
+frame HFW and the G-code use.
 
 ## Layout
 
 ```
-Cargo.toml                     workspace root
-apps/nextlayer-desktop/        the GPUI-CE application
-  src/main.rs                  entry point: opens one window
-  src/app.rs                   window options and root view wiring
-  src/model.rs                 loads a file through HFW
-  src/shell.rs                 header, object list, viewport, transform panel, status
-  src/transform_panel.rs       numeric position/rotation/scale fields
-  src/viewport_view.rs         the 3D panel: GPU context, gizmo drag, compositing
-crates/nextlayer-core/         document: objects, placement, mesh, commands, undo
-crates/nextlayer-viewport/     camera maths, presets, picking, gizmo maths
+Cargo.toml                     the workspace
+apps/nextlayer-desktop/        the GPUI-CE application (shell, panels, viewport view)
+crates/nextlayer-core/         document: plates, objects, placement, mesh, commands, undo
+crates/nextlayer-viewport/     camera maths, named views, picking, gizmo maths
 crates/nextlayer-render/       wgpu pipelines, scene geometry, WGSL shaders
-crates/nextlayer-hfw/          the only code that talks to HFW (import + slicing)
-docs/                          architecture, decisions, development, learning
+crates/nextlayer-hfw/          the only code that talks to HFW (import, slicing, projects)
+tools/                         nl-build, nl-cockpit, docs-index
+docs/                          the specs and the plan — start at docs/INDEX.md
+fixtures/                      the demo preset bundle and test models
 ```
 
-`nextlayer-project` (project files) is still missing on purpose: it is added when
-project save/open is actually implemented, not as empty scaffolding.
+## Documentation
+
+`docs/INDEX.md` (generated by `tools/docs-index`) lists every decision and section with its
+line — grep it, then read the range:
+
+- `docs/QT-PARITY-SPEC.md` what the Qt application is, measured · `docs/FEATURES.md` the
+  inventory with evidence · `docs/PARITY-PLAN.md` what to close next
+- `docs/DECISIONS.md` every decision, numbered, never rewritten · `docs/HARVEST.md` what is
+  worth taking from the Qt tree
+- `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `docs/LEARNING-GUIDE.md` the code, the
+  commands, a plain-language tour · `NextLayer-Rust-Pi-Agent-Start.md` the brief

@@ -466,10 +466,8 @@ mod tests {
     fn the_verbs_parse_with_their_arguments() {
         assert_eq!(Command::parse("slice"), Ok(Command::Slice));
         assert_eq!(
-            Command::parse("open /home/cwebb/downloads/3DBenchy.stl"),
-            Ok(Command::Open(
-                "/home/cwebb/downloads/3DBenchy.stl".to_owned()
-            ))
+            Command::parse("open /tmp/parts/3DBenchy.stl"),
+            Ok(Command::Open("/tmp/parts/3DBenchy.stl".to_owned()))
         );
         // The rest of the line is the argument, so spaces need no quoting.
         assert_eq!(

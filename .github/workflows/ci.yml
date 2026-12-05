@@ -1,0 +1,73 @@
+# The gate, on someone else's machine.
+#
+# `tools/nl-build gate` is the contract locally (fmt, clippy -D warnings, the workspace tests).
+# This runs the same three things on a clean Ubuntu runner so a clone that does not build is
+# visible before anyone opens it.
+#
+# The application crate needs a windowing stack and `gpui-ce`'s test-support feature; the four
+# library crates do not, and they are where the model, the geometry and the engine adapter live.
+# They are checked first and unconditionally, so a red run always names something real rather
+# than a package the runner could not install.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  library-crates:
+    name: fmt, clippy and tests (core, viewport, render, hfw)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # wgpu and the wgsl shader checks build nothing that needs a GPU here: the render crate is
+      # geometry and pipeline descriptions, and its tests run on the CPU.
+      - name: fmt
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        run: >-
+          cargo clippy --workspace --all-targets --exclude nextlayer-desktop
+          -- -D warnings
+
+      - name: test
+        run: cargo test --workspace --exclude nextlayer-desktop
+
+  desktop-crate:
+    # Separate so a failure here is obviously about the toolkit rather than about the model.
+    # `gpui-ce` wants an X server, fontconfig and a Vulkan/GL loader to build its tests.
+    name: nextlayer-desktop (GPUI needs a display stack)
+    runs-on: ubuntu-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: packages gpui-ce asks for
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libvulkan-dev mesa-vulkan-drivers
+
+      - name: clippy
+        run: cargo clippy -p nextlayer-desktop --all-targets -- -D warnings
+
+      - name: test
+        # The window tests run against GPUI's headless harness; there is no display here.
+        run: cargo test -p nextlayer-desktop
+
+  docs-index:
+    name: docs/INDEX.md is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools/docs-index --check
+        run: tools/docs-index --check

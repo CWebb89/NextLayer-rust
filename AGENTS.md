@@ -82,6 +82,20 @@ reads them. The library is read-only at the time of writing; the next piece of w
 - One source of truth for transforms: `nextlayer_core::Placement`.
 - Do not push without an explicit request.
 
+## Reading the docs without loading them
+
+`docs/DECISIONS.md` is 140 KB and `docs/` is over 300 KB: read it whole and the context is gone
+before the work starts. `tools/docs-index` writes `docs/INDEX.md`, one line per decision and per
+`##` section of every other document, with its line number:
+
+```fish
+grep -n 'D7[0-9]' docs/INDEX.md      # find the decision
+sed -n '2316,2349p' docs/DECISIONS.md
+```
+
+CI runs `tools/docs-index --check`, so a document edited without regenerating the index fails the
+build rather than quietly drifting.
+
 ## Documentation that must stay true
 
 - `docs/QT-PARITY-SPEC.md` — what the Qt NextLayer is, exactly (measured geometry, tokens,

@@ -38,7 +38,7 @@ empty workspace at full size and capture the window geometry, not the screen:
 
 ```fish
 hyprctl dispatch 'hl.dsp.focus({workspace=5})'
-hyprctl dispatch 'hl.dsp.exec_cmd("/home/cwebb/.local/bin/next-layer /home/cwebb/downloads/3DBenchy.stl")'
+hyprctl dispatch 'hl.dsp.exec_cmd("$HOME/.local/bin/next-layer $HOME/downloads/3DBenchy.stl")'
 sleep 20; grim -g "9,49 1902x1022" /tmp/qt-live.png
 ```
 

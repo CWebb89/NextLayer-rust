@@ -165,18 +165,20 @@ mod tests {
 
     #[test]
     fn a_user_dirs_line_is_read_the_way_xdg_writes_it() {
-        let home = Path::new("/home/someone");
+        // A home directory that is not this machine's: the test is about how the line is
+        // read, and a tracked file must not name somebody's `/home/<user>` (WP-01, F-02).
+        let home = Path::new("/tmp/someone");
         let text = "# written by xdg-user-dirs-update\n\
                     XDG_DESKTOP_DIR=\"$HOME/\"\n\
                     XDG_DOWNLOAD_DIR=\"$HOME/downloads\"\n\
                     XDG_PICTURES_DIR=\"$HOME/pictures\"\n";
         assert_eq!(
             user_dir(text, "XDG_DOWNLOAD_DIR", Some(home)),
-            Some(PathBuf::from("/home/someone/downloads"))
+            Some(home.join("downloads"))
         );
         assert_eq!(
             user_dir(text, "XDG_DESKTOP_DIR", Some(home)),
-            Some(PathBuf::from("/home/someone")),
+            Some(home.to_path_buf()),
             "a trailing slash after $HOME is the home directory itself"
         );
         assert_eq!(
@@ -190,7 +192,7 @@ mod tests {
         );
         assert_eq!(
             user_dir("XDG_DOWNLOAD_DIR=$HOME/dl", "XDG_DOWNLOAD_DIR", Some(home)),
-            Some(PathBuf::from("/home/someone/dl")),
+            Some(home.join("dl")),
             "unquoted values are tolerated"
         );
         assert_eq!(user_dir(text, "XDG_NOPE_DIR", Some(home)), None);
@@ -238,8 +240,8 @@ mod tests {
 
     #[test]
     fn this_machines_download_directory_is_a_real_directory() {
-        // The bug that produced "could not write /home/cwebb/Downloads/…: No such file
-        // or directory": we guessed the capitalised name. Whatever this machine calls
+        // The bug that produced "could not write ~/Downloads/…: No such file or
+        // directory": we guessed the capitalised name. Whatever this machine calls
         // it, the answer has to be a directory that exists.
         let dir = download_dir();
         assert!(

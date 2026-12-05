@@ -83,7 +83,7 @@ Goal: no behaviour change; the file layout mirrors Qt's `views/` and `components
 - Move each test next to the code it tests. Test names stay identical so `cargo test` diff is a pure move.
 - One file per step; `cargo check` after each.
 
-Done-when: test count before = after (`cargo test --workspace 2>&1 | grep 'test result'`, numbers equal to the 298 in FEATURES.md); `tools/nl-cockpit shot` before/after byte-identical on the same model and preset; no file in `shell/` over 900 lines; `execute` ≤ 60 lines.
+Done-when: test count before = after (`cargo test --workspace 2>&1 | grep 'test result'`, numbers equal to the count in FEATURES.md); `tools/nl-cockpit shot` before/after byte-identical on the same model and preset; no file in `shell/` over 900 lines; `execute` ≤ 60 lines.
 
 ## WP-03 `tools/nl-parity` — M
 

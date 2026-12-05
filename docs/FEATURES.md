@@ -17,7 +17,7 @@ Rules for this file:
   its row. The owner's requirement is parity, not an equivalent.
 
 Last reviewed: 2026-12-05. Gate that day: `tools/nl-build gate` — fmt, clippy
-`-D warnings`, **298 tests passing** (core 52, desktop 121, hfw 50, render 30,
+`-D warnings`, **343 tests passing** (core 61, desktop 151, hfw 55, render 31,
 viewport 45), measured with `cargo test --workspace`.
 
 **This file is the state. These three are the target and the route:**

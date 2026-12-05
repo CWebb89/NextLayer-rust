@@ -332,8 +332,8 @@ mod diagnose_benchy {
     #[ignore]
     fn what_the_plan_looks_like() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-        let mesh =
-            load_model(std::path::Path::new("/home/cwebb/downloads/3DBenchy.stl")).expect("benchy");
+        let model = diagnostic_model();
+        let mesh = load_model(&model).expect("the diagnostic model should load");
         let mut document = nextlayer_core::Document::new();
         let id = document.add("3DBenchy.stl", mesh);
         document.set_placement(
