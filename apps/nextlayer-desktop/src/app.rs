@@ -10,7 +10,11 @@ use crate::shell::Shell;
 pub const APP_ID: &str = "nextlayer-rust";
 
 /// Centred 1280x800 window holding the application shell.
-pub fn open_main_window(cx: &mut App, model: Option<PathBuf>) -> gpui::WindowHandle<Shell> {
+pub fn open_main_window(
+    cx: &mut App,
+    model: Option<PathBuf>,
+    slice_on_start: bool,
+) -> gpui::WindowHandle<Shell> {
     let options = WindowOptions::new()
         // The Wayland app id / X11 WM_CLASS: what compositor rules match on.
         .app_id(Some(APP_ID.to_owned()))
@@ -24,6 +28,8 @@ pub fn open_main_window(cx: &mut App, model: Option<PathBuf>) -> gpui::WindowHan
             cx,
         ))));
 
-    cx.open_window(options, |_window, cx| cx.new(|cx| Shell::new(cx, model)))
-        .expect("failed to open the main window")
+    cx.open_window(options, |_window, cx| {
+        cx.new(|cx| Shell::new(cx, model, slice_on_start))
+    })
+    .expect("failed to open the main window")
 }

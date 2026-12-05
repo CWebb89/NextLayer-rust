@@ -18,6 +18,15 @@ pub const TEST_CUBE_MM: f32 = 30.0;
 /// them and the viewport looks like it has no axes at all.
 pub const AXIS_LENGTH_MM: f32 = 60.0;
 
+/// How much each preview bead is lengthened along its own path, in millimetres.
+///
+/// Beads are butt-jointed: one ends where the next begins. At a bend the two butt ends
+/// leave a hairline notch on the outside of the corner, and through it you see whatever
+/// is behind — which reads as a speckle of a different colour. Overlapping the joint by a
+/// micrometre closes the notch, and the overlap is a thousandth of a pixel wide, so the
+/// coplanar faces it creates cannot fight visibly.
+pub const BEAD_JOINT_OVERLAP_MM: f32 = 0.001;
+
 /// How far above the bed the axes are drawn, in millimetres.
 ///
 /// The plate's origin corner is where the bed outline's two edges meet, and the
@@ -187,17 +196,23 @@ impl Scene {
             let across = Vec3::new(-along.y, along.x, 0.0);
             let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
             let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
+            // Reach a hair past each end and a hair below the layer floor, so joints and
+            // layer seams close instead of leaking single-pixel speckles.
+            let reach = along * BEAD_JOINT_OVERLAP_MM;
             let height = toolpath
                 .layer(bead.layer)
                 .map(|layer| layer.height_mm())
                 .unwrap_or(0.2)
-                .max(1e-3);
+                .max(1e-3)
+                + BEAD_JOINT_OVERLAP_MM;
             let color = role_color(bead.role);
 
-            let left_start = bead.start - half_start;
-            let right_start = bead.start + half_start;
-            let right_end = bead.end + half_end;
-            let left_end = bead.end - half_end;
+            let start = bead.start - reach;
+            let end = bead.end + reach;
+            let left_start = start - half_start;
+            let right_start = start + half_start;
+            let right_end = end + half_end;
+            let left_end = end - half_end;
             let drop = |point: Vec3| Vec3::new(point.x, point.y, point.z - height);
 
             // Top face: what a slicer shows when you look straight down.
@@ -709,6 +724,45 @@ mod tests {
     }
 
     #[test]
+    fn beads_reach_a_hair_past_their_joints_so_cracks_close() {
+        // The overlap is what stops a bend from leaking a speckle of background. It has
+        // to stay far below a pixel: a thousandth of a millimetre at any sane zoom is
+        // invisible, and the coplanar faces it creates cannot fight visibly.
+        const {
+            assert!(
+                BEAD_JOINT_OVERLAP_MM > 0.0 && BEAD_JOINT_OVERLAP_MM < 0.01,
+                "a joint overlap must be positive and far below a pixel"
+            )
+        };
+        let mut scene = Scene::default();
+        let toolpath = Toolpath {
+            layers: vec![ToolpathLayer {
+                print_z: 0.2,
+                bottom_z: 0.0,
+                first_move: 0,
+                move_count: 1,
+            }],
+            moves: vec![ToolpathMove {
+                start: Vec3::new(10.0, 10.0, 0.2),
+                end: Vec3::new(20.0, 10.0, 0.2),
+                width_start_mm: 0.45,
+                width_end_mm: 0.45,
+                role: ToolpathRole::OuterWall,
+                layer: 0,
+            }],
+        };
+        scene.push_toolpath(&toolpath, 10);
+        let xs: Vec<f32> = scene.mesh.iter().map(|v| v.position[0]).collect();
+        let low = xs.iter().cloned().fold(f32::INFINITY, f32::min);
+        let high = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (low - (10.0 - BEAD_JOINT_OVERLAP_MM)).abs() < 1e-6,
+            "the bead did not reach past its start: {low}"
+        );
+        assert!((high - (20.0 + BEAD_JOINT_OVERLAP_MM)).abs() < 1e-6);
+    }
+
+    #[test]
     fn a_bead_hangs_from_its_layer_height_down_to_the_layer_bottom() {
         // The reason the preview is opaque: a bead is a box, not a plane. Its top is at
         // the layer's print height and its sides reach the layer's bottom.
@@ -736,8 +790,8 @@ mod tests {
         let high = zs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         assert!((high - 0.4).abs() < 1e-5, "top of the bead at {high}");
         assert!(
-            (low - 0.2).abs() < 1e-5,
-            "sides stop at the layer bottom, not at the plate: {low}"
+            (low - (0.2 - BEAD_JOINT_OVERLAP_MM)).abs() < 1e-5,
+            "sides should reach the layer bottom (plus the seam overlap): {low}"
         );
         // Three faces with three different normals: top up, and one side each way.
         let normals: Vec<[f32; 3]> = scene.mesh.iter().map(|v| v.normal).collect();

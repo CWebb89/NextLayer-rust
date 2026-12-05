@@ -3,7 +3,7 @@
 A standalone Rust desktop slicer, built on the HFW slicing engine, replacing the
 Qt/QML NextLayer application over time.
 
-Status: **Stages 1–7C complete** — the application shell, a
+Status: **Stages 1–7D complete** — the application shell, a
 wgpu viewport with orbit/pan/zoom, named views, perspective/orthographic, a **real
 STL/3MF/OBJ loaded through HFW's mesh importer** (dropped onto the middle of the
 bed), click selection, a **translate gizmo with 1 mm snapping**, **drag-the-model
@@ -28,8 +28,10 @@ front-left corner, the same frame HFW and the G-code use.
 
 ```fish
 cd ~/dev/NextLayer-rust
-./run.sh                                  # empty plate + test cube
-./run.sh ~/dev/HFW/fixtures/cone.stl      # load a model (stl, 3mf, obj)
+./run.sh                                         # empty plate + test cube
+./run.sh ~/dev/HFW/fixtures/cone.stl             # any stl, 3mf or obj
+./run.sh fixtures/projects/plate-overrides.3mf   # a saved project
+./run.sh --slice ~/dev/HFW/fixtures/cone.stl     # open and slice straight away
 ```
 
 Controls: **middle-drag** orbits, **shift + middle-drag** pans, **wheel** zooms,

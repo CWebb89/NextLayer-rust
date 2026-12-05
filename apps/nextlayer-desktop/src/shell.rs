@@ -39,13 +39,13 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(cx: &mut Context<Self>, model: Option<PathBuf>) -> Self {
+    pub fn new(cx: &mut Context<Self>, model: Option<PathBuf>, slice_on_start: bool) -> Self {
         let document = cx.new(|_| Document::new());
         let preview = cx.new(|_| ToolpathState::new());
         let viewport = cx.new(|cx| ViewportView::new(cx, document.clone(), preview.clone()));
-        let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
-        let slice = cx.new(|cx| SlicePanel::new(cx, document.clone(), preview.clone()));
 
+        // The file is opened before the slice panel exists, so `--slice` has something
+        // to slice by the time it is asked.
         if let Some(path) = model {
             viewport.update(cx, |viewport, cx| {
                 if let Err(message) = viewport.load_model(&path, cx) {
@@ -55,6 +55,12 @@ impl Shell {
                     eprintln!("nextlayer: {message}");
                 }
             });
+        }
+
+        let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
+        let slice = cx.new(|cx| SlicePanel::new(cx, document.clone(), preview.clone()));
+        if slice_on_start {
+            slice.update(cx, |slice, cx| slice.start(cx));
         }
 
         Self {

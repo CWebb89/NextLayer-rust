@@ -72,8 +72,9 @@ ViewportView::render            (called by GPUI when the panel needs a frame)
          Renderer::new(ctx.device(), format, scene) -> pipelines, buffers (once)
          Renderer::render(device, queue, view,
                           w, h, camera.view_projection(aspect))
-                └─ wgpu render pass: clear, meshes, stage lines (depth-tested),
-                   then overlay lines with the depth test off (the gizmo)
+                └─ wgpu render pass into a 4x multisampled target: clear, meshes,
+                   stage lines (depth-tested), then overlay lines with the depth
+                   test off (the gizmo); resolved into the texture GPUI composites
          returns SurfaceSource::Texture { texture, size }
        paint:
          window.paint_surface(bounds, source)       -> GPUI composites it
@@ -348,13 +349,13 @@ is safe Rust.
 
 ## Verification today
 
-- **197 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
+- **199 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
   undo and toolpath data (37), camera/presets/projection/picking/gizmo and bed-drag
-  maths (45), scene, GPU layout and solid-bead geometry (24), HFW import + slicing +
-  preview conversion + preset library + project save/open + progress/cancellation +
-  G-code verification (30), GPUI input, shortcuts, selection, gizmo drag, body drag,
-  edit keys, import placement, numeric fields, off-plate handling, slice panel, preset
-  selection, project opening and preview state (61).
+  maths (45), scene, GPU layout, multisampling and solid-bead geometry (26), HFW import
+  + slicing + preview conversion + preset library + project save/open +
+  progress/cancellation + G-code verification (30), GPUI input, shortcuts, selection,
+  gizmo drag, body drag, edit keys, import placement, numeric fields, off-plate
+  handling, slice panel, preset selection, project opening and preview state (61).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a

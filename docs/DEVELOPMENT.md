@@ -37,10 +37,10 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **197** — `nextlayer-core` (bed and its usable strip,
+Expected test count today: **199** — `nextlayer-core` (bed and its usable strip,
 document, placement, undo, revision, toolpath data) 37, `nextlayer-viewport` (camera,
 projection, picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU
-layout, solid-bead geometry) 24, `nextlayer-hfw` (import, units, slicing, preview
+layout, multisampling, solid-bead geometry) 26, `nextlayer-hfw` (import, units, slicing, preview
 conversion, preset library, project save/open, progress, cancellation, G-code
 verification) 30, and `nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo
 drag, body drag, edit keys, bed following, import placement, off-plate handling,
@@ -91,7 +91,9 @@ finished slice stale.
 3. Quit, then open that file: `./run.sh ~/Downloads/cone.3mf`. The objects come back
    with the placements they were saved with, and the first is selected.
 4. A file written by the Qt NextLayer also opens:
-   `./run.sh fixtures/projects/plate-overrides.3mf`.
+   `./run.sh fixtures/projects/plate-overrides.3mf` — that fixture is a *project*, which
+   is why it was used to test reopening; any STL works the same way
+   (`./run.sh model.stl`).
 
 HFW's project format keeps geometry in the object's own frame and the placement
 beside it, so a reopened object is still editable rather than baked.
@@ -218,6 +220,13 @@ c = Counter(vp.get_flattened_data())
 print("grid", c[(51, 56, 66)], "bed", c[(106, 114, 127)], "cube", c[(216, 149, 63)])
 EOF
 ```
+
+## Speckles on the toolpath
+
+The preview is 4x multisampled and beads overlap their joints by a micrometre. If
+speckles still show at a grazing angle, the next suspects are the bead end caps (not
+drawn) and the missing overlap *between* beads that touch side to side; report the camera
+angle and the file, and the fix is geometric rather than a smudge.
 
 ## "part plus skirt … does not sit inside the bed outline"
 

@@ -17,6 +17,14 @@ pub use scene::{LineVertex, MeshVertex, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// Samples per pixel for the offscreen target.
+///
+/// A toolpath is tens of thousands of beads a fraction of a millimetre wide, and a bead
+/// is a box whose faces meet at edges far finer than a pixel. At one sample per pixel
+/// those edges alias into speckles that read as holes in the part. Four samples is the
+/// cheapest setting every Vulkan driver on this class of hardware supports.
+const SAMPLE_COUNT: u32 = 4;
+
 /// Uniform block shared by both pipelines. 16-byte aligned as WGSL requires.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -42,10 +50,19 @@ pub struct Renderer {
     overlay_buffer: wgpu::Buffer,
     overlay_vertices: u32,
     depth: Option<DepthTarget>,
+    colour: Option<MsaaTarget>,
     color_format: wgpu::TextureFormat,
 }
 
 struct DepthTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+/// The multisampled colour target the scene is drawn into, resolved into the
+/// caller's texture at the end of the pass.
+struct MsaaTarget {
     _texture: wgpu::Texture,
     view: wgpu::TextureView,
     size: (u32, u32),
@@ -157,7 +174,10 @@ impl Renderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLE_COUNT,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
@@ -207,7 +227,10 @@ impl Renderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLE_COUNT,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
@@ -260,7 +283,10 @@ impl Renderer {
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLE_COUNT,
+                ..Default::default()
+            },
             multiview_mask: None,
             cache: None,
         });
@@ -282,8 +308,14 @@ impl Renderer {
             overlay_buffer,
             overlay_vertices: scene.overlay.len() as u32,
             depth: None,
+            colour: None,
             color_format,
         }
+    }
+
+    /// Samples per pixel this renderer draws with, for the tests and the status line.
+    pub fn sample_count(&self) -> u32 {
+        SAMPLE_COUNT
     }
 
     pub fn color_format(&self) -> wgpu::TextureFormat {
@@ -318,7 +350,7 @@ impl Renderer {
     ) {
         let width = width.max(1);
         let height = height.max(1);
-        self.ensure_depth(device, width, height);
+        self.ensure_targets(device, width, height);
 
         let globals = Globals {
             view_proj: view_projection.to_cols_array_2d(),
@@ -327,6 +359,7 @@ impl Renderer {
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
 
         let depth = self.depth.as_ref().expect("depth target created above");
+        let colour = self.colour.as_ref().expect("colour target created above");
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nextlayer encoder"),
@@ -335,8 +368,10 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("nextlayer scene pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    resolve_target: None,
+                    // Drawn into the multisampled texture and resolved into the
+                    // caller's view, so GPUI composites the antialiased result.
+                    view: &colour.view,
+                    resolve_target: Some(view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.055,
@@ -344,7 +379,7 @@ impl Renderer {
                             b: 0.075,
                             a: 1.0,
                         }),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     },
                     depth_slice: None,
                 })],
@@ -384,34 +419,60 @@ impl Renderer {
         queue.submit([encoder.finish()]);
     }
 
-    fn ensure_depth(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        if self
-            .depth
-            .as_ref()
-            .is_some_and(|depth| depth.size == (width, height))
-        {
-            return;
+    /// Creates or resizes the multisampled colour target and the depth target.
+    ///
+    /// Both must have the same size and sample count: a depth attachment for a
+    /// multisampled pass has to be multisampled too.
+    fn ensure_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        let size = (width, height);
+        if self.depth.as_ref().is_none_or(|depth| depth.size != size) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("nextlayer depth"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: SAMPLE_COUNT,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.depth = Some(DepthTarget {
+                _texture: texture,
+                view,
+                size,
+            });
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("nextlayer depth"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.depth = Some(DepthTarget {
-            _texture: texture,
-            view,
-            size: (width, height),
-        });
+        if self
+            .colour
+            .as_ref()
+            .is_none_or(|colour| colour.size != size)
+        {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("nextlayer msaa colour"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: SAMPLE_COUNT,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.color_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.colour = Some(MsaaTarget {
+                _texture: texture,
+                view,
+                size,
+            });
+        }
     }
 }
 
@@ -436,6 +497,20 @@ fn vertex_buffer<T: Pod>(device: &wgpu::Device, label: &str, vertices: &[T]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scene_is_drawn_with_multisampling() {
+        // Single-pixel speckles on a bead wall are an aliasing problem: a bead is a
+        // fraction of a millimetre wide and its faces meet at edges far finer than a
+        // pixel. A const assertion keeps a tidy-up from silently dropping the sample
+        // count to 1.
+        const { assert!(SAMPLE_COUNT >= 4, "the offscreen pass must be multisampled") };
+        assert_eq!(
+            SAMPLE_COUNT % 2,
+            0,
+            "sample counts are powers or multiples of 2"
+        );
+    }
 
     #[test]
     fn globals_match_the_wgsl_uniform_layout() {

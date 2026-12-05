@@ -756,3 +756,33 @@ climb to 20 mm twice (HFW's own docs count a two-cube plate as 200 layers). Sele
 now selects by **height**: everything printed up to the height of the `n`th entry. That
 is what a layer slider means, and it is why `[` and `]` now reveal both objects a layer
 at a time.
+
+## D39 — Multisampled preview, and joints that reach a hair past their end
+
+Reported from a real slice: "little dots in the model". Two causes, both visible only
+in pixels:
+
+- **Aliasing.** A bead is a fraction of a millimetre wide and each one is a box whose
+  faces meet at edges far finer than a pixel. At one sample per pixel those edges break
+  into speckles that read as holes. The offscreen target is now **4x MSAA**: the scene
+  draws into a multisampled colour texture, resolves into the texture GPUI composites,
+  and the depth attachment is multisampled to match (`SAMPLE_COUNT` in
+  `nextlayer-render`, with a `const` assertion so a tidy-up cannot silently drop it).
+- **Hairline cracks at joints.** Beads are butt-jointed — one ends where the next
+  begins — so a bend leaves a notch on the outside of the corner, and through it you see
+  the wall behind. Each bead now reaches `BEAD_JOINT_OVERLAP_MM = 0.001` mm past each
+  end and that much below its layer floor. The overlap is a thousandth of a millimetre:
+  far below a pixel, so it closes the crack without producing a visible band, and the
+  coplanar faces it creates cannot fight visibly at that size.
+
+Rejected: per-bead end caps (they would make two coplanar faces at every joint, which is
+a worse z-fighting problem than the crack), and a second pipeline with back-face culling
+(models arrive with inconsistent winding from STL, so culling has to stay off for them).
+
+Verified by building both variants and capturing the same slice with `--slice`; the
+remaining judgement is visual, and the person with eyes on it is the owner.
+
+**`--slice` exists because of this.** `nextlayer-desktop --slice model.stl` slices as
+soon as the file is open. It is not test scaffolding: a command-line slice is useful on
+its own, and it is the only way to see a preview without clicking a button, which is
+what a headless capture needs.
