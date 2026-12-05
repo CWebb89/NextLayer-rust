@@ -46,18 +46,6 @@ pub const DEFAULT_MACHINE: &str = "Demo Klipper 220";
 pub const DEFAULT_PROCESS: &str = "0.20mm Demo";
 pub const DEFAULT_FILAMENT: &str = "Demo PLA";
 
-/// The preset bundle to slice with until the settings UI exists (Stage 7).
-///
-/// The repository ships HFW's demo bundle under `fixtures/bundle`, which is where a
-/// build from a checkout finds it. `NEXTLAYER_BUNDLE` overrides the directory; the
-/// preset names stay the demo ones until profile selection is a real feature.
-pub fn default_bundle() -> PathBuf {
-    match std::env::var_os("NEXTLAYER_BUNDLE") {
-        Some(dir) => PathBuf::from(dir),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle"),
-    }
-}
-
 /// Which of the three presets a selector row changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresetKind {
@@ -77,6 +65,13 @@ impl PresetKind {
     }
 }
 
+/// What the panel asks the window to do, because a panel cannot open a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PanelEvent {
+    /// Edit the settings behind one preset row: `Printer`, `Print` or `Filament`.
+    EditScope(String),
+}
+
 /// A preset list the window draws: what it chooses, what it offers and where.
 pub struct OpenMenu {
     pub kind: PresetKind,
@@ -91,6 +86,8 @@ struct PresetMenu {
     kind: PresetKind,
     anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
+
+impl gpui::EventEmitter<PanelEvent> for SlicePanel {}
 
 pub struct SlicePanel {
     document: Entity<Document>,
@@ -122,6 +119,15 @@ pub struct SlicePanel {
     auto_project: Option<PathBuf>,
     /// Why the last save failed, until the next attempt.
     save_error: Option<String>,
+    /// Whether this panel remembers the preset choice in the config file. False for a panel
+    /// built on an explicit library, which is how the tests stay hermetic.
+    remember: bool,
+    /// Something the bed change had to do, shown with the result.
+    notice_bed: Option<String>,
+    /// Whether a profile has ever set the plate. The first one is not a *change*: the model
+    /// was placed for the plate the document started with, and moving it on the first frame
+    /// would undo an import or a deliberate drag before the person has seen either.
+    bed_adopted: bool,
     /// The preset list a click opened, if any.
     menu: Option<PresetMenu>,
     /// Where each row was last drawn, so its list opens under it.
@@ -174,21 +180,48 @@ struct Done {
 }
 
 impl SlicePanel {
-    /// Builds the panel and resolves the profile from the shipped bundle.
-    pub fn new(
+    /// Builds the panel from a named library directory instead of the machine's own.
+    ///
+    /// The tests use this: the panel otherwise reads whatever presets the person running the
+    /// gate happens to have installed, which makes a test that asserts preset names a test
+    /// of the machine rather than of the code.
+    pub fn open(
+        root: Option<PathBuf>,
         cx: &mut Context<Self>,
         document: Entity<Document>,
         preview: Entity<ToolpathState>,
     ) -> Self {
-        let library = PresetLibrary::discover(default_bundle()).map_err(|error| error.to_string());
-        // Start on the demo preset when the bundle has it, otherwise on the first of
-        // each list: a bundle is somebody's, and guessing a name it does not contain
-        // would make the panel look broken.
+        // The presets this machine actually has: the Qt application's own store when it is
+        // installed (real machines, real materials), otherwise the demo bundle this
+        // repository ships, so a clone still slices.
+        // An explicit library is a test's library: it neither reads nor writes the remembered
+        // preset choice, so a test cannot pick up (or leave behind) the machine's own.
+        let remember = root.is_none();
+        let library = match root {
+            Some(root) => PresetLibrary::discover(root).map_err(|error| error.to_string()),
+            None => PresetLibrary::discover_default().map_err(|error| error.to_string()),
+        };
+        // What was sliced with last time, then the first of each list: a library is
+        // somebody's, and guessing a name it does not contain would make the panel look
+        // broken.
         let (machine, process, filament) = match &library {
+            // The remembered name is a *preference*, so it goes through `pick` like any
+            // other: a name from a library that is no longer installed must fall back to one
+            // the library has, not leave the panel showing a profile that cannot resolve.
             Ok(library) => (
-                pick(&library.machines(), DEFAULT_MACHINE),
-                pick(&library.processes(), DEFAULT_PROCESS),
-                pick(&library.filaments(), DEFAULT_FILAMENT),
+                pick(
+                    &library.machines(),
+                    &remembered(remember, "machine").unwrap_or_else(|| DEFAULT_MACHINE.to_owned()),
+                ),
+                pick(
+                    &library.processes(),
+                    &remembered(remember, "process").unwrap_or_else(|| DEFAULT_PROCESS.to_owned()),
+                ),
+                pick(
+                    &library.filaments(),
+                    &remembered(remember, "filament")
+                        .unwrap_or_else(|| DEFAULT_FILAMENT.to_owned()),
+                ),
             ),
             Err(_) => (
                 DEFAULT_MACHINE.to_string(),
@@ -223,6 +256,9 @@ impl SlicePanel {
             auto_gcode: None,
             auto_project: None,
             save_error: None,
+            remember,
+            notice_bed: None,
+            bed_adopted: false,
             menu: None,
             machine_anchor: Default::default(),
             process_anchor: Default::default(),
@@ -241,19 +277,43 @@ impl SlicePanel {
         let Ok(profile) = &self.profile else {
             return;
         };
-        match profile.bed_mm() {
-            Ok((width, depth)) => {
-                let bed = Bed::new(width, depth).with_margin(profile.plate_margin_mm());
-                self.document.update(cx, |document, cx| {
-                    if document.bed() != bed {
-                        document.set_bed(bed);
-                        cx.notify();
-                    }
-                });
-            }
+        let (width, depth, margin) = match profile.bed_mm() {
+            Ok((width, depth)) => (width, depth, profile.plate_margin_mm()),
             Err(error) => {
                 self.profile = Err(error.to_string());
+                return;
             }
+        };
+        let bed = Bed::new(width, depth).with_margin(margin);
+        // The first plate a profile sets is not a *change*: whoever loaded the model placed
+        // it for the plate the document started with, and moving it on the first frame would
+        // undo an import before the person has seen it. A plate that changes later is a
+        // machine switch, and a smaller machine leaves the model hanging off it — so it is
+        // put back on, and the panel says it happened.
+        let first = !self.bed_adopted;
+        self.bed_adopted = true;
+        let moved = self.document.update(cx, |document, cx| {
+            if document.bed() == bed {
+                0
+            } else {
+                document.set_bed(bed);
+                if first {
+                    return 0;
+                }
+                let off = document.objects_off_bed().len();
+                if off > 0 {
+                    document.place_all_on_bed();
+                }
+                cx.notify();
+                off
+            }
+        });
+        if moved > 0 {
+            self.notice_bed = Some(if moved == 1 {
+                "1 object moved onto the plate after the machine changed".to_string()
+            } else {
+                format!("{moved} objects moved onto the plate after the machine changed")
+            });
         }
     }
 
@@ -324,6 +384,16 @@ impl SlicePanel {
             PresetKind::Filament => self.filament = name.to_owned(),
         }
         self.menu = None;
+        if self.remember {
+            crate::theme::config_set(
+                match kind {
+                    PresetKind::Machine => "machine",
+                    PresetKind::Process => "process",
+                    PresetKind::Filament => "filament",
+                },
+                name,
+            );
+        }
 
         if let Ok(library) = &self.library {
             self.profile = library
@@ -904,6 +974,18 @@ fn first_line(message: &str) -> &str {
     message.lines().next().unwrap_or(message)
 }
 
+/// The preset name used last time, if the config file has one.
+///
+/// It is only *preferred*: `pick` falls back to the first name when the library no longer
+/// has it, because a regenerated library renames machines, and a panel that shows nothing
+/// because of a stale remembered name is worse than one that shows what it has.
+fn remembered(remember: bool, key: &str) -> Option<String> {
+    if !remember {
+        return None;
+    }
+    crate::theme::config_get(key).filter(|value| !value.trim().is_empty())
+}
+
 /// The preferred name if the bundle has it, else the first one it does have.
 fn pick(names: &[String], preferred: &str) -> String {
     names
@@ -998,6 +1080,39 @@ fn preset_row(
                     this.open_preset_menu(kind, anchor.clone(), cx);
                 })),
         )
+        .child(gear(kind, palette, cx))
+}
+
+/// The gear beside a preset row: edit the settings that preset is made of.
+///
+/// The Qt application puts the same control in the same place and opens its own preset
+/// window. The point is the same: the numbers behind *this* preset, not a mixed list of
+/// every setting the engine has.
+fn gear(
+    kind: PresetKind,
+    palette: crate::theme::Palette,
+    cx: &Context<SlicePanel>,
+) -> impl IntoElement {
+    let scope = match kind {
+        PresetKind::Machine => "Printer",
+        PresetKind::Process => "Print",
+        PresetKind::Filament => "Filament",
+    };
+    div()
+        .id(("preset-gear", kind as usize))
+        .w(px(Metrics::CONTROL_HEIGHT))
+        .h(px(Metrics::CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(Metrics::RADIUS_SMALL))
+        .bg(rgb(palette.surface_container))
+        .cursor_pointer()
+        .hover(move |button| button.bg(rgb(palette.surface_high)))
+        .child(crate::icons::icon("settings", 18.0, palette.text_dim))
+        .on_click(cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+            cx.emit(PanelEvent::EditScope(scope.to_owned()));
+        }))
 }
 
 impl Render for SlicePanel {
@@ -1071,6 +1186,15 @@ impl Render for SlicePanel {
                     .text_color(rgb(palette.text))
                     .child(status),
             );
+
+        if let Some(notice) = &self.notice_bed {
+            column = column.child(
+                div()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.primary))
+                    .child(notice.clone()),
+            );
+        }
 
         if let State::Done(done) = &self.state {
             match &done.result {
@@ -1150,10 +1274,11 @@ mod chooser_tests {
     use nextlayer_core::Document;
 
     fn panel(cx: &mut TestAppContext) -> Entity<SlicePanel> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
         cx.update(|cx| {
             let document = cx.new(|_| Document::new());
             let preview = cx.new(|_| ToolpathState::new());
-            cx.new(|cx| SlicePanel::new(cx, document, preview))
+            cx.new(|cx| SlicePanel::open(Some(root), cx, document, preview))
         })
     }
 
@@ -1218,6 +1343,20 @@ mod chooser_tests {
     }
 
     #[test]
+    fn a_remembered_name_the_library_lost_falls_back() {
+        // The whole reason the remembered choice goes through `pick`: switching from a
+        // library that had `Demo Orca 350` to one that does not must land on a machine the
+        // library has, not on a profile that cannot resolve. The fixture library is the one
+        // that does not have it.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
+        assert_eq!(
+            pick(&["Voron 2.4 350".to_owned()], "Demo Orca 350"),
+            "Voron 2.4 350"
+        );
+        let _ = root;
+    }
+
+    #[test]
     fn a_name_the_bundle_does_not_have_is_ignored() {
         let mut app = TestAppContext::single();
         let panel = panel(&mut app);
@@ -1273,7 +1412,9 @@ mod tests {
     ) -> (gpui::TestAppWindow<SlicePanel>, Entity<ToolpathState>) {
         let preview = app.new_entity(|_| ToolpathState::new());
         let (for_window, for_panel) = (document, preview.clone());
-        let mut window = app.open_window(move |_, cx| SlicePanel::new(cx, for_window, for_panel));
+        let root = Some(fixtures().join("bundle"));
+        let mut window =
+            app.open_window(move |_, cx| SlicePanel::open(root, cx, for_window, for_panel));
         window.draw();
         (window, preview)
     }

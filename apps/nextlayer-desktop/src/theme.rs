@@ -325,10 +325,7 @@ impl Theme {
         {
             return Self::new(scheme);
         }
-        if let Some(scheme) = std::fs::read_to_string(config_path())
-            .ok()
-            .and_then(|text| scheme_from_config(&text))
-        {
+        if let Some(scheme) = config_get("theme").as_deref().and_then(Scheme::from_slug) {
             return Self::new(scheme);
         }
         if matugen_path().is_some_and(|path| path.is_file()) {
@@ -340,11 +337,12 @@ impl Theme {
     /// Remembers the scheme for the next run. Failure is not an error worth a dialog:
     /// the application keeps working with the theme it has.
     pub fn save(&self) {
-        self.save_to(&config_path());
+        config_set("theme", self.scheme.slug());
     }
 
     /// Writes the choice to an explicit file, which is what the tests use instead of
     /// touching the real config.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn save_to(&self, path: &Path) {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -389,7 +387,40 @@ fn matugen_palette() -> Option<Palette> {
     Some(Palette::from_md3(&Md3Roles::from_json(&json)))
 }
 
-/// `theme=<slug>` out of the config file.
+/// One key out of `~/.config/nextlayer-rust/ui.conf`.
+pub fn config_get(key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(config_path()).ok()?;
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == key)
+        .map(|(_, value)| value.trim().to_owned())
+}
+
+/// Sets one key in `~/.config/nextlayer-rust/ui.conf`, keeping the others.
+///
+/// The theme and the last preset selection live in the same file, and either can be written
+/// without the other: rewriting the whole file would silently forget what was not written.
+pub fn config_set(key: &str, value: &str) {
+    let path = config_path();
+    let mut lines: Vec<String> = std::fs::read_to_string(&path)
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let entry = format!("{key}={value}");
+    match lines.iter_mut().find(|line| {
+        line.split_once('=')
+            .is_some_and(|(name, _)| name.trim() == key)
+    }) {
+        Some(line) => *line = entry,
+        None => lines.push(entry),
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, lines.join("\n") + "\n");
+}
+
+/// `theme=<slug>` out of a config file's text, for the tests that check the format.
+#[cfg_attr(not(test), allow(dead_code))]
 fn scheme_from_config(text: &str) -> Option<Scheme> {
     text.lines()
         .filter_map(|line| line.split_once('='))

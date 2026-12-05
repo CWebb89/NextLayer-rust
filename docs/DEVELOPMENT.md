@@ -119,6 +119,24 @@ conversion. On this machine, a dev build takes ~8 s of which the planner is ~7 s
 build takes ~6 s. If slicing ever feels slow, this is the measurement to run first — it is
 how the debug-versus-release difference was found (`DECISIONS.md` D47).
 
+## Where the presets come from
+
+The application reads, in order: `NEXTLAYER_BUNDLE` (any directory), then this machine's own
+store — `~/.local/share/next-layer/presets/local/next-layer-custom`, then `vendor-catalog`,
+then `user` — then the demo bundle in `fixtures/bundle`. The machine's store is YAML
+(`kind: printer | print | filament`, a `values:` map); HFW's bundle format is Orca/Prusa
+JSON/INI. Both are read.
+
+Your last choice of machine, process and material is remembered in
+`~/.config/nextlayer-rust/ui.conf`. To see what a store holds without opening the window:
+
+```fish
+cargo test -p nextlayer-hfw probe_store -- --ignored --nocapture
+```
+
+The gear beside each preset row opens the settings page on that scope (Printer, Print,
+Filament).
+
 ## Moving a model
 
 Drag the model on the bed — that works as soon as it is selected, no tool needed, because

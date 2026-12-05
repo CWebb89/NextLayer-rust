@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use gpui::{
     AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, StatefulInteractiveElement, Styled, Window, div,
+    PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, rgb,
 };
 
@@ -19,7 +19,7 @@ use nextlayer_core::{Document, ObjectId};
 use crate::icons;
 use crate::preview::ToolpathState;
 use crate::settings_page::SettingsPage;
-use crate::slice_panel::SlicePanel;
+use crate::slice_panel::{PanelEvent, SlicePanel};
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
 
@@ -40,6 +40,8 @@ pub struct Shell {
     notice: Option<String>,
     /// `--save-gcode` / `--save-project`, applied on the first frame.
     pending_saves: (Option<PathBuf>, Option<PathBuf>),
+    /// The panel asks to edit the settings behind a preset row; this keeps that alive.
+    _panel_events: Subscription,
     /// `--set name=value`, applied on the first frame: the settings page's changes,
     /// without a pointer.
     pending_overrides: Vec<(String, String)>,
@@ -51,12 +53,41 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(cx: &mut Context<Self>, model: Option<PathBuf>, slice_on_start: bool) -> Self {
+        Self::with_library(None, cx, model, slice_on_start)
+    }
+
+    /// Builds the window on an explicit preset library, which is what the tests use: the
+    /// default reads whatever presets the machine running the gate has installed, and a test
+    /// that asserts a profile name would then be a test of the machine.
+    pub fn with_library(
+        library: Option<PathBuf>,
+        cx: &mut Context<Self>,
+        model: Option<PathBuf>,
+        slice_on_start: bool,
+    ) -> Self {
         let document = cx.new(|_| Document::new());
         let preview = cx.new(|_| ToolpathState::new());
         let viewport = cx.new(|cx| ViewportView::new(cx, document.clone(), preview.clone()));
 
-        // The file is opened before the slice panel exists, so `--slice` has something
-        // to slice by the time it is asked.
+        let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
+        let slice = cx.new(|cx| SlicePanel::open(library, cx, document.clone(), preview.clone()));
+        let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
+        // A gear on a preset row asks for that scope's settings; a panel cannot open a page,
+        // so it says so and the window does it.
+        let panel_events = cx.subscribe(&slice, |shell, _slice, event, cx| {
+            let PanelEvent::EditScope(scope) = event;
+            let scope = scope.clone();
+            shell
+                .settings
+                .update(cx, |page, cx| page.show_location(&scope, cx));
+            shell.settings_open = true;
+            cx.notify();
+        });
+
+        // The file is opened after the preset library has set the plate, so a model is
+        // placed on the bed it will actually be printed on: a Voron 0.2 is 120 mm and the
+        // default document plate is 220, so the other order put the model off the plate
+        // before anyone had a chance to slice it.
         if let Some(path) = model {
             viewport.update(cx, |viewport, cx| {
                 if let Err(message) = viewport.load_model(&path, cx) {
@@ -68,10 +99,6 @@ impl Shell {
             });
         }
 
-        let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
-        let slice = cx.new(|cx| SlicePanel::new(cx, document.clone(), preview.clone()));
-        let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
-
         Self {
             document,
             viewport,
@@ -79,6 +106,7 @@ impl Shell {
             slice,
             settings,
             settings_open: false,
+            _panel_events: panel_events,
             tool_move: false,
             preview,
             notice: None,
@@ -914,7 +942,9 @@ mod tests {
 
     fn open_shell() -> (TestApp, gpui::TestAppWindow<Shell>) {
         let mut app = TestApp::new();
-        let mut window = app.open_window(|_, cx| Shell::new(cx, None, false));
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
         window.draw();
         (app, window)
     }
@@ -983,9 +1013,10 @@ mod tests {
         // `--set` must take the same path the page's editors take, and it must have
         // happened by the time the window is drawn, or a scripted run slices with values
         // nobody asked for.
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
         let mut app = TestApp::new();
-        let mut window = app.open_window(|_, cx| {
-            Shell::new(cx, None, false).with_overrides(vec![
+        let mut window = app.open_window(move |_, cx| {
+            Shell::with_library(Some(library), cx, None, false).with_overrides(vec![
                 ("layer_height".to_owned(), "0.3".to_owned()),
                 // The OrcaSlicer spelling of a setting the surface calls `perimeters`.
                 ("wall_loops".to_owned(), "4".to_owned()),
@@ -1010,8 +1041,9 @@ mod tests {
         // started, and applying a setting cancels a running job, so the run sliced nothing
         // and waited two and a half minutes for a result it had thrown away.
         let mut app = TestApp::new();
-        let mut window = app.open_window(|_, cx| {
-            Shell::new(cx, None, false)
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
+        let mut window = app.open_window(move |_, cx| {
+            Shell::with_library(Some(library), cx, None, false)
                 .with_overrides(vec![("layer_height".to_owned(), "0.3".to_owned())])
         });
         // The model first, then the slice, the way the flags ask for it: a launch with

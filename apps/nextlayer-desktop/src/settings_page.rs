@@ -911,10 +911,11 @@ mod tests {
     use nextlayer_core::Document;
 
     fn page(cx: &mut TestAppContext) -> (Entity<SettingsPage>, Entity<SlicePanel>) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
         cx.update(|cx| {
             let document = cx.new(|_| Document::new());
             let preview = cx.new(|_| ToolpathState::new());
-            let slice = cx.new(|cx| SlicePanel::new(cx, document, preview));
+            let slice = cx.new(|cx| SlicePanel::open(Some(root), cx, document, preview));
             let page = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
             (page, slice)
         })

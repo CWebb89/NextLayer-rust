@@ -35,15 +35,83 @@ use nextlayer_core::{Document, ModelMesh, Object, Toolpath};
 /// selection is HFW's own layering.
 pub struct PresetLibrary {
     root: std::path::PathBuf,
-    bundle: Bundle,
+    backend: Backend,
+    /// Files the store could not read, for the panel to report rather than hide.
+    problems: Vec<String>,
+}
+
+/// Where a library's presets came from.
+///
+/// Two formats, because two applications wrote them: HFW's own bundle (Orca/PrusaSlicer
+/// JSON/INI) and the Qt NextLayer's YAML store, which is where this machine's real profiles
+/// live. Everything above this enum talks about names and resolved profiles, so the panel
+/// cannot tell them apart — which is the point.
+enum Backend {
+    Bundle(Bundle),
+    Store(crate::library::Store),
 }
 
 impl PresetLibrary {
-    /// Indexes a bundle directory (or one sectioned vendor file).
+    /// Indexes a directory, whichever of the two formats it holds.
+    ///
+    /// The YAML store is tried first: a directory that holds `kind: printer` presets is one,
+    /// and HFW's bundle reader would find no `machine/` sections in it and report an empty
+    /// bundle — which reads as "no presets" rather than "wrong reader".
     pub fn discover(root: impl AsRef<Path>) -> Result<Self, SliceError> {
         let root = root.as_ref().to_path_buf();
-        let bundle = Bundle::discover(&root).map_err(SliceError::Config)?;
-        Ok(Self { root, bundle })
+        let mut problems = Vec::new();
+        match crate::library::Store::discover(&root) {
+            Ok(store) => {
+                problems.extend(store.problems().iter().cloned());
+                return Ok(Self {
+                    root,
+                    backend: Backend::Store(store),
+                    problems,
+                });
+            }
+            Err(reason) => problems.push(reason),
+        }
+        let bundle = Bundle::discover(&root).map_err(|error| {
+            SliceError::Profile(format!(
+                "{}: {error} (also not a preset store: {})",
+                root.display(),
+                problems.join("; ")
+            ))
+        })?;
+        problems.extend(bundle.warnings().iter().cloned());
+        Ok(Self {
+            root,
+            backend: Backend::Bundle(bundle),
+            problems,
+        })
+    }
+
+    /// The library this machine has, in the order that finds a person's own profiles first.
+    ///
+    /// `NEXTLAYER_BUNDLE` still wins, so a run can be pointed at any directory; then the Qt
+    /// application's store; then the demo bundle this repository ships, which a clone always
+    /// has and which is what a machine with no profiles of its own gets.
+    pub fn discover_default() -> Result<Self, SliceError> {
+        if let Some(dir) = std::env::var_os("NEXTLAYER_BUNDLE") {
+            return Self::discover(dir);
+        }
+        let mut tried = Vec::new();
+        for root in crate::library::default_roots() {
+            match Self::discover(&root) {
+                Ok(library) => return Ok(library),
+                Err(reason) => tried.push(reason.to_string()),
+            }
+        }
+        match Self::discover(default_demo_bundle()) {
+            Ok(library) => Ok(library),
+            Err(reason) => {
+                tried.push(reason.to_string());
+                Err(SliceError::Profile(format!(
+                    "no presets found: {}",
+                    tried.join("; ")
+                )))
+            }
+        }
     }
 
     /// The directory the presets came from, for the panel.
@@ -51,31 +119,42 @@ impl PresetLibrary {
         &self.root
     }
 
-    /// Machine names, in the bundle's order.
+    /// Files that could not be read, with the reason.
+    pub fn problems(&self) -> &[String] {
+        &self.problems
+    }
+
+    /// Machine names, in the library's order.
     pub fn machines(&self) -> Vec<String> {
-        self.bundle
-            .names(Kind::Machine)
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        self.names(crate::library::Kind::Machine)
     }
 
     /// Process (print settings) names.
     pub fn processes(&self) -> Vec<String> {
-        self.bundle
-            .names(Kind::Process)
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        self.names(crate::library::Kind::Process)
     }
 
     /// Filament names.
     pub fn filaments(&self) -> Vec<String> {
-        self.bundle
-            .names(Kind::Filament)
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        self.names(crate::library::Kind::Filament)
+    }
+
+    fn names(&self, kind: crate::library::Kind) -> Vec<String> {
+        match &self.backend {
+            Backend::Bundle(bundle) => {
+                let bundle_kind = match kind {
+                    crate::library::Kind::Machine => Kind::Machine,
+                    crate::library::Kind::Process => Kind::Process,
+                    crate::library::Kind::Filament => Kind::Filament,
+                };
+                bundle
+                    .names(bundle_kind)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            }
+            Backend::Store(store) => store.names(kind),
+        }
     }
 
     /// The values the three presets spell out, for a settings panel to show.
@@ -88,7 +167,12 @@ impl PresetLibrary {
         process: &str,
         filament: &str,
     ) -> Result<std::collections::BTreeMap<String, String>, SliceError> {
-        crate::settings::bundle_values(&self.bundle, machine, process, filament)
+        match &self.backend {
+            Backend::Bundle(bundle) => {
+                crate::settings::bundle_values(bundle, machine, process, filament)
+            }
+            Backend::Store(store) => store_values(store, machine, process, filament),
+        }
     }
 
     /// Layers one machine, process and material into a profile, with a panel's own
@@ -100,7 +184,28 @@ impl PresetLibrary {
         filament: &str,
         overrides: &crate::settings::Overrides,
     ) -> Result<Profile, SliceError> {
-        crate::settings::bundle_profile(&self.bundle, machine, process, filament, overrides)
+        match &self.backend {
+            Backend::Bundle(bundle) => {
+                crate::settings::bundle_profile(bundle, machine, process, filament, overrides)
+            }
+            Backend::Store(_) => {
+                let values = self.values(machine, process, filament)?;
+                let mut preset = crate::library::Preset {
+                    kind: "printer".to_owned(),
+                    name: machine.to_owned(),
+                    values: values.into_iter().collect(),
+                    path: std::path::PathBuf::new(),
+                };
+                preset.values.sort();
+                let preset = merge(&preset, overrides);
+                let (config, _report) = hfw_config::PrinterConfig::from_preset(&preset);
+                let config = hfw_config::PrinterConfig {
+                    name: machine.to_owned(),
+                    ..config
+                };
+                Profile::from_config(config)
+            }
+        }
     }
 
     /// Layers one machine, process and material into a profile.
@@ -110,12 +215,73 @@ impl PresetLibrary {
         process: &str,
         filament: &str,
     ) -> Result<Profile, SliceError> {
-        let loaded = self
-            .bundle
-            .load(machine, process, filament)
-            .map_err(SliceError::Config)?;
-        Profile::from_config(loaded.into_config())
+        match &self.backend {
+            Backend::Bundle(bundle) => {
+                let loaded = bundle
+                    .load(machine, process, filament)
+                    .map_err(SliceError::Config)?;
+                Profile::from_config(loaded.into_config())
+            }
+            Backend::Store(_) => self.resolve_with(
+                machine,
+                process,
+                filament,
+                &crate::settings::Overrides::new(),
+            ),
+        }
     }
+}
+
+/// The demo bundle this repository ships, for a machine with no profiles of its own.
+fn default_demo_bundle() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle")
+}
+
+/// The three presets of a YAML store, layered the way HFW layers a bundle: the machine
+/// first, then the material, then the print settings, so a process value wins over a
+/// filament value and both win over the machine's.
+fn store_values(
+    store: &crate::library::Store,
+    machine: &str,
+    process: &str,
+    filament: &str,
+) -> Result<std::collections::BTreeMap<String, String>, SliceError> {
+    let mut values = std::collections::BTreeMap::new();
+    for (kind, name) in [
+        (crate::library::Kind::Machine, machine),
+        (crate::library::Kind::Filament, filament),
+        (crate::library::Kind::Process, process),
+    ] {
+        let preset = store.find(kind, name).ok_or_else(|| {
+            SliceError::Profile(format!(
+                "'{name}' is not one of the {} presets in {}",
+                match kind {
+                    crate::library::Kind::Machine => "machine",
+                    crate::library::Kind::Process => "process",
+                    crate::library::Kind::Filament => "filament",
+                },
+                store.name_or_root()
+            ))
+        })?;
+        for (key, value) in crate::library::preset_pairs(preset) {
+            values.insert(key, value);
+        }
+    }
+    Ok(values)
+}
+
+/// A store preset with the panel's own numbers on top.
+fn merge(
+    preset: &crate::library::Preset,
+    overrides: &crate::settings::Overrides,
+) -> hfw_config::Preset {
+    let mut merged: std::collections::BTreeMap<String, String> =
+        preset.values.iter().cloned().collect();
+    for (name, value) in overrides.entries() {
+        merged.insert(name.to_owned(), value.to_owned());
+    }
+    let pairs: Vec<(String, String)> = merged.into_iter().collect();
+    hfw_config::Preset::from_pairs(pairs)
 }
 
 impl std::fmt::Debug for PresetLibrary {

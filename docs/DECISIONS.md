@@ -1150,3 +1150,49 @@ moment both are on screen:
    drag stayed, and only the handles and the card follow the tool.
 
 Escape disarms nothing on its own yet; clicking the rail button again does.
+
+## D50 — The application reads this machine's own presets, and a gear edits one scope
+
+"Before we were using my Voron 2.4 presets" was the right question. This application read
+exactly one library, the demo bundle it ships in `fixtures/bundle`, so every list on screen
+said *Demo*. The Qt NextLayer keeps its presets in a YAML store of its own —
+`~/.local/share/next-layer/presets/local/…` — and that is where a person's real profiles are:
+four Voron machines, six processes, thirty-five materials. HFW's `Bundle` reads Orca/Prusa
+JSON/INI and finds nothing in a YAML store, so the store needed a reader
+(`nextlayer-hfw::library`).
+
+What it reads: `kind:` (`printer` / `print` / `filament`), `name:`, and the `values:` map.
+YAML lists become the comma-separated form HFW's own preset reader parses (`bed_shape:
+0x0,350x0,…`), single quotes are literal, double quotes keep their escapes so G-code arrives
+with its newlines, and everything else in the file (`id`, `condition`, vendor catalogue
+structure) is not a setting and is skipped. A vendor catalogue parses to *nothing* rather
+than to an empty preset, which is why the reader takes the `kind` it finds rather than a
+directory name.
+
+`PresetLibrary` now has two backends behind one face: HFW's bundle and this store, so the
+panel cannot tell them apart. Discovery order: `NEXTLAYER_BUNDLE` → the Qt store
+(`next-layer-custom`, then `vendor-catalog`, then `user`) → the demo bundle, so a clone on a
+machine with no profiles still slices. The last choice is remembered in
+`~/.config/nextlayer-rust/ui.conf` (`machine=`, `process=`, `filament=`), and a remembered
+name the library no longer has falls back to one it does — a regenerated library renames
+machines, and a panel showing nothing because of a stale name is worse than one showing what
+it has.
+
+Measured, on this machine, with the Voron presets: `--slice --save-gcode` writes 161 layers
+at 0.30 mm, 250 °C / 90 °C bed, 3 337 mm of ABS filament, in **4 s** wall clock.
+
+Two things this exposed, both now fixed:
+
+* **The model was placed before the plate existed.** The shell loaded the file and only then
+  built the slice panel, which is what sets the bed from the profile. A 60 mm Benchy centred
+  on a 220 mm default plate lands off a 120 mm Voron 0.2, and the slice refused with "press
+  B" — the application asking a person to undo its own change. The panel is now built first.
+* **A machine switch shrinks the plate under the model.** A bed that changes *after* the
+  first one puts anything hanging off it back on, and the panel says so. The first plate is
+  not a change: whoever loaded the model placed it deliberately.
+
+**Scopes.** Each preset row now has the Qt application's gear, and it opens the settings page
+on that scope: `Printer`, `Print` or `Filament` — the numbers behind *that* preset, not a
+mixed list of everything the engine has. A panel cannot open a page, so it emits
+`PanelEvent::EditScope` and the window does it. What is still missing from full Qt parity is
+the *separate* window per scope, with its own save-as into the store.
