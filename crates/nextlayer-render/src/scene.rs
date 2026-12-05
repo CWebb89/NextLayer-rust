@@ -562,6 +562,61 @@ impl Scene {
         self.push_bed_at([0.0, 0.0], width_mm, depth_mm);
     }
 
+    /// A rounded rectangle lying in the ground plane, for the chrome drawn **on** a plate
+    /// (D83): Qt puts the plate's name and its icon column on the bed as quads in the scene,
+    /// so they are depth-tested against the model instead of floating over it.
+    ///
+    /// `centre_mm` and `size_mm` are in printer coordinates; `radius_mm` rounds the corners;
+    /// `lift_mm` keeps the face clear of the bed's own surface, which is coplanar and would
+    /// shimmer against it.
+    pub fn push_plane_rect(
+        &mut self,
+        centre_mm: [f32; 2],
+        size_mm: [f32; 2],
+        radius_mm: f32,
+        lift_mm: f32,
+        color: [f32; 3],
+    ) {
+        let [cx, cy] = centre_mm;
+        let half = [size_mm[0] * 0.5, size_mm[1] * 0.5];
+        let radius = radius_mm.clamp(0.0, half[0].min(half[1]));
+        let (left, right) = (cx - half[0], cx + half[0]);
+        let (front, back) = (cy - half[1], cy + half[1]);
+        let mut outline = Vec::with_capacity(4 * (PLATE_CORNER_SEGMENTS + 1));
+        let corners = [
+            (left + radius, front + radius, std::f32::consts::PI),
+            (right - radius, front + radius, std::f32::consts::PI * 1.5),
+            (right - radius, back - radius, 0.0),
+            (left + radius, back - radius, std::f32::consts::FRAC_PI_2),
+        ];
+        for (corner_x, corner_y, start) in corners {
+            for step in 0..=PLATE_CORNER_SEGMENTS {
+                let angle = start
+                    + std::f32::consts::FRAC_PI_2 * step as f32 / PLATE_CORNER_SEGMENTS as f32;
+                outline.push([
+                    corner_x + radius * angle.cos(),
+                    corner_y + radius * angle.sin(),
+                    lift_mm,
+                ]);
+            }
+        }
+        let middle = [cx, cy, lift_mm];
+        for index in 0..outline.len() {
+            let a = outline[index];
+            let b = outline[(index + 1) % outline.len()];
+            for position in [middle, a, b] {
+                self.mesh.push(MeshVertex {
+                    position,
+                    normal: [0.0, 0.0, 1.0],
+                    color,
+                    // `NO_UV`: the shader samples the bed artwork for any non-negative
+                    // `u`, and a chrome quad painted with the bed picture came out white.
+                    uv: NO_UV,
+                });
+            }
+        }
+    }
+
     /// One bed, its front-left corner at `origin_mm` in the ground plane.
     pub fn push_bed_at(&mut self, origin_mm: [f32; 2], width_mm: f32, depth_mm: f32) {
         let start = self.mesh.len();

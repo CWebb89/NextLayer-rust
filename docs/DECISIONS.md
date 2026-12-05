@@ -2391,3 +2391,71 @@ the subscription renames the plate it was opened for.
 **Still open in stage 10**: a project file that holds **several plates and their locks** — today
 `save_project` writes one HFW plate, so `reopens with both plates and their locks` cannot be
 true yet — the unsaved-changes guard, and the `?` shortcut table.
+
+## D82 — A project holds every plate, its name and its lock
+
+Stage 10's done-when is "a two-plate project saves, reopens with both plates and their locks".
+`save_project` wrote **one** HFW plate, so that sentence could not be true, whatever the UI said.
+
+- **The container is a zip**: `meta.json` (version, active index, one entry per plate with its
+  name and lock) plus **one HFW project per plate** in `plate-1.3mf`, `plate-2.3mf`, … Each
+  plate's payload is still HFW's own format — nothing about a single plate is invented here, and
+  HFW can read any one of them — so this adds only the list around them and needs no change in
+  HFW. That is why the change lives in `nextlayer-hfw::project` rather than in the application:
+  it is about the file format, not about the window.
+- **An empty plate keeps its row** with no payload: Qt saves empty plates too, and a project that
+  silently dropped one would renumber the plates after it.
+- **Opening decides by content, not by name**: both this container and a bare HFW project are
+  `.3mf` zips, so `open_any` looks for the manifest. A bare project still opens (every save
+  before today is one), and a plain 3MF mesh still falls through to the importer.
+- **Opening a container replaces the plate list** (`Document::load_plates`): names, locks,
+  placements and the per-plate grouping, with the history cleared, because an undo entry that
+  named an object from the old document would point at nothing. Adding the plates one by one to
+  whatever was open would be a merge nobody asked for.
+- **Still one bed per file, not per plate**: the bed comes from the profile, and a reopened
+  project takes the profile's bed on the first adoption, not the bed it was saved on. Qt stores
+  the bed with the plate; that is the next gap in this area and it is recorded rather than
+  papered over.
+
+**Verified.** Two Benchy plates, the second renamed `Voron intake` and locked, saved from a
+running window: `meta.json` carries both names and the lock, `plate-1.3mf` and `plate-2.3mf` are
+there, and reopening the file in the app comes back with two plates and both Benchys. Test: save
+two plates with a lock, reopen, and check names, locks, counts and that `load_plates` restores
+them.
+
+## D83 — The plates' furniture lies on the bed, as Qt's does
+
+The owner's report: in the Qt application each plate carries **its name above the back edge and a
+column of buttons down its right edge**, all lying flat in the bed's plane; here a plate had only
+a number badge, upright, over a corner. This is that difference, closed.
+
+- **Qt's geometry, in Qt's numbers** (`plateChrome` in `Viewport.qml`): `iconScale =
+  max(0.7, min(depth/200, width*0.2/22))`, `iconSize = 16 * scale`, `nameHeight = 9 * scale`,
+  `gapLeft = 3`, `gapTop = 6`, `gapY = 5` (all scaled), the six buttons hanging from the back-right
+  corner one icon plus a gap apart, the number at the front-right, and the decals lifted
+  `0.25 mm` off the bed so they are not coplanar with it.
+- **The quads are in the scene, not over it**: `Scene::push_plane_rect` writes a rounded rectangle
+  into the ground plane, so the model can stand in front of the furniture instead of the furniture
+  always being on top — Qt's `BedQuad`s are in the scene for the same reason. The fill is the
+  bed's own colour lifted 10%: a flat white plate over a dark bed read as six holes, which the
+  first capture showed.
+- **The buttons are Qt's six, in Qt's order**: delete, auto-orient, arrange, lock/unlock, the plate
+  menu, add. `Delete` is drawn dimmed at one plate ("the last plate cannot be removed"), the lock
+  glyph flips to `lock_open`, and each acts on **the plate it is drawn on** — `lock`, `delete` and
+  `add` directly; `orient` and `arrange` switch to that plate first, because everything they mean
+  here is about the active plate and the switch makes that visible.
+- **The name is the plate's control**: pressing it switches to that plate (pressing the active
+  plate's name is where a rename will hang; today the menu row opens the prompt).
+- **Glyphs are upright, the quads are flat.** Qt maps a rendered item onto its quad with a
+  matrix; GPUI's `div` takes no transform and its `TransformationMatrix` is only reachable from
+  `Svg` and `paint_svg`, so text *in* the plane is not available here. The furniture lies on the
+  bed and the letters stand on it — the picture reads as Qt's, and the difference is this
+  sentence rather than a surprise.
+- **Hidden in preview mode**, as Qt hides its chrome (`visible: root.mode !== "preview"`).
+
+**Verified.** Full size, two plates, one renamed: each bed carries its name strip and its six
+buttons on the plate's plane in the plate's own tone, the active plate's name is accent, numbers
+sit at the front corners, and the whole furniture disappears in preview mode. Tests: a
+single-plate document has one name and six buttons and no number; two plates have two names, two
+numbers, twelve buttons, exactly one plate's worth accented and no two names on one spot; and the
+six buttons act on their own plate (lock, refuse-delete-when-locked, delete, add).

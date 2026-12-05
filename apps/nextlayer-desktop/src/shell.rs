@@ -26,7 +26,7 @@ use crate::preview::{LayerMode, ToolpathState};
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
 use crate::transform_panel::TransformPanel;
-use crate::viewport_view::{ViewportEvent, ViewportView};
+use crate::viewport_view::{PlateAction, ViewportEvent, ViewportView};
 
 /// The menus over the viewport, and the list under the plate selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -311,10 +311,13 @@ impl Shell {
         let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
         // A press on a plate's number badge asks for that plate; the window is what switches,
         // because the switch also moves the preview and the panel's result (D79, D80).
-        let viewport_events = cx.subscribe(&viewport, |shell, _viewport, event, cx| {
-            let ViewportEvent::PlateSelected(id) = event;
-            let id = *id;
-            shell.select_plate(id, cx);
+        let viewport_events = cx.subscribe(&viewport, |shell, _viewport, event, cx| match event {
+            ViewportEvent::PlateSelected(id) => {
+                shell.select_plate(*id, cx);
+            }
+            ViewportEvent::PlateAction(id, action) => {
+                shell.plate_action(*id, *action, cx);
+            }
         });
         let slice = cx.new(|cx| SlicePanel::open(library, cx, document.clone(), preview.clone()));
         let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
@@ -2023,6 +2026,106 @@ impl Shell {
             // options menu at the point the list was opened from, for the same reason.
             SplitMenu::PlateList | SplitMenu::Plate => self.plate_anchor_menu.clone(),
         }
+    }
+
+    /// Runs one of the buttons lying on a plate (D83).
+    ///
+    /// Qt's own actions are scoped to the plate they are drawn on; this switches to that plate
+    /// first, because everything a plate action means in this application — what the transform
+    /// panel edits, what the preview shows, what the selector reads — is about the active
+    /// plate. The switch is visible, which is the point: the person sees which plate answered.
+    pub fn plate_action(&mut self, plate: PlateId, action: PlateAction, cx: &mut Context<Self>) {
+        use crate::viewport_view::PlateAction;
+        let known = self.document.read(cx).plate(plate).is_some();
+        if !known {
+            return;
+        }
+        if !matches!(
+            action,
+            PlateAction::Lock | PlateAction::Delete | PlateAction::Add | PlateAction::Menu
+        ) {
+            self.select_plate(plate, cx);
+        }
+        match action {
+            PlateAction::Delete => {
+                let removed = self.document.update(cx, |document, cx| {
+                    let removed = document.remove_plate(plate);
+                    if removed {
+                        cx.notify();
+                    }
+                    removed
+                });
+                if removed {
+                    let now = self.document.read(cx).plate_id();
+                    self.select_plate(now, cx);
+                    self.notice = Some("deleted the plate".to_string());
+                } else {
+                    self.notice = Some(
+                        "cannot delete: the plate is locked or it is the last one".to_string(),
+                    );
+                }
+            }
+            PlateAction::Orient => {
+                let oriented = self.document.update(cx, |document, cx| {
+                    let selected = document.selection();
+                    let oriented = match selected {
+                        Some(id) => document.auto_orient(id),
+                        None => document.auto_orient_selected(),
+                    };
+                    if oriented {
+                        cx.notify();
+                    }
+                    oriented
+                });
+                self.notice = Some(if oriented {
+                    "auto-oriented the plate".to_string()
+                } else {
+                    "nothing to orient: select an object first".to_string()
+                });
+            }
+            PlateAction::Arrange => {
+                let moved = self.document.update(cx, |document, cx| {
+                    let moved = document.arrange_all();
+                    if moved > 0 {
+                        cx.notify();
+                    }
+                    moved
+                });
+                self.notice = Some(if moved > 0 {
+                    format!("arranged {moved} objects")
+                } else {
+                    "nothing to arrange".to_string()
+                });
+            }
+            PlateAction::Lock => {
+                let locked = self.document.read(cx).plate_locked(plate);
+                let changed = self.document.update(cx, |document, cx| {
+                    let changed = document.set_plate_locked(plate, !locked);
+                    if changed {
+                        cx.notify();
+                    }
+                    changed
+                });
+                if changed {
+                    self.notice = Some(if locked {
+                        "plate unlocked".to_string()
+                    } else {
+                        "plate locked: it is read-only now".to_string()
+                    });
+                }
+            }
+            PlateAction::Menu => {
+                self.select_plate(plate, cx);
+                self.split_menu = Some(SplitMenu::Plate);
+                let anchor = self.plate_anchor_menu.clone();
+                cx.notify();
+                let _ = anchor;
+            }
+            PlateAction::Add => {
+                self.add_plate(cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Opens the rename prompt on the active plate, pre-filled with its name.
@@ -4502,6 +4605,61 @@ mod tests {
             let document = shell.document.read(cx);
             assert_eq!(document.plates().len(), 1);
             assert_eq!(document.plate_name(), "Voron intake");
+        });
+    }
+
+    #[test]
+    fn the_buttons_lying_on_a_plate_act_on_that_plate() {
+        // D83: the chrome on a plate is Qt's six buttons, and each one is about the plate it
+        // is drawn on rather than about whatever happens to be active.
+        let (_app, mut window) = open_shell();
+        let second = window.update(|shell, _window, cx| shell.add_plate(cx));
+        let first = window.read(|shell, cx| shell.document.read(cx).plates()[0].id());
+
+        // Lock acts on its own plate and does not switch: the plate stays read-only.
+        window.update(|shell, _window, cx| shell.plate_action(second, PlateAction::Lock, cx));
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert!(document.plate_locked(second), "the lock did not land");
+            assert_eq!(
+                document.plate_id(),
+                second,
+                "locking does not switch palates"
+            );
+        });
+
+        // Locked: delete refuses and says so.
+        window.update(|shell, _window, cx| shell.plate_action(second, PlateAction::Delete, cx));
+        window.read(|shell, cx| {
+            assert_eq!(shell.document.read(cx).plates().len(), 2);
+            assert!(
+                shell.toast_text().unwrap_or_default().contains("locked"),
+                "the refusal says why: {:?}",
+                shell.toast_text()
+            );
+        });
+
+        // Unlocked, delete removes it and the window lands on the plate that is left.
+        window.update(|shell, _window, cx| {
+            shell.plate_action(second, PlateAction::Lock, cx);
+            shell.plate_action(second, PlateAction::Delete, cx);
+        });
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert_eq!(document.plates().len(), 1);
+            assert_eq!(document.plate_id(), first, "the survivor is active");
+        });
+
+        // Add is live even with one plate, and it switches to the new one.
+        window.update(|shell, _window, cx| shell.plate_action(first, PlateAction::Add, cx));
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert_eq!(document.plates().len(), 2);
+            assert_ne!(
+                document.plate_id(),
+                first,
+                "add switches, as the menu row does"
+            );
         });
     }
 

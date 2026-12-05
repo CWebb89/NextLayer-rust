@@ -315,6 +315,26 @@ impl Plate {
     }
 }
 
+/// One plate as a project file holds it: its name, whether it is read-only, and its objects.
+///
+/// The shape `Document::load_plates` takes, so opening a project is one call rather than a
+/// sequence of `add_plate`/`rename`/`add` that leaves a half-loaded document behind if one
+/// object is bad.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LoadedPlate {
+    pub name: String,
+    pub locked: bool,
+    pub objects: Vec<LoadedObject>,
+}
+
+/// One object as a project file holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadedObject {
+    pub name: String,
+    pub mesh: ModelMesh,
+    pub placement: Placement,
+}
+
 /// The plates plus the undo history.
 ///
 /// One plate is what every document holds today; the list and the active index are here so
@@ -425,6 +445,54 @@ impl Document {
         let column = columns(index) - columns(self.active);
         let row = rows(index) - rows(self.active);
         Some((step_x * column as f32, step_y * row as f32))
+    }
+
+    /// Replaces every plate with `plates`, which is what opening a project does.
+    ///
+    /// Not undoable, and it clears the history: a project replaces the document rather than
+    /// editing it, and an undo entry that named an object from the *old* document would point
+    /// at nothing. The first plate becomes active, as Qt's `openProject` does.
+    pub fn load_plates(&mut self, plates: Vec<LoadedPlate>) -> bool {
+        if plates.is_empty() {
+            return false;
+        }
+        self.plates.clear();
+        self.undo.clear();
+        self.redo.clear();
+        for (index, loaded) in plates.into_iter().enumerate() {
+            self.next_plate_id += 1;
+            let id = PlateId(self.next_plate_id);
+            let name = if loaded.name.trim().is_empty() {
+                format!("Plate {}", index + 1)
+            } else {
+                loaded.name.trim().to_string()
+            };
+            let mut plate = Plate::new(id, &name);
+            plate.bed = self
+                .plates
+                .first()
+                .map_or_else(Bed::default, |plate| plate.bed);
+            plate.locked = loaded.locked;
+            for object in loaded.objects {
+                let id = ObjectId(self.next_id);
+                self.next_id += 1;
+                plate.objects.push(Object {
+                    id,
+                    name: object.name,
+                    mesh: object.mesh,
+                    placement: if object.placement.is_valid() {
+                        object.placement
+                    } else {
+                        Placement::IDENTITY
+                    },
+                });
+            }
+            plate.selection = plate.objects.first().map(|object| object.id);
+            self.plates.push(plate);
+        }
+        self.active = 0;
+        self.revision = self.revision.wrapping_add(1);
+        true
     }
 
     /// Renames a plate. Returns whether the name changed.

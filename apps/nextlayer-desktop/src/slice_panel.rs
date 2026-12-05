@@ -30,7 +30,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px, rgb,
 };
 use nextlayer_core::{Bed, Document, PlateId};
-use nextlayer_hfw::project::save_project;
+use nextlayer_hfw::project::save_document;
 use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_with_progress};
 
 use crate::picker::{download_dir, ensure_extension, suggested_name};
@@ -1353,7 +1353,9 @@ impl SlicePanel {
             return Err("no profile: cannot write a project yet".to_string());
         };
         let document = self.document.read(cx).clone();
-        save_project(&document, profile.settings(), path).map_err(|error| error.to_string())?;
+        // Every plate goes into the file, with its name and its lock (D82): a project that
+        // dropped the plates nobody was looking at would be a save that loses work.
+        save_document(&document, profile.settings(), path).map_err(|error| error.to_string())?;
         self.saved_project = Some(path.to_path_buf());
         self.save_error = None;
         Ok(path.to_path_buf())
@@ -2877,8 +2879,15 @@ mod tests {
             path.display()
         );
 
-        // The file is a project HFW can read back, with the object still on it.
-        let objects = nextlayer_hfw::project::open_project_default(&path).expect("reopen");
+        // The file is a project that reads back, with the object still on it. It is a
+        // container now (D82), so the reader is the one that handles both kinds.
+        let objects = match nextlayer_hfw::project::open_any_default(&path).expect("reopen") {
+            nextlayer_hfw::project::ProjectFile::Document(mut plates) => {
+                assert_eq!(plates.len(), 1);
+                plates.remove(0).objects
+            }
+            nextlayer_hfw::project::ProjectFile::Plate(objects) => objects,
+        };
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].name, "corner_cube.stl");
         assert!(
@@ -2978,8 +2987,84 @@ mod tests {
         app.update(|_| {});
 
         assert!(chosen.exists(), "no file at {}", chosen.display());
-        let objects = nextlayer_hfw::project::open_project_default(&chosen).expect("reopen");
-        assert_eq!(objects.len(), 1);
+        // A container now, so the reader is the container's (D82). A bare HFW project is
+        // still readable, and `open_any_default` picks whichever the file is.
+        let plates = match nextlayer_hfw::project::open_any_default(&chosen).expect("reopen") {
+            nextlayer_hfw::project::ProjectFile::Document(plates) => plates,
+            nextlayer_hfw::project::ProjectFile::Plate(objects) => {
+                panic!("a save wrote a bare plate ({} objects)", objects.len())
+            }
+        };
+        assert_eq!(plates.len(), 1);
+        assert_eq!(plates[0].objects.len(), 1);
+        assert_eq!(plates[0].name, "Plate 1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_plates_with_a_lock_survive_save_and_reopen() {
+        // Stage 10's done-when (D82): a two-plate project saves, reopens with both plates and
+        // their locks, and keeps each plate's objects on that plate.
+        let mut app = TestApp::new();
+        let document = document_with_two_plates(&mut app);
+        let locked = app.update_entity(&document, |document, _| {
+            let second = document.plates()[1].id();
+            document.set_plate_locked(second, true);
+            document.rename_plate(second, "Voron intake");
+            second
+        });
+        let _ = locked;
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-two-plates-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("two-plates.3mf");
+        window.update(|panel, _window, cx| panel.save_project_path(&path, cx).expect("the save"));
+
+        let plates = match nextlayer_hfw::project::open_any_default(&path).expect("reopen") {
+            nextlayer_hfw::project::ProjectFile::Document(plates) => plates,
+            nextlayer_hfw::project::ProjectFile::Plate(_) => panic!("not a container"),
+        };
+        assert_eq!(plates.len(), 2, "both plates are in the file");
+        assert_eq!(plates[0].name, "Plate 1");
+        assert_eq!(plates[1].name, "Voron intake");
+        assert!(!plates[0].locked);
+        assert!(plates[1].locked, "the lock is part of the document");
+        assert_eq!(plates[0].objects.len(), 1);
+        assert_eq!(plates[1].objects.len(), 1);
+
+        // And the same file made into a document: the plates come back with their names,
+        // their locks and their own objects.
+        let mut reopened = Document::new();
+        let loaded = plates
+            .into_iter()
+            .map(|plate| nextlayer_core::LoadedPlate {
+                name: plate.name,
+                locked: plate.locked,
+                objects: plate
+                    .objects
+                    .into_iter()
+                    .map(|object| nextlayer_core::LoadedObject {
+                        name: object.name,
+                        mesh: object.mesh,
+                        placement: object.placement,
+                    })
+                    .collect(),
+            })
+            .collect();
+        assert!(reopened.load_plates(loaded));
+        assert_eq!(reopened.plates().len(), 2);
+        assert_eq!(reopened.plate_name(), "Plate 1");
+        assert!(!reopened.plates()[0].locked());
+        assert!(reopened.plates()[1].locked());
+        assert_eq!(reopened.plates()[1].name(), "Voron intake");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

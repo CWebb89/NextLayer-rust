@@ -652,11 +652,26 @@ pub fn plate_from_document(
     document: &Document,
     settings: &Settings,
 ) -> Result<Option<Plate>, SliceError> {
-    if document.objects().is_empty() {
+    plate_from_objects(document.objects(), settings)
+}
+
+/// Copies one plate's objects onto an HFW plate, for the plates that are not active.
+pub fn plate_from_plate(
+    plate: &nextlayer_core::Plate,
+    settings: &Settings,
+) -> Result<Option<Plate>, SliceError> {
+    plate_from_objects(plate.objects(), settings)
+}
+
+fn plate_from_objects(
+    objects: &[Object],
+    settings: &Settings,
+) -> Result<Option<Plate>, SliceError> {
+    if objects.is_empty() {
         return Ok(None);
     }
     let mut plate = Plate::new(settings.clone());
-    for object in document.objects() {
+    for object in objects {
         let mesh = mesh_to_hfw(&object.mesh)?;
         // `add_positioned` tells HFW the placement is deliberate, so arranging the
         // plate later cannot silently move what the user placed.

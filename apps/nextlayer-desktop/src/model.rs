@@ -8,7 +8,7 @@ use std::path::Path;
 
 use nextlayer_core::ModelMesh;
 use nextlayer_hfw::load_model;
-use nextlayer_hfw::project::{ProjectObject, open_project_default};
+use nextlayer_hfw::project::{ProjectFile, ProjectObject, ProjectPlate, open_any_default};
 
 /// What a file turned out to be.
 pub enum Opened {
@@ -16,6 +16,8 @@ pub enum Opened {
     Model { name: String, mesh: ModelMesh },
     /// A saved plate: objects with the placements they were saved with.
     Project(Vec<ProjectObject>),
+    /// A saved document: every plate, with its name and its lock (D82).
+    Document(Vec<ProjectPlate>),
 }
 
 /// Name to show for a path: the file name, or the whole path if it has none.
@@ -40,8 +42,15 @@ pub fn open(path: impl AsRef<Path>) -> Result<Opened, String> {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case("3mf"))
     {
-        match open_project_default(path) {
-            Ok(objects) if !objects.is_empty() => return Ok(Opened::Project(objects)),
+        // This application's container first, then bare HFW projects: both are `.3mf` zips,
+        // and only the manifest tells them apart.
+        match open_any_default(path) {
+            Ok(ProjectFile::Document(plates)) if !plates.is_empty() => {
+                return Ok(Opened::Document(plates));
+            }
+            Ok(ProjectFile::Plate(objects)) if !objects.is_empty() => {
+                return Ok(Opened::Project(objects));
+            }
             // Falling through is deliberate: a plain 3MF is a mesh, not a broken
             // project, and the importer below is the right reader for it.
             _ => {}

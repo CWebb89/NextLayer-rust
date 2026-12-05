@@ -119,6 +119,154 @@ fn blend(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
 pub enum ViewportEvent {
     /// A plate's number badge was pressed: make that plate the active one.
     PlateSelected(PlateId),
+    /// One of the chrome buttons lying on a plate was pressed (D83).
+    PlateAction(PlateId, PlateAction),
+}
+
+/// The buttons Qt hangs down the right edge of every plate, in Qt's order (D83).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlateAction {
+    /// Remove the plate: refused for the last one.
+    Delete,
+    /// Auto-orient what is on the plate.
+    Orient,
+    /// Arrange what is on the plate so nothing overlaps.
+    Arrange,
+    /// Lock or unlock the plate.
+    Lock,
+    /// Rename, duplicate or clear it: the plate options menu.
+    Menu,
+    /// Add an empty plate after this one.
+    Add,
+}
+
+impl PlateAction {
+    /// The six slots, in Qt's order: the delete sits nearest the plate's back edge.
+    const ALL: [PlateAction; 6] = [
+        PlateAction::Delete,
+        PlateAction::Orient,
+        PlateAction::Arrange,
+        PlateAction::Lock,
+        PlateAction::Menu,
+        PlateAction::Add,
+    ];
+
+    /// The Material Symbols name, as Qt spells it.
+    fn icon(self, locked: bool) -> &'static str {
+        match self {
+            PlateAction::Delete => "delete",
+            PlateAction::Orient => "autorenew",
+            PlateAction::Arrange => "grid_view",
+            PlateAction::Lock => {
+                if locked {
+                    "lock"
+                } else {
+                    "lock_open"
+                }
+            }
+            PlateAction::Menu => "more_vert",
+            PlateAction::Add => "add",
+        }
+    }
+
+    fn enabled(self, plates: usize) -> bool {
+        !matches!(self, PlateAction::Delete) || plates > 1
+    }
+}
+
+/// Qt's `plateChrome`: the sizes everything on the bed plane is drawn at, scaled once for the
+/// bed the way the Qt application's `PartPlate::icon_scale_factor` does.
+struct ChromeMetrics {
+    icon: f32,
+    name_height: f32,
+    gap_left: f32,
+    gap_top: f32,
+    gap_y: f32,
+}
+
+impl ChromeMetrics {
+    /// `max(0.7, min(depth / 200, width * 0.2 / 22))`, Qt's own factor.
+    fn for_bed(bed: nextlayer_core::Bed) -> Self {
+        let scale = ((bed.depth_mm / 200.0).min(bed.width_mm * 0.2 / 22.0)).max(0.7);
+        Self {
+            icon: 16.0 * scale,
+            name_height: 9.0 * scale,
+            gap_left: 3.0 * scale,
+            gap_top: 6.0 * scale,
+            gap_y: 5.0 * scale,
+        }
+    }
+
+    /// The name's strip, in bed-plane millimetres, for a plate at `origin`.
+    fn name_rect(
+        &self,
+        origin: (f32, f32),
+        bed: nextlayer_core::Bed,
+        name: &str,
+    ) -> ([f32; 2], [f32; 2]) {
+        // Qt measures the name at a fixed reference size to get its aspect; a character count
+        // is the same estimate without a text layout in the render path.
+        let aspect = (name.chars().count() as f32 * 0.55).clamp(1.2, 6.0);
+        let width = self.name_height * aspect * 1.3;
+        let centre = [
+            origin.0 + bed.width_mm * 0.5,
+            origin.1 + bed.depth_mm + self.gap_top + self.name_height * 0.5,
+        ];
+        // Left-aligned at the plate's left corner: Qt's name starts there and runs right.
+        let centre = [
+            centre[0] - bed.width_mm * 0.5 + self.gap_left + width * 0.5,
+            centre[1],
+        ];
+        (centre, [width, self.name_height])
+    }
+
+    /// One icon square of the column, in bed-plane millimetres.
+    fn icon_rect(
+        &self,
+        origin: (f32, f32),
+        bed: nextlayer_core::Bed,
+        slot: usize,
+    ) -> ([f32; 2], [f32; 2]) {
+        let right = bed.width_mm + self.gap_left + self.icon * 0.5;
+        let base = bed.depth_mm - self.gap_top;
+        let step = self.icon + self.gap_y;
+        let centre = [
+            origin.0 + right,
+            origin.1 + base - (slot as f32 + 0.5) * step,
+        ];
+        (centre, [self.icon, self.icon])
+    }
+
+    /// The number's square: Qt keeps it at the bed's front-right corner.
+    fn number_rect(&self, origin: (f32, f32), bed: nextlayer_core::Bed) -> ([f32; 2], [f32; 2]) {
+        let centre = [
+            origin.0 + bed.width_mm - self.icon * 0.5 - self.gap_left * 2.0,
+            origin.1 + self.gap_left * 2.0 + self.icon * 0.5,
+        ];
+        (centre, [self.icon, self.icon])
+    }
+}
+
+/// One piece of chrome, projected: where its middle lands on screen and how many pixels a
+/// millimetre is there.
+struct ChromeSpot {
+    x: f32,
+    y: f32,
+    pixels_per_mm: f32,
+}
+
+/// One item of a plate's furniture, ready to draw: a name, a number, or one of the six
+/// buttons.
+struct Chrome {
+    plate: PlateId,
+    /// `Some` for a button, `None` for the plate's name and its number.
+    action: Option<PlateAction>,
+    /// The text, for the name and the number.
+    label: Option<String>,
+    spot: ChromeSpot,
+    active: bool,
+    enabled: bool,
+    locked: bool,
 }
 
 /// Which camera action a middle-button drag is performing.
@@ -127,6 +275,14 @@ enum Drag {
     Orbit,
     Pan,
 }
+
+/// How far the chrome on a plate sits above its face: Qt's `decalLift`, in millimetres. The
+/// bed's own face and the grid are coplanar with it otherwise.
+const CHROME_LIFT_MM: f32 = 0.25;
+
+/// How much lighter the chrome is than the bed's own face, so a button reads as something on
+/// the plate rather than a hole in it.
+const CHROME_LIFT: f32 = 0.10;
 
 /// What the pointer grabbed when the left button went down.
 enum DragSource {
@@ -337,6 +493,46 @@ impl ViewportView {
                     id
                 })
             }
+            Opened::Document(plates) => {
+                // A saved document replaces the plate list, names and locks included: that is
+                // what opening a project means, and adding its plates one by one to whatever
+                // was already open would be a merge nobody asked for (D82).
+                let loaded = plates
+                    .into_iter()
+                    .map(|plate| nextlayer_core::LoadedPlate {
+                        name: plate.name,
+                        locked: plate.locked,
+                        objects: plate
+                            .objects
+                            .into_iter()
+                            .map(|object| nextlayer_core::LoadedObject {
+                                name: object.name,
+                                mesh: object.mesh,
+                                placement: object.placement,
+                            })
+                            .collect(),
+                    })
+                    .collect::<Vec<_>>();
+                let first = self
+                    .document
+                    .update(cx, |document, cx| {
+                        document.load_plates(loaded);
+                        let first = document.selection();
+                        cx.notify();
+                        first
+                    })
+                    .or_else(|| self.document.update(cx, |document, _| document.selection()));
+                let Some(first) = first else {
+                    let message = format!("{} holds no objects", path.display());
+                    self.last_error = Some(message.clone());
+                    return Err(message);
+                };
+                self.preview.update(cx, |preview, cx| {
+                    preview.clear();
+                    cx.notify();
+                });
+                first
+            }
             Opened::Project(objects) => {
                 // A project already says where everything stands, so the placements
                 // are restored as they were saved, one command per object.
@@ -475,6 +671,45 @@ impl ViewportView {
 
         let selection = document.selection();
         let off_bed = document.objects_off_bed();
+        // The chrome lying on each plate: the name strip, the icon column and (once there is
+        // more than one plate) the number. Drawn as quads in the scene, as Qt draws its
+        // `BedQuad`s, so the model can hide them rather than the other way round (D83).
+        let chrome = ChromeMetrics::for_bed(bed);
+        // The buttons are the bed's own colour, lifted: a flat white plate over a dark bed
+        // read as five holes cut in the surface, which a capture showed.
+        let chrome_fill = blend(stage.plate, [1.0, 1.0, 1.0], CHROME_LIFT);
+        // Qt's chrome is `visible: root.mode !== "preview"`: in preview the plate is the
+        // subject and the buttons would be furniture over the print.
+        let furniture = !self.preview.read(cx).show();
+        let many = document.plates().len() > 1;
+        if furniture {
+            for plate in document.plates() {
+                let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
+                let (name_centre, name_size) = chrome.name_rect(origin, bed, plate.name());
+                scene.push_plane_rect(
+                    name_centre,
+                    name_size,
+                    chrome.name_height * 0.18,
+                    CHROME_LIFT_MM,
+                    chrome_fill,
+                );
+                for slot in 0..PlateAction::ALL.len() {
+                    let (centre, size) = chrome.icon_rect(origin, bed, slot);
+                    scene.push_plane_rect(
+                        centre,
+                        size,
+                        size[0] * 0.22,
+                        CHROME_LIFT_MM,
+                        chrome_fill,
+                    );
+                }
+                if many {
+                    let (centre, size) = chrome.number_rect(origin, bed);
+                    scene.push_plane_rect(centre, size, size[0] * 0.5, CHROME_LIFT_MM, chrome_fill);
+                }
+            }
+        }
+
         // The other plates' objects: drawn, not selectable. Then the active plate's, which
         // carry the selection and off-bed colours because those are facts about *it*.
         for plate in document.plates() {
@@ -525,65 +760,120 @@ impl ViewportView {
         scene
     }
 
-    /// One badge per plate, at the front-right corner of its bed, as Qt draws its numbers.
+    /// Where one plate-plane rectangle lands on screen: its middle, and the scale there.
     ///
-    /// Qt puts the number *on* the bed with a matrix transform; this draws it in the window
-    /// over the projected point, which is the same place and does not need text in the 3D
-    /// pipeline. Empty for a single-plate document: a number that only ever reads "1" is
-    /// chrome.
-    fn plate_badges(&self, cx: &App) -> Vec<(PlateId, String, f32, f32, bool)> {
-        let document = self.document.read(cx);
-        if document.plates().len() < 2 {
+    /// The glyphs and hit areas are 2D, so each one needs a screen point and a size. Qt
+    /// *projects* its quads and draws the item through a matrix; the same geometry here would
+    /// need a transform `div` cannot take, so the quads are drawn in the scene and the glyphs
+    /// sit upright over them — the plate's furniture is on the plate, the letters are readable.
+    fn spot(&self, centre_mm: [f32; 2], size_mm: [f32; 2]) -> Option<ChromeSpot> {
+        let (width_px, height_px, _) = self.canvas?;
+        let middle = glam::Vec3::new(centre_mm[0], centre_mm[1], CHROME_LIFT_MM);
+        let screen = self.camera.world_to_screen(middle, width_px, height_px)?;
+        // Pixels per millimetre, measured across the rectangle itself rather than inferred
+        // from the camera: the two axes have different foreshortening in a perspective view.
+        let across = glam::Vec3::new(
+            centre_mm[0] + size_mm[0] * 0.5,
+            centre_mm[1],
+            CHROME_LIFT_MM,
+        );
+        let edge = self.camera.world_to_screen(across, width_px, height_px)?;
+        let half_px = (edge - screen).length();
+        let pixels_per_mm = if size_mm[0] > 0.01 {
+            half_px / (size_mm[0] * 0.5)
+        } else {
+            0.0
+        };
+        Some(ChromeSpot {
+            x: screen.x,
+            y: screen.y,
+            pixels_per_mm,
+        })
+    }
+
+    /// Everything drawn on a plate's plane, for the window's overlay: the plate's name, its
+    /// six buttons and (once there is more than one plate) its number (D83).
+    fn plate_chrome(&self, cx: &App) -> Vec<Chrome> {
+        if self.preview.read(cx).show() {
+            // Qt's chrome is hidden in preview mode; the buttons would sit over the print.
             return Vec::new();
         }
-        let Some((width_px, height_px, _)) = self.canvas else {
-            return Vec::new();
-        };
+        let document = self.document.read(cx);
         let bed = document.bed();
-        let mut badges = Vec::new();
-        for (index, plate) in document.plates().iter().enumerate() {
+        let metrics = ChromeMetrics::for_bed(bed);
+        let many = document.plates().len() > 1;
+        let plates = document.plates().len();
+        let mut chrome = Vec::new();
+        for plate in document.plates() {
             let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
-            // The corner nearest the viewer, a little in from the edge. Qt names it
-            // "front-right" in bed coordinates; under this camera that is whichever corner
-            // projects lowest on the screen, so it is picked by projection rather than by a
-            // fixed pair of numbers — the plates sit at different depths.
-            let centre = glam::Vec3::new(
-                origin.0 + bed.width_mm * 0.5,
-                origin.1 + bed.depth_mm * 0.5,
-                0.0,
-            );
-            let mut best: Option<(f32, glam::Vec3)> = None;
-            for (x, y) in [
-                (0.0, 0.0),
-                (bed.width_mm, 0.0),
-                (bed.width_mm, bed.depth_mm),
-                (0.0, bed.depth_mm),
-            ] {
-                let corner = glam::Vec3::new(origin.0 + x, origin.1 + y, 0.0);
-                let Some(screen) = self.camera.world_to_screen(corner, width_px, height_px) else {
-                    continue;
-                };
-                if best.is_none_or(|(y_screen, _)| screen.y > y_screen) {
-                    best = Some((screen.y, corner));
+            let active = plate.id() == document.plate_id();
+            let (centre, size) = metrics.name_rect(origin, bed, plate.name());
+            if let Some(spot) = self.spot(centre, size) {
+                chrome.push(Chrome {
+                    plate: plate.id(),
+                    action: None,
+                    label: Some(plate.name().to_owned()),
+                    spot,
+                    active,
+                    enabled: true,
+                    locked: plate.locked(),
+                });
+            }
+            for (slot, action) in PlateAction::ALL.into_iter().enumerate() {
+                let (centre, size) = metrics.icon_rect(origin, bed, slot);
+                if let Some(spot) = self.spot(centre, size) {
+                    chrome.push(Chrome {
+                        plate: plate.id(),
+                        action: Some(action),
+                        label: None,
+                        spot,
+                        active,
+                        enabled: action.enabled(plates),
+                        locked: plate.locked(),
+                    });
                 }
             }
-            let Some((_, corner)) = best else {
-                continue;
-            };
-            // 14% of the way to the middle: inside the bed's outline, clear of the edge.
-            let corner = corner + (centre - corner) * 0.14;
-            let Some(screen) = self.camera.world_to_screen(corner, width_px, height_px) else {
-                continue;
-            };
-            badges.push((
-                plate.id(),
-                format!("{}", index + 1),
-                screen.x,
-                screen.y,
-                plate.id() == document.plate_id(),
-            ));
+            if many {
+                let (centre, size) = metrics.number_rect(origin, bed);
+                if let Some(spot) = self.spot(centre, size) {
+                    let index = document
+                        .plates()
+                        .iter()
+                        .position(|entry| entry.id() == plate.id())
+                        .unwrap_or(0);
+                    chrome.push(Chrome {
+                        plate: plate.id(),
+                        action: None,
+                        label: Some(format!("{}", index + 1)),
+                        spot,
+                        active,
+                        enabled: true,
+                        locked: plate.locked(),
+                    });
+                }
+            }
         }
-        badges
+        chrome
+    }
+
+    /// The badges the window would draw, for the tests that check every plate has one.
+    #[cfg(test)]
+    pub fn plate_chrome_for_test(
+        &self,
+        cx: &App,
+    ) -> Vec<(PlateId, Option<PlateAction>, f32, f32, bool)> {
+        self.plate_chrome(cx)
+            .into_iter()
+            .map(|chrome| {
+                (
+                    chrome.plate,
+                    chrome.action,
+                    chrome.spot.x,
+                    chrome.spot.y,
+                    chrome.active,
+                )
+            })
+            .collect()
     }
 
     /// Remembers where the canvas is, so a click can be turned into a ray.
@@ -1373,45 +1663,82 @@ impl Render for ViewportView {
                 )
             })
             .children(
-                self.plate_badges(cx)
+                self.plate_chrome(cx)
                     .into_iter()
-                    .map(move |(id, number, x, y, active)| {
+                    .enumerate()
+                    .map(move |(index, chrome)| {
+                        let palette = palette;
+                        let plate = chrome.plate;
+                        let action = chrome.action;
+                        let label = chrome.label.clone();
+                        // The button's own square is drawn in the scene; this is its glyph
+                        // and its hit area, in the plate's own scale.
+                        let size = chrome.spot.pixels_per_mm
+                            * if action.is_some() {
+                                // 16 mm at the plate's own factor: the scene quad's size.
+                                16.0
+                            } else {
+                                9.0
+                            };
+                        let side = size.max(12.0);
+                        let text = match (&label, action) {
+                            (Some(text), None) => text.clone(),
+                            (None, Some(action)) => action.icon(chrome.locked).to_string(),
+                            _ => String::new(),
+                        };
                         div()
                             .id(gpui::ElementId::Name(
-                                format!("plate-badge-{number}").into(),
+                                format!("plate-chrome-{index}").into(),
                             ))
                             .absolute()
-                            .left(px(x - 13.0))
-                            .top(px(y - 13.0))
-                            .w(px(26.0))
-                            .h(px(26.0))
+                            .left(px(chrome.spot.x - side * 0.5))
+                            .top(px(chrome.spot.y - side * 0.5))
+                            .w(px(side))
+                            .h(px(side))
                             .flex()
+                            .when(action.is_none(), |item| {
+                                // The name runs rightwards from its own left corner: a
+                                // centred box would put half of it over the bed.
+                                item.w(px(side * 6.0))
+                            })
                             .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .text_size(px(TypeScale::CAPTION))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(if active {
-                                palette.on_primary
+                            .when(action.is_some(), |item| {
+                                item.rounded(px(side * 0.22)).justify_center()
+                            })
+                            .when(action.is_none(), |item| item.justify_start())
+                            .text_size(px(if action.is_some() {
+                                side * 0.62
                             } else {
-                                palette.text
+                                side * 0.72
                             }))
-                            .bg(rgb(if active {
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(if chrome.active {
                                 palette.primary
                             } else {
-                                palette.surface_container
+                                palette.text_dim
                             }))
-                            .border_1()
-                            .border_color(rgb(palette.edge))
-                            .cursor_pointer()
+                            .when(action.is_some(), |item| {
+                                item.font_family(crate::icons::ICON_FAMILY)
+                                    .when(!chrome.enabled, |item| item.opacity(0.4))
+                                    .cursor_pointer()
+                            })
+                            .when(action.is_none(), |item| item.cursor_pointer())
+                            .child(text)
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_this, _event, _window, cx| {
-                                    cx.emit(ViewportEvent::PlateSelected(id));
+                                    match action {
+                                        Some(action) if chrome.enabled => {
+                                            cx.emit(ViewportEvent::PlateAction(plate, action))
+                                        }
+                                        Some(_) => {}
+                                        // The name is the plate's control: on the active
+                                        // plate it renames, on any other it switches.
+                                        None => cx.emit(ViewportEvent::PlateSelected(plate)),
+                                    }
                                     cx.stop_propagation();
                                 }),
                             )
-                            .child(number)
                     }),
             )
     }
@@ -2053,13 +2380,17 @@ mod tests {
             )
         });
 
-        assert_eq!(
+        // The plate, then the chrome lying on it, then the model: the chrome is drawn before
+        // the objects so the model can hide it (D83), so the model is the last `local.len()`
+        // vertices rather than everything after the plate.
+        assert!(
+            scene.mesh.len() >= PLATE_VERTICES + local.len(),
+            "the model is missing: {} vertices for {} of model",
             scene.mesh.len(),
-            PLATE_VERTICES + local.len(),
-            "one mesh, one object, on the plate"
+            local.len()
         );
-        // The plate is drawn first; the model is what comes after it.
-        for (index, vertex) in scene.mesh[PLATE_VERTICES..].iter().enumerate() {
+        let model_start = scene.mesh.len() - local.len();
+        for (index, vertex) in scene.mesh[model_start..].iter().enumerate() {
             let expected = transform.transform_point3(glam::Vec3::from(local[index]));
             let drawn = glam::Vec3::from(vertex.position);
             assert!(
@@ -2083,6 +2414,52 @@ mod tests {
             "the Stage 2 cube is the placeholder, on the plate"
         );
         assert!(scene.overlay.is_empty(), "no selection, no gizmo");
+    }
+
+    #[test]
+    fn every_plate_gets_its_name_and_buttons_on_its_own_plane() {
+        // Qt's `plateChrome` (D83): a name strip above the back edge, six buttons down the
+        // right edge, and a number at the front corner once there is more than one plate.
+        let (mut app, mut window, document, _preview) = open_viewport();
+        window.draw();
+        let one = window.read(|view, cx| view.plate_chrome_for_test(cx));
+        let names = one.iter().filter(|item| item.1.is_none()).count();
+        let buttons = one.iter().filter(|item| item.1.is_some()).count();
+        assert_eq!(names, 1, "one plate, one name, no number: {names} names");
+        assert_eq!(buttons, 6, "the six buttons are drawn");
+
+        let plate = app.update_entity(&document, |document, _| document.add_plate());
+        app.update_entity(&document, |document, _| {
+            assert!(document.set_active_plate(plate));
+        });
+        window.draw();
+        let two = window.read(|view, cx| view.plate_chrome_for_test(cx));
+        assert_eq!(two.iter().filter(|item| item.1.is_some()).count(), 12);
+        assert_eq!(
+            two.iter().filter(|item| item.1.is_none()).count(),
+            4,
+            "two names and two numbers"
+        );
+        // The active plate's items are the accent ones — its name, its six buttons and its
+        // number — and every spot is on screen.
+        assert_eq!(two.iter().filter(|item| item.4).count(), 8);
+        assert!(
+            two.iter()
+                .all(|item| item.2.is_finite() && item.3.is_finite()),
+            "a chrome item projected to nowhere"
+        );
+        // The two plates' names do not land on the same spot: each is on its own plane.
+        let name_spots: Vec<f32> = two
+            .iter()
+            .filter(|item| item.1.is_none())
+            .map(|item| item.2)
+            .collect();
+        assert!(
+            name_spots
+                .windows(2)
+                .any(|pair| (pair[0] - pair[1]).abs() > 50.0),
+            "the names are stacked on one spot: {name_spots:?}"
+        );
     }
 
     #[test]
