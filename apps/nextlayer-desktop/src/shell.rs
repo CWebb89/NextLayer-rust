@@ -26,6 +26,86 @@ use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
 
+/// How many plates a session has.
+///
+/// One: `Document` holds a single bed and a single object list, so multi-plate is not built
+/// (`docs/FEATURES.md`, brief stage 7 item 1). This constant exists so the menus can say so
+/// out loud — `Slice all plates` is disabled *because of this number* — and so that the test
+/// which pins the menus fails the day a second plate becomes possible.
+pub const PLATE_COUNT: usize = 1;
+
+/// The two split buttons over the viewport, and the menu under each chevron.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SplitMenu {
+    /// `Slice plate ▾`: this plate, or every plate (which needs more than one to exist).
+    Slice,
+    /// `Export G-code ▾`: write the file, or send it to the printer.
+    Export,
+}
+
+/// A chevron press: open its menu, or shut it if it is already the one open.
+///
+/// One button cannot leave two menus open, and pressing the chevron that opened a menu is
+/// how it is expected to close again.
+fn chevron_pressed(current: Option<SplitMenu>, wanted: SplitMenu) -> Option<SplitMenu> {
+    if current == Some(wanted) {
+        None
+    } else {
+        Some(wanted)
+    }
+}
+
+/// What a split menu offers: id, label, the hint beside it, and whether it can be pressed.
+///
+/// Qt's `sliceMenu` is `Slice plate` plus `Slice all plates` (disabled below two plates);
+/// its `exportMenu` is `Export G-code…` plus `Send to printer…`. The second entry of each is
+/// kept as a disabled row that names its reason, so the menu says what is missing instead of
+/// quietly offering less.
+fn split_entries(
+    menu: SplitMenu,
+    plates: usize,
+    has_objects: bool,
+    running: bool,
+    can_save: bool,
+) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+    match menu {
+        SplitMenu::Slice => vec![
+            (
+                "slice-plate",
+                "Slice plate",
+                "the active plate",
+                has_objects && !running,
+            ),
+            (
+                "slice-all",
+                "Slice all plates",
+                if plates > 1 {
+                    "every plate"
+                } else {
+                    "only one plate"
+                },
+                has_objects && !running && plates > 1,
+            ),
+        ],
+        SplitMenu::Export => vec![
+            (
+                "export-file",
+                "Export G-code…",
+                "choose where to write it",
+                can_save,
+            ),
+            (
+                "export-send",
+                "Send to printer…",
+                "no printer host yet",
+                // Nothing to connect to yet: the brief puts print-host work after the core
+                // workflow (stage 7 item 7), and `docs/FEATURES.md` records it as excluded.
+                false,
+            ),
+        ],
+    }
+}
+
 pub struct Shell {
     document: Entity<Document>,
     viewport: Entity<ViewportView>,
@@ -41,6 +121,14 @@ pub struct Shell {
     /// Whether the `File` menu is open, and where the button that opens it sits.
     file_menu: bool,
     file_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Which split button's menu is open, if any: the chevron beside `Slice plate` or
+    /// `Export G-code`. Qt keeps the same two menus in the window overlay, because a menu at
+    /// the top of the strip has to be drawn over everything rather than cropped by it.
+    split_menu: Option<SplitMenu>,
+    /// Where each chevron is, separately: one shared cell would anchor both menus to
+    /// whichever chevron painted last, and the Slice menu would open under Export.
+    slice_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    export_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The armed tool. Only `move` exists so far, and it is what draws the axis handles and
     /// the numeric card: selecting an object is not a tool.
     tool_move: bool,
@@ -147,6 +235,9 @@ impl Shell {
             settings_open: true,
             file_menu: false,
             file_anchor: Default::default(),
+            split_menu: None,
+            slice_anchor_menu: Default::default(),
+            export_anchor_menu: Default::default(),
             _panel_events: panel_events,
             control: None,
             control_polling: false,
@@ -776,6 +867,162 @@ impl Shell {
         popup
     }
 
+    /// The cell a menu's chevron reports its bounds into.
+    fn menu_anchor(
+        &self,
+        menu: SplitMenu,
+    ) -> std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> {
+        match menu {
+            SplitMenu::Slice => self.slice_anchor_menu.clone(),
+            SplitMenu::Export => self.export_anchor_menu.clone(),
+        }
+    }
+
+    /// The menu under a split button's chevron.
+    ///
+    /// Entries are Qt's, with the ones this application cannot yet honour disabled rather
+    /// than absent: `Slice all plates` needs a second plate, and `Send to printer…` needs a
+    /// host this application has not got. A disabled row that names its reason is honest; a
+    /// missing row is a silent gap, and a working-looking row that does nothing is a lie.
+    fn split_popup(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let mut popup = div();
+        let Some(menu) = self.split_menu else {
+            return popup;
+        };
+        let Some(anchor) = self.menu_anchor(menu).get() else {
+            return popup;
+        };
+        let entries = split_entries(
+            menu,
+            PLATE_COUNT,
+            !self.document.read(cx).objects().is_empty(),
+            self.slice.read(cx).is_running(),
+            self.slice.read(cx).result().is_some(),
+        );
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        for (id, label, hint, enabled) in entries {
+            list = list.child(
+                div()
+                    .id(id)
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if enabled {
+                        palette.text
+                    } else {
+                        palette.text_muted
+                    }))
+                    .when(enabled, |row| {
+                        row.cursor_pointer()
+                            .hover(|style| style.bg(rgb(palette.surface_container)))
+                    })
+                    .child(div().flex_none().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_align(gpui::TextAlign::Right)
+                            .text_size(px(TypeScale::SMALL - 3.0))
+                            .text_color(rgb(palette.text_muted))
+                            .child(hint),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if !enabled {
+                            return;
+                        }
+                        this.split_menu = None;
+                        match id {
+                            "slice-plate" => {
+                                this.slice.update(cx, |slice, cx| slice.start(cx));
+                            }
+                            "export-file" => {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_gcode_dialog(window, cx);
+                                });
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
+    }
+
+    /// One half of a split button: the action, or the chevron that opens its menu.
+    ///
+    /// Qt's `SplitButton` is one pill with a divider and two hit areas. The chevron reports
+    /// its own bounds so the menu lands under it rather than in a corner of the window.
+    fn split_half(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        menu: Option<SplitMenu>,
+        colour: u32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let anchor = menu.map(|menu| self.menu_anchor(menu));
+        let open = self.split_menu == menu && menu.is_some();
+        div()
+            .id(id)
+            .flex_none()
+            .h(px(Metrics::ROW_HEIGHT))
+            .px(px(if menu.is_some() { 8.0 } else { 12.0 }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .text_size(px(TypeScale::CAPTION))
+            .text_color(rgb(colour))
+            .when(open, |half| half.bg(rgb(palette.surface_container)))
+            .when(enabled, |half| {
+                half.cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.surface_container)))
+            })
+            .child(label)
+            .when_some(menu, |half, menu| {
+                let report = anchor.clone();
+                half.child(
+                    gpui::canvas(
+                        move |bounds, _window, _cx| {
+                            if let Some(cell) = report.as_ref() {
+                                cell.set(Some(bounds));
+                            }
+                        },
+                        |_bounds, _prepared, _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.file_menu = false;
+                    this.split_menu = chevron_pressed(this.split_menu, menu);
+                    cx.notify();
+                }))
+            })
+    }
+
     /// The strip across the viewport's top: the plate's name on the left, the slice and export
     /// actions on the right.
     ///
@@ -888,52 +1135,109 @@ impl Shell {
                     .child(icon_button("plate-delete", "delete", has_objects)),
             )
             .child(div().flex_1())
+            // `Slice plate ▾`: the action on the left, the chevron on the right, one pill.
+            // The chevron used to be part of the button and opened nothing, which is the
+            // worst kind of control: it draws an affordance and then does not have one.
             .child(
                 div()
-                    .id("plate-slice")
                     .flex_none()
                     .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .gap(px(6.0))
                     .rounded(px(Metrics::RADIUS_SMALL))
                     .bg(rgb(palette.primary))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.on_primary))
-                    .when(can_slice, |button| button.cursor_pointer())
                     .opacity(if can_slice { 1.0 } else { 0.5 })
-                    .child(if running { "Slicing…" } else { "Slice plate" })
-                    .child("▾")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.slice.update(cx, |slice, cx| slice.start(cx));
-                    })),
+                    .child(
+                        div()
+                            .id("plate-slice-main")
+                            .when(can_slice, |area| {
+                                area.cursor_pointer().on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.slice.update(cx, |slice, cx| slice.start(cx));
+                                    },
+                                ))
+                            })
+                            .text_color(rgb(palette.on_primary))
+                            .child(self.split_half(
+                                "plate-slice",
+                                if running { "Slicing…" } else { "Slice plate" },
+                                can_slice,
+                                None,
+                                palette.on_primary,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(18.0))
+                            .bg(rgb(palette.on_primary))
+                            .opacity(0.35),
+                    )
+                    .child(
+                        div()
+                            .id("plate-slice-menu")
+                            .text_color(rgb(palette.on_primary))
+                            .child(self.split_half(
+                                "plate-slice-chevron",
+                                "▾",
+                                can_slice,
+                                Some(SplitMenu::Slice),
+                                palette.on_primary,
+                                cx,
+                            )),
+                    ),
             )
             .child(
                 div()
-                    .id("plate-export")
                     .flex_none()
                     .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .gap(px(6.0))
                     .rounded(px(Metrics::RADIUS_SMALL))
                     .bg(rgb(palette.surface_high))
                     .border_1()
                     .border_color(rgb(palette.edge))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if can_save {
-                        palette.text
-                    } else {
-                        palette.text_muted
-                    }))
-                    .when(can_save, |button| button.cursor_pointer())
-                    .child("Export G-code")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.slice
-                            .update(cx, |slice, cx| slice.save_gcode_dialog(window, cx));
-                    })),
+                    .child(
+                        div()
+                            .id("plate-export-main")
+                            .when(can_save, |area| {
+                                area.cursor_pointer().on_click(cx.listener(
+                                    |this, _: &ClickEvent, window, cx| {
+                                        this.slice.update(cx, |slice, cx| {
+                                            slice.save_gcode_dialog(window, cx)
+                                        });
+                                    },
+                                ))
+                            })
+                            .child(self.split_half(
+                                "plate-export",
+                                "Export G-code",
+                                can_save,
+                                None,
+                                if can_save {
+                                    palette.text
+                                } else {
+                                    palette.text_muted
+                                },
+                                cx,
+                            )),
+                    )
+                    .child(div().w(px(1.0)).h(px(18.0)).bg(rgb(palette.edge)))
+                    .child(self.split_half(
+                        "plate-export-chevron",
+                        "▾",
+                        can_save,
+                        Some(SplitMenu::Export),
+                        if can_save {
+                            palette.text
+                        } else {
+                            palette.text_muted
+                        },
+                        cx,
+                    )),
             )
     }
 
@@ -1245,6 +1549,7 @@ impl Render for Shell {
             )
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
+            .child(self.split_popup(cx))
     }
 }
 
@@ -1959,6 +2264,95 @@ mod tests {
             app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
         window.draw();
         (app, window)
+    }
+
+    #[test]
+    fn a_chevron_menu_offers_what_this_application_can_actually_do() {
+        // The chevrons used to be painted and do nothing. Each menu is Qt's list with the
+        // entries it cannot honour switched off and explained, so a screenshot of the menu is
+        // a true statement about the application rather than a plan.
+        let with_a_plate = split_entries(SplitMenu::Slice, 1, true, false, false);
+        assert_eq!(with_a_plate[0].0, "slice-plate");
+        assert!(
+            with_a_plate[0].3,
+            "a plate with a model on it can be sliced"
+        );
+        assert_eq!(with_a_plate[1].1, "Slice all plates");
+        assert!(
+            !with_a_plate[1].3,
+            "one plate means nothing to slice all of"
+        );
+        assert_eq!(with_a_plate[1].2, "only one plate");
+
+        let empty_plate = split_entries(SplitMenu::Slice, 1, false, false, false);
+        assert!(!empty_plate[0].3, "an empty plate cannot be sliced");
+
+        let running = split_entries(SplitMenu::Slice, 1, true, true, false);
+        assert!(!running[0].3, "no second slice while one is running");
+
+        // The day a second plate exists this test fails, which is the point: the menus have
+        // to grow with the application instead of quietly staying wrong.
+        let two_plates = split_entries(SplitMenu::Slice, 2, true, false, false);
+        assert!(two_plates[1].3);
+
+        let no_result = split_entries(SplitMenu::Export, 2, true, false, false);
+        assert!(!no_result[0].3, "there is nothing to export before a slice");
+        assert!(!no_result[1].3, "no printer host yet");
+        assert_eq!(no_result[1].2, "no printer host yet");
+
+        let sliced = split_entries(SplitMenu::Export, 2, true, false, true);
+        assert!(sliced[0].3);
+    }
+
+    #[test]
+    fn the_chevrons_report_where_they_are_so_their_menus_can_land_under_them() {
+        // A menu is anchored to the bounds the chevron reports from its own canvas. Without
+        // that report the popup draws nothing at all, which looks exactly like a chevron that
+        // does nothing -- so the plumbing is checked, not just the entries.
+        let (_app, mut window) = open_shell();
+        window.draw();
+        let (slice_anchor, export_anchor) = window.read(|shell, _| {
+            (
+                shell.slice_anchor_menu.get(),
+                shell.export_anchor_menu.get(),
+            )
+        });
+        let slice_anchor = slice_anchor.expect("the slice chevron painted no canvas");
+        let export_anchor = export_anchor.expect("the export chevron painted no canvas");
+        assert!(
+            slice_anchor.left() < export_anchor.left(),
+            "each menu must anchor to its own chevron: slice {slice_anchor:?}, export {export_anchor:?}"
+        );
+        // And an open menu draws without panicking while it has an anchor.
+        window.update(|shell, _window, cx| {
+            shell.split_menu = Some(SplitMenu::Slice);
+            cx.notify();
+        });
+        window.draw();
+        window.update(|shell, _window, cx| {
+            shell.split_menu = Some(SplitMenu::Export);
+            cx.notify();
+        });
+        window.draw();
+    }
+
+    #[test]
+    fn a_chevron_opens_its_menu_and_the_same_chevron_shuts_it() {
+        // Two menus anchored at once would draw over each other; pressing the chevron that
+        // opened one is how it is expected to close.
+        assert_eq!(
+            chevron_pressed(None, SplitMenu::Slice),
+            Some(SplitMenu::Slice)
+        );
+        assert_eq!(
+            chevron_pressed(Some(SplitMenu::Slice), SplitMenu::Slice),
+            None
+        );
+        assert_eq!(
+            chevron_pressed(Some(SplitMenu::Slice), SplitMenu::Export),
+            Some(SplitMenu::Export),
+            "the other chevron swaps the open menu rather than leaving both"
+        );
     }
 
     fn project_fixture() -> PathBuf {

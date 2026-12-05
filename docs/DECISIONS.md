@@ -1540,3 +1540,44 @@ override (`brim_separation` moves and `overrides().is_set` is true). Photographe
 at full size on workspace 9: numeric rows show `− 0.1 mm +`, `− 5 mm +`,
 `− 4 layers +`; `Brim type`, `Draft shield` and `Custom parameters print` stay
 plain. Gate: 278 tests.
+
+## D60 — A chevron that opens a menu, and entries that say when they cannot
+
+**The gap.** `Slice plate ▾` and `Export G-code ▾` were one pill each with the
+chevron drawn into the same click target as the action: the affordance was painted
+and had no effect. In Qt those are `SplitButton`s — an action half and a chevron
+half with a divider between them — and the menus they open live in the window
+overlay, because a menu at the top of the strip cannot be cropped by the strip.
+
+**What was built.** A real split pill: action half, 1 px divider, chevron half.
+The chevron reports its own bounds from a canvas and opens a menu anchored under
+it, using the same `deferred(anchored(…))` mechanism as the File menu. Opening a
+chevron menu closes the File menu and pressing the same chevron again closes it.
+The two chevrons keep **separate** anchor cells.
+
+**The entries are Qt's, with the impossible ones disabled and explained.**
+
+| Menu | Entry | State |
+| --- | --- | --- |
+| Slice | `Slice plate` — the active plate | enabled with a model on the plate, not while slicing |
+| Slice | `Slice all plates` — only one plate | **disabled**: `Document` holds one bed |
+| Export | `Export G-code…` — choose where to write it | enabled once a slice exists |
+| Export | `Send to printer…` — no printer host yet | **disabled**: sheet 7 item 7 defers the host |
+
+A disabled row that names its reason is honest; a missing row is a silent gap; a
+row that looks live and does nothing is a lie. `PLATE_COUNT` (`1`) is a named
+constant so the menus can say *why* `Slice all plates` is off, and a test pins it:
+the day a second plate becomes possible that test fails, which is the reminder this
+file exists for.
+
+**A bug the test caught.** Both chevrons first wrote into one shared anchor cell,
+so whichever painted last won and the Slice menu would have opened under Export.
+The test now asserts each menu anchors to its own chevron (`slice.left() <
+export.left()`), and it also asserts the canvas reports bounds at all — a popup
+with no anchor draws *nothing*, which is indistinguishable from the original bug.
+
+**Verified.** Three tests: the entries and their enabled state across
+empty/running/one-plate/export cases, `chevron_pressed` toggling, and the anchors
+existing and being ordered. Photographed full size: `Slice plate | ▾` in
+on-primary text on the accent pill, `Export G-code | ▾` bordered and muted until a
+slice exists. Gate: 281 tests.

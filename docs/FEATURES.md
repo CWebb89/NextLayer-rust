@@ -17,7 +17,7 @@ Rules for this file:
   its row. The owner's requirement is parity, not an equivalent.
 
 Last reviewed: 2026-12-05. Gate that day: `tools/nl-build gate` — fmt, clippy
-`-D warnings`, **278 tests passing** (core 37, desktop 116, hfw 50, render 30,
+`-D warnings`, **281 tests passing** (core 37, desktop 119, hfw 50, render 30,
 viewport 45), measured with `cargo test --workspace`.
 
 **This file is the state. These three are the target and the route:**
@@ -68,7 +68,8 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Stepper parity detail: wheel / Up-Down stepping, commit on focus loss | not started | D59 names them; Return already commits |
 | Applied / partial / missing marking per setting | not started | brief stage 7 item 4: the page lists everything HFW's surface exposes, but does not say which of them HFW honours or partly honours |
 | Tool rail: Qt's full tool set | in progress | 6 buttons: move, drop-to-bed, duplicate, delete, frame, preview — Qt's rail carries far more (lay flat, orient, scale, supports, cut, colour, …) |
-| `Slice plate ⌄` / `Export G-code ⌄` chevrons | in progress | the chevron draws; the menu behind it is not built |
+| `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` and `Send to printer…` are drawn disabled with their reason |
+| Printer host: `Send to printer…` | intentionally excluded for now | brief stage 7 item 7; the menu entry says "no printer host yet" |
 | Plate selector lists plates | not started | one plate exists, so nothing to list |
 | Top/bottom view legend | not started | — |
 | Home and Device screens | intentionally excluded for now | they exist in Qt; not scheduled until the Model screen is at parity |
