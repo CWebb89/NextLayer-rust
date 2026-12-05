@@ -79,8 +79,20 @@ reads them. The library is read-only at the time of writing; the next piece of w
 - `docs/DEVELOPMENT.md` — how to build, time a slice, drive the window, where presets come from.
 - A number quoted anywhere names the command that produced it.
 
-## Look
+## Look — the rule, in the owner's words
 
-Match the Qt NextLayer (`~/dev/NextLayer/src/qt/qml`) — its theme tokens, metrics, layout and
-behaviour — rather than inventing. Mirror token *values*; never copy QML files (different
-licence). Read the QML before changing a panel, and prefer its structure over a new one.
+**"NextLayer should look and function exactly like NextLayer QML."** This is the owner's
+standing requirement, stated repeatedly; treat a visible difference as a bug in this
+application, not as a design choice. Concretely:
+
+- Before touching a panel or the shell, read the QML that draws the Qt application's version of
+  it (`~/dev/NextLayer/src/qt/qml/**`) and mirror its structure, its `Metrics.*` numbers and its
+  `Colors.*` roles. Mirror token *values*; never copy QML files (AGPL, different licence).
+- Compare **live, full size, on an empty workspace** — `hyprctl dispatch
+  'hl.dsp.focus({workspace=N})'`, launch, then `grim -g "9,49 1902x1022"`. The headless
+  `--smoke --shot` render is a second reference, not a substitute. Half-tiled windows hide
+  layout differences.
+- Do not substitute a different control for one Qt has. If a Qt control cannot be built yet,
+  say what is missing and record it in `docs/DECISIONS.md` — no silent replacements, no
+  "a button that does nothing is not a roadmap" shortcuts.
+- Record what changed and what still differs in `docs/DECISIONS.md`, in that order.
