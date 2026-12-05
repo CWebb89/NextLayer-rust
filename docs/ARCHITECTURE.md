@@ -1,0 +1,290 @@
+# Architecture
+
+Written 2026-12-05. Facts marked **(verified)** were read from source, crates.io
+metadata, or observed in a running build on this machine. Anything else is a plan.
+
+## Three projects
+
+| Project | Path | Relationship |
+| --- | --- | --- |
+| NextLayer-Rust (this) | `~/dev/NextLayer-rust` | new application |
+| NextLayer (Qt/QML) | `~/dev/NextLayer` | the application being replaced; untouched |
+| HFW (slicing engine) | `~/dev/HFW` | dependency; untouched |
+
+This directory is a git repository (`git init` on 2026-12-05, branch `main`) with
+**no commits and no remote** yet, at the owner's request.
+
+## What is built (Stages 1–4B)
+
+```
+apps/nextlayer-desktop        GPUI-CE application
+├── main.rs                   entry point, quit-on-last-window
+├── app.rs                    window options (title, app id, 1280x800 centred)
+├── model.rs                  load a file through HFW -> name + mesh
+├── shell.rs                  header / Objects | viewport | Transform / status bar
+├── transform_panel.rs        numeric position/rotation/scale fields (entity)
+└── viewport_view.rs          the 3D panel: GPU context, gizmo drag, paint_surface
+
+crates/nextlayer-core         document: objects, one Placement each, the mesh type,
+                              the bed, selection, commands, undo
+crates/nextlayer-viewport     camera, presets, projection, screen<->world, gizmo maths
+crates/nextlayer-render       wgpu pipelines: bed, grid, axes, model mesh, overlay lines
+└── src/shaders/*.wgsl        two small shaders (lit mesh, unlit lines)
+crates/nextlayer-hfw          HFW adapter: import (HFW -> mm triangles) and slicing
+                              (document -> HFW plate -> G-code -> verification)
+```
+
+Ownership after Stage 4B: `nextlayer-core::Document` is the single source of truth
+for what is on the plate. It lives in a GPUI entity created by the shell and is
+shared with the viewport (drawing, picking, dragging) and the transform panel
+(numbers). Both observe it, so a command from either one refreshes the other.
+
+Dependencies (verified on crates.io, 2026-12-05):
+
+| Cargo name | Package | Version | License | Why |
+| --- | --- | --- | --- | --- |
+| `gpui` | `gpui-ce` | 0.3.0 | Apache-2.0 | the UI framework |
+| `gpui_platform` | `gpui_ce_platform` | 0.3.0 | Apache-2.0 | picks the Linux backend (Wayland/X11 + wgpu) |
+| `gpui_ce_wgpu` | `gpui_ce_wgpu` | 0.3.0 | Apache-2.0 | GPUI's wgpu device + offscreen render target |
+| `wgpu` | `wgpu` | 29.x (locked 29.0.4) | MIT/Apache-2.0 | our own rendering |
+| `glam` | `glam` | 0.34 | MIT/Apache-2.0 | vectors/matrices for camera and projection |
+| `bytemuck` | `bytemuck` | 1.x | Zlib/MIT/Apache-2.0 | casting vertex structs to bytes |
+| `hfw-mesh` | `hfw-mesh` | path dep on `~/dev/HFW` | MIT OR Apache-2.0 | STL/3MF/OBJ import, topology diagnostics |
+
+`gpui_ce_wgpu` 0.3.0 links wgpu `^29.0.3`, so `nextlayer-render` must stay on
+**wgpu 29**: a different major version cannot share a `wgpu::Device`. Cargo
+unifies both requirements to 29.0.4, which is why the `Arc<wgpu::Texture>` from
+the render target can be handed to GPUI directly.
+
+## Data flow of one frame
+
+```
+ViewportView::render            (called by GPUI when the panel needs a frame)
+  └─ canvas(prepaint, paint)
+       prepaint:
+         WgpuContextHandle::from_window(window)     -> GPUI's device + queue
+         WgpuRenderTarget::new/resize(ctx, size)    -> offscreen texture
+         Renderer::new(ctx.device(), format, scene) -> pipelines, buffers (once)
+         Renderer::render(device, queue, view,
+                          w, h, camera.view_projection(aspect))
+                └─ wgpu render pass: clear, meshes, stage lines (depth-tested),
+                   then overlay lines with the depth test off (the gizmo)
+         returns SurfaceSource::Texture { texture, size }
+       paint:
+         window.paint_surface(bounds, source)       -> GPUI composites it
+         window.on_mouse_event(..)                  -> orbit/pan/zoom, gizmo drag
+```
+
+No pixels cross the CPU: the texture GPUI composites is the texture we rendered
+into.
+
+Camera state lives in `nextlayer-viewport`, is independent of GPUI and wgpu, and
+never touches model placement: an orbit changes `Camera`, and the only thing that
+changes a placement is a command on the document.
+
+### A model, from disk to screen (Stage 4A)
+
+```
+argv path ──► model::load
+                └─ nextlayer_hfw::load_model
+                     └─ hfw_mesh::Mesh::load_model    (STL / 3MF / OBJ)
+                        └─ Point3::to_mm()            (i64 nanometres -> f64 mm)
+                     └─ flat-shade: 3 vertices per triangle, one face normal
+                └─ ModelMesh { positions, normals, min_mm, max_mm }
+              ──► placement_on_bed(mesh, bed)                (centred, resting on Z = 0)
+              ──► Document::add_placed(name, mesh, placement) -> ObjectId
+                                                             (one Add command)
+              ──► Document::select(Some(id))
+              ──► camera.frame_box(object.world_bounds())
+              ──► every frame: scene.push_mesh(positions, normals, placement.matrix(), colour)
+              ──► left click: camera.pixel_ray -> raycast_transformed(.., placement.matrix())
+
+**The unit trap**: HFW keeps coordinates as `i64` nanometres (`1 mm = 1 000 000`).
+A 20 mm cube is `20 000 000` units. Everything crosses into `f32` millimetres
+exactly once, inside `nextlayer-hfw`, and there is a test that a 20 mm cube
+measures 20 mm rather than 20 000 000.
+
+**Why flat shading**: STL carries per-face normals and HFW's meshes are indexed.
+Keeping the index buffer and averaging normals would round the corners of a cube.
+A model is expanded to three vertices per triangle at load time, which costs
+memory but gives correct faceted look; crease-aware smoothing is a later
+optimisation, not a correctness fix.
+
+### A transform, from mouse to document (Stage 4B)
+
+```
+left press
+  ├─ a gizmo handle under the pointer?
+  │    └─ Gizmo::pick(ray, camera, w, h)     screen-space hit test, 9 px tolerance
+  │       └─ GizmoDrag::begin(..)            anchor on the handle's axis/plane
+  └─ otherwise the object's body?
+       ├─ select it, then
+       └─ FreeDrag::begin(z, translation, ray)   anchor = ray ∩ horizontal plane
+  │   (mouse move, button down)
+  ├─ Handle/Body::translation(ray, snap_mm)  -> preview placement
+  ├─ scene rebuild uses the preview          -> drawn immediately
+  ├─ Escape -> preview dropped, nothing recorded
+  └─ release -> Document::set_placement(id, preview)  -> exactly one command
+```
+
+Typed numbers and stepper buttons call the same `Document::set_placement`, so the
+panel, the gizmo and (Stage 5) HFW's `Plate::set_placement` see one transform per
+object and one undo entry per edit.
+
+### Slicing, from the document to verified G-code (Stage 5A)
+
+```
+Profile::from_bundle(dir, machine, process, filament)
+  └─ hfw_config::{Bundle::discover, Bundle::load}      -> PrinterConfig
+     └─ Settings::new(wall_width, 2) + apply_printer   -> the plan settings
+        └─ layer heights and print order come from the same PrinterConfig
+
+plate_from_document(&Document, &Settings)
+  └─ mesh_to_hfw(ModelMesh)          flat triangles (f32 mm) -> Mesh (i64 nm)
+  └─ Plate::add_positioned(name, mesh)
+  └─ Placement ──► MeshTransform     field copy; both document `T*Rz*Ry*Rx*S`
+     (a test compares the two matrices entry by entry)
+
+slice_document(&Document, &Profile)
+  └─ Plate::slice_using(settings, first, layer, order)   -> Job { layers, … }
+  └─ hfw_gcode::generate_with_extras(&job.layers, &config, name, &Extras{..})
+     └─ config.keep_position = true    a plate prints where it sits
+  └─ hfw_gcode::verify(&text, &config) -> VerifyReport { layers, moves, errors, … }
+```
+
+The writer's default is to centre the print on the bed. That is right for a
+command-line tool slicing one loose model and wrong for a plate: two objects would
+land on each other and one object would ignore the position the user dragged it to.
+So the adapter sets `keep_position`; HFW then refuses an object that is off the bed
+(`OutsideBedShape`) instead of quietly moving it — a test pins that down.
+
+## Camera surface (Stage 3)
+
+| Need | API |
+| --- | --- |
+| named views | `Camera::preset(ViewPreset::{Isometric,Top,Bottom,Front,Back,Left,Right})` |
+| projection | `Camera::{projection_mode,set_projection,toggle_projection}` + `Projection` |
+| framing | `Camera::frame_box(min, max)`, driven by `F` over the selection or the whole plate |
+| picking | `Camera::pixel_ray(x, y, w, h) -> Ray`, `raycast_transformed(ray, positions, matrix, max) -> Option<Hit>` |
+| overlays/tests | `Camera::world_to_screen(p, w, h) -> Option<Vec2>` |
+
+Two rules worth keeping:
+
+- The up vector is derived from the pitch: world Z normally, +Y for a top view and
+  -Y for a bottom one. Looking straight down Z is undefined otherwise, and a top
+  view has to show +X right and +Y up.
+- Orthographic is built to match the perspective view's size at the target
+  distance, so toggling `P` does not jump.
+
+The toolbar chips, the number keys and the later keyboard/menu entry points all
+call the same methods, so there is one behaviour, not three.
+
+## Coordinate system
+
+Millimetres, **Z up**, right-handed, bed on `Z = 0`, **origin at the bed's
+front-left corner**: the plate spans `0..width` x `0..depth` (220 x 220 mm from
+this machine's printer profile). That is the printer's own convention — HFW's
+`bed_shape` starts at `0x0` and so does the G-code — so a value that is right here
+goes to HFW unchanged.
+
+`nextlayer_core::Bed` holds the size and is the only place the frame is stated;
+`Camera::isometric_over_bed` puts the camera over its middle, and
+`Scene::stage(width, depth)` draws it. The camera is an orbit camera (target,
+distance, yaw, pitch).
+
+The projection keeps the bed horizontally framed: below 1:1 aspect the vertical
+field of view widens (`Camera::vertical_fov`), so a tall narrow panel shows the
+whole 220 mm bed instead of cropping it.
+
+## Scene contents (Stage 2)
+
+- Bed outline: 220 mm square.
+- Grid: 10 mm steps, every fifth line brighter, centre lines skipped (axes there).
+- Axes: 60 mm from the origin — longer than the 30 mm test cube so they stay visible.
+- Test cube: 30 mm, sitting exactly on `Z = 0`, lit by one directional light plus
+  a sky term.
+
+Deliberate Stage 2 limits: no backface culling (a wrong winding would hide faces
+and be hard to diagnose), no MSAA, no picking, single static scene uploaded once.
+
+## Planned direction (Stages 5+)
+
+```
+nextlayer-desktop (GPUI-CE)
+       |
+       +----> nextlayer-core        (document/workspace state, commands, undo)
+       |          |
+       |          +----> nextlayer-hfw ----> HFW Rust crates (path dependency)
+       |          |
+       |          +----> nextlayer-project
+       |
+       +----> nextlayer-viewport ----> camera, picking, gizmos
+       |
+       +----> nextlayer-render     ----> wgpu 29, scene snapshots only
+```
+
+Rules:
+
+- **One source of truth.** `hfw_plate::Plate` is the candidate canonical document
+  (objects, volumes, placements, per-object settings, project save/open).
+  Application state is UI state: selection, camera, panels, drag previews.
+- The renderer never owns model state; it receives a snapshot and draws it.
+- A committed drag becomes exactly the transform HFW receives for slicing.
+- No `hfw-capi`, no `extern "C"`, no subprocess scraping: HFW is a Rust dependency.
+
+## HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
+
+| Need | API |
+| --- | --- |
+| Load a model | `hfw_mesh::Mesh::load_model(path)`, `load_stl`, `load_3mf`, `from_stl_bytes`, `load_3mf_objects` |
+| Mesh geometry for preview | `Mesh::vertices()`, `triangles()`, `xy_bounds_mm()`, `z_bounds()`, `transformed(MeshTransform)` |
+| Plate/objects/volumes | `hfw_plate::{Plate, PlateObject, PlateVolume, ObjectId, VolumeId, Bed}`, `Plate::new(Settings)`, `add_on_bed`, `set_placement`, `set_enabled`, `add_volume`, `remove_volume` |
+| Slicing | `Plate::slice()`, `hfw_plate::slice_placed`, `slice_placed_with_progress` (per-object progress, cancellable by returning `false`) |
+| Planned toolpaths | `hfw_engine::Job { layers: Vec<PlannedLayer>, stats, volume, skipped }` |
+| G-code | `hfw_gcode::writer::generate*`, `hfw_gcode::verify::verify(&str, &PrinterConfig) -> VerifyReport` |
+| Profiles | `hfw_config::{Bundle, presets::resolved_config, audit}` |
+| Project file | `Plate::to_project / from_project`, `save_project / open_project` (3MF part `Metadata/hfw_project.xml`, version 11) |
+| Snapshot/undo base | `hfw_plate::PlateSnapshot` |
+
+HFW forbids `unsafe` workspace-wide (`unsafe_code = "forbid"`); all of the above
+is safe Rust.
+
+## Verification today
+
+- **138 tests** (`cargo test --workspace`): bed/document/placement/undo (24),
+  camera/presets/projection/picking/gizmo and bed-drag maths (45), scene and GPU
+  layout (18), HFW import + unit conversion + slicing and G-code verification (15),
+  GPUI input, shortcuts, selection, gizmo drag, body drag, edit keys, import
+  placement and numeric fields (36).
+- Live run on this machine: window opens, renders, resizes, closes cleanly, no
+  stderr output and no wgpu validation panic. A 1200x800 capture was checked
+  against the camera maths: the cube's top face measured 83x42 px against a
+  predicted 84x45 px at 500 mm and 40° field of view. HFW's own `cone.stl`
+  fixture loads and replaces the test cube (verified: the cube's colour is absent,
+  the cone's lit faces present, bed and grid untouched).
+- Stage 5A (headless): HFW's `cone.stl` slices through
+  `nextlayer_hfw::slice::slice_document` with the demo preset bundle, the written
+  G-code passes HFW's own `verify`, and moving the object 40 mm on the plate moves
+  the verified bounding box by 40 mm. The slice suite runs in ~20 s; most of that is
+  HFW's wall generation (roughly triangles x layers).
+- Stage 4B capture (948x1058 window at +9+13): clear `14,16,19`, grid `51,56,66`,
+  major grid `76,84,97`, bed `106,114,127`, selected cone in three lit blue
+  shades, and the gizmo overlay as red `227,76,82`, green `87,202,107` and amber
+  `183,157,89` lines. Those overlay colours are the proof that the always-on-top
+  pipeline runs, because no other element uses them.
+
+## Open questions
+
+1. GPUI Kit (widgets/docking) does not support GPUI-CE — `DECISIONS.md` D2.
+2. Whether this repository gets a remote and first commit.
+3. Hyprland tiles the window; a floating rule belongs in `dotfiles`.
+4. Rotation/scale gizmo handles. Rotation and scale are edited numerically today;
+   the rotate ring and scale boxes are their own stage when moving is settled.
+5. **Coordinate frame (needs the owner's decision, Stage 5B).** The viewport's bed
+   is 220 mm centred on the origin; HFW's bed comes from the profile and its origin
+   is the front-left corner (the demo machine: 0..220). Objects therefore have to be
+   moved by the bed centre to be on HFW's bed. Either the application adopts the
+   profile's bed frame (recommended: one frame everywhere, bed drawn from the
+   profile, matches Orca/PrusaSlicer) or the document keeps a centred frame and the
+   adapter applies a documented offset to the whole plate. Doing both silently is
+   exactly the second transform the brief forbids.

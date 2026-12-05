@@ -1,0 +1,25 @@
+[package]
+name = "nextlayer-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# GPUI-CE is published as `gpui-ce` and imported as `gpui`.
+gpui = { package = "gpui-ce", version = "0.3.0" }
+# Selects the windowing/rendering backend for the host OS.
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+# GPUI's own wgpu device/queue plus the offscreen render target we draw into.
+gpui_ce_wgpu = "0.3.0"
+
+glam.workspace = true
+nextlayer-core = { path = "../../crates/nextlayer-core" }
+nextlayer-hfw = { path = "../../crates/nextlayer-hfw" }
+nextlayer-render = { path = "../../crates/nextlayer-render" }
+nextlayer-viewport = { path = "../../crates/nextlayer-viewport" }
+
+[dev-dependencies]
+# Headless windows + simulated input, so the viewport's input handling is testable
+# without a display. Feature unification means the binary still links the same crate.
+gpui = { package = "gpui-ce", version = "0.3.0", features = ["test-support"] }

@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/nextlayer-desktop",
+    "crates/nextlayer-core",
+    "crates/nextlayer-hfw",
+    "crates/nextlayer-render",
+    "crates/nextlayer-viewport",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+# 3D maths. Chosen over hand-rolled matrices because camera bugs are expensive
+# to find and glam is the de facto standard in the wgpu ecosystem.
+glam = "0.34"
+
+# GPU structs -> bytes. Only derives `Pod`/`Zeroable`, no unsafe written by us.
+bytemuck = { version = "1", features = ["derive"] }
+
+# Must match what `gpui_ce_wgpu` 0.3.0 links, or the `wgpu::Device` types differ.
+wgpu = "29"

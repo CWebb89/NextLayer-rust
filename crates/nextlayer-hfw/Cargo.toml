@@ -1,0 +1,28 @@
+[package]
+name = "nextlayer-hfw"
+description = "Adapter from HFW's Rust API to what the application needs. Never the C ABI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The document's mesh type: importing produces it, slicing consumes it.
+nextlayer-core = { path = "../nextlayer-core" }
+# HFW is pinned by revision, not by a path: a path dependency is not portable and
+# would make this repository buildable only on the machine it was written on
+# (docs/DECISIONS.md D15). Bump the rev deliberately, and run the gate after.
+#
+# - hfw-mesh:   STL/3MF/OBJ import, topology diagnostics, repairs
+# - hfw-plate:  the plate document, objects, placements, per-object settings
+# - hfw-engine: settings, layer planning types, print order
+# - hfw-config: preset bundles, PrinterConfig, the settings surface
+# - hfw-gcode:  the G-code writer and its independent verifier
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-mesh" }
+hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-plate" }
+hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-engine" }
+hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-config" }
+hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-gcode" }
+
+[dev-dependencies]
+glam.workspace = true

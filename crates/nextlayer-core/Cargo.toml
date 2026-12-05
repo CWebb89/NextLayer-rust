@@ -1,0 +1,10 @@
+[package]
+name = "nextlayer-core"
+description = "Application document state: objects, placements, selection and undo."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true

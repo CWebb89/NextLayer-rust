@@ -1,0 +1,533 @@
+# Decisions
+
+Each entry: the decision, the evidence it rests on, what was rejected, and what
+it costs. Evidence is dated so it can be re-checked.
+
+## D1 — UI framework: GPUI-CE 0.3.0 (accepted, 2026-12-05)
+
+Use the community fork published as `gpui-ce` (imported as `gpui`) plus
+`gpui_ce_platform`.
+
+Evidence (primary sources, 2026-12-05):
+
+- crates.io: `gpui-ce` 0.3.0, Apache-2.0, published 2026-10-20,
+  `rust-version = 1.95`; repo `github.com/gpui-ce/gpui-ce`, not archived,
+  last push 2026-12-03.
+- `docs/platforms.md` in the crate: Linux = Wayland or X11, **wgpu over Vulkan
+  or OpenGL**, Swash glyph rasterization.
+- Dependency graph: `gpui_ce_platform` → `gpui_ce_linux` → optional
+  `gpui_ce_wgpu` (wgpu ^29.0.3).
+- Local toolchain 1.100.1 ≥ 1.95; Arch has wayland 1.26, xkbcommon 1.13, x11,
+  xcb, fontconfig, Mesa 26.3 with `vulkan-intel` on this Intel CometLake GPU.
+- `cargo check` + `cargo build` + running the binary worked here (see D5).
+
+Rejected: egui/Slint/Tauri (owner excluded them); Zed's own `gpui`/`gpui-pre`
+(see D2 — no custom-GPU path, blade renderer).
+
+Cost: young project (first published 2025-12), small API churn risk, one
+maintainer group. Mitigation: versions are pinned in `Cargo.toml`, and the
+application code only touches GPUI at the widget/shell edge.
+
+**Zed ancestry, stated accurately:** GPUI originated in Zed and GPUI-CE is a
+fork of it. There is Zed code lineage. A standalone app needs no Zed editor, Zed
+account or Zed runtime, but a "zero Zed lineage" requirement would not be met by
+GPUI-CE.
+
+## D2 — GPUI Kit is *not* compatible with GPUI-CE 0.3.0 (blocker, needs owner decision)
+
+The brief pairs GPUI-CE with GPUI Kit (`gpui-component`). Current releases do
+not support that pairing. Evidence from crates.io dependency metadata:
+
+| GPUI Kit | depends on | renderer on Linux |
+| --- | --- | --- |
+| `gpui-component` 0.12.0 / 0.11.0 / 0.10.0 (also aggregate crate `gpui-kit` 0.12.0) | `gpui-base` + **`gpui-pre` 0.3.1x** (Zed's published gpui) or **`gpui-fast`** (longbridge fork) | blade → Vulkan (not wgpu) |
+| `gpui-component` 0.5.0 / 0.4.0 | `gpui` 0.2.2 (Zed's gpui) | blade → Vulkan (not wgpu) |
+| none | `gpui-ce` | — |
+
+Cargo treats `gpui-ce` and `gpui-pre` as different crates, so "both" would mean
+two frameworks and two windows-worth of state in one process. GPUI Kit's
+`gpui-pre` stack has no `WgpuContextHandle`/device sharing, so a wgpu viewport
+would have to be rendered offscreen and copied through CPU memory each frame —
+not acceptable for a slicer preview.
+
+Consequences:
+
+- Stage 2's viewport is only proven on GPUI-CE, so that is the base chosen.
+- Widgets/docking: build the handful we need on GPUI-CE for now; re-evaluate
+  GPUI Kit if it gains a GPUI-CE backend (`gpui-base` is already an abstraction
+  layer, so this is plausible but not promised).
+- **The owner should confirm this split**, because it means "GPUI-CE + GPUI Kit"
+  becomes "GPUI-CE now, Kit later if it catches up".
+
+## D3 — wgpu is pinned to 29.x (confirmed in Stage 2)
+
+`gpui_ce_wgpu` 0.3.0 depends on `wgpu ^29.0.3`; latest wgpu on crates.io is
+31.0.1. A different wgpu major cannot share the `wgpu::Device`. Cargo resolved
+both requirements to 29.0.4, and `Arc<wgpu::Texture>` from `WgpuRenderTarget`
+type-checks as the `SurfaceSource::Texture` GPUI paints — so the sharing works
+with no conversion layer. Upgrade wgpu only when GPUI-CE moves.
+
+## D4 — Viewport integration: GPUI's device + offscreen texture (built and verified)
+
+Verified by building it: the cube, bed, grid and axes render on this machine's
+Intel UHD (Vulkan) inside the GPUI window, with zero stderr output and no wgpu
+validation panic. The API used, from `gpui_ce_wgpu` 0.3.0:
+
+- `WgpuContextHandle::from_window(&Window) -> Option<Self>` (Linux: no feature flag)
+- `.device()`, `.queue()`, `.texture_format()`, `.adapter_info()`, `.device_lost()`,
+  `.is_same_device()`
+- `WgpuRenderTarget::new(&ctx, Size<DevicePixels>)`, `.resize()`, `.view()`,
+  `.texture()`, `.size()`, `.format()`
+- `gpui::Window::paint_surface(bounds, SurfaceSource::Texture { texture, size })`
+
+Chosen path (also documented in GPUI-CE's own example
+`crates/gpui_wgpu/examples/custom_gpu.rs`):
+
+1. `WgpuContextHandle::from_window(window)` — borrow GPUI's device/queue.
+2. `WgpuRenderTarget::new(context, size)` — our own colour texture, at
+   `viewport_size * scale_factor`.
+3. Render the scene into it; hand `target.surface()` to GPUI as a child element.
+4. Recreate target on size change, drop derived resources on device loss.
+
+Rejected: owning a second `wgpu::Instance` and surface (two devices, two Vulkan
+contexts, no compositing path inside GPUI); CPU readback into a `RenderImage`
+(slow, no depth buffer sharing, defeats the point).
+
+Cost: everything we draw lives in an offscreen pass, so GPUI's own clipping,
+blending and HiDPI scaling apply to the composited texture only. That is the
+same trade-off Zed's own editor viewport makes.
+
+Notes from the build:
+
+- We use a `canvas(prepaint, paint)` element rather than the `Surface` child
+  element, because prepaint is where the final bounds are known and the render
+  target must be sized to them.
+- The target is sized `bounds * scale_factor`, clamped to at least 1 pixel: GPUI
+  can ask for a 0-pixel panel while one is collapsing, and wgpu rejects a
+  zero-sized attachment.
+- Device loss and context replacement drop the pipelines and target rather than
+  trying to reuse them.
+- glam 0.34 moved `look_at_rh`/`perspective_rh` into modules:
+  `glam::camera::rh::view::look_at_mat4` and
+  `glam::camera::rh::proj::directx::perspective` (directx = clip depth 0..1, Y up,
+  which is what wgpu expects).
+- wgpu 29 made `depth_write_enabled` and `depth_compare` `Option<...>`.
+
+## D5 — Stage 1 gate result (2026-12-05)
+
+Commands, from `~/dev/NextLayer-rust`:
+
+```
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo check --workspace   # ok, 5m36s
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo build -p nextlayer-desktop  # ok, 8m37s
+./target/debug/nextlayer-desktop
+```
+
+Observed: window titled `NextLayer-Rust` mapped after ~4 s; layout verified from
+a screenshot histogram (background `#14161a`, panels `#1b1e24`, border
+`#2b2f38`, accent text pixels present); resizing to 900x600 reflows (fixed
+240 px side panels, viewport absorbs the rest); closing the window ends the
+process (`QuitMode::LastWindowClosed`); no output on stderr.
+
+Known gap: until the app id was set, the window's Wayland app id was empty and
+Hyprland ignored the requested 1280x800 centred size. `WindowOptions::app_id`
+is now `nextlayer-rust` (verified: `hyprctl clients` reports `class=
+"nextlayer-rust"`). Hyprland still tiles the window because no floating rule
+exists for that class; adding one is a `dotfiles`/Hyprland change, not an
+application change, so it is left to the owner.
+
+## D6 — HFW stays a path dependency, never a copied fork
+
+`~/dev/HFW` (version 0.8.0, `unsafe_code = "forbid"`) is consumed with a Cargo
+path dependency during development. No HFW source is copied here, and no HFW
+change is made until an existing public API is proven insufficient — in which
+case the smallest addition is proposed in the HFW repo, not patched around here.
+
+## D7 — Ownership split for the document model
+
+`hfw_plate::Plate` (objects, volumes, placements, per-object settings, plate
+metadata, project read/write) is the intended canonical model; NextLayer-Rust
+holds UI/workspace state only. Revisit if the application needs a document
+concept HFW's plate cannot express — with a written mapping, never a second
+transform for display.
+
+## D8 — The projection keeps the bed horizontally framed
+
+In a tiled, narrow window (this machine put the app in a 948x1022 slot) a fixed
+vertical field of view crops the 220 mm bed. Measured before the fix: the bed
+edges were outside the viewport. So `Camera::vertical_fov` widens the vertical
+angle whenever the viewport is narrower than 1:1, keeping the *horizontal*
+framing constant.
+
+Rejected: auto-fitting the camera to the bed on every resize (fights the user's
+zoom) and locking the vertical angle (crops the bed). Tests assert the four bed
+corners stay on screen at aspects 0.3, 0.49, 1.0, 1.78 and 2.4.
+
+## D9 — Viewport input is tested through GPUI's headless harness
+
+No pointer-injection tool exists on this machine (`ydotool`, `wtype`, `xdotool`
+are not installed), so a scripted real middle-drag is not possible. Instead
+`apps/nextlayer-desktop` has `gpui` as a dev-dependency with `test-support` and
+five tests that open a headless window, paint one frame (so the canvas has a
+hitbox), and dispatch real `MouseDownEvent`/`MouseMoveEvent`/`MouseUpEvent`/
+`ScrollWheelEvent` through GPUI's own dispatch path.
+
+That covers the wiring (hitbox, listeners, entity updates, `cx.notify`) but not
+the GPU: a headless window has no wgpu context, so `draw()` returns `None` there.
+GPU correctness is verified by running the binary and checking the screenshot's
+pixels (see D10).
+
+## D10 — How a GPU frame is verified without vision
+
+The default session model cannot see images, so a capture is checked
+numerically: crop the window from a `shot full` screenshot, histogram the
+viewport region, and look for the exact expected colours.
+
+| Element | Expected RGB | Where it comes from |
+| --- | --- | --- |
+| clear colour | `14,16,19` | clear value 0.055/0.063/0.075 |
+| grid | `51,56,66` | `GRID_COLOR` (unlit line shader passes it through) |
+| major grid | `76,84,97` | `GRID_MAJOR_COLOR` |
+| bed outline | `106,114,127` | `BED_COLOR` |
+| cube | three faces, e.g. `216,149,63` / `150,103,44` / `93,65,27` | `CUBE_COLOR` times three different light terms |
+| axes | `217,64,64` / `76,191,89` / `76,127,242` | axis colours |
+
+Three distinct cube shades plus a working depth buffer is the evidence that
+geometry, normals, lighting and depth are all correct. A mis-wound cube, a
+missing light or a broken depth test all show up as missing or identical shades.
+
+## D11 — Named views are angles plus a derived up vector
+
+`ViewPreset` stores yaw/pitch pairs in degrees; the camera derives its up vector
+from the pitch (world Z normally, +Y at a top view, -Y at a bottom view).
+
+Rejected: clamping the top view to 89.9° so world Z stays usable. It looks almost
+right, but "almost axis-aligned" is wrong for measuring, and it would put the
+plate 0.1° off in every top-view screenshot.
+
+A drag clamps pitch to ±89.9°, so orbiting away from a vertical preset leaves the
+singular zone immediately and the up vector returns to Z. Tested: presets put the
+expected axes on screen for all seven views, and dragging out of a top view
+restores the normal up vector.
+
+## D12 — Orthographic matches the perspective framing
+
+The orthographic box is sized from the current distance and field of view
+(`half_height = distance * tan(fov / 2)`), so switching projection keeps the scene
+the same size and only removes depth scaling. Rejected: a fixed orthographic size
+(the view jumps on toggle) and a separate zoom for the two modes (two states to
+keep in sync).
+
+Near/far stay 1 mm / 10 000 mm in both modes. Orthographic depth is linear, so
+precision is not a concern, and the same planes mean the same clipping rules.
+
+## D13 — Screen/world conversion landed with Stage 3, not Stage 4
+
+`Camera::pixel_ray` and `Camera::world_to_screen` are needed for Stage 4 picking,
+but they are pure maths and testable now, so they were written and tested with the
+other camera work: centre pixel → view direction, corner pixel misses the target,
+round-trip world → screen → ray misses by less than 0.05 mm, points behind the
+camera return `None`. Stage 4 only has to intersect the ray with a mesh.
+
+## D14 — Two layout lessons from Stage 3 live testing
+
+1. `size_full()` on a child of a flex row means "100 % of the row", not "what is
+   left". The viewport therefore lives inside a `flex_1()` wrapper in
+   `shell.rs`. Symptom when it is missing: the canvas is wider than the panel and
+   the scene is drawn at the wrong aspect ratio before being clipped.
+2. GPUI can render one or two frames at a transient window size while the
+   compositor finishes a resize (observed: a 1904x1024 frame for a 948x1022
+   window). It self-corrects, but it makes an immediate screenshot misleading —
+   wait ~2 s before capturing, or a numeric pixel check will be measuring the
+   wrong rectangle.
+
+## D15 — HFW is consumed now, as a path dependency
+
+Stage 4 depends on `hfw-mesh` only. Checked 2026-12-05: HFW is at 0.8.0 on
+`master`, clean, with its own gate ("86 sections, all passing",
+`fish scripts/test-hfw.fish`) and 309/372 settings coverage. Nothing had to be
+built or changed first; a throwaway crate loaded a real STL through it in 222 µs
+and `cargo` cached the compile in seconds.
+
+Neither HFW nor the old NextLayer is a prerequisite in the "must be finished"
+sense:
+
+- HFW needs to be *good at slicing* by Stage 5, and it already is for one
+  extruder/material. Stage 4 needs only its mesh importer.
+- NextLayer is a behaviour reference for Stage 7/8. It already slices with HFW,
+  which is useful evidence that HFW's API is honest.
+
+What this costs: a path dependency is **not portable**. `~/dev/HFW` must exist on
+any machine that builds this repository, so `Cargo.lock` alone does not pin the
+engine. Before the first commit or any CI, pin HFW by revision:
+
+```toml
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "<commit>" }
+```
+
+That is a one-line change in `crates/nextlayer-hfw/Cargo.toml`, deliberately
+deferred until the owner commits.
+
+## D16 — Models are flat-shaded at load time
+
+`nextlayer-hfw` expands an indexed HFW mesh into three vertices per triangle with
+one face normal, instead of keeping the index buffer and averaging vertex
+normals.
+
+Rejected: smooth normals — they round the corners of a cube, which is wrong for a
+slicer (walls and flats are the geometry that matters). Smooth shading belongs
+behind a crease angle later, if at all.
+
+Cost: three times the vertex memory of an indexed upload (a 100k-triangle model
+is ~10 MB of GPU buffer instead of ~4 MB). Acceptable until a real print-sized
+model says otherwise; the fix is angle-based normals, not a redesign.
+
+## D17 — Units cross exactly once, in the adapter
+
+HFW stores coordinates as `i64` nanometres (`Coord`, 1 mm = 1 000 000). The
+renderer works in `f32` millimetres. The conversion happens only in
+`nextlayer-hfw` (`Point3::to_mm()`), and a test asserts a 20 mm cube measures
+20.0 mm rather than 20 000 000.
+
+Rejected: keeping nanometres in the renderer (f32 cannot represent 20 000 000 mm
+precisely, and every shader constant would need rescaling).
+
+## D18 — Picking is a CPU ray against triangles, not an AABB
+
+`Camera::pixel_ray` builds a world-space ray; `raycast_triangles` runs
+Möller–Trumbore over the model's triangles and returns the nearest hit; both faces
+count, because imported meshes are not always wound consistently and a slicer must
+select a part from either side.
+
+Rejected: a bounding-box test (selects a model when you click the empty corner of
+its box — wrong on a diagonally placed part), and GPU ID picking (more moving
+parts than the problem needs at this size).
+
+Cost: O(triangles) per click on the CPU, single-threaded. A 100k-triangle model is
+about a millisecond; a BVH is the fix if a real model makes it visible.
+
+## D19 — Selection is a colour, not a second pass
+
+The selected model is re-uploaded with a highlight colour. No outline pass, no
+silhouette shader.
+
+Cost: selecting re-uploads the mesh buffer (a few MB, once per click). Rejected
+for now because an outline needs a second pipeline, a widened mesh and depth
+tricks — worth it when the visual is judged, not when selection first works.
+
+## D20 — One `Placement` per object, owned by `nextlayer-core`
+
+`nextlayer-core::Placement { translation_mm, rotation_deg, scale }` is the only
+transform in the application. The renderer multiplies the mesh by
+`Placement::matrix()`, picking transforms triangles by the same matrix, the panel
+edits its components, and Stage 5 will convert it to HFW's `Plate::set_placement`.
+
+Rotation order is explicit and tested: scale first, then rotation about world X,
+then Y, then Z, then the translation (right-to-left matrix product
+`T * Rz * Ry * Rx * S`). Rejected: glam's `EulerRot` enum as the public
+convention — it hides the order behind a three-letter name, and the order is
+exactly the thing a user notices when two rotation fields are non-zero.
+
+Cost: `nextlayer-core` depends on `nextlayer-hfw` for the mesh type. Accepted
+because "a loaded model" must have one definition; the adapter stays the only
+crate that touches HFW's API.
+
+## D21 — Undo stores both sides of every edit
+
+`Command::{SetPlacement, Add, Delete}` carries `before`/`after` (or the object and
+its index). `Document` keeps the live objects, the selection, an undo stack and a
+redo stack; only `Document` mutates objects, so a change without an undo entry is
+impossible by construction.
+
+Consequences that matter:
+
+- A drag moves a **preview** outside the document and commits once on release, so
+  one drag is one undo step, not one per mouse move (test:
+  `a_gizmo_drag_moves_the_object_and_records_one_undo_step`).
+- `set_placement` refuses invalid placements (zero scale, NaN) and records nothing
+  when the value did not change.
+- A new command clears the redo branch; undo/redo over a five-command sequence is
+  tested to return exactly the initial and final documents.
+- Deleting the selection clears the selection; undoing the delete restores the
+  object at its old index.
+
+## D22 — The gizmo is screen-sized and picked in screen space
+
+`Gizmo::screen_sized(camera, origin, viewport_height, aspect)` sets the handle
+length to `camera.world_per_px(..) * 80`, so the gizmo is about the same size on
+screen at any zoom. Picking projects the handles and measures distance from the
+pointer: 9 px from a line for axes, inside the projected quad for planes.
+
+Rejected: a fixed world-space radius (a speck when zoomed out, swallowing the
+model when zoomed in) and GPU ID picking (more moving parts than a three-handle
+problem needs).
+
+Plane handles whose normal points away from the eye by more than ~81° are neither
+drawn nor picked: seen edge-on a quad is a one-pixel line that steals clicks from
+the axis behind it.
+
+The gizmo hangs at the **centre of the object's bounds**, not at the model's own
+origin: many STLs have their origin in a corner, and an origin-anchored gizmo
+would float off the object.
+
+Translate only, for now. Rotation and scale are typed this stage; a rotate ring
+needs its own angle-drag maths and is better judged once moving is settled.
+
+## D23 — The gizmo is drawn by an always-on-top line pipeline
+
+`nextlayer-render` has a third pipeline: the same line shader and vertex layout,
+but `depth_compare: Always` and `depth_write_enabled: false`, fed from
+`Scene::overlay`. The gizmo sits inside the object it moves; a depth-tested gizmo
+is invisible exactly when it is needed.
+
+Cost: one more pipeline and one more buffer. Rejected: offsetting the handles
+along the view direction (a magic number that breaks at grazing angles) and
+drawing the gizmo as a second render pass (a second pass clears or reloads the
+depth buffer for no benefit).
+
+## D24 — Snapping: 1 mm, Alt to disable, arrows to nudge
+
+Gizmo drags snap the **movement** (not the absolute position) to 1 mm. Holding
+Alt during the drag disables snapping. Arrow keys nudge the selection 1 mm in X/Y,
+PageUp/PageDown in Z. `snap(0.0)` and `snap(NaN)` mean "no snapping", so the same
+code path serves both.
+
+Rejected for now: a snapping UI setting and modifier combos for 0.1/10 mm. One
+predictable step beats a matrix of shortcuts; the setting belongs with the
+settings panel in a later stage.
+
+## D25 — Numeric fields are hand-rolled, because GPUI-CE has no text input
+
+Checked in `gpui-ce` 0.3.0: keystrokes, IME plumbing and `TextInputConfiguration`
+exist as platform machinery, but there is no `TextInput` element and no editable
+text buffer. Stage 4B therefore has a small one in `transform_panel.rs`: click a
+value, digits/dot/minus are appended, Backspace deletes, Enter commits, Escape
+cancels, `−`/`+` step the value.
+
+Deliberate limits: one number per field (a second dot or minus is ignored), no
+caret movement, no selection, no clipboard. Enough for "type 42.5" without
+pretending to be a text editor.
+
+The character source is `Keystroke::key_char` when the platform supplies it, with
+a single printable key name as fallback — GPUI's test harness sends keys without
+`key_char`, and a field that cannot be typed into in a test is a field whose
+typing path is untested.
+
+## D26 — Duplicate offsets the copy by 10 mm and names it "… copy"
+
+`Document::duplicate` copies mesh and placement, gives the copy a fresh id, moves
+it `DUPLICATE_OFFSET_MM = 10` mm along X and names it `<original> copy`, then
+selects it. It is recorded as one `Add` command.
+
+Rejected: placing the copy exactly on top (invisible result, and the click picks
+whichever happens to be first) and auto-arranging copies on the bed (a packing
+problem, not a duplicate command).
+
+## D27 — The model body itself is draggable (bed-plane move)
+
+Pressing on an object's body and dragging slides it across the bed, exactly the
+move behaviour of Orca and PrusaSlicer. Priority on a left press: gizmo handle
+first (it is drawn on top and is the precise tool), then the body. Pressing a body
+also selects that object immediately, so what is moving is visible; a press that
+never moves commits nothing.
+
+The drag plane is the **horizontal plane through the object's own base**
+(`z = translation.z`), not `z = 0`: a lifted model still follows the pointer
+exactly, and a model on the bed gets the bed plane for free. Only X and Y are
+taken from the plane hit; Z is untouched, so a careless drag can never leave a
+model floating (lifting stays on the Z handle, the panel, or PageUp/PageDown).
+
+`FreeDrag::begin` returns `None` when the press ray is parallel to the plane (a
+perfectly horizontal view, i.e. the horizon of a flat side view), where sliding
+has no defined answer; such a press degrades to selection only.
+
+Rejected: constraining the body drag to the bed outline (the document does not
+know the bed size yet — that belongs with settings validation in a later stage),
+and a separate "move tool" mode (Orca has one, but with a single tool available a
+mode switch is one more state to explain; when rotate/scale tools exist, the
+gizmo mode selector arrives with them).
+
+## D28 — The mesh type lives in the document crate, not the adapter
+
+`ModelMesh` moved from `nextlayer-hfw` to `nextlayer-core`. Import produces it, the
+document stores it, the renderer draws it, and the adapter converts it back into
+HFW's indexed nanometre mesh when a slice needs a plate.
+
+Why the move: slicing needs the *document* (objects plus placements) to build an
+HFW plate, and `Placement` is `nextlayer-core`'s type. If the adapter depended on
+the document while the document depended on the adapter for `ModelMesh`, Cargo
+would see a cycle. Moving the mesh out breaks it and leaves `nextlayer-core` with
+one dependency (`glam`), which also makes its 21 tests run instantly.
+
+Dependency direction is now: `desktop → {core, viewport, render, hfw}`,
+`hfw → core`, `core → glam`. The brief's suggested `core → hfw` arrow is not
+possible with a document-level slice API, and it is the API that matters.
+
+## D29 — Stage 5A slicing: profile, plate, writer, verifier
+
+`nextlayer_hfw::slice` has four public pieces: `Profile::from_bundle`,
+`plate_from_document`, `slice_document` and `SliceResult` (layers, G-code text,
+HFW's `VerifyReport`, filament, time, elapsed ms).
+
+Deliberate choices:
+
+- **Three HFW crates, one adapter.** `hfw-config` resolves presets,
+  `hfw-plate`/`hfw-engine` plan, `hfw-gcode` writes and verifies. No geometry,
+  infill or G-code logic is written here; that is the engine's job.
+- **`Settings::apply_printer` is the only bridge from profile to plan.** It is the
+  reader HFW's own CLI and C ABI use, so a key that reaches one front end reaches
+  this one.
+- **`keep_position = true` when writing.** HFW's default recentres the print on the
+  bed. On a plate that is wrong twice over: several objects would collapse onto one
+  another, and moving one object would not change the G-code. With
+  `keep_position`, an off-bed object is an `OutsideBedShape` error — loud, which is
+  what the brief asks for.
+- **Verification is part of the result, not a separate step.** `slice_document`
+  returns HFW's `VerifyReport` next to the text; `SliceResult::is_verified()` is
+  what the interface will show. A writer that returns Ok is not evidence.
+- **The placement reaches HFW as a field copy.** Both documents document the same
+  order (`T * Rz * Ry * Rx * S`), and
+  `the_placement_and_hfws_transform_are_the_same_matrix` compares the two 4x4
+  matrices entry by entry, so the claim cannot drift silently.
+
+Cost: slicing a 20 mm cone at 0.20 mm takes ~20 s of CPU in HFW. That is why the
+UI wiring (Stage 5B) must run it off the UI thread with progress and cancellation,
+and why the tests slice squashed models.
+
+## D30 — The bed frame is the printer's frame, everywhere
+
+Adopted after Stage 5A exposed the mismatch: the viewport drew a bed centred on
+`(0, 0)` while HFW's bed comes from the profile with its origin at the front-left
+corner, so an object in the middle of the screen was off the plate as far as the
+engine was concerned.
+
+Now: `nextlayer_core::Bed { width_mm, depth_mm }`, origin at the front-left corner,
+default 220 x 220 (this machine's profile). `Document` carries it,
+`Camera::isometric_over_bed` looks at its middle, `Scene::stage(width, depth)`
+draws it, the axes start at its corner, and the grid covers `0..width` by
+`0..depth`. The document's `set_bed` is printer state, not an undoable edit.
+
+Rejected: keeping a centred display frame and offsetting the plate in the adapter
+(one more transform between "what you see" and "what slices", and two frames to
+get wrong), and keeping the bed out of the document (the viewport would need the
+profile, which is the shell's job in Stage 5B).
+
+Cost: every coordinate in the tests moved by the bed centre, and the default camera
+target is no longer the world origin. That is a one-time cost; the alternative is a
+permanent one.
+
+## D31 — HFW pinned by revision, fixtures copied in
+
+Before the first commit, `crates/nextlayer-hfw` switched from path dependencies to
+HFW pinned at
+`rev = 5502f460682cc33f7c560e0c44f5fa3eb4052a45`
+(`https://github.com/CWebb89/HFW`, MIT OR Apache-2.0). A path dependency would have
+made the repository buildable only on this machine — the D15 risk, now retired.
+
+The slicing tests also need a model and a preset bundle, so `fixtures/` holds copies
+of HFW's `cone.stl`, `cube_20mm_binary.stl` and the three `demo` presets, with a
+README naming their origin and licence. They are data, not code: no HFW source is
+vendored, and the copies keep the gate runnable on a clone.
+
+Cost: two places to update if HFW's fixtures change deliberately, and a rev bump is
+a deliberate act (`cargo update` plus the full gate) rather than automatic.

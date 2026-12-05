@@ -1,0 +1,246 @@
+//! The application shell: header, side panels, 3D viewport, status bar.
+//!
+//! The shell owns the `Document` entity and hands it to the viewport and the
+//! transform panel. Both observe it, so a command from either one updates the
+//! other without the shell passing messages around.
+
+use std::path::PathBuf;
+
+use gpui::{
+    AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
+};
+
+use nextlayer_core::{Document, ObjectId};
+
+use crate::transform_panel::TransformPanel;
+use crate::viewport_view::ViewportView;
+
+const HEADER_H: f32 = 48.0;
+const STATUS_H: f32 = 28.0;
+const SIDE_PANEL_W: f32 = 240.0;
+
+const BG: u32 = 0x14161a;
+const PANEL_BG: u32 = 0x1b1e24;
+const BORDER: u32 = 0x2b2f38;
+const TEXT: u32 = 0xe6e8ec;
+const TEXT_DIM: u32 = 0x9aa2af;
+const ACCENT: u32 = 0x4f9cf9;
+const ROW_SELECTED_BG: u32 = 0x2b3b52;
+
+pub struct Shell {
+    document: Entity<Document>,
+    viewport: Entity<ViewportView>,
+    panel: Entity<TransformPanel>,
+}
+
+impl Shell {
+    pub fn new(cx: &mut Context<Self>, model: Option<PathBuf>) -> Self {
+        let document = cx.new(|_| Document::new());
+        let viewport = cx.new(|cx| ViewportView::new(cx, document.clone()));
+        let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
+
+        if let Some(path) = model {
+            viewport.update(cx, |viewport, cx| {
+                if let Err(message) = viewport.load_model(&path, cx) {
+                    // The viewport keeps the message for the status bar; the terminal
+                    // gets it too, because a launch argument that silently fails is
+                    // the worst kind of quiet.
+                    eprintln!("nextlayer: {message}");
+                }
+            });
+        }
+
+        Self {
+            document,
+            viewport,
+            panel,
+        }
+    }
+
+    /// One row in the objects list. Clicking it selects that object.
+    fn object_row(
+        id: ObjectId,
+        label: String,
+        selected: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(("object", id.get() as usize))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_3()
+            .py_1()
+            .text_sm()
+            .when(selected, |row| row.bg(rgb(ROW_SELECTED_BG)))
+            .cursor_pointer()
+            .child(label)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_DIM))
+                    .child(id.to_string()),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.document.update(cx, |document, cx| {
+                    document.select(Some(id));
+                    cx.notify();
+                });
+                cx.notify();
+            }))
+    }
+
+    fn objects_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        let rows: Vec<(ObjectId, String, bool)> = {
+            let document = self.document.read(cx);
+            let selection = document.selection();
+            document
+                .objects()
+                .iter()
+                .map(|object| {
+                    (
+                        object.id,
+                        format!("{} · {} tris", object.name, object.triangle_count()),
+                        Some(object.id) == selection,
+                    )
+                })
+                .collect()
+        };
+
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .w(px(SIDE_PANEL_W))
+            .bg(rgb(PANEL_BG))
+            .border_r_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_xs()
+                    .text_color(rgb(TEXT_DIM))
+                    .child("Objects"),
+            );
+
+        if rows.is_empty() {
+            return panel.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_sm()
+                    .text_color(rgb(TEXT_DIM))
+                    .child("No objects loaded"),
+            );
+        }
+
+        for (id, label, selected) in rows {
+            panel = panel.child(Self::object_row(id, label, selected, cx));
+        }
+        panel
+    }
+
+    fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let document = self.document.read(cx);
+        let objects = document.objects().len();
+        let undo = document.undo_depth();
+        let redo = document.redo_depth();
+        let next_undo = document
+            .next_undo_label()
+            .map(|label| format!("undo {label}"))
+            .unwrap_or_else(|| "no history".to_string());
+        let status = self.viewport.read(cx).status_text(cx);
+        div()
+            .h(px(STATUS_H))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_3()
+            .bg(rgb(PANEL_BG))
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .text_xs()
+            .text_color(rgb(TEXT_DIM))
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(status)
+                    .child(format!("Plate: {objects}"))
+                    .child(format!("Undo: {undo} · Redo: {redo} ({next_undo})")),
+            )
+            .child("Del delete · Ctrl+D duplicate · Ctrl+Z undo · Ctrl+Shift+Z redo")
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG))
+            .text_color(rgb(TEXT))
+            .text_sm()
+            .child(header())
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .overflow_hidden()
+                    .child(self.objects_panel(cx))
+                    // The viewport fills the space the two fixed panels leave. It needs
+                    // an explicit `flex_1` wrapper: the viewport's own root is
+                    // `size_full()`, which against a flex row means "100% of the row",
+                    // not "what is left".
+                    .child(
+                        div()
+                            .flex_1()
+                            .h_full()
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .child(self.viewport.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .h_full()
+                            .w(px(SIDE_PANEL_W))
+                            .bg(rgb(PANEL_BG))
+                            .border_l_1()
+                            .border_color(rgb(BORDER))
+                            .child(self.panel.clone()),
+                    ),
+            )
+            .child(self.status_bar(cx))
+    }
+}
+
+fn header() -> impl IntoElement {
+    div()
+        .h(px(HEADER_H))
+        .flex()
+        .items_center()
+        .justify_between()
+        .px_4()
+        .bg(rgb(PANEL_BG))
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_xl().text_color(rgb(ACCENT)).child("NextLayer"))
+                .child(div().text_sm().text_color(rgb(TEXT_DIM)).child("Rust")),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(TEXT_DIM))
+                .child("Stage 4B — import, select, transform"),
+        )
+}

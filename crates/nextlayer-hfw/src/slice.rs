@@ -1,0 +1,580 @@
+//! Slicing: the document on the bed, through HFW, to verified G-code.
+//!
+//! This is Stage 5 in one place. Three steps, in the order HFW wants them:
+//!
+//! 1. [`Profile`] resolves a printer/process/filament preset bundle into the one
+//!    `PrinterConfig` a job is written with, plus the `Settings` a slice is planned
+//!    with. Both come from HFW, so a number means the same thing here as it does in
+//!    `hfw`.
+//! 2. [`plate_from_document`] copies the application's objects into an
+//!    `hfw_plate::Plate`. Each object's `Placement` becomes HFW's `MeshTransform`,
+//!    which documents the same order (`T * Rz * Ry * Rx * S`) — that is what makes
+//!    "the transform you see is the transform that slices" true rather than
+//!    hopeful.
+//! 3. [`slice_document`] plans the plate, writes G-code and **verifies** it with
+//!    HFW's own checker. A writer that returns is not evidence; the report is.
+
+#![forbid(unsafe_code)]
+
+use std::fmt;
+use std::path::Path;
+use std::time::Instant;
+
+use hfw_config::{Bundle, PrinterConfig};
+use hfw_engine::{MeshTransform, PlateOrder, Settings};
+use hfw_gcode::VerifyReport;
+use hfw_mesh::{Mesh, Point3, Triangle};
+use hfw_plate::{Plate, PlateError};
+use nextlayer_core::{Document, ModelMesh, Object};
+
+/// Everything a slice needs that is not geometry: the printer, the process and the
+/// material, resolved from a preset bundle.
+#[derive(Debug)]
+pub struct Profile {
+    config: PrinterConfig,
+    settings: Settings,
+}
+
+impl Profile {
+    /// Resolves three preset names from a bundle directory.
+    pub fn from_bundle(
+        root: impl AsRef<Path>,
+        machine: &str,
+        process: &str,
+        filament: &str,
+    ) -> Result<Self, SliceError> {
+        let bundle = Bundle::discover(root.as_ref()).map_err(SliceError::Config)?;
+        let loaded = bundle
+            .load(machine, process, filament)
+            .map_err(SliceError::Config)?;
+        Self::from_config(loaded.into_config())
+    }
+
+    /// Builds the slice settings from a resolved printer configuration.
+    ///
+    /// `Settings::apply_printer` is the one reader every front end uses, so the
+    /// extrusion width, wall count, layer limits and speeds are exactly what the
+    /// profile says rather than a second set of numbers this application invented.
+    pub fn from_config(config: PrinterConfig) -> Result<Self, SliceError> {
+        if !config.layer_height.is_finite() || config.layer_height <= 0.0 {
+            return Err(SliceError::Profile(format!(
+                "profile '{}' has no usable layer height ({})",
+                config.name, config.layer_height
+            )));
+        }
+        let mut settings = Settings::new(config.wall_width.max(0.1), 2);
+        settings.apply_printer(&config);
+        Ok(Self { config, settings })
+    }
+
+    /// The printer configuration the G-code is written with.
+    pub fn config(&self) -> &PrinterConfig {
+        &self.config
+    }
+
+    /// The plan settings the slice is computed with.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// First layer height, in millimetres.
+    pub fn first_layer_height_mm(&self) -> f64 {
+        if self.config.first_layer_height > 0.0 {
+            self.config.first_layer_height
+        } else {
+            self.config.layer_height
+        }
+    }
+
+    /// Layer height, in millimetres.
+    pub fn layer_height_mm(&self) -> f64 {
+        self.config.layer_height
+    }
+
+    /// Print sequence, as the profile asks for it.
+    pub fn order(&self) -> PlateOrder {
+        match self.config.print_sequence {
+            hfw_config::PrintSequence::ByObject => PlateOrder::ByObject,
+            _ => PlateOrder::ByLayer,
+        }
+    }
+}
+
+/// What a slice produced, in the shapes the interface needs.
+#[derive(Debug)]
+pub struct SliceResult {
+    /// Layers in the job.
+    pub layers: usize,
+    /// The G-code file contents.
+    pub gcode: String,
+    /// HFW's independent check of that text against the profile.
+    pub report: VerifyReport,
+    /// Filament consumed, in millimetres (from the report).
+    pub filament_mm: f64,
+    /// Estimated print time, in seconds (from the report).
+    pub est_seconds: f64,
+    /// Wall-clock milliseconds spent planning and writing.
+    pub elapsed_ms: f64,
+}
+
+impl SliceResult {
+    /// One line for the status bar: what to print and how long it takes.
+    pub fn summary(&self) -> String {
+        let minutes = self.est_seconds / 60.0;
+        let length = if minutes >= 60.0 {
+            format!("{:.1} h", minutes / 60.0)
+        } else {
+            format!("{minutes:.0} min")
+        };
+        format!(
+            "{} layers · {:.2} m filament · ~{length}",
+            self.layers,
+            self.filament_mm / 1000.0
+        )
+    }
+
+    /// True when HFW's verification found nothing to complain about.
+    pub fn is_verified(&self) -> bool {
+        self.report.errors.is_empty()
+    }
+}
+
+/// Why a slice could not be produced.
+#[derive(Debug)]
+pub enum SliceError {
+    /// The preset bundle could not be read or resolved.
+    Config(hfw_config::ConfigError),
+    /// HFW refused the plate, an object or the layer heights.
+    Plate(PlateError),
+    /// HFW refused to write G-code.
+    Gcode(hfw_gcode::GcodeError),
+    /// An object's triangles could not become an HFW mesh.
+    Mesh(hfw_mesh::MeshError),
+    /// The document or the profile cannot be sliced as it stands.
+    Profile(String),
+    /// HFW planned no layers at all.
+    Empty,
+}
+
+impl fmt::Display for SliceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SliceError::Config(error) => write!(f, "could not resolve the profile: {error}"),
+            SliceError::Plate(error) => write!(f, "HFW refused the plate: {error}"),
+            SliceError::Gcode(error) => write!(f, "HFW could not write G-code: {error}"),
+            SliceError::Mesh(error) => write!(f, "HFW refused a mesh: {error}"),
+            SliceError::Profile(message) => write!(f, "{message}"),
+            SliceError::Empty => write!(f, "the slice produced no layers"),
+        }
+    }
+}
+
+impl std::error::Error for SliceError {}
+
+impl From<PlateError> for SliceError {
+    fn from(error: PlateError) -> Self {
+        SliceError::Plate(error)
+    }
+}
+
+impl From<hfw_gcode::GcodeError> for SliceError {
+    fn from(error: hfw_gcode::GcodeError) -> Self {
+        SliceError::Gcode(error)
+    }
+}
+
+impl From<hfw_mesh::MeshError> for SliceError {
+    fn from(error: hfw_mesh::MeshError) -> Self {
+        SliceError::Mesh(error)
+    }
+}
+
+/// Converts a document mesh into HFW's indexed, nanometre mesh.
+///
+/// Three vertices per triangle, no welding: our triangles are already
+/// de-duplicated per face (flat shading keeps three vertices per triangle), so
+/// welding would only merge corners that must stay separate for the engine's
+/// topology checks. Coordinates go back to `i64` nanometres with rounding, the
+/// inverse of the conversion at import time.
+pub fn mesh_to_hfw(mesh: &ModelMesh) -> Result<Mesh, hfw_mesh::MeshError> {
+    let count = mesh.positions.len();
+    let mut vertices = Vec::with_capacity(count);
+    let mut triangles = Vec::with_capacity(count / 3);
+    for (index, position) in mesh.positions.iter().enumerate() {
+        vertices.push(Point3::new(
+            mm_to_nm(position[0]),
+            mm_to_nm(position[1]),
+            mm_to_nm(position[2]),
+        ));
+        if index % 3 == 2 {
+            let base = (index - 2) as u32;
+            triangles.push(Triangle([base, base + 1, base + 2]));
+        }
+    }
+    Mesh::new(vertices, triangles)
+}
+
+/// Millimetres to HFW's integer nanometres.
+fn mm_to_nm(mm: f32) -> i64 {
+    (f64::from(mm) * 1_000_000.0).round() as i64
+}
+
+/// The application placement as HFW's transform.
+///
+/// Both documents state the same order — scale, then rotation about X, Y, Z, then
+/// translation — so this is a field copy. The test below pins that down rather
+/// than trusting the two doc comments to keep agreeing.
+pub fn placement_to_hfw(object: &Object) -> MeshTransform {
+    let placement = object.placement;
+    MeshTransform {
+        scale: [
+            f64::from(placement.scale.x),
+            f64::from(placement.scale.y),
+            f64::from(placement.scale.z),
+        ],
+        rotation_degrees: [
+            f64::from(placement.rotation_deg.x),
+            f64::from(placement.rotation_deg.y),
+            f64::from(placement.rotation_deg.z),
+        ],
+        translation_mm: [
+            f64::from(placement.translation_mm.x),
+            f64::from(placement.translation_mm.y),
+            f64::from(placement.translation_mm.z),
+        ],
+    }
+}
+
+/// Copies the document onto an HFW plate.
+///
+/// Returns `None` when the document holds no objects: an empty plate is not an
+/// error, it is simply not something to slice.
+pub fn plate_from_document(
+    document: &Document,
+    settings: &Settings,
+) -> Result<Option<Plate>, SliceError> {
+    if document.objects().is_empty() {
+        return Ok(None);
+    }
+    let mut plate = Plate::new(settings.clone());
+    for object in document.objects() {
+        let mesh = mesh_to_hfw(&object.mesh)?;
+        // `add_positioned` tells HFW the placement is deliberate, so arranging the
+        // plate later cannot silently move what the user placed.
+        let id = plate.add_positioned(object.name.clone(), mesh)?;
+        let placed = plate.object_mut(id).ok_or(SliceError::Profile(
+            "the plate lost an object it had just accepted".to_string(),
+        ))?;
+        placed.set_placement(placement_to_hfw(object));
+    }
+    Ok(Some(plate))
+}
+
+/// Slices the document and writes verified G-code.
+pub fn slice_document(document: &Document, profile: &Profile) -> Result<SliceResult, SliceError> {
+    let started = Instant::now();
+    let Some(plate) = plate_from_document(document, profile.settings())? else {
+        return Err(SliceError::Empty);
+    };
+    let job = plate.slice_using(
+        profile.settings(),
+        profile.first_layer_height_mm(),
+        profile.layer_height_mm(),
+        profile.order(),
+    )?;
+    if job.layers.is_empty() {
+        return Err(SliceError::Empty);
+    }
+    let name = document.objects().first().map(|object| object.name.clone());
+    // A plate is written where it sits. The writer's default is to centre the print
+    // on the bed (right for a single loose model in a command-line tool); for a
+    // document with several objects that would collapse them onto one another, and
+    // for one object it would ignore the position the user just dragged it to.
+    let mut config = profile.config().clone();
+    config.keep_position = true;
+    let written = hfw_gcode::generate_with_extras(
+        &job.layers,
+        &config,
+        name.as_deref(),
+        &hfw_gcode::Extras {
+            seam_paint: &job.seam_paint,
+            markers: &job.markers,
+            in_layer: &job.in_layer,
+        },
+    )?;
+    let report = hfw_gcode::verify(&written.text, &config);
+    Ok(SliceResult {
+        layers: job.layers.len(),
+        gcode: written.text,
+        filament_mm: report.filament_mm,
+        est_seconds: report.est_seconds,
+        report,
+        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::load_model;
+    use super::*;
+    use nextlayer_core::{Document, ModelMesh, Placement};
+    use std::path::PathBuf;
+
+    /// This repository's checked-in fixtures (`fixtures/README.md` says where they
+    /// came from). The gate has to work on a clone, so the tests do not reach into a
+    /// neighbouring HFW checkout.
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+    }
+
+    /// The preset names inside HFW's demo bundle, as the bundle spells them.
+    const DEMO_MACHINE: &str = "Demo Klipper 220";
+    const DEMO_PROCESS: &str = "0.20mm Demo";
+    const DEMO_FILAMENT: &str = "Demo PLA";
+
+    fn demo_profile() -> Profile {
+        Profile::from_bundle(
+            fixtures().join("bundle"),
+            DEMO_MACHINE,
+            DEMO_PROCESS,
+            DEMO_FILAMENT,
+        )
+        .expect("the demo preset bundle should resolve")
+    }
+
+    fn fixture(name: &str) -> ModelMesh {
+        load_model(fixtures().join("models").join(name))
+            .unwrap_or_else(|error| panic!("the {name} fixture should load: {error}"))
+    }
+
+    /// Squashes a mesh's height, keeping its footprint.
+    ///
+    /// Slicing cost in HFW is roughly triangles x layers, and the gate slices the
+    /// same model several times. A shorter model keeps the code path (plan, write,
+    /// verify) and costs a fraction of the time. Raising the layer height instead is
+    /// not an option: HFW refuses more than 80 % of the nozzle diameter.
+    fn squashed_height(mut mesh: ModelMesh, factor: f32) -> ModelMesh {
+        for position in &mut mesh.positions {
+            position[2] *= factor;
+        }
+        mesh.min_mm[2] *= factor;
+        mesh.max_mm[2] *= factor;
+        mesh
+    }
+
+    fn short_cone() -> ModelMesh {
+        squashed_height(fixture("cone.stl"), 0.1)
+    }
+
+    fn short_cube() -> ModelMesh {
+        squashed_height(fixture("cube_20mm_binary.stl"), 0.25)
+    }
+
+    /// A placement that puts the model in the middle of HFW's demo bed.
+    ///
+    /// The demo machine's bed spans 0..220 mm with its origin at the front-left
+    /// corner, while the document (and the viewport) still use a frame centred on
+    /// the origin. Stage 5B settles which frame the application keeps; until then the
+    /// tests offset by the bed centre so the object is on the bed, and the frame
+    /// question stays visible instead of being papered over by a hidden recentre.
+    fn on_demo_bed() -> Placement {
+        Placement::translated(glam::Vec3::new(110.0, 110.0, 0.0))
+    }
+
+    fn document_with(
+        mesh: ModelMesh,
+        placement: Placement,
+    ) -> (Document, nextlayer_core::ObjectId) {
+        let mut document = Document::new();
+        let id = document.add("model.stl", mesh);
+        // A new object already starts at `Placement::IDENTITY`, and setting an
+        // unchanged placement records nothing on purpose.
+        document.set_placement(id, placement);
+        (document, id)
+    }
+
+    #[test]
+    fn the_demo_profile_carries_the_layer_heights_and_the_wall_width() {
+        let profile = demo_profile();
+        assert!(profile.layer_height_mm() > 0.0);
+        assert!(profile.first_layer_height_mm() >= profile.layer_height_mm());
+        assert!(
+            profile.settings().wall.w > 0.1,
+            "wall width was not applied"
+        );
+        assert!(!profile.config().name.is_empty());
+    }
+
+    #[test]
+    fn the_placement_and_hfws_transform_are_the_same_matrix() {
+        // Both documents promise `T * Rz * Ry * Rx * S`. This is the test that keeps
+        // the two promises together: what the viewport draws is what HFW slices.
+        let placement = Placement {
+            translation_mm: glam::Vec3::new(12.0, -7.5, 3.25),
+            rotation_deg: glam::Vec3::new(15.0, 40.0, 70.0),
+            scale: glam::Vec3::new(1.5, 0.75, 2.0),
+        };
+        let (document, id) = document_with(short_cone(), placement);
+        let object = document.object(id).expect("object");
+        let ours = object.transform();
+        let hfw = placement_to_hfw(object).to_matrix();
+
+        for row in 0..4 {
+            for column in 0..4 {
+                let expected = ours.col(column)[row];
+                let actual = hfw[row * 4 + column] as f32;
+                assert!(
+                    (expected - actual).abs() < 1e-4,
+                    "matrix [{row}][{column}]: ours {expected}, HFW {actual}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_mesh_round_trips_to_hfw_in_nanometres() {
+        let mesh = fixture("cone.stl");
+        let hfw = mesh_to_hfw(&mesh).expect("the cone should convert");
+        assert_eq!(hfw.triangle_count(), mesh.triangle_count());
+        // HFW holds nanometres; the cone is 20 mm tall, so the top is 20 000 000.
+        let (low, high) = hfw.z_bounds().expect("the cone has height");
+        let (low, high) = (low as f64 / 1_000_000.0, high as f64 / 1_000_000.0);
+        let (ours_low, ours_high) = (f64::from(mesh.min_mm[2]), f64::from(mesh.max_mm[2]));
+        assert!((low - ours_low).abs() < 1e-3);
+        assert!((high - ours_high).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_real_model_slices_into_gcode_that_hfws_own_verifier_accepts() {
+        let profile = demo_profile();
+        let (document, _id) = document_with(short_cone(), on_demo_bed());
+
+        let result = slice_document(&document, &profile).expect("the cone should slice");
+
+        assert!(result.layers >= 8, "only {} layers", result.layers);
+        assert!(result.gcode.len() > 10_000, "G-code looks empty");
+        assert!(
+            result.gcode.contains(";LAYER_CHANGE") || result.gcode.contains("; layer"),
+            "no layer marker in the G-code"
+        );
+        assert!(
+            result.report.errors.is_empty(),
+            "HFW's verifier complained: {:?}",
+            result.report.errors
+        );
+        assert!(
+            (result.report.layers as i64 - result.layers as i64).abs() <= 1,
+            "verifier counted {} layers, the job planned {}",
+            result.report.layers,
+            result.layers
+        );
+        assert!(result.filament_mm > 0.0, "no filament reported");
+        assert!(result.est_seconds > 0.0, "no print time reported");
+        assert!(result.is_verified());
+        assert!(result.summary().contains("layers"));
+    }
+
+    #[test]
+    fn moving_an_object_moves_the_sliced_bounding_box() {
+        let profile = demo_profile();
+        let (still, _) = document_with(short_cube(), on_demo_bed());
+        let moved_placement = Placement::translated(glam::Vec3::new(150.0, 110.0, 0.0));
+        let (moved, _) = document_with(short_cube(), moved_placement);
+
+        let a = slice_document(&still, &profile).expect("first slice");
+        let b = slice_document(&moved, &profile).expect("second slice");
+
+        let shift = b.report.bbox_min[0] - a.report.bbox_min[0];
+        assert!(
+            (shift - 40.0).abs() < 1.5,
+            "the sliced bounding box moved {shift} mm, expected 40"
+        );
+        assert!(
+            (b.report.bbox_min[1] - a.report.bbox_min[1]).abs() < 1e-3,
+            "the object also moved in Y"
+        );
+        assert_eq!(
+            b.layers, a.layers,
+            "a translation should not change the layer count"
+        );
+    }
+
+    #[test]
+    fn scaling_an_object_scales_what_hfw_measures() {
+        // Measured on the plate HFW built, not on the written G-code: a printed bead
+        // has a width that does not scale, so the path extent is not exactly double.
+        // The engine's placed bounds are the honest comparison.
+        let profile = demo_profile();
+        let (normal, _) = document_with(short_cube(), on_demo_bed());
+        let scaled_placement = Placement {
+            scale: glam::Vec3::splat(2.0),
+            ..on_demo_bed()
+        };
+        let (scaled, _) = document_with(short_cube(), scaled_placement);
+
+        let plate_bounds = |document: &Document| {
+            let plate = plate_from_document(document, profile.settings())
+                .expect("plate")
+                .expect("one object");
+            plate.bounds().expect("the object has bounds")
+        };
+        let (min_x, _, max_x, _) = plate_bounds(&normal);
+        let (scaled_min_x, _, scaled_max_x, _) = plate_bounds(&scaled);
+        let ratio = (scaled_max_x - scaled_min_x) / (max_x - min_x);
+        assert!(
+            (ratio - 2.0).abs() < 1e-3,
+            "HFW measured a {ratio}x width, expected 2"
+        );
+
+        let a = slice_document(&normal, &profile).expect("first slice");
+        let b = slice_document(&scaled, &profile).expect("second slice");
+        assert!(
+            b.layers > a.layers,
+            "a taller model should need more layers ({} vs {})",
+            b.layers,
+            a.layers
+        );
+    }
+
+    #[test]
+    fn a_model_off_the_bed_is_refused_rather_than_recentred() {
+        // The writer keeps plate coordinates (a plate prints where it is), so a model
+        // left at the origin of a 0..220 bed is off the bed and HFW says so. Silently
+        // recentring would print somewhere the user never put the part.
+        let profile = demo_profile();
+        let (document, _) = document_with(short_cube(), Placement::IDENTITY);
+        let error = slice_document(&document, &profile).expect_err("off the bed");
+        let message = error.to_string();
+        assert!(
+            message.contains("bed") || message.contains("outline"),
+            "unexpected error: {message}"
+        );
+    }
+
+    #[test]
+    fn an_empty_plate_is_not_sliced() {
+        let profile = demo_profile();
+        let document = Document::new();
+        let error = slice_document(&document, &profile).expect_err("nothing to slice");
+        assert!(matches!(error, SliceError::Empty));
+        assert!(error.to_string().contains("no layers"));
+        assert!(
+            plate_from_document(&document, profile.settings())
+                .expect("an empty document is not an error")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_missing_bundle_is_reported_rather_than_panicking() {
+        let error = Profile::from_bundle(
+            "/definitely/not/here",
+            DEMO_MACHINE,
+            DEMO_PROCESS,
+            DEMO_FILAMENT,
+        )
+        .expect_err("no bundle there");
+        assert!(matches!(error, SliceError::Config(_)));
+        assert!(error.to_string().contains("profile"));
+    }
+}

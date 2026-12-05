@@ -1,0 +1,630 @@
+//! The document: the objects on the plate, the selection, and the undo history.
+
+use glam::{Mat4, Vec3};
+
+use crate::bed::Bed;
+use crate::mesh::ModelMesh;
+use crate::placement::{Axis, Placement};
+
+/// Where a duplicate lands relative to its original, in millimetres.
+pub const DUPLICATE_OFFSET_MM: f32 = 10.0;
+
+/// A stable object identity.
+///
+/// Ids are handed out by the [`Document`] and never reused. Selection, commands
+/// and (Stage 5) per-object slice results refer to these, not to a position in a
+/// `Vec` — an index changes the moment something is deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ObjectId(u64);
+
+impl ObjectId {
+    /// The raw number, for display and tests.
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for ObjectId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
+/// One object on the plate: its mesh, its name and its placement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Object {
+    pub id: ObjectId,
+    /// File name, shown in the objects list and the status bar.
+    pub name: String,
+    /// Flat-shaded triangles in the model's own space, millimetres.
+    pub mesh: ModelMesh,
+    /// The one transform. Renderer, picking, panels and HFW all use it.
+    pub placement: Placement,
+}
+
+impl Object {
+    /// Model space to world space, as the renderer and picking use it.
+    pub fn transform(&self) -> Mat4 {
+        self.placement.matrix()
+    }
+
+    /// The model's own bounds, before the placement.
+    pub fn local_bounds(&self) -> (Vec3, Vec3) {
+        (Vec3::from(self.mesh.min_mm), Vec3::from(self.mesh.max_mm))
+    }
+
+    /// Bounds in world space, for framing the camera.
+    ///
+    /// The eight corners of the local box are transformed, which is exact for a
+    /// rotated box's extents even though the result is itself axis-aligned (a
+    /// rotated model's true bounds are not). Good enough to frame, cheap to compute.
+    pub fn world_bounds(&self) -> (Vec3, Vec3) {
+        let (min, max) = self.local_bounds();
+        let transform = self.transform();
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = Vec3::splat(f32::NEG_INFINITY);
+        for index in 0..8 {
+            let corner = Vec3::new(
+                if index & 1 == 0 { min.x } else { max.x },
+                if index & 2 == 0 { min.y } else { max.y },
+                if index & 4 == 0 { min.z } else { max.z },
+            );
+            let world = transform.transform_point3(corner);
+            low = low.min(world);
+            high = high.max(world);
+        }
+        (low, high)
+    }
+
+    /// Height of the placed object in millimetres.
+    pub fn world_height_mm(&self) -> f32 {
+        let (min, max) = self.world_bounds();
+        max.z - min.z
+    }
+
+    /// Triangles in the mesh.
+    pub fn triangle_count(&self) -> usize {
+        self.mesh.triangle_count()
+    }
+
+    /// One line for the status bar.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} {} · {} tris · {:.1} mm tall",
+            self.id,
+            self.name,
+            self.triangle_count(),
+            self.world_height_mm()
+        )
+    }
+}
+
+/// One undoable edit.
+///
+/// A command stores both sides of the change, so undoing needs no recomputation
+/// and a drag is a single entry rather than one per mouse move.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Move / rotate / scale one object (the whole drag, committed once).
+    SetPlacement {
+        id: ObjectId,
+        before: Placement,
+        after: Placement,
+    },
+    /// Add an object (loading a model, duplicating one).
+    Add { object: Object, index: usize },
+    /// Remove an object, remembering it so undo can put it back.
+    Delete { object: Object, index: usize },
+}
+
+impl Command {
+    /// Short description, for the status bar and tests.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Command::SetPlacement { .. } => "move",
+            Command::Add { .. } => "add",
+            Command::Delete { .. } => "delete",
+        }
+    }
+}
+
+/// The objects on the plate plus the undo history.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Document {
+    objects: Vec<Object>,
+    selection: Option<ObjectId>,
+    undo: Vec<Command>,
+    redo: Vec<Command>,
+    next_id: u64,
+    /// The plate the objects sit on. Printer state, not an edit: it comes from the
+    /// profile, so changing it is not something undo should reverse.
+    bed: Bed,
+}
+
+impl Document {
+    /// An empty plate.
+    pub fn new() -> Self {
+        Self {
+            next_id: 1,
+            ..Self::default()
+        }
+    }
+
+    /// The plate the objects sit on: size and origin come from the printer profile.
+    pub fn bed(&self) -> Bed {
+        self.bed
+    }
+
+    /// Adopts a plate from the printer profile. Not an undoable edit.
+    pub fn set_bed(&mut self, bed: Bed) {
+        self.bed = bed;
+    }
+
+    /// The objects, in plate order.
+    pub fn objects(&self) -> &[Object] {
+        &self.objects
+    }
+
+    /// Look one up by id.
+    pub fn object(&self, id: ObjectId) -> Option<&Object> {
+        self.objects.iter().find(|object| object.id == id)
+    }
+
+    /// The selected object, if the selection still exists.
+    pub fn selected(&self) -> Option<&Object> {
+        self.selection.and_then(|id| self.object(id))
+    }
+
+    /// The selected id.
+    pub fn selection(&self) -> Option<ObjectId> {
+        self.selection
+    }
+
+    /// Selects an object (or clears the selection with `None`).
+    ///
+    /// Selecting an id that is not on the plate clears the selection instead of
+    /// remembering a dangling one.
+    pub fn select(&mut self, id: Option<ObjectId>) {
+        self.selection = id.filter(|id| self.object(*id).is_some());
+    }
+
+    /// Adds a model as a new object and returns its id. Not selected yet.
+    pub fn add(&mut self, name: impl Into<String>, mesh: ModelMesh) -> ObjectId {
+        self.add_placed(name, mesh, Placement::IDENTITY)
+    }
+
+    /// Adds a model that already has a placement, as **one** command.
+    ///
+    /// Importing a file both adds an object and decides where it stands. Doing that
+    /// as `add` followed by `set_placement` would make undo remove the object only on
+    /// the second press, so the two are one `Add` carrying the placement.
+    pub fn add_placed(
+        &mut self,
+        name: impl Into<String>,
+        mesh: ModelMesh,
+        placement: Placement,
+    ) -> ObjectId {
+        let id = ObjectId(self.next_id);
+        self.next_id += 1;
+        let object = Object {
+            id,
+            name: name.into(),
+            mesh,
+            // An invalid placement would poison every later transform; identity is the
+            // honest fallback and the caller's bug to see in the status bar.
+            placement: if placement.is_valid() {
+                placement
+            } else {
+                Placement::IDENTITY
+            },
+        };
+        let index = self.objects.len();
+        self.apply(Command::Add { object, index });
+        id
+    }
+
+    /// Copies an object, offset a little so the copy is visible.
+    pub fn duplicate(&mut self, id: ObjectId) -> Option<ObjectId> {
+        let source = self.object(id)?;
+        let mut copy = source.clone();
+        copy.id = ObjectId(self.next_id);
+        copy.name = format!("{} copy", source.name);
+        copy.placement = source.placement.nudged(Axis::X, DUPLICATE_OFFSET_MM);
+        if !copy.placement.is_valid() {
+            return None;
+        }
+        self.next_id += 1;
+        let index = self.objects.len();
+        let copied_id = copy.id;
+        self.apply(Command::Add {
+            object: copy,
+            index,
+        });
+        Some(copied_id)
+    }
+
+    /// Removes an object. Returns whether it was on the plate.
+    pub fn delete(&mut self, id: ObjectId) -> bool {
+        let Some(index) = self.objects.iter().position(|object| object.id == id) else {
+            return false;
+        };
+        let object = self.objects[index].clone();
+        self.apply(Command::Delete { object, index });
+        true
+    }
+
+    /// Sets an object's placement as one undoable command.
+    ///
+    /// Refuses invalid placements (a zero scale or a NaN would poison the matrix)
+    /// and records nothing when the placement did not actually change, so clicking
+    /// a tool and putting it back does not litter the undo history.
+    pub fn set_placement(&mut self, id: ObjectId, placement: Placement) -> bool {
+        if !placement.is_valid() {
+            return false;
+        }
+        let Some(before) = self.object(id).map(|object| object.placement) else {
+            return false;
+        };
+        if before == placement {
+            return false;
+        }
+        self.apply(Command::SetPlacement {
+            id,
+            before,
+            after: placement,
+        });
+        true
+    }
+
+    /// Moves the selection along one axis with the keyboard.
+    pub fn nudge_selected(&mut self, axis: Axis, delta_mm: f32) -> bool {
+        let Some(object) = self.selected().cloned() else {
+            return false;
+        };
+        self.set_placement(object.id, object.placement.nudged(axis, delta_mm))
+    }
+
+    /// Undoes the last command. Returns whether anything happened.
+    pub fn undo(&mut self) -> bool {
+        let Some(command) = self.undo.pop() else {
+            return false;
+        };
+        self.revert(&command);
+        self.redo.push(command);
+        true
+    }
+
+    /// Re-applies the last undone command.
+    pub fn redo(&mut self) -> bool {
+        let Some(command) = self.redo.pop() else {
+            return false;
+        };
+        self.reapply(&command);
+        self.undo.push(command);
+        true
+    }
+
+    /// Commands that can still be undone.
+    pub fn undo_depth(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Commands that can still be redone.
+    pub fn redo_depth(&self) -> usize {
+        self.redo.len()
+    }
+
+    /// The command `undo` would take back next.
+    pub fn next_undo_label(&self) -> Option<&'static str> {
+        self.undo.last().map(Command::label)
+    }
+
+    /// Records a command and applies it, dropping any redo history.
+    fn apply(&mut self, command: Command) {
+        self.redo.clear();
+        self.reapply(&command);
+        self.undo.push(command);
+    }
+
+    fn reapply(&mut self, command: &Command) {
+        match command {
+            Command::SetPlacement { id, after, .. } => {
+                if let Some(object) = self.objects.iter_mut().find(|object| object.id == *id) {
+                    object.placement = *after;
+                }
+            }
+            Command::Add { object, index } => {
+                let index = (*index).min(self.objects.len());
+                self.objects.insert(index, object.clone());
+            }
+            Command::Delete { object, .. } => {
+                self.objects.retain(|existing| existing.id != object.id);
+            }
+        }
+        self.drop_dangling_selection();
+    }
+
+    fn revert(&mut self, command: &Command) {
+        match command {
+            Command::SetPlacement { id, before, .. } => {
+                if let Some(object) = self.objects.iter_mut().find(|object| object.id == *id) {
+                    object.placement = *before;
+                }
+            }
+            Command::Add { object, .. } => {
+                self.objects.retain(|existing| existing.id != object.id);
+            }
+            Command::Delete { object, index } => {
+                let index = (*index).min(self.objects.len());
+                self.objects.insert(index, object.clone());
+            }
+        }
+        self.drop_dangling_selection();
+    }
+
+    fn drop_dangling_selection(&mut self) {
+        if let Some(id) = self.selection
+            && self.object(id).is_none()
+        {
+            self.selection = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 20 mm cube as flat-shaded triangles (enough triangles to be a real mesh).
+    fn cube_mesh(edge_mm: f32) -> ModelMesh {
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let half = edge_mm * 0.5;
+        let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+            ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            ([0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+            ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+            ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+            ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+            ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ];
+        for (normal, u, v) in faces {
+            let corner = |su: f32, sv: f32| {
+                [
+                    (normal[0] + u[0] * su + v[0] * sv) * half,
+                    (normal[1] + u[1] * su + v[1] * sv) * half,
+                    (normal[2] + u[2] * su + v[2] * sv) * half,
+                ]
+            };
+            for position in [
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            ] {
+                positions.push(position);
+                normals.push(normal);
+            }
+        }
+        ModelMesh {
+            positions,
+            normals,
+            min_mm: [-half, -half, -half],
+            max_mm: [half, half, half],
+        }
+    }
+
+    fn document_with_cube() -> (Document, ObjectId) {
+        let mut document = Document::new();
+        let id = document.add("cube.stl", cube_mesh(20.0));
+        (document, id)
+    }
+
+    #[test]
+    fn adding_a_model_gives_it_a_stable_id_and_no_transform() {
+        let (document, id) = document_with_cube();
+        assert_eq!(document.objects().len(), 1);
+        assert_eq!(id.get(), 1);
+        assert_eq!(document.selection(), None, "adding should not select");
+
+        let object = document.object(id).expect("object");
+        assert_eq!(object.name, "cube.stl");
+        assert_eq!(object.triangle_count(), 12);
+        assert_eq!(object.placement, Placement::IDENTITY);
+        assert_eq!(
+            object.world_bounds(),
+            (Vec3::splat(-10.0), Vec3::splat(10.0))
+        );
+    }
+
+    #[test]
+    fn a_second_object_gets_a_different_id_even_after_a_delete() {
+        let (mut document, first) = document_with_cube();
+        let second = document.add("second.stl", cube_mesh(5.0));
+        assert_ne!(first, second);
+
+        document.delete(second);
+        let third = document.add("third.stl", cube_mesh(5.0));
+        assert_ne!(third, first);
+        assert_ne!(third, second);
+    }
+
+    #[test]
+    fn setting_a_placement_is_one_undo_step_and_undo_restores_it() {
+        let (mut document, id) = document_with_cube();
+        let moved = Placement::translated(Vec3::new(30.0, 0.0, 0.0));
+
+        assert!(document.set_placement(id, moved));
+        assert_eq!(document.undo_depth(), 2, "the add plus the move");
+        assert_eq!(document.object(id).unwrap().placement, moved);
+
+        assert!(document.undo());
+        assert_eq!(
+            document.object(id).unwrap().placement,
+            Placement::IDENTITY,
+            "undo did not restore the original placement"
+        );
+        assert!(document.redo());
+        assert_eq!(document.object(id).unwrap().placement, moved);
+    }
+
+    #[test]
+    fn setting_the_same_placement_records_nothing() {
+        let (mut document, id) = document_with_cube();
+        let depth = document.undo_depth();
+        assert!(!document.set_placement(id, Placement::IDENTITY));
+        assert_eq!(document.undo_depth(), depth);
+    }
+
+    #[test]
+    fn invalid_placements_are_refused_and_leave_the_object_alone() {
+        let (mut document, id) = document_with_cube();
+        let before = document.object(id).unwrap().placement;
+        let broken = Placement {
+            scale: Vec3::new(1.0, 0.0, 1.0),
+            ..Placement::IDENTITY
+        };
+        assert!(!document.set_placement(id, broken));
+        assert_eq!(document.object(id).unwrap().placement, before);
+    }
+
+    #[test]
+    fn undo_and_redo_are_symmetric_over_a_long_edit_sequence() {
+        let mut document = Document::new();
+        let initial = document.clone();
+        let id = document.add("cube.stl", cube_mesh(20.0));
+
+        let duplicate = document.duplicate(id).expect("duplicate");
+        document.select(Some(duplicate));
+        document.nudge_selected(Axis::Y, 12.5);
+        document.set_placement(
+            id,
+            Placement {
+                rotation_deg: Vec3::new(0.0, 0.0, 45.0),
+                ..Placement::IDENTITY
+            },
+        );
+        document.delete(duplicate);
+        let final_state = document.clone();
+
+        while document.undo() {}
+        assert_eq!(document.objects(), initial.objects());
+        assert_eq!(document.selection(), initial.selection());
+        assert_eq!(
+            document.objects().len(),
+            0,
+            "undoing the add empties the plate"
+        );
+        assert_eq!(document.undo_depth(), 0);
+
+        while document.redo() {}
+        assert_eq!(document.objects(), final_state.objects());
+        assert_eq!(
+            document.undo_depth(),
+            5,
+            "add, duplicate, move, rotate, delete"
+        );
+        assert_eq!(document.redo_depth(), 0);
+    }
+
+    #[test]
+    fn deleting_remembers_where_the_object_was() {
+        let (mut document, first) = document_with_cube();
+        let second = document.add("second.stl", cube_mesh(5.0));
+        document.select(Some(second));
+
+        assert!(document.delete(second));
+        assert_eq!(document.objects().len(), 1);
+        assert_eq!(
+            document.selection(),
+            None,
+            "deleting the selection must clear it"
+        );
+
+        assert!(document.undo());
+        assert_eq!(document.objects().len(), 2);
+        assert_eq!(
+            document.objects()[1].id,
+            second,
+            "undo put the object back at the wrong index"
+        );
+        assert_eq!(document.objects()[0].id, first);
+    }
+
+    #[test]
+    fn duplicating_copies_the_mesh_with_a_new_id_and_a_small_offset() {
+        let (mut document, id) = document_with_cube();
+        let copy = document.duplicate(id).expect("duplicate");
+        assert_ne!(copy, id);
+
+        let original = document.object(id).unwrap().clone();
+        let copy = document.object(copy).unwrap().clone();
+        assert_eq!(copy.mesh, original.mesh);
+        assert_eq!(copy.name, "cube.stl copy");
+        assert_eq!(
+            copy.placement.translation_mm,
+            Vec3::new(DUPLICATE_OFFSET_MM, 0.0, 0.0)
+        );
+        assert_eq!(document.objects().len(), 2);
+    }
+
+    #[test]
+    fn a_new_command_clears_the_redo_history() {
+        let (mut document, id) = document_with_cube();
+        document.select(Some(id));
+        document.nudge_selected(Axis::X, 1.0);
+        assert!(document.undo());
+        assert_eq!(document.redo_depth(), 1);
+
+        document.select(Some(id));
+        document.nudge_selected(Axis::X, 5.0);
+        assert_eq!(
+            document.redo_depth(),
+            0,
+            "a new edit must invalidate the redo branch"
+        );
+    }
+
+    #[test]
+    fn selecting_an_unknown_id_clears_rather_than_dangling() {
+        let (mut document, id) = document_with_cube();
+        document.select(Some(id));
+        document.delete(id);
+        assert_eq!(document.selection(), None);
+    }
+
+    #[test]
+    fn nudging_without_a_selection_does_nothing() {
+        let (mut document, _id) = document_with_cube();
+        assert!(!document.nudge_selected(Axis::X, 5.0));
+        assert_eq!(document.undo_depth(), 1);
+    }
+
+    #[test]
+    fn world_bounds_follow_the_placement() {
+        let (mut document, id) = document_with_cube();
+        document.set_placement(id, Placement::translated(Vec3::new(100.0, 0.0, 20.0)));
+        let (min, max) = document.object(id).unwrap().world_bounds();
+        assert!((min.x - 90.0).abs() < 1e-4);
+        assert!((max.x - 110.0).abs() < 1e-4);
+        assert!((min.z - 10.0).abs() < 1e-4);
+        assert!((max.z - 30.0).abs() < 1e-4);
+        assert!((document.object(id).unwrap().world_height_mm() - 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scaling_changes_the_height_the_status_bar_reports() {
+        let (mut document, id) = document_with_cube();
+        document.set_placement(
+            id,
+            Placement {
+                scale: Vec3::splat(2.0),
+                ..Placement::IDENTITY
+            },
+        );
+        let height = document.object(id).unwrap().world_height_mm();
+        assert!((height - 40.0).abs() < 1e-4, "height was {height}");
+    }
+}

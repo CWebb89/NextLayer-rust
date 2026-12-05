@@ -1,0 +1,2001 @@
+//! The 3D viewport: GPUI element, input handling, and the wgpu render target.
+//!
+//! This is the one file that knows about both GPUI and the GPU. Everything below it
+//! (`nextlayer-core`, `nextlayer-viewport`, `nextlayer-render`, `nextlayer-hfw`) is
+//! GUI-free and testable without a window.
+//!
+//! Integration path (GPUI-CE 0.3.0):
+//! 1. `WgpuContextHandle::from_window` borrows GPUI's own `wgpu::Device`/`Queue`.
+//! 2. `WgpuRenderTarget` gives us an offscreen texture at the element's pixel size.
+//! 3. We render our scene into it, then hand the texture to `paint_surface`, which
+//!    composites it into the window. No pixels are copied through the CPU.
+//!
+//! Ownership (Stage 4B): the `Document` lives in its own entity, shared with the
+//! panels. This view observes it, draws it, and turns mouse input into commands. A
+//! drag preview is the only transform that exists outside the document, and it is
+//! discarded or committed on release — never kept as a second truth.
+
+use std::path::Path;
+
+use gpui::{
+    App, Bounds, ClickEvent, Context, DevicePixels, Entity, FocusHandle, HitboxBehavior,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
+    StatefulInteractiveElement, Styled, Subscription, SurfaceSource, Window, canvas, div,
+    prelude::FluentBuilder, rgb, size,
+};
+use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
+use nextlayer_core::{Axis, Document, Object, ObjectId, Placement};
+use nextlayer_render::{Renderer, Scene};
+use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
+use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transformed};
+
+use crate::model;
+
+const TEXT_DIM: u32 = 0x9aa2af;
+const CHIP_BG: u32 = 0x23272f;
+const CHIP_ACTIVE_BG: u32 = 0x35507a;
+const CHIP_ACTIVE_TEXT: u32 = 0xe6e8ec;
+const ERROR_TEXT: u32 = 0xe07a7a;
+
+/// Default movement snap, in millimetres. Holding Alt during a drag turns it off.
+pub const SNAP_MM: f32 = 1.0;
+
+/// Colour of an unselected model: a light neutral so the bed grid stays readable.
+const MODEL_COLOR: [f32; 3] = [0.62, 0.67, 0.75];
+/// Colour of the selected model.
+const SELECTED_COLOR: [f32; 3] = [0.30, 0.62, 0.98];
+
+/// Which camera action a middle-button drag is performing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drag {
+    Orbit,
+    Pan,
+}
+
+/// What the pointer grabbed when the left button went down.
+enum DragSource {
+    /// An axis or plane handle: movement is constrained by the handle's maths.
+    Handle(GizmoDrag),
+    /// The object's own body, slid across a horizontal plane (Orca/Prusa style).
+    Body(FreeDrag),
+}
+
+impl DragSource {
+    /// The handle being dragged, if it was one. Drives the highlight colour.
+    fn handle(&self) -> Option<GizmoHandle> {
+        match self {
+            DragSource::Handle(drag) => Some(drag.handle()),
+            DragSource::Body(_) => None,
+        }
+    }
+
+    fn translation(&self, ray: Ray, snap_mm: f32) -> glam::Vec3 {
+        match self {
+            DragSource::Handle(drag) => drag.translation(ray, snap_mm),
+            DragSource::Body(drag) => drag.translation(ray, snap_mm),
+        }
+    }
+}
+
+/// A move in progress.
+struct ObjectDragState {
+    id: ObjectId,
+    source: DragSource,
+    /// Placement before the drag, for the cancel case and for "did it move?".
+    start: Placement,
+    /// The placement to draw and to commit on release.
+    preview: Placement,
+    moved: bool,
+}
+
+pub struct ViewportView {
+    /// The plate. Shared with the panels, which is why it is an entity.
+    document: Entity<Document>,
+    _document_subscription: Subscription,
+    camera: Camera,
+    /// The preset the camera currently sits at, if the user has not orbited away.
+    preset: Option<ViewPreset>,
+    drag: Option<Drag>,
+    object_drag: Option<ObjectDragState>,
+    last_cursor: Option<Point<Pixels>>,
+    focus_handle: FocusHandle,
+    focused_once: bool,
+    /// Snap step for gizmo drags, in millimetres.
+    snap_mm: f32,
+    /// Set when the geometry changed and the GPU buffers need re-uploading.
+    scene_dirty: bool,
+    /// Last canvas size in logical pixels, and where it sits in the window.
+    canvas: Option<(f32, f32, Point<Pixels>)>,
+    /// The last load failure, shown instead of the status line until cleared.
+    last_error: Option<String>,
+    context: Option<WgpuContextHandle>,
+    target: Option<WgpuRenderTarget>,
+    renderer: Option<Renderer>,
+    /// GPU name, shown in the corner so a screenshot proves which device drew it.
+    adapter: Option<String>,
+}
+
+impl ViewportView {
+    pub fn new(cx: &mut Context<Self>, document: Entity<Document>) -> Self {
+        // Any command from a panel, a shortcut or a drag ends up here: mark the
+        // buffers dirty instead of re-uploading on every frame.
+        let subscription = cx.observe(&document, |view, _, cx| {
+            view.scene_dirty = true;
+            cx.notify();
+        });
+        let bed = document.read(cx).bed();
+        Self {
+            document,
+            _document_subscription: subscription,
+            camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
+            preset: Some(ViewPreset::Isometric),
+            drag: None,
+            object_drag: None,
+            last_cursor: None,
+            focus_handle: cx.focus_handle(),
+            focused_once: false,
+            snap_mm: SNAP_MM,
+            scene_dirty: true,
+            canvas: None,
+            last_error: None,
+            context: None,
+            target: None,
+            renderer: None,
+            adapter: None,
+        }
+    }
+
+    /// The camera, for readouts and tests.
+    pub fn camera(&self) -> Camera {
+        self.camera
+    }
+
+    /// The preset the camera is sitting at, or `None` after a free orbit.
+    pub fn preset(&self) -> Option<ViewPreset> {
+        self.preset
+    }
+
+    /// The last canvas size in logical pixels, once a frame has been laid out.
+    #[cfg(test)]
+    pub fn canvas_size(&self) -> Option<(f32, f32)> {
+        self.canvas.map(|(width, height, _)| (width, height))
+    }
+
+    /// The scene as it would be drawn right now, for the tests that check that what
+    /// is committed is what is rendered.
+    #[cfg(test)]
+    pub fn scene_for_test(&self, width_px: f32, height_px: f32, cx: &App) -> Scene {
+        self.build_scene(width_px, height_px, cx)
+    }
+
+    /// The gizmo the pointer would hit, for the tests that drag it.
+    #[cfg(test)]
+    pub fn gizmo_for_test(&self, cx: &App) -> Option<Gizmo> {
+        let (width, height, _) = self.canvas?;
+        self.selection_gizmo(width, height, cx)
+            .map(|(_, gizmo)| gizmo)
+    }
+
+    /// Loads a model through HFW, adds it to the plate, selects it and frames it.
+    ///
+    /// Returns the engine's message on failure and keeps it for the status bar.
+    pub fn load_model(
+        &mut self,
+        path: impl AsRef<Path>,
+        cx: &mut Context<Self>,
+    ) -> Result<ObjectId, String> {
+        let path = path.as_ref();
+        let (name, mesh) = match model::load(path) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                self.last_error = Some(message.clone());
+                return Err(message);
+            }
+        };
+        let bed = self.document.read(cx).bed();
+        // Importing should put the model where a slicer does: standing on the bed,
+        // in the middle of it. A file's own coordinates decide the model's *shape*,
+        // not where on the plate it belongs — and with the bed's origin at the
+        // front-left corner, "where the file says" is usually half off the plate.
+        let placement = placement_on_bed(&mesh, bed);
+        let id = self.document.update(cx, |document, cx| {
+            // One command, not add-then-move: undo should remove the import in one
+            // press.
+            let id = document.add_placed(name, mesh, placement);
+            document.select(Some(id));
+            cx.notify();
+            id
+        });
+        if let Some(object) = self.document.read(cx).object(id) {
+            let (min, max) = object.world_bounds();
+            self.camera.frame_box(min, max);
+        }
+        self.last_error = None;
+        self.scene_dirty = true;
+        cx.notify();
+        Ok(id)
+    }
+
+    /// The gizmo for the current selection, sized for the viewport.
+    fn selection_gizmo(&self, width_px: f32, height_px: f32, cx: &App) -> Option<(Object, Gizmo)> {
+        let document = self.document.read(cx);
+        let object = document.selected()?.clone();
+        let placement = self.preview_placement(object.id, &object.placement);
+        let gizmo = self.gizmo_for(&object, &placement, width_px, height_px);
+        Some((object, gizmo))
+    }
+
+    /// A gizmo at the centre of the object's bounds, under `placement`.
+    ///
+    /// Centring on the bounds rather than on the model's own origin keeps the handle
+    /// where the user looks: import a model whose origin is a corner (many STLs) and
+    /// an origin-anchored gizmo would sit off the object.
+    fn gizmo_for(
+        &self,
+        object: &Object,
+        placement: &Placement,
+        width_px: f32,
+        height_px: f32,
+    ) -> Gizmo {
+        let (min, max) = object.local_bounds();
+        let centre = placement.transform_point((min + max) * 0.5);
+        Gizmo::screen_sized(
+            &self.camera,
+            centre,
+            height_px,
+            width_px / height_px.max(1.0),
+        )
+    }
+
+    /// The placement to draw for an object: the drag preview while one is in
+    /// progress, otherwise the document's own placement.
+    fn preview_placement(&self, id: ObjectId, placement: &Placement) -> Placement {
+        match self.object_drag.as_ref().filter(|drag| drag.id == id) {
+            Some(drag) => drag.preview,
+            None => *placement,
+        }
+    }
+
+    /// The scene to draw: the stage, every object, and the gizmo for the selection.
+    fn build_scene(&self, width_px: f32, height_px: f32, cx: &App) -> Scene {
+        let document = self.document.read(cx);
+        let bed = document.bed();
+        let mut scene = Scene::stage(bed.width_mm, bed.depth_mm);
+        if document.objects().is_empty() {
+            // Nothing imported yet: keep the Stage 2 test cube so the viewport is
+            // not an empty grid.
+            return Scene::reference(bed.width_mm, bed.depth_mm);
+        }
+
+        let selection = document.selection();
+        for object in document.objects() {
+            let placement = self.preview_placement(object.id, &object.placement);
+            let color = if Some(object.id) == selection {
+                SELECTED_COLOR
+            } else {
+                MODEL_COLOR
+            };
+            scene.push_mesh(
+                &object.mesh.positions,
+                &object.mesh.normals,
+                &placement.matrix(),
+                color,
+            );
+        }
+
+        let active = self
+            .object_drag
+            .as_ref()
+            .and_then(|drag| drag.source.handle());
+        if let Some((_object, gizmo)) = self.selection_gizmo(width_px, height_px, cx) {
+            for (start, end, color) in gizmo.handle_lines(active, &self.camera) {
+                scene.push_overlay_line(start, end, color);
+            }
+        }
+        scene
+    }
+
+    /// Remembers where the canvas is, so a click can be turned into a ray.
+    fn remember_canvas(&mut self, bounds: Bounds<Pixels>) {
+        self.canvas = Some((
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+            bounds.origin,
+        ));
+    }
+
+    /// Device-pixel size of the canvas, never zero (wgpu rejects empty attachments).
+    fn target_size(bounds: Bounds<Pixels>, scale_factor: f32) -> gpui::Size<DevicePixels> {
+        let to_pixels =
+            |value: Pixels| DevicePixels(((f32::from(value) * scale_factor).round() as i32).max(1));
+        size(to_pixels(bounds.size.width), to_pixels(bounds.size.height))
+    }
+
+    /// Brings GPU state in line with the window and draws one frame.
+    ///
+    /// Returns the composited source, or `None` when there is no usable GPU context
+    /// yet (startup, device loss), in which case the frame shows the panel background.
+    fn draw(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &App) -> Option<SurfaceSource> {
+        let context = WgpuContextHandle::from_window(window)?;
+
+        // A different device means our pipelines and buffers belong to a dead
+        // context; drop them and rebuild below.
+        let device_changed = self
+            .context
+            .as_ref()
+            .is_some_and(|previous| !previous.is_same_device(&context));
+        if device_changed || context.device_lost() {
+            self.renderer = None;
+            self.target = None;
+        }
+        if context.device_lost() {
+            self.context = None;
+            self.adapter = None;
+            return None;
+        }
+
+        let target_size = Self::target_size(bounds, window.scale_factor());
+        let needs_target = self
+            .target
+            .as_ref()
+            .is_none_or(|target| target.size() != target_size);
+        if needs_target {
+            match self.target.as_mut() {
+                Some(target) => target.resize(&context, target_size),
+                None => self.target = Some(WgpuRenderTarget::new(&context, target_size)),
+            }
+        }
+
+        if self.adapter.is_none() {
+            self.adapter = Some(context.adapter_info().name.clone());
+        }
+        self.context = Some(context.clone());
+
+        let format = self.target.as_ref()?.format();
+        let needs_scene = self.scene_dirty
+            || self
+                .renderer
+                .as_ref()
+                .is_none_or(|renderer| renderer.color_format() != format);
+        if needs_scene {
+            let logical_width = f32::from(bounds.size.width);
+            let logical_height = f32::from(bounds.size.height);
+            let scene = self.build_scene(logical_width, logical_height, cx);
+            match self.renderer.as_mut() {
+                Some(renderer) if renderer.color_format() == format => {
+                    renderer.upload_scene(context.device(), &scene);
+                }
+                _ => {
+                    self.renderer = Some(Renderer::new(context.device(), format, &scene));
+                }
+            }
+            self.scene_dirty = false;
+        }
+
+        let target = self.target.as_ref()?;
+        let renderer = self.renderer.as_mut()?;
+
+        let target_size = target.size();
+        let width = target_size.width.0.max(1) as u32;
+        let height = target_size.height.0.max(1) as u32;
+        let projection = self.camera.view_projection(width as f32 / height as f32);
+
+        renderer.render(
+            context.device(),
+            context.queue(),
+            target.view(),
+            width,
+            height,
+            projection,
+        );
+
+        Some(SurfaceSource::Texture {
+            texture: target.texture(),
+            size: target_size,
+        })
+    }
+
+    /// Applies a named view. The target and distance stay put.
+    fn apply_preset(&mut self, preset: ViewPreset) {
+        self.camera.preset(preset);
+        self.preset = Some(preset);
+    }
+
+    /// Frames the selection when there is one, everything on the plate otherwise.
+    fn frame_all(&mut self, cx: &App) {
+        let bounds = {
+            let document = self.document.read(cx);
+            match document.selected() {
+                Some(object) => object.world_bounds(),
+                None => {
+                    let mut min = glam::Vec3::splat(f32::INFINITY);
+                    let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
+                    for object in document.objects() {
+                        let (object_min, object_max) = object.world_bounds();
+                        min = min.min(object_min);
+                        max = max.max(object_max);
+                    }
+                    if document.objects().is_empty() {
+                        let bed = document.bed();
+                        Scene::stage_bounds(bed.width_mm, bed.depth_mm)
+                    } else {
+                        (min, max)
+                    }
+                }
+            }
+        };
+        self.camera.frame_box(bounds.0, bounds.1);
+    }
+
+    fn toggle_projection(&mut self) {
+        self.camera.toggle_projection();
+    }
+
+    /// Turns a window position into a world ray, or `None` outside the canvas.
+    fn ray_at(&self, position: Point<Pixels>) -> Option<Ray> {
+        let (width, height, origin) = self.canvas?;
+        let x = f32::from(position.x) - f32::from(origin.x);
+        let y = f32::from(position.y) - f32::from(origin.y);
+        if x < 0.0 || y < 0.0 || x > width || y > height {
+            return None;
+        }
+        Some(self.camera.pixel_ray(x, y, width, height))
+    }
+
+    /// The nearest object a ray hits, in whichever order the document holds them.
+    fn object_at(&self, ray: Ray, cx: &App) -> Option<ObjectId> {
+        let document = self.document.read(cx);
+        let mut nearest: Option<(f32, ObjectId)> = None;
+        for object in document.objects() {
+            let transform = object.transform();
+            let Some(hit) = raycast_transformed(ray, &object.mesh.positions, &transform, f32::MAX)
+            else {
+                continue;
+            };
+            if nearest.is_none_or(|(distance, _)| hit.distance < distance) {
+                nearest = Some((hit.distance, object.id));
+            }
+        }
+        nearest.map(|(_, id)| id)
+    }
+
+    /// Handles a left press inside the viewport.
+    ///
+    /// Priority: a gizmo handle first (it is drawn on top and is the precise tool),
+    /// then the object's own body, which slides the model across the bed the way
+    /// Orca and PrusaSlicer do. Pressing a body also selects it, so what is moving
+    /// is visible immediately; a press that never moves commits nothing.
+    fn begin_left_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(ray) = self.ray_at(event.position) else {
+            return;
+        };
+        let Some((width, height, _)) = self.canvas else {
+            return;
+        };
+
+        if let Some((object, gizmo)) = self.selection_gizmo(width, height, cx)
+            && let Some(handle) = gizmo.pick(ray, &self.camera, width, height)
+            && let Some(drag) =
+                GizmoDrag::begin(handle, &gizmo, object.placement.translation_mm, ray)
+        {
+            self.object_drag = Some(ObjectDragState {
+                id: object.id,
+                source: DragSource::Handle(drag),
+                start: object.placement,
+                preview: object.placement,
+                moved: false,
+            });
+            self.last_cursor = Some(event.position);
+            cx.notify();
+            return;
+        }
+
+        let Some(id) = self.object_at(ray, cx) else {
+            return;
+        };
+        let placement = self
+            .document
+            .read(cx)
+            .object(id)
+            .map(|object| object.placement);
+        let Some(placement) = placement else {
+            return;
+        };
+        self.document.update(cx, |document, cx| {
+            if document.selection() != Some(id) {
+                document.select(Some(id));
+                cx.notify();
+            }
+        });
+        let Some(drag) = FreeDrag::begin(placement.translation_mm.z, placement.translation_mm, ray)
+        else {
+            return;
+        };
+        self.object_drag = Some(ObjectDragState {
+            id,
+            source: DragSource::Body(drag),
+            start: placement,
+            preview: placement,
+            moved: false,
+        });
+        self.last_cursor = Some(event.position);
+        cx.notify();
+    }
+
+    /// Left drag: move the grabbed handle's object as a preview.
+    fn continue_left_drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ray) = self.ray_at(event.position) else {
+            return;
+        };
+        let snap = if modifiers.alt { 0.0 } else { self.snap_mm };
+        let Some(state) = self.object_drag.as_mut() else {
+            return;
+        };
+        let translation = state.source.translation(ray, snap);
+        let mut preview = state.start;
+        preview.translation_mm = translation;
+        if !preview.is_valid() {
+            return;
+        }
+        state.moved = translation.distance(state.start.translation_mm) > 1e-4;
+        state.preview = preview;
+        self.last_cursor = Some(event.position);
+        self.scene_dirty = true;
+        cx.notify();
+    }
+
+    /// Left release: commit the preview as **one** command.
+    fn end_left_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.object_drag.take() else {
+            return;
+        };
+        self.last_cursor = None;
+        self.scene_dirty = true;
+        if state.moved && state.preview != state.start {
+            let id = state.id;
+            let preview = state.preview;
+            self.document.update(cx, |document, cx| {
+                document.set_placement(id, preview);
+                cx.notify();
+            });
+        } else {
+            cx.notify();
+        }
+    }
+
+    /// Escape during a drag: throw the preview away and leave the object untouched.
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.object_drag.take().is_some() {
+            self.last_cursor = None;
+            self.scene_dirty = true;
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    /// Click on the plate: select what is under the pointer, or clear the selection.
+    fn click(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(ray) = self.ray_at(position) else {
+            return;
+        };
+        let hit = self.object_at(ray, cx);
+        self.document.update(cx, |document, cx| {
+            if document.selection() != hit {
+                document.select(hit);
+                cx.notify();
+            }
+        });
+    }
+
+    fn begin_camera_drag(&mut self, event: &MouseDownEvent) {
+        if event.button != MouseButton::Middle {
+            return;
+        }
+        self.drag = Some(if event.modifiers.shift {
+            Drag::Pan
+        } else {
+            Drag::Orbit
+        });
+        self.last_cursor = Some(event.position);
+    }
+
+    fn continue_camera_drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        viewport_height_px: f32,
+        aspect: f32,
+    ) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        let delta = self
+            .last_cursor
+            .map(|last| event.position - last)
+            .unwrap_or_default();
+        self.last_cursor = Some(event.position);
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        match drag {
+            Drag::Orbit => {
+                self.camera.orbit(dx, dy);
+                // A free orbit leaves whatever named view we were on.
+                self.preset = None;
+            }
+            Drag::Pan => self.camera.pan(dx, dy, viewport_height_px, aspect),
+        }
+    }
+
+    fn end_camera_drag(&mut self) {
+        self.drag = None;
+        self.last_cursor = None;
+    }
+
+    fn apply_zoom(&mut self, event: &ScrollWheelEvent) {
+        let lines = match event.delta {
+            ScrollDelta::Lines(delta) => delta.y,
+            ScrollDelta::Pixels(delta) => f32::from(delta.y) / 20.0,
+        };
+        if lines != 0.0 {
+            self.camera.zoom(lines);
+        }
+    }
+
+    /// Handles a key press. Returns whether the key was used.
+    ///
+    /// View: `1`-`7` presets, `F` frame, `P` perspective/orthographic, `Escape`
+    /// cancels a drag or clears the selection.
+    /// Edit: `Delete`, `Ctrl+D` duplicate, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
+    /// redo, arrow keys nudge the selection by the snap step.
+    fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let keystroke = &event.keystroke;
+        let key = keystroke.key.to_ascii_lowercase();
+        let modifiers = keystroke.modifiers;
+
+        if keystroke.key == "escape" {
+            if self.cancel_drag(cx) {
+                return true;
+            }
+            let had_selection = self.document.read(cx).selection().is_some();
+            if had_selection {
+                self.document.update(cx, |document, cx| {
+                    document.select(None);
+                    cx.notify();
+                });
+            }
+            return true;
+        }
+
+        if modifiers.control {
+            return match key.as_str() {
+                "z" if modifiers.shift => self.redo(cx),
+                "z" => self.undo(cx),
+                "y" => self.redo(cx),
+                "d" => self.duplicate_selection(cx),
+                _ => false,
+            };
+        }
+
+        match keystroke.key.as_str() {
+            "delete" | "backspace" => self.delete_selection(cx),
+            "left" => self.nudge_selected(Axis::X, -self.snap_mm, cx),
+            "right" => self.nudge_selected(Axis::X, self.snap_mm, cx),
+            "up" => self.nudge_selected(Axis::Y, self.snap_mm, cx),
+            "down" => self.nudge_selected(Axis::Y, -self.snap_mm, cx),
+            "pageup" => self.nudge_selected(Axis::Z, self.snap_mm, cx),
+            "pagedown" => self.nudge_selected(Axis::Z, -self.snap_mm, cx),
+            _ => {
+                if let Some(preset) = ViewPreset::ALL
+                    .iter()
+                    .copied()
+                    .find(|preset| preset.digit().to_string() == key)
+                {
+                    self.apply_preset(preset);
+                    return true;
+                }
+                match key.as_str() {
+                    "f" => {
+                        self.frame_all(cx);
+                        true
+                    }
+                    "p" => {
+                        self.toggle_projection();
+                        true
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.document.read(cx).selection() else {
+            return false;
+        };
+        self.document.update(cx, |document, cx| {
+            document.delete(id);
+            cx.notify();
+        });
+        self.scene_dirty = true;
+        true
+    }
+
+    fn duplicate_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.document.read(cx).selection() else {
+            return false;
+        };
+        let copy = self.document.update(cx, |document, cx| {
+            let copy = document.duplicate(id);
+            if copy.is_some() {
+                document.select(copy);
+                cx.notify();
+            }
+            copy
+        });
+        self.scene_dirty = true;
+        copy.is_some()
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) -> bool {
+        let undone = self.document.update(cx, |document, cx| {
+            let undone = document.undo();
+            if undone {
+                cx.notify();
+            }
+            undone
+        });
+        if undone {
+            self.scene_dirty = true;
+        }
+        undone
+    }
+
+    fn redo(&mut self, cx: &mut Context<Self>) -> bool {
+        let redone = self.document.update(cx, |document, cx| {
+            let redone = document.redo();
+            if redone {
+                cx.notify();
+            }
+            redone
+        });
+        if redone {
+            self.scene_dirty = true;
+        }
+        redone
+    }
+
+    fn nudge_selected(&mut self, axis: Axis, delta_mm: f32, cx: &mut Context<Self>) -> bool {
+        let nudged = self.document.update(cx, |document, cx| {
+            let nudged = document.nudge_selected(axis, delta_mm);
+            if nudged {
+                cx.notify();
+            }
+            nudged
+        });
+        if nudged {
+            self.scene_dirty = true;
+        }
+        nudged
+    }
+
+    fn caption(&self) -> String {
+        let device = self.adapter.as_deref().unwrap_or("no GPU context");
+        let camera = self.camera();
+        let mode = camera.projection_mode();
+        format!(
+            "{device} · {mode} · {:.0} mm · snap {:.0} mm — 1-7 views · F frame · P {next} · mid-drag orbit · shift+mid pan · drag a gizmo handle to move (Alt = no snap)",
+            camera.distance(),
+            self.snap_mm,
+            mode = mode.label(),
+            next = mode.toggled().label(),
+        )
+    }
+
+    /// One line for the status bar: what is loaded, or the last load error.
+    pub fn status_text(&self, cx: &App) -> String {
+        if let Some(error) = self.last_error.as_ref() {
+            return error.clone();
+        }
+        let document = self.document.read(cx);
+        let count = document.objects().len();
+        let undo = document.undo_depth();
+        match document.selected() {
+            Some(object) => format!("{} · {count} on plate · undo {undo}", object.summary()),
+            None if count == 0 => "No model loaded — test cube shown".to_string(),
+            None => format!("{count} on plate · nothing selected · undo {undo}"),
+        }
+    }
+
+    /// One clickable chip in the view toolbar.
+    fn chip(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        active: bool,
+        width: f32,
+        cx: &Context<Self>,
+        on_click: impl Fn(&mut Self) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .w(gpui::px(width))
+            .h(gpui::px(20.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .bg(rgb(if active { CHIP_ACTIVE_BG } else { CHIP_BG }))
+            .text_color(rgb(if active { CHIP_ACTIVE_TEXT } else { TEXT_DIM }))
+            .text_xs()
+            .child(label)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                on_click(this);
+                cx.notify();
+            }))
+    }
+
+    fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let mut bar = div()
+            .absolute()
+            .left_2()
+            .right_2()
+            .top_2()
+            .flex()
+            .flex_wrap()
+            .gap_1();
+
+        for preset in ViewPreset::ALL {
+            bar = bar.child(self.chip(
+                preset.label(),
+                preset.label(),
+                self.preset() == Some(preset),
+                44.0,
+                cx,
+                move |view| view.apply_preset(preset),
+            ));
+        }
+
+        let mode = self.camera.projection_mode();
+        bar.child(self.chip(
+            "projection",
+            match mode {
+                Projection::Perspective => "Persp",
+                Projection::Orthographic => "Ortho",
+            },
+            false,
+            52.0,
+            cx,
+            |view| view.toggle_projection(),
+        ))
+    }
+}
+
+impl Render for ViewportView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Keyboard shortcuts need focus. Take it on the first frame so the viewport
+        // works as soon as the window opens; a later click moves it back here.
+        if !self.focused_once {
+            self.focused_once = true;
+            window.focus(&self.focus_handle, cx);
+        }
+
+        let weak = cx.weak_entity();
+        let caption = self.caption();
+        let error = self.last_error.clone();
+        let toolbar = self.toolbar(cx);
+
+        div()
+            .size_full()
+            .relative()
+            .bg(rgb(0x14161a))
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.handle_key(event, cx) {
+                    cx.notify();
+                }
+            }))
+            .child(
+                canvas(
+                    {
+                        let weak = weak.clone();
+                        move |bounds, window, cx| {
+                            let source = weak
+                                .update(cx, |view, cx| {
+                                    view.remember_canvas(bounds);
+                                    view.draw(bounds, window, cx)
+                                })
+                                .ok()
+                                .flatten();
+                            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                            (source, hitbox)
+                        }
+                    },
+                    move |bounds, (source, hitbox), window, _cx| {
+                        if let Some(source) = source {
+                            window.paint_surface(bounds, source);
+                        }
+                        let viewport_height = f32::from(bounds.size.height);
+                        let aspect = f32::from(bounds.size.width) / viewport_height.max(1.0);
+
+                        let down_hitbox = hitbox.clone();
+                        let view = weak.clone();
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                            if phase != gpui::DispatchPhase::Bubble
+                                || !down_hitbox.is_hovered(window)
+                            {
+                                return;
+                            }
+                            let _ = view.update(cx, |view, cx| {
+                                // Clicking the viewport also gives it the keyboard.
+                                window.focus(&view.focus_handle, cx);
+                                match event.button {
+                                    MouseButton::Middle => view.begin_camera_drag(event),
+                                    MouseButton::Left => view.begin_left_press(event, cx),
+                                    _ => {}
+                                }
+                                cx.notify();
+                            });
+                        });
+
+                        let view = weak.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, _phase, _w, cx| {
+                            let _ = view.update(cx, |view, cx| match event.pressed_button {
+                                Some(MouseButton::Middle) => {
+                                    view.continue_camera_drag(event, viewport_height, aspect);
+                                    cx.notify();
+                                }
+                                Some(MouseButton::Left) if view.object_drag.is_some() => {
+                                    let modifiers = event.modifiers;
+                                    view.continue_left_drag(event, modifiers, cx);
+                                }
+                                _ => {}
+                            });
+                        });
+
+                        let view = weak.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, _phase, _w, cx| {
+                            let _ = view.update(cx, |view, cx| match event.button {
+                                MouseButton::Middle => {
+                                    view.end_camera_drag();
+                                    cx.notify();
+                                }
+                                MouseButton::Left => {
+                                    if view.object_drag.is_some() {
+                                        view.end_left_drag(cx);
+                                    } else {
+                                        view.click(event.position, cx);
+                                    }
+                                }
+                                _ => {}
+                            });
+                        });
+
+                        let view = weak.clone();
+                        let wheel_hitbox = hitbox;
+                        window.on_mouse_event(
+                            move |event: &ScrollWheelEvent, phase, window, cx| {
+                                if phase != gpui::DispatchPhase::Bubble
+                                    || !wheel_hitbox.is_hovered(window)
+                                {
+                                    return;
+                                }
+                                let _ = view.update(cx, |view, cx| {
+                                    view.apply_zoom(event);
+                                    cx.notify();
+                                });
+                            },
+                        );
+                    },
+                )
+                .size_full(),
+            )
+            .child(toolbar)
+            .child(
+                div()
+                    .absolute()
+                    .left_2()
+                    .bottom_2()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(rgb(TEXT_DIM))
+                    .bg(rgb(0x1b1e24))
+                    .child(caption),
+            )
+            .when_some(error, |root, error| {
+                root.child(
+                    div()
+                        .absolute()
+                        .left_2()
+                        .top_10()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(rgb(ERROR_TEXT))
+                        .bg(rgb(0x1b1e24))
+                        .child(error),
+                )
+            })
+    }
+}
+
+/// Where a freshly imported mesh belongs: centred on the plate, resting on it.
+///
+/// The Z component lifts the model by its own lowest point, so a file that sits
+/// below the bed (negative Z) still lands on top of it rather than sinking.
+fn placement_on_bed(mesh: &nextlayer_core::ModelMesh, bed: nextlayer_core::Bed) -> Placement {
+    let (min, max) = (glam::Vec3::from(mesh.min_mm), glam::Vec3::from(mesh.max_mm));
+    let centre = (min + max) * 0.5;
+    Placement::translated(glam::Vec3::new(
+        bed.centre().x - centre.x,
+        bed.centre().y - centre.y,
+        -min.z,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{
+        Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollWheelEvent,
+        TestApp, TouchPhase, point, px,
+    };
+    use nextlayer_viewport::gizmo::GizmoAxis;
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    /// A throwaway directory that cleans up after itself.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock before the epoch")
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "nextlayer-app-{label}-{}-{nanos}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).expect("temp dir");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A 200 mm square plate on Z = 0, centred on the 220 mm bed.
+    ///
+    /// Coordinates are the printer's (origin at the front-left corner), so the model
+    /// spans 10..210 mm in both axes and its middle is the bed centre, (110, 110).
+    fn write_plate() -> (TempDir, PathBuf) {
+        let dir = TempDir::new("plate");
+        let path = dir.path().join("plate.stl");
+        let corners = [
+            [10.0_f64, 10.0, 0.0],
+            [210.0, 10.0, 0.0],
+            [210.0, 210.0, 0.0],
+            [10.0, 210.0, 0.0],
+        ];
+        let mut file = std::fs::File::create(&path).unwrap();
+        writeln!(file, "solid plate").unwrap();
+        for triangle in [[0, 2, 1], [0, 3, 2]] {
+            writeln!(file, " facet normal 0 0 1\n  outer loop").unwrap();
+            for index in triangle {
+                let c = corners[index];
+                writeln!(file, "   vertex {} {} {}", c[0], c[1], c[2]).unwrap();
+            }
+            writeln!(file, "  endloop\n endfacet").unwrap();
+        }
+        writeln!(file, "endsolid plate").unwrap();
+        (dir, path)
+    }
+
+    /// Opens the viewport in a headless window and paints one frame, so the canvas
+    /// has bounds and a hitbox for the pointer events to land on.
+    fn open_viewport() -> (TestApp, gpui::TestAppWindow<ViewportView>, Entity<Document>) {
+        let mut app = TestApp::new();
+        let document = app.new_entity(|_| Document::new());
+        let for_window = document.clone();
+        let mut window = app.open_window(move |_, cx| ViewportView::new(cx, for_window));
+        window.draw();
+        (app, window, document)
+    }
+
+    fn load(
+        window: &mut gpui::TestAppWindow<ViewportView>,
+        path: &Path,
+    ) -> Result<ObjectId, String> {
+        window.update(|view, _window, cx| view.load_model(path, cx))
+    }
+
+    fn drag(
+        window: &mut gpui::TestAppWindow<ViewportView>,
+        from: Point<Pixels>,
+        to: Point<Pixels>,
+        modifiers: Modifiers,
+    ) {
+        window.simulate_mouse_move(from);
+        window.simulate_event(MouseDownEvent {
+            position: from,
+            button: MouseButton::Middle,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        });
+        window.simulate_event(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Middle),
+            modifiers,
+        });
+        window.simulate_event(MouseUpEvent {
+            position: to,
+            button: MouseButton::Middle,
+            modifiers,
+            click_count: 1,
+        });
+    }
+
+    fn object_placement(document: &Entity<Document>, cx: &App) -> Placement {
+        document
+            .read(cx)
+            .objects()
+            .first()
+            .expect("the plate should hold an object")
+            .placement
+    }
+
+    #[test]
+    fn loading_a_model_adds_one_object_and_selects_it() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+
+        let (count, selection, status) = window.read(|view, cx| {
+            let document = document.read(cx);
+            (
+                document.objects().len(),
+                document.selection(),
+                view.status_text(cx),
+            )
+        });
+        assert_eq!(count, 1);
+        assert!(selection.is_some(), "the loaded model should be selected");
+        assert!(status.contains("plate.stl"), "status was {status}");
+        assert!(status.contains("2 tris"), "status was {status}");
+    }
+
+    #[test]
+    fn an_import_is_one_undo_step() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.read(|_, cx| assert_eq!(document.read(cx).undo_depth(), 1));
+    }
+
+    #[test]
+    fn loading_a_broken_path_reports_an_error_and_keeps_the_previous_scene() {
+        let (_app, mut window, document) = open_viewport();
+        let result = load(
+            &mut window,
+            std::path::Path::new("/definitely/not/here.stl"),
+        );
+        assert!(result.is_err());
+        assert!(
+            window
+                .read(|view, cx| view.status_text(cx))
+                .contains("could not read"),
+            "status was {}",
+            window.read(|view, cx| view.status_text(cx))
+        );
+        window.read(|_, cx| assert!(document.read(cx).objects().is_empty()));
+    }
+
+    /// Clicks the world point `target` after projecting it through the camera.
+    fn click_world_point(window: &mut gpui::TestAppWindow<ViewportView>, target: glam::Vec3) {
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let pixel = window
+            .read(|view, _| view.camera().world_to_screen(target, width, height))
+            .expect("point should be on screen");
+        window.simulate_mouse_move(point(px(pixel.x), px(pixel.y)));
+        window.simulate_click(point(px(pixel.x), px(pixel.y)), MouseButton::Left);
+    }
+
+    #[test]
+    fn clicking_the_model_selects_it_and_clicking_empty_space_clears_it() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        // Deselect so the click has something to do.
+        window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                document.select(None);
+                cx.notify();
+            });
+            cx.notify();
+        });
+        window.draw();
+
+        click_world_point(&mut window, glam::Vec3::new(110.0, 110.0, 0.0));
+        window.read(|_, cx| {
+            assert!(
+                document.read(cx).selection().is_some(),
+                "clicking the plate did not select it"
+            )
+        });
+
+        // Zoom out first so a point beside the plate is still on screen, then click
+        // it: the ray reaches the bed plane outside the 200 mm plate, so it hits
+        // nothing and the selection clears.
+        window.simulate_mouse_move(point(px(300.0), px(300.0)));
+        window.simulate_event(ScrollWheelEvent {
+            position: point(px(300.0), px(300.0)),
+            delta: ScrollDelta::Lines(point(0.0, -6.0)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        });
+        click_world_point(&mut window, glam::Vec3::new(5.0, 5.0, 0.0));
+        window.read(|_, cx| {
+            assert_eq!(
+                document.read(cx).selection(),
+                None,
+                "clicking empty space left the model selected"
+            )
+        });
+    }
+
+    #[test]
+    fn escape_clears_the_selection() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.read(|_, cx| assert!(document.read(cx).selection().is_some()));
+
+        window.simulate_keystroke("escape");
+        window.read(|_, cx| assert_eq!(document.read(cx).selection(), None));
+    }
+
+    // ---- camera ----
+
+    #[test]
+    fn middle_drag_orbits_without_moving_the_model() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        let start = window.read(|view, _| view.camera());
+        let placement = window.read(|_, cx| object_placement(&document, cx));
+
+        drag(
+            &mut window,
+            point(px(300.0), px(300.0)),
+            point(px(380.0), px(340.0)),
+            Modifiers::default(),
+        );
+
+        let end = window.read(|view, _| view.camera());
+        assert_eq!(start.target(), end.target(), "orbit moved the orbit centre");
+        assert_eq!(
+            start.distance(),
+            end.distance(),
+            "orbit changed the distance"
+        );
+        assert!(
+            start.eye().distance(end.eye()) > 1.0,
+            "the eye did not move: {:?} vs {:?}",
+            start.eye(),
+            end.eye()
+        );
+        assert_eq!(
+            window.read(|_, cx| object_placement(&document, cx)),
+            placement,
+            "orbiting the camera moved the object"
+        );
+    }
+
+    #[test]
+    fn shift_middle_drag_pans_the_view() {
+        let (_app, mut window, _document) = open_viewport();
+        let start = window.read(|view, _| view.camera());
+        let shift = Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+
+        drag(
+            &mut window,
+            point(px(300.0), px(300.0)),
+            point(px(380.0), px(340.0)),
+            shift,
+        );
+
+        let end = window.read(|view, _| view.camera());
+        assert_ne!(start.target(), end.target(), "shift-drag did not pan");
+        assert_eq!(start.distance(), end.distance(), "pan changed the distance");
+    }
+
+    #[test]
+    fn a_left_drag_does_not_move_the_camera() {
+        let (_app, mut window, _document) = open_viewport();
+        let start = window.read(|view, _| view.camera());
+
+        window.simulate_mouse_move(point(px(300.0), px(300.0)));
+        window.simulate_mouse_down(point(px(300.0), px(300.0)), MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: point(px(380.0), px(340.0)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_mouse_up(point(px(380.0), px(340.0)), MouseButton::Left);
+
+        assert_eq!(start, window.read(|view, _| view.camera()));
+    }
+
+    #[test]
+    fn scrolling_zooms_towards_the_pointer_target() {
+        let (_app, mut window, _document) = open_viewport();
+        let start = window.read(|view, _| view.camera());
+
+        window.simulate_mouse_move(point(px(300.0), px(300.0)));
+        window.simulate_event(ScrollWheelEvent {
+            position: point(px(300.0), px(300.0)),
+            delta: ScrollDelta::Lines(point(0.0, 3.0)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        });
+
+        let end = window.read(|view, _| view.camera());
+        assert!(
+            end.distance() < start.distance(),
+            "scrolling up did not zoom in"
+        );
+    }
+
+    #[test]
+    fn resizing_keeps_the_camera_and_still_paints() {
+        let (_app, mut window, _document) = open_viewport();
+        let start = window.read(|view, _| view.camera());
+
+        window.simulate_resize(size(px(900.0), px(600.0)));
+        window.draw();
+
+        assert_eq!(start, window.read(|view, _| view.camera()));
+    }
+
+    #[test]
+    fn number_keys_select_the_view_presets() {
+        let (_app, mut window, _document) = open_viewport();
+
+        for preset in ViewPreset::ALL {
+            window.simulate_keystroke(&preset.digit().to_string());
+            let (active, camera) = window.read(|view, _| (view.preset(), view.camera()));
+            assert_eq!(
+                active,
+                Some(preset),
+                "digit {} did not select {preset:?}",
+                preset.digit()
+            );
+            let eye = (camera.eye() - camera.target()).normalize();
+            let expected = match preset {
+                ViewPreset::Isometric => None,
+                ViewPreset::Top => Some(glam::Vec3::Z),
+                ViewPreset::Bottom => Some(glam::Vec3::NEG_Z),
+                ViewPreset::Front => Some(glam::Vec3::NEG_Y),
+                ViewPreset::Back => Some(glam::Vec3::Y),
+                ViewPreset::Left => Some(glam::Vec3::NEG_X),
+                ViewPreset::Right => Some(glam::Vec3::X),
+            };
+            if let Some(expected) = expected {
+                assert!(
+                    eye.dot(expected) > 0.99,
+                    "{preset:?}: eye points {eye:?}, expected {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn p_toggles_between_perspective_and_orthographic() {
+        let (_app, mut window, _document) = open_viewport();
+        assert_eq!(
+            window.read(|view, _| view.camera().projection_mode()),
+            Projection::Perspective
+        );
+
+        window.simulate_keystroke("p");
+        assert_eq!(
+            window.read(|view, _| view.camera().projection_mode()),
+            Projection::Orthographic
+        );
+
+        window.simulate_keystroke("p");
+        assert_eq!(
+            window.read(|view, _| view.camera().projection_mode()),
+            Projection::Perspective
+        );
+    }
+
+    #[test]
+    fn f_frames_the_selected_model_rather_than_the_bed() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        drag(
+            &mut window,
+            point(px(300.0), px(300.0)),
+            point(px(200.0), px(600.0)),
+            Modifiers::default(),
+        );
+        window.simulate_keystroke("f");
+
+        let camera = window.read(|view, _| view.camera());
+        let model_centre = window.read(|_, cx| {
+            let (min, max) = document.read(cx).objects()[0].world_bounds();
+            (min + max) * 0.5
+        });
+        assert!(
+            camera.target().distance(model_centre) < 0.5,
+            "framing ignored the model: {:?} vs {model_centre:?}",
+            camera.target()
+        );
+    }
+
+    // ---- Stage 4B: edit commands ----
+
+    #[test]
+    fn delete_removes_the_selection_and_undo_puts_it_back() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+
+        window.simulate_keystroke("delete");
+        window.read(|_, cx| {
+            assert!(document.read(cx).objects().is_empty());
+            assert_eq!(document.read(cx).selection(), None);
+        });
+
+        window.simulate_keystroke("ctrl-z");
+        window.read(|_, cx| {
+            assert_eq!(document.read(cx).objects().len(), 1);
+            assert_eq!(document.read(cx).undo_depth(), 1);
+        });
+    }
+
+    #[test]
+    fn ctrl_d_duplicates_the_selection_and_selects_the_copy() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+
+        window.simulate_keystroke("ctrl-d");
+        window.read(|_, cx| {
+            let document = document.read(cx);
+            assert_eq!(document.objects().len(), 2);
+            let first = document.objects()[0].id;
+            let selection = document.selection().expect("the copy should be selected");
+            assert_ne!(selection, first, "the copy must have its own id");
+            assert!(
+                document.objects()[1].placement.translation_mm.x > 0.0,
+                "the copy was not offset"
+            );
+        });
+
+        window.simulate_keystroke("ctrl-z");
+        window.read(|_, cx| assert_eq!(document.read(cx).objects().len(), 1));
+    }
+
+    #[test]
+    fn ctrl_z_undoes_and_ctrl_shift_z_redoes() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+
+        // Two 1 mm nudges along X.
+        window.simulate_keystroke("right");
+        window.simulate_keystroke("right");
+        let moved = window.read(|_, cx| object_placement(&document, cx));
+        assert!((moved.translation_mm.x - 2.0).abs() < 1e-4, "{moved:?}");
+
+        window.simulate_keystroke("ctrl-z");
+        let undone = window.read(|_, cx| object_placement(&document, cx));
+        assert!((undone.translation_mm.x - 1.0).abs() < 1e-4, "{undone:?}");
+
+        window.simulate_keystroke("ctrl-shift-z");
+        let redone = window.read(|_, cx| object_placement(&document, cx));
+        assert!((redone.translation_mm.x - 2.0).abs() < 1e-4, "{redone:?}");
+    }
+
+    // ---- Stage 4B: the gizmo ----
+
+    /// The screen position and screen direction of one gizmo axis handle.
+    fn handle_on_screen(
+        window: &mut gpui::TestAppWindow<ViewportView>,
+        axis: GizmoAxis,
+    ) -> (glam::Vec2, glam::Vec2) {
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let (gizmo, camera) = window.read(|view, cx| {
+            (
+                view.gizmo_for_test(cx).expect("a gizmo for the selection"),
+                view.camera(),
+            )
+        });
+        let (start, end) = gizmo.axis_segment(axis);
+        let start = camera
+            .world_to_screen(start, width, height)
+            .expect("handle start on screen");
+        let end = camera
+            .world_to_screen(end, width, height)
+            .expect("handle end on screen");
+        (end, (end - start).normalize())
+    }
+
+    #[test]
+    fn a_gizmo_drag_moves_the_object_and_records_one_undo_step() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        let (grab, along) = handle_on_screen(&mut window, GizmoAxis::X);
+        let target = grab + along * 120.0;
+        window.simulate_mouse_move(point(px(grab.x), px(grab.y)));
+        window.simulate_mouse_down(point(px(grab.x), px(grab.y)), MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: point(px(target.x), px(target.y)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_mouse_up(point(px(target.x), px(target.y)), MouseButton::Left);
+
+        let (placement, undo) = window.read(|_, cx| {
+            (
+                object_placement(&document, cx),
+                document.read(cx).undo_depth(),
+            )
+        });
+        assert!(
+            placement.translation_mm.x > 1.0,
+            "the drag did not move the object: {placement:?}"
+        );
+        assert!(
+            placement.translation_mm.y.abs() < 1e-4 && placement.translation_mm.z.abs() < 1e-4,
+            "an X drag moved the object on another axis: {placement:?}"
+        );
+        assert!(
+            (placement.translation_mm.x - placement.translation_mm.x.round()).abs() < 1e-3,
+            "the 1 mm snap was not applied: {placement:?}"
+        );
+        assert_eq!(undo, 2, "the import plus exactly one drag command");
+    }
+
+    #[test]
+    fn escape_during_a_gizmo_drag_leaves_the_object_where_it_was() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+        let before = window.read(|_, cx| object_placement(&document, cx));
+
+        let (grab, along) = handle_on_screen(&mut window, GizmoAxis::X);
+        window.simulate_mouse_move(point(px(grab.x), px(grab.y)));
+        window.simulate_mouse_down(point(px(grab.x), px(grab.y)), MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: point(px(grab.x + along.x * 90.0), px(grab.y + along.y * 90.0)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_keystroke("escape");
+        window.simulate_mouse_up(
+            point(px(grab.x + along.x * 90.0), px(grab.y + along.y * 90.0)),
+            MouseButton::Left,
+        );
+
+        assert_eq!(
+            window.read(|_, cx| object_placement(&document, cx)),
+            before,
+            "escape did not cancel the drag"
+        );
+        window.read(|_, cx| {
+            assert_eq!(
+                document.read(cx).undo_depth(),
+                1,
+                "a cancelled drag must not add an undo step"
+            )
+        });
+    }
+
+    #[test]
+    fn what_is_rendered_is_the_committed_placement() {
+        // The brief's rule: the transform the user commits is the one drawn (and, from
+        // Stage 5, the one HFW slices). Compare the drawn vertices against the
+        // document's own matrix instead of trusting both call sites.
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        let (grab, along) = handle_on_screen(&mut window, GizmoAxis::X);
+        let target = grab + along * 70.0;
+        window.simulate_mouse_move(point(px(grab.x), px(grab.y)));
+        window.simulate_mouse_down(point(px(grab.x), px(grab.y)), MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: point(px(target.x), px(target.y)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_mouse_up(point(px(target.x), px(target.y)), MouseButton::Left);
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let (scene, transform, local) = window.read(|view, cx| {
+            let object = document.read(cx).objects()[0].clone();
+            (
+                view.scene_for_test(width, height, cx),
+                object.transform(),
+                object.mesh.positions.clone(),
+            )
+        });
+
+        assert_eq!(scene.mesh.len(), local.len(), "one mesh, one object");
+        for (index, vertex) in scene.mesh.iter().enumerate() {
+            let expected = transform.transform_point3(glam::Vec3::from(local[index]));
+            let drawn = glam::Vec3::from(vertex.position);
+            assert!(
+                drawn.distance(expected) < 1e-3,
+                "vertex {index} drawn at {drawn:?}, document says {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_plate_draws_the_reference_cube() {
+        let (_app, mut window, _document) = open_viewport();
+        window.draw();
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert_eq!(scene.mesh.len(), 36, "the Stage 2 cube is the placeholder");
+        assert!(scene.overlay.is_empty(), "no selection, no gizmo");
+    }
+
+    #[test]
+    fn selecting_draws_the_gizmo_as_overlay_lines() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, _document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let (with_selection, lines) = window.read(|view, cx| {
+            (
+                view.scene_for_test(width, height, cx).overlay.len(),
+                view.gizmo_for_test(cx).map(|_| ()),
+            )
+        });
+        assert!(lines.is_some(), "no gizmo for the selection");
+        assert!(
+            with_selection >= 6,
+            "the gizmo drew {with_selection} overlay vertices"
+        );
+
+        // Clearing the selection removes the gizmo.
+        window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                document.select(None);
+                cx.notify();
+            });
+            cx.notify();
+        });
+        window.draw();
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(scene.overlay.is_empty(), "the gizmo outlived the selection");
+    }
+
+    // ---- grabbing the model itself (Orca/Prusa style move) ----
+
+    /// Presses on a world point, drags the pointer by `(dx, dy)` pixels and releases.
+    fn drag_from_world_point(
+        window: &mut gpui::TestAppWindow<ViewportView>,
+        target: glam::Vec3,
+        dx: f32,
+        dy: f32,
+    ) {
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let pixel = window
+            .read(|view, _| view.camera().world_to_screen(target, width, height))
+            .expect("point should be on screen");
+        let from = point(px(pixel.x), px(pixel.y));
+        let to = point(px(pixel.x + dx), px(pixel.y + dy));
+        window.simulate_mouse_move(from);
+        window.simulate_mouse_down(from, MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_mouse_up(to, MouseButton::Left);
+    }
+
+    #[test]
+    fn dragging_the_model_body_slides_it_across_the_bed() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        // Away from the gizmo, which sits at the object's centre: a press on a
+        // handle is a handle drag, so the body drag is tested on the body.
+        drag_from_world_point(
+            &mut window,
+            glam::Vec3::new(160.0, 140.0, 0.0),
+            130.0,
+            100.0,
+        );
+
+        let (placement, undo) = window.read(|_, cx| {
+            (
+                object_placement(&document, cx),
+                document.read(cx).undo_depth(),
+            )
+        });
+        assert!(
+            placement.translation_mm.x.abs() > 1.0 || placement.translation_mm.y.abs() > 1.0,
+            "the body drag did not move the model: {placement:?}"
+        );
+        assert_eq!(
+            placement.translation_mm.z, 0.0,
+            "a bed drag must keep the model on the bed: {placement:?}"
+        );
+        assert_eq!(undo, 2, "the import plus exactly one drag command");
+        for component in [placement.translation_mm.x, placement.translation_mm.y] {
+            assert!(
+                (component - component.round()).abs() < 1e-3,
+                "the 1 mm snap was not applied: {placement:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pressing_a_model_selects_it_even_without_moving() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                document.select(None);
+                cx.notify();
+            });
+            cx.notify();
+        });
+        window.draw();
+
+        drag_from_world_point(&mut window, glam::Vec3::new(160.0, 140.0, 0.0), 0.0, 0.0);
+
+        let (selection, placement, undo) = window.read(|_, cx| {
+            let doc = document.read(cx);
+            (
+                doc.selection(),
+                doc.objects().first().map(|object| object.placement),
+                doc.undo_depth(),
+            )
+        });
+        let placement = placement.expect("the plate should still hold its object");
+        assert!(selection.is_some(), "the press did not select the model");
+        assert_eq!(placement, Placement::IDENTITY, "a click moved the model");
+        assert_eq!(
+            undo, 1,
+            "a click without movement must not add an undo step"
+        );
+    }
+
+    #[test]
+    fn escape_during_a_body_drag_leaves_the_model_where_it_was() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let pixel = window
+            .read(|view, _| {
+                view.camera()
+                    .world_to_screen(glam::Vec3::new(160.0, 140.0, 0.0), width, height)
+            })
+            .expect("bed centre should be on screen");
+        window.simulate_mouse_move(point(px(pixel.x), px(pixel.y)));
+        window.simulate_mouse_down(point(px(pixel.x), px(pixel.y)), MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: point(px(pixel.x + 120.0), px(pixel.y + 60.0)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_keystroke("escape");
+        window.simulate_mouse_up(
+            point(px(pixel.x + 120.0), px(pixel.y + 60.0)),
+            MouseButton::Left,
+        );
+
+        assert_eq!(
+            window.read(|_, cx| object_placement(&document, cx)),
+            Placement::IDENTITY,
+            "escape did not cancel the body drag"
+        );
+        window.read(|_, cx| assert_eq!(document.read(cx).undo_depth(), 1));
+    }
+
+    #[test]
+    fn holding_alt_while_dragging_the_body_does_not_snap() {
+        // Two drags by the same number of pixels, one with Alt. The snapped one must
+        // land on whole millimetres; the free one must not be forced onto them.
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let pixel = window
+            .read(|view, _| {
+                view.camera()
+                    .world_to_screen(glam::Vec3::new(160.0, 140.0, 0.0), width, height)
+            })
+            .expect("bed centre should be on screen");
+        let from = point(px(pixel.x), px(pixel.y));
+        let to = point(px(pixel.x + 37.0), px(pixel.y + 23.0));
+        window.simulate_mouse_move(from);
+        window.simulate_mouse_down(from, MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        });
+        window.simulate_mouse_up(to, MouseButton::Left);
+
+        let placement = window.read(|_, cx| object_placement(&document, cx));
+        let fractional = (placement.translation_mm.x - placement.translation_mm.x.round()).abs();
+        assert!(
+            fractional > 1e-3,
+            "Alt did not disable snapping: {placement:?}"
+        );
+    }
+
+    #[test]
+    fn the_stage_is_the_bed_the_document_carries() {
+        // The plate is printer state, not a constant in the renderer: set a 350 mm
+        // bed and the stage has to follow it, or a bigger machine would draw a
+        // smaller plate than it prints.
+        let (_app, mut window, document) = open_viewport();
+        window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                document.set_bed(nextlayer_core::Bed::new(350.0, 350.0));
+                cx.notify();
+            });
+            cx.notify();
+        });
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            scene
+                .lines
+                .iter()
+                .any(|v| v.position == [350.0, 350.0, 0.0]),
+            "the stage did not grow to the document's bed"
+        );
+        assert!(
+            !scene
+                .lines
+                .iter()
+                .any(|v| v.position == [220.0, 220.0, 0.0]),
+            "the old 220 mm plate is still drawn"
+        );
+        // The viewport frames the selection or the plate on `F`; the camera is not
+        // moved behind the user's back when the bed changes under it.
+        let bed_centre = window.read(|_, cx| document.read(cx).bed().centre());
+        assert_eq!(bed_centre, glam::Vec2::new(175.0, 175.0));
+    }
+
+    /// A 20 mm cube whose file coordinates start at the origin — the usual case for
+    /// a downloaded STL, and the one that used to land in the plate's front corner.
+    fn write_corner_cube() -> (TempDir, PathBuf) {
+        let dir = TempDir::new("corner-cube");
+        let path = dir.path().join("corner_cube.stl");
+        let corners = [
+            [0.0_f64, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 20.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [0.0, 0.0, 20.0],
+            [20.0, 0.0, 20.0],
+            [20.0, 20.0, 20.0],
+            [0.0, 20.0, 20.0],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let mut file = std::fs::File::create(&path).unwrap();
+        writeln!(file, "solid corner_cube").unwrap();
+        for quad in quads {
+            for triangle in [[quad[0], quad[1], quad[2]], [quad[0], quad[2], quad[3]]] {
+                writeln!(file, " facet normal 0 0 0\n  outer loop").unwrap();
+                for index in triangle {
+                    let c = corners[index];
+                    writeln!(file, "   vertex {} {} {}", c[0], c[1], c[2]).unwrap();
+                }
+                writeln!(file, "  endloop\n endfacet").unwrap();
+            }
+        }
+        writeln!(file, "endsolid corner_cube").unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn importing_a_model_drops_it_on_the_middle_of_the_bed() {
+        let (_dir, path) = write_corner_cube();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("cube should load");
+
+        let (centre, min_z, bed_centre) = window.read(|_, cx| {
+            let doc = document.read(cx);
+            let object = &doc.objects()[0];
+            let (min, max) = object.world_bounds();
+            ((min + max) * 0.5, min.z, doc.bed().centre())
+        });
+        assert!(
+            (centre.x - bed_centre.x).abs() < 0.5 && (centre.y - bed_centre.y).abs() < 0.5,
+            "the model was not centred on the bed: {centre:?} vs {bed_centre:?}"
+        );
+        assert!(
+            (min_z - 0.0).abs() < 0.01,
+            "the model does not rest on the bed: min z {min_z}"
+        );
+    }
+
+    #[test]
+    fn an_import_is_one_undo_step_even_when_it_places_the_model() {
+        // Add-then-move would need two presses to undo one import.
+        let (_dir, path) = write_corner_cube();
+        let (_app, mut window, document) = open_viewport();
+        load(&mut window, &path).expect("cube should load");
+        window.read(|_, cx| assert_eq!(document.read(cx).undo_depth(), 1));
+
+        window.simulate_keystroke("ctrl-z");
+        window.read(|_, cx| assert!(document.read(cx).objects().is_empty()));
+    }
+}

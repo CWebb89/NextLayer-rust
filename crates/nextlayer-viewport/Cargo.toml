@@ -1,0 +1,10 @@
+[package]
+name = "nextlayer-viewport"
+description = "Camera and viewport interaction state. No GPUI, no GPU."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
