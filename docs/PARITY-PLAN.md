@@ -24,21 +24,22 @@ sub-stages. The gate for every stage is `tools/nl-build gate` plus a cockpit cap
 The work already in flight (`plate_asset.rs`, uncommitted): the plate's printed
 artwork. This stage finishes that column of the screen, then the other two.
 
-### 9a · Plate artwork — **in progress** (the renderer's first texture)
+### 9a · Plate artwork — **landed** (185a701, D58)
 
 Goal: a bed that reads as a Voron PEI sheet, not a dark rectangle.
 
-- UVs on the plate slab, a sampler, a WGSL branch for "textured" faces, a PNG decode
-  (`image` crate or HFW's own reader), and the runtime-directory policy the file header
-  already documents (`$NEXTLAYER_BED_DIR`, else `~/.local/share/nextlayer-rust/bed/`).
-- The `Plate 1 ✎` label at the plate's back-right corner, and the column of round icon
-  buttons standing on the bed's right side (delete, auto-orient, arrange, lock, `⋯`,
-  `✕`) — both are decals in the bed plane, depth-tested against the model, foreshortened
-  with the bed. Qt's own bug worth avoiding: the name's texture is unflipped on both
-  axes, because "a half turn and a mirror look identical on a symmetric glyph and read
-  as gibberish on a word".
-- Done when: `nl-cockpit start --file cube` → the capture shows the picture on the
-  plate, the label reading left-to-right from the front, and the icon column.
+- The renderer's first texture: `MeshVertex.uv`, a `NO_UV` sentinel the shader reads as
+  "no artwork", bind group 1 with a filtering sampler and a 1×1 white fallback, and the
+  PNG decoded from `$NEXTLAYER_BED_DIR` (else `~/.local/share/nextlayer-rust/bed/`) —
+  the runtime-directory policy, because a bed picture belongs to the printer and the
+  Qt app's own copy is AGPL.
+- Still to come here: the plate's **`Plate N ✎` label** and the **column of round icon
+  buttons standing on the bed** (delete, auto-orient, arrange, lock, `⋯`, `✕`), both
+  decals in the bed plane and depth-tested against the model. Qt's own bug worth
+  avoiding: the name's texture is unflipped on both axes, because "a half turn and a
+  mirror look identical on a symmetric glyph and read as gibberish on a word".
+- Done when: the capture shows the picture on the plate, the label reading
+  left-to-right from the front, and the icon column.
 
 ### 9b · The footer — **S**
 
