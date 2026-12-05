@@ -1,0 +1,86 @@
+# AGENTS.md — NextLayer-Rust
+
+Project rules for the agent. The machine-wide rules in `~/.pi/agent/AGENTS.md` and the
+project brief in `NextLayer-Rust-Pi-Agent-Start.md` both apply; this file is what is specific
+to *this* repository, and what is easy to get wrong on a fresh session.
+
+## What this is
+
+A standalone Rust desktop slicer on top of the **HFW** engine, intended to replace the
+Qt/QML NextLayer over time. GPUI-CE for the interface, `wgpu` for the 3D viewport, HFW as a
+**Rust dependency only** — never `hfw-capi`, never `extern "C"`, never a subprocess.
+
+The owner is learning software engineering: explain decisions in plain language, keep stages
+small and verifiable, and never report a result you did not run.
+
+## The gate
+
+```fish
+tools/nl-build gate        # fmt --check, clippy -D warnings, then the workspace tests
+```
+
+`tools/nl-build` wraps every cargo command in a memory-capped scope (16 GB machine, zram-only
+swap). Use it rather than raw `cargo` for anything heavy.
+
+Before saying a change is done: the gate, plus a look at the window (below). A test that passes
+proves the model; the screenshot proves the look.
+
+## Driving and seeing the app — `tools/nl-cockpit`
+
+Nothing on this machine can inject pointer input, so a click cannot be tested by clicking.
+The window listens on a Unix socket and takes text commands; the tool starts it, drives it and
+photographs it:
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit state
+tools/nl-cockpit cmd presets machine
+tools/nl-cockpit cmd "preset machine Voron 2.4 350"
+tools/nl-cockpit cmd "set layer_height=0.24"
+tools/nl-cockpit cmd slice
+tools/nl-cockpit cmd "wait 300"
+tools/nl-cockpit shot /tmp/look.png            # this window only
+tools/nl-cockpit shot /tmp/rows.png --crop 610,600,347,400
+tools/nl-cockpit stop
+```
+
+If a UI change was not photographed, it was not checked. Look at the capture; describe what is
+actually there, not what was intended.
+
+## Test fixtures
+
+Slicing is always tested with **`~/downloads/3DBenchy.stl`** (the owner's fixture, 225 706
+triangles), never `cone.stl`. Small shapes are fine for fast unit tests, but a report about how
+the application behaves uses the Benchy.
+
+## Presets
+
+Presets come from this machine's own store (`~/.local/share/next-layer/presets/local/…`, YAML),
+read by `nextlayer-hfw::library`; the demo bundle in `fixtures/bundle` is the fallback so a
+clone still slices. Do not write into the Qt application's store — it has its own indexes and
+reads them. The library is read-only at the time of writing; the next piece of work is Save-as
+(see `~/.pi/agent/projects-memory/nextlayer-rust/MEMORY.md`).
+
+## Repo hygiene
+
+- Public repo: no secrets, no machine-specific paths, no live printer addresses in tracked
+  files. `git check-ignore -v <path>` before committing anything that looks local.
+- HFW is pinned **by git revision** in `crates/nextlayer-hfw/Cargo.toml`; bump it deliberately
+  and run the gate after.
+- Generated files are generated: edit the tool, never the output.
+- One source of truth for transforms: `nextlayer_core::Placement`.
+- Do not push without an explicit request.
+
+## Documentation that must stay true
+
+- `docs/DECISIONS.md` — numbered decisions (D30 bed frame, D43–D50 the look, the tools, the
+  presets). A decision that changes gets a new entry, not a rewrite.
+- `docs/ARCHITECTURE.md` — where each module lives and why.
+- `docs/DEVELOPMENT.md` — how to build, time a slice, drive the window, where presets come from.
+- A number quoted anywhere names the command that produced it.
+
+## Look
+
+Match the Qt NextLayer (`~/dev/NextLayer/src/qt/qml`) — its theme tokens, metrics, layout and
+behaviour — rather than inventing. Mirror token *values*; never copy QML files (different
+licence). Read the QML before changing a panel, and prefer its structure over a new one.
