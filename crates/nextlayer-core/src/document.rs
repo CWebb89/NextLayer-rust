@@ -134,6 +134,27 @@ impl Command {
     }
 }
 
+/// What a plate is called and which plate it is, before there is more than one.
+///
+/// `Document` still holds one plate's objects and bed, so this is the identity half of
+/// multi-plate (D65): every plate has an id and a name, and the name is what the selector and
+/// the slice report say. Moving `objects`/`bed` behind a list of plates is the next step and a
+/// different kind of change — it rewrites the document model rather than adding a field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlateId(u64);
+
+impl PlateId {
+    /// The first plate, and the one every document opens with.
+    pub const FIRST: Self = Self(1);
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// The name a plate has until somebody renames it, as the Qt application's first plate is.
+pub const DEFAULT_PLATE_NAME: &str = "Plate 1";
+
 /// The objects on the plate plus the undo history.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Document {
@@ -145,6 +166,13 @@ pub struct Document {
     /// The plate the objects sit on. Printer state, not an edit: it comes from the
     /// profile, so changing it is not something undo should reverse.
     bed: Bed,
+    /// Which plate this document's objects are on, and what it is called.
+    ///
+    /// Both are metadata: a name does not change what a slice produces, so neither is an
+    /// undoable edit and neither bumps the revision. Undo reverses *edits to the plate*, and
+    /// renaming the plate is not one.
+    plate_id: PlateId,
+    plate_name: String,
     /// Bumped by every applied, undone or redone command.
     ///
     /// A slice runs on a snapshot; comparing this counter when the result comes back
@@ -158,8 +186,32 @@ impl Document {
     pub fn new() -> Self {
         Self {
             next_id: 1,
+            plate_id: PlateId::FIRST,
+            plate_name: DEFAULT_PLATE_NAME.to_owned(),
             ..Self::default()
         }
+    }
+
+    /// Which plate these objects are on.
+    pub fn plate_id(&self) -> PlateId {
+        self.plate_id
+    }
+
+    /// What that plate is called: what the selector shows and what a report names.
+    pub fn plate_name(&self) -> &str {
+        &self.plate_name
+    }
+
+    /// Renames the plate. Not an undoable edit — a name is not an edit to the plate's
+    /// contents — and an empty name is refused rather than stored, because a nameless plate
+    /// is unclickable.
+    pub fn set_plate_name(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || name == self.plate_name {
+            return false;
+        }
+        self.plate_name = name.to_owned();
+        true
     }
 
     /// The plate the objects sit on: size and origin come from the printer profile.
@@ -538,6 +590,58 @@ impl Document {
         {
             self.selection = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod plate_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_document_has_one_named_plate() {
+        let document = Document::new();
+        assert_eq!(document.plate_id(), PlateId::FIRST);
+        assert_eq!(document.plate_name(), DEFAULT_PLATE_NAME);
+    }
+
+    #[test]
+    fn renaming_changes_the_name_and_nothing_else() {
+        let mut document = Document::new();
+        let bed = document.bed();
+        let revision = document.revision();
+        assert!(document.set_plate_name("  Voron intake  "));
+        assert_eq!(document.plate_name(), "Voron intake", "the name is trimmed");
+        assert_eq!(document.bed(), bed, "a name is not a bed change");
+        assert_eq!(
+            document.revision(),
+            revision,
+            "a name does not make a slice stale"
+        );
+        assert_eq!(document.undo_depth(), 0, "a rename is not an edit");
+    }
+
+    #[test]
+    fn an_empty_or_unchanged_name_is_refused() {
+        let mut document = Document::new();
+        assert!(
+            !document.set_plate_name("   "),
+            "a nameless plate is unclickable"
+        );
+        assert!(
+            !document.set_plate_name(DEFAULT_PLATE_NAME),
+            "nothing changed"
+        );
+        assert_eq!(document.plate_name(), DEFAULT_PLATE_NAME);
+    }
+
+    #[test]
+    fn two_documents_do_not_share_a_plate_name() {
+        // The name lives in the document, not in a static: two open projects must not rename
+        // each other.
+        let mut first = Document::new();
+        let second = Document::new();
+        first.set_plate_name("left");
+        assert_eq!(second.plate_name(), DEFAULT_PLATE_NAME);
     }
 }
 

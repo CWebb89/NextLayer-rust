@@ -85,6 +85,8 @@ pub enum Command {
     Arrange,
     /// Copies the selection, as the rail's copy button does.
     Duplicate,
+    /// Renames the plate.
+    RenamePlate(String),
     /// Opens one of the strip's menus (`plate`, `slice`, `export`) or closes them (`none`).
     ///
     /// Menus are the one part of the interface a screenshot cannot otherwise reach here: no
@@ -220,6 +222,7 @@ impl Command {
             "arrange" => Command::Arrange,
             "duplicate" => Command::Duplicate,
             "menu" => Command::Menu(need("menu")?),
+            "rename-plate" => Command::RenamePlate(need("rename-plate")?),
             "rotate" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
                 if parts.len() != 3 {
@@ -276,6 +279,7 @@ impl Command {
             "arrange                   lay the plate out so nothing overlaps",
             "duplicate                 copy the selection",
             "menu plate|slice|export|none   open a menu of the strip over the viewport",
+            "rename-plate NAME         rename the plate",
             "preview                   back to the model",
             "frame                     frame the plate",
             "place-on-bed              put every object on the plate",

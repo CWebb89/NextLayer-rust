@@ -1735,3 +1735,38 @@ a row out of its own menu again.
 why `Add plate…` is not; plus the empty-plate case. A second test asserts the plate
 selector reports bounds from its own canvas (a menu with no anchor draws nothing). Gate:
 294 tests.
+
+## D65 — Multi-plate, step one: a plate has an id and a name
+
+**What "multi-plate" costs, stated first.** Qt's project holds many plates; each has its own
+bed, its own objects, a name, and a lock, and the slice request names which plate it means.
+Our `Document` holds *one* `Vec<Object>`, one `selection` and one `Bed`, and forty-nine places
+in the core read those fields. So the work is not "a list in a menu": it is a document model
+change, and starting it by building a selector over a list of one would be theatre.
+
+**This step.** A plate is now an entity with an identity and a name before it is a list:
+
+- `PlateId::FIRST` (1), `Document::plate_id()`, `Document::plate_name()`,
+  `Document::set_plate_name()`.
+- The name is metadata: renaming does not bump `revision` (a name does not make a slice
+  stale) and is not an undo step (undo reverses edits to the plate, and a name is not one).
+  An empty name is refused — a nameless plate is unclickable — and so is an unchanged one, so
+  a caller can tell "renamed" from "nothing happened".
+- The selector and the plate menu show the name instead of the literal `Plate 1`, which is
+  what made the string worth introducing: the name is now shown in two places and would have
+  been wrong in both.
+- `rename-plate NAME` on the control channel drives it, because a text dialog cannot be
+  clicked here. Photographed: the selector reading `Voron intake ▾` and the menu's header
+  `✓ Voron intake · 350 × 350 mm`.
+
+**What step two is, so it is not rediscovered later.** Move `objects`, `selection` and `bed`
+into `struct Plate { id, name, bed, objects, selection }`, keep `plates: Vec<Plate>` and an
+active index, and make the forty-nine call sites delegate to the active plate. `Command`
+then carries a `PlateId` so undo stays correct across plates. Then the menu's `Add plate…`
+becomes live, `Slice all plates` becomes live (the request names the plate), and `PLATE_COUNT`
+becomes `document.plates().len()` — the constant exists precisely so that change breaks the
+menus' tests and forces them to grow honestly.
+
+**Verified.** Four tests: a new document has one named plate; renaming trims, leaves the bed
+and revision alone and adds no undo step; an empty or unchanged name is refused; two
+documents do not share a name. Gate: 298 tests.

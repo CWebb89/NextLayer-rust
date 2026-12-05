@@ -946,6 +946,11 @@ impl Shell {
                 let bed = self.document.read(cx).bed();
                 (bed.width_mm, bed.depth_mm)
             };
+            let (plate_name, plate_id) = {
+                let document = self.document.read(cx);
+                (document.plate_name().to_owned(), document.plate_id())
+            };
+            let _ = plate_id;
             list = list.child(
                 div()
                     .h(px(Metrics::ROW_HEIGHT))
@@ -958,7 +963,7 @@ impl Shell {
                     .border_color(rgb(palette.edge))
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.primary))
-                    .child("✓ Plate 1")
+                    .child(format!("✓ {plate_name}"))
                     .child(
                         div()
                             .flex_1()
@@ -1158,6 +1163,7 @@ impl Shell {
             // Plate name, in the accent colour and bold, as the Qt selector draws it.
             .child({
                 let report = self.plate_anchor_menu.clone();
+                let plate_name = self.document.read(cx).plate_name().to_owned();
                 div()
                     .id("plate-selector")
                     .flex_none()
@@ -1176,7 +1182,7 @@ impl Shell {
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.primary))
                     .cursor_pointer()
-                    .child("Plate 1  ▾")
+                    .child(format!("{}  ▾", plate_name))
                     .child(
                         gpui::canvas(
                             move |bounds, _window, _cx| report.set(Some(bounds)),
@@ -2112,6 +2118,19 @@ impl Shell {
                         format!("ok rotated to {x:.1},{y:.1},{z:.1}")
                     }
                     None => "error nothing is selected".to_owned(),
+                }
+            }
+            Command::RenamePlate(name) => {
+                let named = self.document.update(cx, |document, cx| {
+                    let named = document.set_plate_name(&name);
+                    cx.notify();
+                    named
+                });
+                cx.notify();
+                if named {
+                    format!("ok plate renamed to {name}")
+                } else {
+                    "error that name is empty or unchanged".to_owned()
                 }
             }
             Command::Menu(name) => {

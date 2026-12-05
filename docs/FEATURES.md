@@ -17,7 +17,7 @@ Rules for this file:
   its row. The owner's requirement is parity, not an equivalent.
 
 Last reviewed: 2026-12-05. Gate that day: `tools/nl-build gate` — fmt, clippy
-`-D warnings`, **294 tests passing** (core 48, desktop 121, hfw 50, render 30,
+`-D warnings`, **298 tests passing** (core 52, desktop 121, hfw 50, render 30,
 viewport 45), measured with `cargo test --workspace`.
 
 **This file is the state. These three are the target and the route:**
@@ -82,7 +82,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | --- | --- | --- |
 | Multiple objects in one project | implemented | import adds; `document.add_placed`, `duplicate` |
 | Object list, select, delete, duplicate | implemented | floating object card |
-| **Multiple plates** | **not started** | `Document` holds one `Bed` and one object list; brief stage 7 item 1 |
+| Multiple plates | in progress | step one is in (D65): `PlateId`, `plate_name`, rename, shown by the selector and the menu. Step two is moving `objects`/`bed` into `struct Plate` — a document-model change, not a menu change |
 | **Auto-arrange** | implemented | `nextlayer-core::orient::arrange` (D63): shelf packing, 2 mm gap, 4 tests; rail button + `arrange` command. Undo takes back one object per press |
 | Bed-boundary checks / off-bed warning | implemented | `objects_off_bed`, warning colour, `B` |
 | Capability handling for unsupported settings | implemented | `nextlayer-hfw` settings surface reports what HFW honours |
