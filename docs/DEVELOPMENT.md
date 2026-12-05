@@ -501,3 +501,18 @@ grep "plate artwork" /run/user/1000/nextlayer-rust/app.log
   own machine is fine; the directory is outside the repo.
 - No file means a flat plate and the generated 10 mm line grid. The log line says
   which of the two you are looking at.
+
+## Stepping a number
+
+Numeric settings are `− value unit +`. A press steps by the value's own precision:
+`0.24` → `0.25`, a whole number → the next one, `15%` → `15.01%`. Every press is a
+normal, validated override, so `tools/nl-cockpit override` and **Reset** treat it
+like a typed change, and `Undo` is not involved (settings are not document edits).
+
+```fish
+tools/nl-cockpit cmd overrides        # what a few presses have changed
+tools/nl-cockpit cmd "reset brim_separation"
+```
+
+There is no key that steps a row yet (Qt also steps on the wheel and on Up/Down):
+that is named as unfinished in `DECISIONS.md` D59.

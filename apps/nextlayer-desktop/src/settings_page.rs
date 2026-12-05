@@ -26,7 +26,7 @@ use gpui::{
     ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window,
     div, prelude::FluentBuilder, px, rgb,
 };
-use nextlayer_hfw::settings::{self, SettingRow};
+use nextlayer_hfw::settings::{self, Kind, SettingRow};
 
 use crate::slice_panel::SlicePanel;
 use crate::text_field::{self, TextField, Typed};
@@ -216,6 +216,33 @@ impl SettingsPage {
             self.error = None;
             cx.notify();
         }
+    }
+
+    /// Steps one setting by one press of its stepper.
+    ///
+    /// A stepper is a *committed* edit, not a dragged preview: it goes through the same
+    /// validated write as typing, so a value the engine refuses comes back as the same kind
+    /// of message instead of being silently kept on screen.
+    pub fn bump(&mut self, name: &str, direction: i32, cx: &mut Context<Self>) {
+        let Some(row) = settings::rows().iter().find(|row| row.name == name) else {
+            return;
+        };
+        let current = self
+            .slice
+            .read(cx)
+            .effective_value(name, &row.default)
+            .to_owned();
+        let Some(next) = stepped(&current, row.kind, direction) else {
+            return;
+        };
+        match self
+            .slice
+            .update(cx, |panel, cx| panel.set_override(name, &next, cx))
+        {
+            Ok(()) => self.error = None,
+            Err(reason) => self.error = Some((name.to_owned(), reason)),
+        }
+        cx.notify();
     }
 
     /// Puts one setting back to its preset value.
@@ -514,15 +541,32 @@ impl SettingsPage {
             } else {
                 palette.text_muted
             };
-            let mut field = field.child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_color(rgb(colour))
-                    .child(text),
-            );
+            // The Qt application's numeric editor is `− value unit +`: two steppers in the
+            // field's own box, the value right-aligned between them and the unit beside it.
+            // A stepper is drawn only for a kind that can be stepped, and only while the
+            // field is not being typed into — a click there belongs to the text, not to a
+            // nudge that would overwrite what was just typed.
+            let steppable = editing.is_none() && stepped(&text, row.kind, 1).is_some();
+            if steppable {
+                let name = row.name.clone();
+                field = field.child(step_button(
+                    format!("step-down-{}", row.name),
+                    "−",
+                    name.clone(),
+                    -1,
+                    cx,
+                ));
+            }
+            let mut value = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .text_color(rgb(colour));
+            if steppable {
+                value = value.text_align(gpui::TextAlign::Right);
+            }
+            let mut field = field.child(value.child(text));
             if !row.unit.is_empty() {
                 field = field.child(
                     div()
@@ -531,6 +575,15 @@ impl SettingsPage {
                         .text_color(rgb(palette.text_muted))
                         .child(row.unit.clone()),
                 );
+            }
+            if steppable {
+                field = field.child(step_button(
+                    format!("step-up-{}", row.name),
+                    "+",
+                    row.name.clone(),
+                    1,
+                    cx,
+                ));
             }
             field.into_any_element()
         };
@@ -601,6 +654,97 @@ fn default_text(default: &str) -> String {
     }
     // `5.` is how Rust prints a whole `f64`; a person writes `5`.
     text.strip_suffix('.').unwrap_or(text).to_owned()
+}
+
+/// One press-target of a numeric row: the `−` or `+` at the edge of its field.
+///
+/// Width and colour follow `NumberField.qml`: `Metrics.xxl` (20 px) wide, the secondary text
+/// colour, accent on hover, and a pointer cursor.
+fn step_button(
+    id: String,
+    glyph: &'static str,
+    name: String,
+    direction: i32,
+    cx: &Context<SettingsPage>,
+) -> gpui::AnyElement {
+    let palette = Theme::current(cx).palette;
+    div()
+        .id(id)
+        .flex_none()
+        .w(px(20.0))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(Metrics::RADIUS_SMALL))
+        .text_size(px(TypeScale::SMALL))
+        .text_color(rgb(palette.text_muted))
+        .cursor_pointer()
+        .hover(move |style| style.text_color(rgb(palette.primary)))
+        .child(glyph)
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            // The field's own click starts a text edit; a stepper press must not do both.
+            cx.stop_propagation();
+            window.focus(&this.focus_handle, cx);
+            this.bump(&name, direction, cx);
+        }))
+        .into_any_element()
+}
+
+/// What one press of a stepper does to a value, as the text to write.
+///
+/// The Qt application's `NumberField` steps by the smallest increment its decimals allow
+/// (`10^-decimals`), keeps the typed unit (`0.24`, `50%`, `12 mm/s`), and quantises the
+/// result to those decimals rather than printing binary noise. That is reproduced here:
+/// whole-number settings step by 1, and a value shown to two places steps by 0.01.
+///
+/// `None` means "not a number this row can step", which leaves the field to be typed into.
+pub fn stepped(text: &str, kind: Kind, direction: i32) -> Option<String> {
+    if !matches!(kind, Kind::Integer | Kind::Number | Kind::NumberOrPercent) {
+        return None;
+    }
+    let text = text.trim();
+    // A percentage keeps its sign as a suffix: `50%` is fifty per cent, not fifty.
+    let (number, percent) = match text.strip_suffix('%') {
+        Some(number) => (number.trim(), true),
+        None => (text, false),
+    };
+    // A leading unit is not part of a number, but a trailing one (`12 mm/s`) is dropped by
+    // the parse below and re-attached by the caller's own unit column.
+    let number: String = number
+        .chars()
+        .take_while(|character| {
+            character.is_ascii_digit() || matches!(character, '.' | '-' | '+' | ',' | 'e' | 'E')
+        })
+        .collect();
+    let value: f64 = number.replace(',', ".").parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let decimals = match kind {
+        Kind::Integer => 0,
+        // A length the engine keeps as a float steps by 0.01 even when it is shown as
+        // `0.1`: a slicer's layer height, wall width and infill density are adjusted in
+        // hundredths. More decimals in the text step finer, because that is the precision
+        // somebody typed and expects to nudge.
+        _ => number
+            .split_once('.')
+            .map(|(_, fraction)| fraction.len().clamp(2, 4))
+            .unwrap_or(2),
+    };
+    let increment = 10f64.powi(-(decimals as i32));
+    let next = value + f64::from(direction) * increment;
+    let next = (next * 10f64.powi(decimals as i32)).round() / 10f64.powi(decimals as i32);
+    if decimals == 0 {
+        Some(if percent {
+            format!("{}%", next as i64)
+        } else {
+            format!("{}", next as i64)
+        })
+    } else {
+        let body = format!("{next:.decimals$}");
+        Some(if percent { format!("{body}%") } else { body })
+    }
 }
 
 /// One row's frame: dot, label, editor and the revert arrow, laid out the way the Qt
@@ -971,6 +1115,81 @@ mod tests {
             let page = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
             (page, slice)
         })
+    }
+
+    #[test]
+    fn a_stepper_steps_by_the_increment_the_decimals_allow() {
+        // NumberField.qml steps by `10^-decimals`: 0.1 → 0.11, not 1.1. A stepper that
+        // jumped a whole unit would make a 0.24 mm layer height unadjustable.
+        assert_eq!(stepped("0.1", Kind::Number, 1).as_deref(), Some("0.11"));
+        assert_eq!(stepped("0.1", Kind::Number, -1).as_deref(), Some("0.09"));
+        assert_eq!(stepped("0.24", Kind::Number, 1).as_deref(), Some("0.25"));
+        assert_eq!(stepped("5", Kind::Integer, 1).as_deref(), Some("6"));
+    }
+
+    #[test]
+    fn a_whole_number_setting_steps_by_one() {
+        assert_eq!(stepped("4", Kind::Integer, 1).as_deref(), Some("5"));
+        assert_eq!(stepped("0", Kind::Integer, -1).as_deref(), Some("-1"));
+    }
+
+    #[test]
+    fn a_percentage_keeps_its_sign_and_a_bare_number_gains_the_row_s_decimals() {
+        assert_eq!(
+            stepped("15%", Kind::NumberOrPercent, 1).as_deref(),
+            Some("15.01%")
+        );
+        assert_eq!(stepped("100%", Kind::Number, -1).as_deref(), Some("99.99%"));
+        assert_eq!(stepped("2", Kind::Number, 1).as_deref(), Some("2.01"));
+    }
+
+    #[test]
+    fn text_that_is_not_a_number_has_no_step() {
+        // A toggle, a choice or a G-code block has no increment; the row keeps its field
+        // and stays typable rather than growing two buttons that cannot do anything.
+        assert!(stepped("no_brim", Kind::Choice, 1).is_none());
+        assert!(stepped("false", Kind::Boolean, 1).is_none());
+        assert!(
+            stepped(
+                "G28
+G1 X0",
+                Kind::Text,
+                1
+            )
+            .is_none()
+        );
+        assert!(stepped("", Kind::Number, 1).is_none());
+    }
+
+    #[test]
+    fn a_press_writes_the_new_value_as_an_override() {
+        let mut app = TestAppContext::single();
+        let (page, slice) = page(&mut app);
+        let name = "brim_separation";
+        let default = settings::rows()
+            .iter()
+            .find(|row| row.name == name)
+            .expect("the row")
+            .default
+            .clone();
+        app.update(|cx| {
+            let before = slice
+                .read(cx)
+                .effective_value(name, &default)
+                .parse::<f64>()
+                .expect("a number");
+            page.update(cx, |page, cx| page.bump(name, 1, cx));
+            let after = slice
+                .read(cx)
+                .effective_value(name, &default)
+                .parse::<f64>()
+                .expect("a number");
+            assert!(after > before, "{after} should exceed {before}");
+            assert!(
+                slice.read(cx).overrides().is_set(name),
+                "a stepper must land as one undoable override"
+            );
+        });
     }
 
     #[test]

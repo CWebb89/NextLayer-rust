@@ -1500,3 +1500,43 @@ preference and an empty directory. Gate: 273 tests.
 **Consequence, stated plainly.** With no file in that directory the plate is flat
 with the generated grid — every earlier screenshot. The renderer is honest about
 it: the window logs `plate artwork: none (put a bed PNG in …)` once at startup.
+
+## D59 — A number is a stepper, and its increment is the precision it shows
+
+**The gap.** Qt's `components/NumberField.qml` is `− value unit +`: two 20 px press
+targets (`Metrics.xxl`) in the field's own box, the number right-aligned between
+them, the unit beside it, hover in the accent colour. Ours was one flat field with
+the unit after the text and no way to nudge a value, so changing a layer height
+from 0.2 to 0.19 meant selecting the text and typing all of it.
+
+**What was built.** `stepped(text, kind, direction)` computes the next value,
+`SettingsPage::bump` writes it, and the row draws `−`/`+` around the value for
+kinds that can be stepped.
+
+- **Increment = the decimals shown**, floored at two: `0.24` steps by 0.01
+  (→ 0.25), a whole-number row steps by 1, and a row typed with more places steps
+  finer (up to four). Qt derives this from each setting's metadata `decimals`; HFW's
+  surface does not publish that number, so it is read from the value on screen —
+  which is the precision the person is looking at.
+- **The unit is part of the number, as Qt treats it.** `50%` keeps its `%` through
+  a step, `12 mm/s` keeps its unit, and a bare `0.1` stays bare. The unit column is
+  what names the field, exactly as `NumberField.qml` describes.
+- **A press is a committed, validated write** — the same path as typing, so a value
+  the engine refuses produces the same message beside the row and no silent clamp.
+- **Only steppable kinds get buttons**: toggles, choices and text (including
+  G-code) keep the plain field rather than growing two buttons that cannot do
+  anything.
+- A press calls `cx.stop_propagation()` so the row's own click does not also open
+  the text editor: on a stepper the number is nudged, not selected.
+
+**Not done, on purpose.** Qt's field also commits on focus loss and Return, and
+steps on Up/Down and the mouse wheel. Ours already commits on Return; focus-loss
+commit and wheel stepping are not implemented, and rather than guess which is
+wanted they are named here.
+
+**Verified.** Unit tests: `0.1 → 0.11`, `0.24 → 0.25`, `4 → 5`, `15% → 15.01%`,
+`100% → 99.99%`, a choice/text/empty value has no step, and a press lands as one
+override (`brim_separation` moves and `overrides().is_set` is true). Photographed
+at full size on workspace 9: numeric rows show `− 0.1 mm +`, `− 5 mm +`,
+`− 4 layers +`; `Brim type`, `Draft shield` and `Custom parameters print` stay
+plain. Gate: 278 tests.
