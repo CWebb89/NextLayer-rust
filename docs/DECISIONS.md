@@ -915,3 +915,47 @@ repository is not. The palette is a *matugen/MD3 scheme* (generated numbers), so
 mirroring the values is low risk, and the owner holds the copyright on both projects.
 Copying QML files across is a different matter and is not what this plan does — this
 application draws its own UI in GPUI and only takes the tokens.
+
+## D44 — A theme system: matugen when it is there, five schemes when it is not
+
+The look is a **global** (`theme::Theme`, a GPUI `Global`), not a parameter chain:
+every panel reads `Theme::current(cx)` and the header's selector replaces the global and
+calls `refresh_windows`, so the whole window follows in one click.
+
+Choices, in the order `Theme::load` makes them:
+
+1. `NEXTLAYER_THEME=<slug>` — one run, for a screenshot or a bug report.
+2. `~/.config/nextlayer-rust/ui.conf` (`theme=<slug>`) — what the header's selector saves.
+3. **matugen**, if a palette for us exists at `~/.cache/matugen/nextlayer-colors.json`
+   (or `$NEXTLAYER_PALETTE`). The owner themes the whole desktop with it, so the
+   application follows the wallpaper like everything else. `assets/matugen/` ships the
+   template and a three-line config snippet; twelve MD3 roles are read out of the JSON.
+4. **Catppuccin** (Mocha) as the built-in default, so a machine that has never heard of
+   matugen gets a finished look rather than the Qt application's warm default.
+
+Five schemes ship in the binary: **Catppuccin, Nord, Gruvbox, Dracula, Tokyo Night**,
+plus `System (matugen)`, which falls back to the Qt application's MD3 defaults when no
+generated palette is present. Each built-in is defined by three anchors — background,
+text, accent — and the rest (surfaces, edges, dimmed text) is derived by `Palette::new`,
+so five schemes cannot drift apart in structure. A test asserts every scheme is readable
+(WCAG contrast: text ≥ 7:1, dimmed text ≥ 4.5:1, accent ≥ 3:1 against the background) and
+that they are not the same palette five times.
+
+Metrics and the type scale come from the Qt application (`theme/{Metrics,Type}.qml`):
+56 px header, 44 px status bar (the Qt footer is 64 px because it carries controls; ours
+is a line of text — the one deliberate difference), radii 8/13/17, control height 38, row
+height 40, **JetBrainsMono Nerd Font Mono** at 14/16/18/19/22. The font is installed on
+this machine, so the type matches rather than approximating.
+
+Panel widths are *not* copied: the Qt settings page is 514 px wide and holds a list of
+controls, while our properties panel is a column of numbers. 514 + 280 beside a 948 px
+tiled window leaves no viewport at all (measured the hard way: two 514 px panels filled
+the window and the 3D canvas vanished). Objects list 280 px, properties 340 px, viewport
+never below 240 px; the 514 px figure arrives with the settings page it belongs to.
+
+The 3D canvas keeps its own dark clear colour rather than following the palette: it is a
+rendered surface, not a panel, and the bed/grid colours are tuned against that neutral
+background. Worth revisiting when the toolpath colours get a legend.
+
+Parsing matugen's JSON needed no dependency: the file is a flat object of
+`"key": "#rrggbb"`, and a twenty-line reader plus a test is cheaper to keep than serde.

@@ -22,7 +22,7 @@ use gpui::{
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
     StatefulInteractiveElement, Styled, Subscription, SurfaceSource, Window, canvas, div,
-    prelude::FluentBuilder, rgb, size,
+    prelude::FluentBuilder, px, rgb, size,
 };
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
 use nextlayer_core::{Axis, Document, Object, ObjectId, Placement};
@@ -32,12 +32,7 @@ use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transforme
 
 use crate::model::{self, Opened};
 use crate::preview::ToolpathState;
-
-const TEXT_DIM: u32 = 0x9aa2af;
-const CHIP_BG: u32 = 0x23272f;
-const CHIP_ACTIVE_BG: u32 = 0x35507a;
-const CHIP_ACTIVE_TEXT: u32 = 0xe6e8ec;
-const ERROR_TEXT: u32 = 0xe07a7a;
+use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 /// Default movement snap, in millimetres. Holding Alt during a drag turns it off.
 pub const SNAP_MM: f32 = 1.0;
@@ -957,21 +952,29 @@ impl ViewportView {
         id: &'static str,
         label: &'static str,
         active: bool,
-        width: f32,
         cx: &Context<Self>,
         on_click: impl Fn(&mut Self) + 'static,
     ) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
         div()
             .id(id)
-            .w(gpui::px(width))
-            .h(gpui::px(20.0))
+            .px(px(10.0))
+            .h(px(28.0))
             .flex()
             .items_center()
             .justify_center()
-            .rounded_md()
-            .bg(rgb(if active { CHIP_ACTIVE_BG } else { CHIP_BG }))
-            .text_color(rgb(if active { CHIP_ACTIVE_TEXT } else { TEXT_DIM }))
-            .text_xs()
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(if active {
+                palette.primary
+            } else {
+                palette.surface_container
+            }))
+            .text_color(rgb(if active {
+                palette.on_primary
+            } else {
+                palette.text_dim
+            }))
+            .text_size(px(TypeScale::CAPTION))
             .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_click(this);
@@ -985,21 +988,30 @@ impl ViewportView {
         id: &'static str,
         label: &'static str,
         active: bool,
-        width: f32,
+        _width: f32,
         cx: &Context<Self>,
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
         div()
             .id(id)
-            .w(gpui::px(width))
-            .h(gpui::px(20.0))
+            .px(px(10.0))
+            .h(px(28.0))
             .flex()
             .items_center()
             .justify_center()
-            .rounded_md()
-            .bg(rgb(if active { CHIP_ACTIVE_BG } else { CHIP_BG }))
-            .text_color(rgb(if active { CHIP_ACTIVE_TEXT } else { TEXT_DIM }))
-            .text_xs()
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(if active {
+                palette.primary
+            } else {
+                palette.surface_container
+            }))
+            .text_color(rgb(if active {
+                palette.on_primary
+            } else {
+                palette.text_dim
+            }))
+            .text_size(px(TypeScale::CAPTION))
             .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_click(this, cx);
@@ -1022,7 +1034,6 @@ impl ViewportView {
                 preset.label(),
                 preset.label(),
                 self.preset() == Some(preset),
-                44.0,
                 cx,
                 move |view| view.apply_preset(preset),
             ));
@@ -1050,7 +1061,6 @@ impl ViewportView {
                 Projection::Orthographic => "Ortho",
             },
             false,
-            52.0,
             cx,
             |view| view.toggle_projection(),
         ))
@@ -1066,6 +1076,7 @@ impl Render for ViewportView {
             window.focus(&self.focus_handle, cx);
         }
 
+        let palette = Theme::current(cx).palette;
         let weak = cx.weak_entity();
         let caption = self.caption();
         let error = self.last_error.clone();
@@ -1074,7 +1085,8 @@ impl Render for ViewportView {
         div()
             .size_full()
             .relative()
-            .bg(rgb(0x14161a))
+            .font_family(FONT_FAMILY)
+            .bg(rgb(palette.background))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if this.handle_key(event, cx) {
@@ -1180,26 +1192,28 @@ impl Render for ViewportView {
             .child(
                 div()
                     .absolute()
-                    .left_2()
-                    .bottom_2()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
-                    .bg(rgb(0x1b1e24))
+                    .left(px(Metrics::SPACING))
+                    .bottom(px(Metrics::SPACING))
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(Metrics::RADIUS_LARGE))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
+                    .bg(rgb(palette.surface_container))
                     .child(caption),
             )
             .when_some(error, |root, error| {
                 root.child(
                     div()
                         .absolute()
-                        .left_2()
-                        .top_10()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .text_color(rgb(ERROR_TEXT))
-                        .bg(rgb(0x1b1e24))
+                        .left(px(Metrics::SPACING))
+                        .top(px(Metrics::HEADER_HEIGHT + Metrics::SPACING))
+                        .px(px(10.0))
+                        .py(px(4.0))
+                        .rounded(px(Metrics::RADIUS_SMALL))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.error))
+                        .bg(rgb(palette.surface_container))
                         .child(error),
                 )
             })

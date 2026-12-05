@@ -24,6 +24,7 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── app.rs                    window options (title, app id, 1280x800 centred)
 ├── model.rs                  opens a model or a project (.3mf tried both ways)
 ├── picker.rs                 file dialogs through the platform, and path helpers
+├── theme.rs                  palette (matugen + 5 schemes), metrics, type scale
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── preview.rs                the toolpath the panel produced, and which layers show
 ├── shell.rs                  header / Objects | viewport | Transform / status bar
@@ -379,12 +380,14 @@ is safe Rust.
   `183,157,89` lines. Those overlay colours are the proof that the always-on-top
   pipeline runs, because no other element uses them.
 
-## Matching the Qt application's look (planned)
+## The look
 
-`DECISIONS.md` D43 holds the tokens: the palette, metrics and type scale come from
-`~/dev/NextLayer/src/qt/qml/theme/{Colors,Metrics,Type}.qml`, and they land here as a
-`theme.rs` that the shell and every panel read instead of hard-coded hexes. The typeface
-(`JetBrainsMono Nerd Font Mono`) is already installed on this machine.
+`theme.rs` holds the palette, the metrics and the type scale, taken from the Qt
+application's `theme/{Colors,Metrics,Type}.qml` (`DECISIONS.md` D43/D44). It is a GPUI
+global: panels call `Theme::current(cx)`, and the header's selector cycles
+`System (matugen) → Catppuccin → Nord → Gruvbox → Dracula → Tokyo Night`, saving the
+choice to `~/.config/nextlayer-rust/ui.conf`. With matugen (`assets/matugen/`) the
+application follows the desktop palette; without it, five schemes are compiled in.
 
 ## Open questions
 

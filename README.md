@@ -3,7 +3,7 @@
 A standalone Rust desktop slicer, built on the HFW slicing engine, replacing the
 Qt/QML NextLayer application over time.
 
-Status: **Stages 1–7E complete** — the application shell, a
+Status: **Stages 1–8 complete** — the application shell, a
 wgpu viewport with orbit/pan/zoom, named views, perspective/orthographic, a **real
 STL/3MF/OBJ loaded through HFW's mesh importer** (dropped onto the middle of the
 bed), click selection, a **translate gizmo with 1 mm snapping**, **drag-the-model
@@ -17,6 +17,12 @@ role — with `T` switching
 between toolpath and model and `[` / `]` moving the visible layer range. The profile is picked from a preset bundle (the one shipped in `fixtures/`, or
 `NEXTLAYER_BUNDLE`): cycle the machine, process and filament rows and the plate
 resizes to the printer you chose.
+
+The look follows the desktop: **matugen** palettes are read from
+`~/.cache/matugen/nextlayer-colors.json` (template in `assets/matugen/`), and five schemes
+ship in the binary — Catppuccin, Nord, Gruvbox, Dracula and Tokyo Night — chosen from the
+header button and remembered in `~/.config/nextlayer-rust/ui.conf`. Metrics and the
+typeface (JetBrains Mono Nerd Font Mono) are the Qt application's own.
 
 Coordinates are the printer's: the bed spans `0..220 mm` with its origin at the
 front-left corner, the same frame HFW and the G-code use.

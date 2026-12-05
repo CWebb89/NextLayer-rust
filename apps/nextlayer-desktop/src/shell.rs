@@ -12,24 +12,14 @@ use gpui::{
     prelude::FluentBuilder, px, rgb,
 };
 
+use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
+
 use nextlayer_core::{Document, ObjectId};
 
 use crate::preview::ToolpathState;
 use crate::slice_panel::SlicePanel;
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
-
-const HEADER_H: f32 = 48.0;
-const STATUS_H: f32 = 28.0;
-const SIDE_PANEL_W: f32 = 240.0;
-
-const BG: u32 = 0x14161a;
-const PANEL_BG: u32 = 0x1b1e24;
-const BORDER: u32 = 0x2b2f38;
-const TEXT: u32 = 0xe6e8ec;
-const TEXT_DIM: u32 = 0x9aa2af;
-const ACCENT: u32 = 0x4f9cf9;
-const ROW_SELECTED_BG: u32 = 0x2b3b52;
 
 pub struct Shell {
     document: Entity<Document>,
@@ -165,21 +155,33 @@ impl Shell {
         selected: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         div()
             .id(("object", id.get() as usize))
             .flex()
             .items_center()
             .justify_between()
-            .px_3()
-            .py_1()
-            .text_sm()
-            .when(selected, |row| row.bg(rgb(ROW_SELECTED_BG)))
+            .px(px(Metrics::CONTROL_PADDING_X))
+            .h(px(Metrics::ROW_HEIGHT))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .mx(px(Metrics::SPACING))
+            .text_size(px(TypeScale::SMALL))
+            .text_color(rgb(palette.text))
+            .when(selected, |row| {
+                row.bg(rgb(palette.primary))
+                    .text_color(rgb(palette.on_primary))
+            })
             .cursor_pointer()
             .child(label)
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if selected {
+                        palette.on_primary
+                    } else {
+                        palette.text_dim
+                    }))
                     .child(id.to_string()),
             )
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -192,6 +194,8 @@ impl Shell {
     }
 
     fn objects_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         let rows: Vec<(ObjectId, String, bool)> = {
             let document = self.document.read(cx);
             let selection = document.selection();
@@ -212,26 +216,27 @@ impl Shell {
             .flex()
             .flex_col()
             .h_full()
-            .w(px(SIDE_PANEL_W))
-            .bg(rgb(PANEL_BG))
+            .w(px(Metrics::OBJECTS_PANEL_WIDTH))
+            .bg(rgb(palette.surface_low))
             .border_r_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(palette.edge))
             .child(
                 div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
-                    .child("Objects"),
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::PANEL_PADDING))
+                    .pb(px(Metrics::SPACING))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
+                    .child("OBJECTS"),
             );
 
         if rows.is_empty() {
             return panel.child(
                 div()
-                    .px_3()
+                    .px(px(Metrics::PANEL_PADDING))
                     .py_1()
-                    .text_sm()
-                    .text_color(rgb(TEXT_DIM))
+                    .text_size(px(TypeScale::SMALL))
+                    .text_color(rgb(palette.text_muted))
                     .child("No objects loaded"),
             );
         }
@@ -243,6 +248,8 @@ impl Shell {
     }
 
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         let document = self.document.read(cx);
         let objects = document.objects().len();
         let undo = document.undo_depth();
@@ -256,20 +263,21 @@ impl Shell {
         let preview = self.preview.read(cx).summary();
         let notice = self.notice.clone();
         div()
-            .h(px(STATUS_H))
+            .h(px(Metrics::STATUS_BAR_HEIGHT))
             .flex()
             .items_center()
             .justify_between()
-            .px_3()
-            .bg(rgb(PANEL_BG))
+            .px(px(Metrics::PANEL_MARGIN))
+            .bg(rgb(palette.surface_low))
             .border_t_1()
-            .border_color(rgb(BORDER))
-            .text_xs()
-            .text_color(rgb(TEXT_DIM))
+            .border_color(rgb(palette.edge))
+            .text_size(px(TypeScale::CAPTION))
+            .text_color(rgb(palette.text_dim))
             .child(
                 div()
                     .flex()
                     .gap_4()
+                    .text_size(px(TypeScale::BODY))
                     .child(status)
                     .child(slicing)
                     .when_some(notice, |row, notice| row.child(notice))
@@ -284,13 +292,15 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_saves(cx);
+        let theme = Theme::current(cx);
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
-            .text_sm()
+            .font_family(FONT_FAMILY)
+            .bg(rgb(theme.palette.background))
+            .text_color(rgb(theme.palette.text))
+            .text_size(px(TypeScale::SMALL))
             .child(self.header(cx))
             .child(
                 div()
@@ -306,7 +316,7 @@ impl Render for Shell {
                         div()
                             .flex_1()
                             .h_full()
-                            .min_w(px(0.0))
+                            .min_w(px(Metrics::VIEWPORT_MIN_WIDTH))
                             .overflow_hidden()
                             .child(self.viewport.clone()),
                     )
@@ -315,10 +325,10 @@ impl Render for Shell {
                             .flex()
                             .flex_col()
                             .h_full()
-                            .w(px(SIDE_PANEL_W))
-                            .bg(rgb(PANEL_BG))
+                            .w(px(Metrics::SIDE_PANEL_WIDTH))
+                            .bg(rgb(theme.palette.surface_low))
                             .border_l_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(theme.palette.edge))
                             .child(self.panel.clone())
                             .child(self.slice.clone()),
                     ),
@@ -329,44 +339,98 @@ impl Render for Shell {
 
 impl Shell {
     fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
+        let chip = |id: &'static str, label: String, accent: bool| {
+            div()
+                .id(id)
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .flex()
+                .items_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(if accent {
+                    palette.primary
+                } else {
+                    palette.surface_container
+                }))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if accent {
+                    palette.on_primary
+                } else {
+                    palette.text
+                }))
+                .cursor_pointer()
+                .child(label)
+        };
         div()
-            .h(px(HEADER_H))
+            .h(px(Metrics::HEADER_HEIGHT))
             .flex()
             .items_center()
             .justify_between()
-            .px_4()
-            .bg(rgb(PANEL_BG))
+            .px(px(Metrics::PANEL_PADDING))
+            .bg(rgb(palette.surface))
             .border_b_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(palette.edge))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .child(div().text_xl().text_color(rgb(ACCENT)).child("NextLayer"))
-                    .child(div().text_sm().text_color(rgb(TEXT_DIM)).child("Rust"))
+                    .gap(px(Metrics::SPACING * 2.0))
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::TITLE))
+                            .text_color(rgb(palette.primary))
+                            .child("NextLayer"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::SMALL))
+                            .text_color(rgb(palette.text_dim))
+                            .child("Rust"),
+                    )
                     .child(
                         div()
                             .id("open-file")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(0x35507a))
-                            .text_xs()
-                            .text_color(rgb(TEXT))
-                            .cursor_pointer()
-                            .child("Open…")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.open_file_dialog(window, cx);
-                            })),
+                            }))
+                            .child(chip("open-file", "Open…".to_string(), false)),
                     ),
             )
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
-                    .child("Stage 7 — slice · preview · projects"),
+                    .flex()
+                    .items_center()
+                    .gap(px(Metrics::SPACING * 2.0))
+                    .child(
+                        div()
+                            .id("theme")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.cycle_theme(cx);
+                            }))
+                            .child(chip("theme", theme.scheme.label().to_string(), false)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .child("Stage 8 — theme"),
+                    ),
             )
+    }
+
+    /// Cycles the colour scheme and remembers it for the next run.
+    ///
+    /// The look is a global, so the whole window follows without threading a theme
+    /// through every panel; `refresh_windows` redraws them all.
+    pub fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+        let next = Theme::new(Theme::current(cx).scheme.next());
+        eprintln!("nextlayer: theme {}", next.scheme.label());
+        next.save();
+        cx.set_global(next);
+        cx.refresh_windows();
+        cx.notify();
     }
 }
 

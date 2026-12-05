@@ -34,17 +34,10 @@ use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_w
 
 use crate::picker::{download_dir, ensure_extension, suggested_name};
 use crate::preview::ToolpathState;
+use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 /// How often the running panel looks for a result, in milliseconds.
 const TICK_MS: u64 = 120;
-
-const TEXT: u32 = 0xe6e8ec;
-const TEXT_DIM: u32 = 0x9aa2af;
-const BUTTON_BG: u32 = 0x23272f;
-const BUTTON_ACTIVE_BG: u32 = 0x35507a;
-const BORDER: u32 = 0x2b2f38;
-const ERROR_TEXT: u32 = 0xe07a7a;
-const OK_TEXT: u32 = 0x76d08a;
 
 /// Preset names inside the bundle this application ships with.
 pub const DEFAULT_MACHINE: &str = "Demo Klipper 220";
@@ -674,22 +667,35 @@ fn pick(names: &[String], preferred: &str) -> String {
         .unwrap_or_default()
 }
 
-/// One clickable chip, same look as the viewport toolbar.
-fn chip(label: &'static str, enabled: bool) -> impl IntoElement {
+/// One clickable chip: the accent when it does something, a quiet surface when not.
+fn chip(label: &str, enabled: bool, theme: &Theme) -> impl IntoElement {
+    let palette = theme.palette;
     div()
-        .px_2()
-        .py_1()
-        .rounded_md()
-        .bg(rgb(if enabled { BUTTON_ACTIVE_BG } else { BUTTON_BG }))
-        .text_color(rgb(if enabled { TEXT } else { TEXT_DIM }))
-        .text_xs()
+        .px(px(Metrics::CONTROL_PADDING_X))
+        .h(px(Metrics::CONTROL_HEIGHT))
+        .flex()
+        .items_center()
+        .rounded(px(Metrics::RADIUS_SMALL))
+        .bg(rgb(if enabled {
+            palette.primary
+        } else {
+            palette.surface_container
+        }))
+        .text_color(rgb(if enabled {
+            palette.on_primary
+        } else {
+            palette.text_muted
+        }))
+        .text_size(px(TypeScale::CAPTION))
         .cursor_pointer()
-        .child(label)
+        .child(label.to_string())
 }
 
 impl SlicePanel {
     /// `Machine  ‹ Demo Klipper 220 ›`, with the arrows cycling the bundle.
     fn preset_row(&self, kind: PresetKind, name: &str, cx: &Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         let available = self.library.as_ref().is_ok();
         let step = |direction: i32| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _window, cx| {
@@ -697,93 +703,98 @@ impl SlicePanel {
                 cx.notify();
             })
         };
+        let arrow = |id: (&'static str, usize), glyph: &'static str| {
+            div()
+                .id(id)
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(palette.surface_container))
+                .text_size(px(TypeScale::SMALL))
+                .text_color(rgb(if available {
+                    palette.text
+                } else {
+                    palette.text_muted
+                }))
+                .cursor_pointer()
+                .child(glyph)
+        };
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap_1()
+            .gap(px(Metrics::SPACING))
             .child(
                 div()
-                    .w(px(56.0))
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .w(px(64.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
                     .child(kind.label()),
             )
-            .child(
-                div()
-                    .id(("preset-prev", kind as usize))
-                    .px_1()
-                    .rounded_sm()
-                    .bg(rgb(if available {
-                        BUTTON_ACTIVE_BG
-                    } else {
-                        BUTTON_BG
-                    }))
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .cursor_pointer()
-                    .child("‹")
-                    .on_click(step(-1)),
-            )
+            .child(arrow(("preset-prev", kind as usize), "‹").on_click(step(-1)))
             .child(
                 div()
                     .flex_1()
-                    .text_xs()
-                    .text_color(rgb(if available { TEXT } else { ERROR_TEXT }))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if available {
+                        palette.text
+                    } else {
+                        palette.error
+                    }))
                     .child(name.to_string()),
             )
-            .child(
-                div()
-                    .id(("preset-next", kind as usize))
-                    .px_1()
-                    .rounded_sm()
-                    .bg(rgb(if available {
-                        BUTTON_ACTIVE_BG
-                    } else {
-                        BUTTON_BG
-                    }))
-                    .text_xs()
-                    .text_color(rgb(TEXT))
-                    .cursor_pointer()
-                    .child("›")
-                    .on_click(step(1)),
-            )
+            .child(arrow(("preset-next", kind as usize), "›").on_click(step(1)))
     }
 }
 
 impl Render for SlicePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         let running = self.is_running();
         let can_save = self.result().is_some();
         let status = self.status_text(cx);
         let profile = self.profile_label();
 
+        let heading = |text: &'static str| {
+            div()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_dim))
+                .child(text)
+        };
         let mut column = div()
             .flex()
             .flex_col()
-            .gap_1()
-            .px_3()
-            .py_2()
+            .font_family(FONT_FAMILY)
+            .gap(px(Metrics::SPACING))
+            .px(px(Metrics::PANEL_PADDING))
+            .py(px(Metrics::PANEL_PADDING))
             .border_t_1()
-            .border_color(rgb(BORDER))
-            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child("Profile"))
+            .border_color(rgb(palette.edge))
+            .child(heading("PROFILE"))
             .child(self.preset_row(PresetKind::Machine, &self.machine, cx))
             .child(self.preset_row(PresetKind::Process, &self.process, cx))
             .child(self.preset_row(PresetKind::Filament, &self.filament, cx))
-            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(profile))
-            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child("Slice"))
+            .child(
+                div()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child(profile),
+            )
+            .child(heading("SLICE"))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .gap_2()
+                    .flex_wrap()
+                    .gap(px(Metrics::SPACING))
                     .child(
                         div()
                             .id("slice-run")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.start(cx);
                             }))
-                            .child(chip("Slice", !running)),
+                            .child(chip("Slice", !running, &theme)),
                     )
                     .child(
                         div()
@@ -791,7 +802,7 @@ impl Render for SlicePanel {
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.cancel(cx);
                             }))
-                            .child(chip("Cancel", running)),
+                            .child(chip("Cancel", running, &theme)),
                     )
                     .child(
                         div()
@@ -799,7 +810,7 @@ impl Render for SlicePanel {
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.save_gcode_dialog(window, cx);
                             }))
-                            .child(chip("Save G-code", can_save)),
+                            .child(chip("Save G-code", can_save, &theme)),
                     )
                     .child(
                         div()
@@ -807,10 +818,15 @@ impl Render for SlicePanel {
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.save_project_dialog(window, cx);
                             }))
-                            .child(chip("Save project", true)),
+                            .child(chip("Save project", true, &theme)),
                     ),
             )
-            .child(div().text_xs().text_color(rgb(TEXT)).child(status));
+            .child(
+                div()
+                    .text_size(px(TypeScale::SMALL))
+                    .text_color(rgb(palette.text))
+                    .child(status),
+            );
 
         if let State::Done(done) = &self.state {
             match &done.result {
@@ -818,29 +834,37 @@ impl Render for SlicePanel {
                     column = column
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(TypeScale::CAPTION))
                                 .text_color(rgb(if result.is_verified() {
-                                    OK_TEXT
+                                    palette.success
                                 } else {
-                                    ERROR_TEXT
+                                    palette.error
                                 }))
                                 .child(result.verification()),
                         )
-                        .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(format!(
-                            "{:.1} m filament · ~{:.0} min · sliced in {:.0} ms",
-                            result.filament_mm / 1000.0,
-                            result.est_seconds / 60.0,
-                            result.elapsed_ms
-                        )));
+                        .child(
+                            div()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!(
+                                    "{:.1} m filament · ~{:.0} min · sliced in {:.0} ms",
+                                    result.filament_mm / 1000.0,
+                                    result.est_seconds / 60.0,
+                                    result.elapsed_ms
+                                )),
+                        );
                 }
                 Err(error) => {
-                    column = column.child(div().text_xs().text_color(rgb(ERROR_TEXT)).child(
-                        if done.cancelled {
-                            "cancelled — no file was written".to_string()
-                        } else {
-                            error.clone()
-                        },
-                    ));
+                    column = column.child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.error))
+                            .child(if done.cancelled {
+                                "cancelled — no file was written".to_string()
+                            } else {
+                                error.clone()
+                            }),
+                    );
                 }
             }
         }
@@ -848,24 +872,24 @@ impl Render for SlicePanel {
         if let Some(path) = &self.saved_path {
             column = column.child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(OK_TEXT))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.success))
                     .child(format!("saved to {}", path.display())),
             );
         }
         if let Some(path) = &self.saved_project {
             column = column.child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(OK_TEXT))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.success))
                     .child(format!("project saved to {}", path.display())),
             );
         }
         if let Some(error) = &self.save_error {
             column = column.child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(ERROR_TEXT))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.error))
                     .child(error.clone()),
             );
         }

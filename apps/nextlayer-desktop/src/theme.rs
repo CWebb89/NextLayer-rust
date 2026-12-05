@@ -1,0 +1,579 @@
+//! The application's look: palette, metrics and type.
+//!
+//! Three sources, in the order that serves both the owner and a stranger:
+//!
+//! 1. **matugen** — the owner themes the whole desktop with it, and it writes MD3 role
+//!    palettes as JSON (`~/.cache/matugen/<name>-colors.json`). If we can find one, this
+//!    application follows the wallpaper like everything else on the machine.
+//! 2. **Five built-in schemes** — Catppuccin, Nord, Gruvbox, Dracula and Tokyo Night —
+//!    for anyone whose desktop is not matugen-themed. Published palettes, hand-mapped
+//!    onto the same tokens.
+//! 3. The Qt NextLayer's MD3 defaults (a warm brown-black with a peach accent), which is
+//!    what "matugen" *was* the last time it ran, and what we use when there is no file.
+//!
+//! Metrics and the type scale come from the Qt application's own
+//! `theme/{Metrics,Type}.qml`, so a panel here lines up with a panel there: 56 px
+//! header, 64 px footer, 514 px side panel, radii 8/13/17, JetBrains Mono Nerd Font
+//! Mono at 14/16/18/19/22.
+//!
+//! The chosen scheme is remembered in `~/.config/nextlayer-rust/ui.conf`, and
+//! `NEXTLAYER_THEME` overrides everything for one run.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{App, Global};
+
+/// The typeface the Qt application uses, and that this machine has installed.
+pub const FONT_FAMILY: &str = "JetBrainsMono Nerd Font Mono";
+
+/// Structural tokens, from the Qt NextLayer's `Metrics.qml`.
+pub struct Metrics;
+
+impl Metrics {
+    /// Padding inside a panel.
+    pub const PANEL_PADDING: f32 = 22.0;
+    /// Gap between a panel and the window edge.
+    pub const PANEL_MARGIN: f32 = 20.0;
+    pub const SPACING: f32 = 8.0;
+    pub const RADIUS_SMALL: f32 = 8.0;
+    pub const RADIUS_MEDIUM: f32 = 13.0;
+    pub const RADIUS_LARGE: f32 = 17.0;
+    pub const CONTROL_HEIGHT: f32 = 38.0;
+    pub const ROW_HEIGHT: f32 = 40.0;
+    pub const CONTROL_PADDING_X: f32 = 16.0;
+    pub const HEADER_HEIGHT: f32 = 56.0;
+    /// The Qt application's footer is 64 px because it carries controls; this one is a
+    /// status line, so it is shorter — the one place the two deliberately differ.
+    pub const STATUS_BAR_HEIGHT: f32 = 44.0;
+    /// The properties panel (transform + slice).
+    ///
+    /// The Qt application's *settings page* is 514 px wide, but that panel holds a list
+    /// of controls; this one is a column of numbers and buttons. 514 px of it beside a
+    /// 280 px object list leaves no viewport in a tiled 948 px window, so the two panels
+    /// are sized for what they hold — the 514 px figure arrives with the settings page.
+    pub const SIDE_PANEL_WIDTH: f32 = 340.0;
+    /// The objects list: a name and a triangle count per row.
+    pub const OBJECTS_PANEL_WIDTH: f32 = 280.0;
+    /// Never let the panels squeeze the viewport below this.
+    pub const VIEWPORT_MIN_WIDTH: f32 = 240.0;
+}
+
+/// Type sizes, from the Qt NextLayer's `Type.qml` (pixels).
+pub struct TypeScale;
+
+impl TypeScale {
+    pub const CAPTION: f32 = 14.0;
+    pub const SMALL: f32 = 16.0;
+    pub const BODY: f32 = 18.0;
+    pub const TITLE: f32 = 19.0;
+    pub const HEADING: f32 = 22.0;
+}
+
+/// A colour scheme. `Matugen` is whatever matugen last generated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    Matugen,
+    Catppuccin,
+    Nord,
+    Gruvbox,
+    Dracula,
+    TokyoNight,
+}
+
+impl Scheme {
+    /// Every scheme, in the order the selector cycles them.
+    pub const ALL: [Scheme; 6] = [
+        Scheme::Matugen,
+        Scheme::Catppuccin,
+        Scheme::Nord,
+        Scheme::Gruvbox,
+        Scheme::Dracula,
+        Scheme::TokyoNight,
+    ];
+
+    /// What the header button says.
+    pub fn label(self) -> &'static str {
+        match self {
+            Scheme::Matugen => "System (matugen)",
+            Scheme::Catppuccin => "Catppuccin",
+            Scheme::Nord => "Nord",
+            Scheme::Gruvbox => "Gruvbox",
+            Scheme::Dracula => "Dracula",
+            Scheme::TokyoNight => "Tokyo Night",
+        }
+    }
+
+    /// The stable name written to the config file.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Scheme::Matugen => "matugen",
+            Scheme::Catppuccin => "catppuccin",
+            Scheme::Nord => "nord",
+            Scheme::Gruvbox => "gruvbox",
+            Scheme::Dracula => "dracula",
+            Scheme::TokyoNight => "tokyo-night",
+        }
+    }
+
+    /// Reads a slug back, so a config file cannot name a scheme that does not exist.
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scheme| scheme.slug() == slug.trim())
+    }
+
+    /// The next scheme, for a one-button selector.
+    pub fn next(self) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|scheme| *scheme == self)
+            .unwrap_or(0);
+        Self::ALL[(index + 1) % Self::ALL.len()]
+    }
+
+    /// The colours for this scheme. `Matugen` reads the generated palette and falls back
+    /// to the Qt application's defaults when none is there.
+    pub fn palette(self) -> Palette {
+        match self {
+            Scheme::Matugen => matugen_palette().unwrap_or_else(Palette::nextlayer_default),
+            Scheme::Catppuccin => Palette::catppuccin(),
+            Scheme::Nord => Palette::nord(),
+            Scheme::Gruvbox => Palette::gruvbox(),
+            Scheme::Dracula => Palette::dracula(),
+            Scheme::TokyoNight => Palette::tokyo_night(),
+        }
+    }
+}
+
+/// The colours one frame uses. Hex, `0xRRGGBB`, so the values can be compared in tests
+/// and printed in a bug report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    pub background: u32,
+    pub surface: u32,
+    pub surface_low: u32,
+    pub surface_container: u32,
+    pub surface_high: u32,
+    pub text: u32,
+    pub text_dim: u32,
+    pub text_muted: u32,
+    pub edge: u32,
+    pub edge_strong: u32,
+    pub primary: u32,
+    pub on_primary: u32,
+    pub success: u32,
+    pub error: u32,
+}
+
+impl Palette {
+    /// Builds a palette from three anchors — background, surface text and accent — and
+    /// derives the rest, so five schemes cannot drift apart in how they are structured.
+    fn new(background: u32, text: u32, primary: u32, success: u32, error: u32) -> Self {
+        Self {
+            background,
+            surface: background,
+            surface_low: mix(background, 0x000000, 0.18),
+            surface_container: mix(background, text, 0.06),
+            surface_high: mix(background, text, 0.11),
+            text,
+            text_dim: mix(text, background, 0.32),
+            text_muted: mix(text, background, 0.58),
+            edge: mix(background, text, 0.22),
+            edge_strong: mix(background, text, 0.42),
+            primary,
+            on_primary: background,
+            success,
+            error,
+        }
+    }
+
+    /// The Qt NextLayer's compiled-in MD3 defaults (warm brown-black, peach accent).
+    fn nextlayer_default() -> Self {
+        Self {
+            background: 0x1a110e,
+            surface: 0x1a110e,
+            surface_low: 0x231a16,
+            surface_container: 0x271e1a,
+            surface_high: 0x322824,
+            text: 0xf1dfd9,
+            text_dim: 0xd8c2ba,
+            text_muted: mix(0xd8c2ba, 0x1a110e, 0.58),
+            edge: 0x53433e,
+            edge_strong: 0xa08d86,
+            primary: 0xffb597,
+            on_primary: 0x552107,
+            success: 0x4ade80,
+            error: 0xffb4ab,
+        }
+    }
+
+    fn catppuccin() -> Self {
+        // Catppuccin Mocha.
+        Self::new(0x1e1e2e, 0xcdd6f4, 0x89b4fa, 0xa6e3a1, 0xf38ba8)
+    }
+
+    fn nord() -> Self {
+        // Nord: Polar Night background, Snow Storm text, Frost accent.
+        Self::new(0x2e3440, 0xeceff4, 0x88c0d0, 0xa3be8c, 0xbf616a)
+    }
+
+    fn gruvbox() -> Self {
+        // Gruvbox dark: hard background, light fg, orange accent.
+        Self::new(0x282828, 0xebdbb2, 0xd79921, 0xb8bb26, 0xfb4934)
+    }
+
+    fn dracula() -> Self {
+        Self::new(0x282a36, 0xf8f8f2, 0xbd93f9, 0x50fa7b, 0xff5555)
+    }
+
+    fn tokyo_night() -> Self {
+        Self::new(0x1a1b26, 0xc0caf5, 0x7aa2f7, 0x9ece6a, 0xf7768e)
+    }
+
+    /// A palette from matugen's MD3 roles, which use different names for the same ideas.
+    fn from_md3(roles: &Md3Roles) -> Self {
+        let background = roles.background;
+        let text = roles.surface_text;
+        Self {
+            background,
+            surface: roles.surface,
+            surface_low: roles.surface_container_low,
+            surface_container: roles.surface_container,
+            surface_high: roles.surface_container_high,
+            text,
+            text_dim: roles.surface_variant_text,
+            text_muted: mix(roles.surface_variant_text, background, 0.58),
+            edge: roles.outline_variant,
+            edge_strong: roles.outline,
+            primary: roles.primary,
+            on_primary: roles.primary_text,
+            success: 0x4ade80,
+            error: roles.error,
+        }
+    }
+}
+
+/// The MD3 roles this application reads out of a matugen palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Md3Roles {
+    pub background: u32,
+    pub surface: u32,
+    pub surface_container_low: u32,
+    pub surface_container: u32,
+    pub surface_container_high: u32,
+    pub surface_text: u32,
+    pub surface_variant_text: u32,
+    pub outline: u32,
+    pub outline_variant: u32,
+    pub primary: u32,
+    pub primary_text: u32,
+    pub error: u32,
+}
+
+impl Md3Roles {
+    /// Reads the roles out of matugen's JSON with missing keys falling back to the
+    /// Qt application's defaults: a palette half-present is still a palette.
+    pub fn from_json(json: &str) -> Self {
+        let defaults = Palette::nextlayer_default();
+        let read = |key: &str, fallback: u32| json_color(json, key).unwrap_or(fallback);
+        Self {
+            background: read("background", defaults.background),
+            surface: read("surface", defaults.surface),
+            surface_container_low: read("surfaceContainerLow", defaults.surface_low),
+            surface_container: read("surfaceContainer", defaults.surface_container),
+            surface_container_high: read("surfaceContainerHigh", defaults.surface_high),
+            surface_text: read("surfaceText", defaults.text),
+            surface_variant_text: read("surfaceVariantText", defaults.text_dim),
+            outline: read("outline", defaults.edge_strong),
+            outline_variant: read("outlineVariant", defaults.edge),
+            primary: read("primary", defaults.primary),
+            primary_text: read("primaryText", defaults.on_primary),
+            error: read("error", defaults.error),
+        }
+    }
+}
+
+/// The whole look for one frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    pub scheme: Scheme,
+    pub palette: Palette,
+}
+
+impl Global for Theme {}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::new(Scheme::Catppuccin)
+    }
+}
+
+impl Theme {
+    pub fn new(scheme: Scheme) -> Self {
+        Self {
+            scheme,
+            palette: scheme.palette(),
+        }
+    }
+
+    /// The theme to start with: `NEXTLAYER_THEME`, else the saved choice, else matugen
+    /// if this machine has a palette for us, else Catppuccin.
+    pub fn load() -> Self {
+        if let Some(scheme) = std::env::var("NEXTLAYER_THEME")
+            .ok()
+            .and_then(|value| Scheme::from_slug(&value))
+        {
+            return Self::new(scheme);
+        }
+        if let Some(scheme) = std::fs::read_to_string(config_path())
+            .ok()
+            .and_then(|text| scheme_from_config(&text))
+        {
+            return Self::new(scheme);
+        }
+        if matugen_path().is_some_and(|path| path.is_file()) {
+            return Self::new(Scheme::Matugen);
+        }
+        Self::new(Scheme::Catppuccin)
+    }
+
+    /// Remembers the scheme for the next run. Failure is not an error worth a dialog:
+    /// the application keeps working with the theme it has.
+    pub fn save(&self) {
+        self.save_to(&config_path());
+    }
+
+    /// Writes the choice to an explicit file, which is what the tests use instead of
+    /// touching the real config.
+    pub fn save_to(&self, path: &Path) {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, format!("theme={}\n", self.scheme.slug()));
+    }
+
+    /// The theme for this frame, defaulting when no window set one (tests, first frame).
+    pub fn current(cx: &App) -> Self {
+        cx.try_global::<Theme>().cloned().unwrap_or_default()
+    }
+}
+
+/// `~/.config/nextlayer-rust/ui.conf`.
+pub fn config_path() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"))
+        .join("nextlayer-rust")
+        .join("ui.conf")
+}
+
+/// The matugen palette this application reads: `$NEXTLAYER_PALETTE`, else the file a
+/// matugen template writes for us.
+pub fn matugen_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("NEXTLAYER_PALETTE") {
+        return Some(PathBuf::from(path));
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))?;
+    Some(cache.join("matugen").join("nextlayer-colors.json"))
+}
+
+/// The palette matugen generated for us, if there is one.
+fn matugen_palette() -> Option<Palette> {
+    let path = matugen_path()?;
+    let json = std::fs::read_to_string(&path).ok()?;
+    Some(Palette::from_md3(&Md3Roles::from_json(&json)))
+}
+
+/// `theme=<slug>` out of the config file.
+fn scheme_from_config(text: &str) -> Option<Scheme> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(key, _)| key.trim() == "theme")
+        .and_then(|(_, value)| Scheme::from_slug(value))
+}
+
+/// The `"key": "#rrggbb"` value for `key` in a flat JSON object.
+///
+/// A twenty-line reader rather than a JSON dependency: the file matugen writes is flat,
+/// and a dependency bought for this would be a dependency to keep updated forever.
+fn json_color(json: &str, key: &str) -> Option<u32> {
+    let needle = format!("\"{key}\"");
+    let start = json.find(&needle)? + needle.len();
+    let rest = &json[start..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start();
+    let hash = rest.find('#')?;
+    let digits: String = rest[hash + 1..]
+        .chars()
+        .take_while(|character| character.is_ascii_hexdigit())
+        .collect();
+    if digits.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(&digits, 16).ok()
+}
+
+/// Blends `b` into `a` by `amount` (0 = a, 1 = b), per channel.
+fn mix(a: u32, b: u32, amount: f32) -> u32 {
+    let amount = amount.clamp(0.0, 1.0);
+    let channel = |shift: u32| -> u32 {
+        let a = ((a >> shift) & 0xff) as f32;
+        let b = ((b >> shift) & 0xff) as f32;
+        ((a * (1.0 - amount) + b * amount).round() as u32).min(255)
+    };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(colour: u32) -> f32 {
+        let channel = |shift: u32| {
+            let value = ((colour >> shift) & 0xff) as f32 / 255.0;
+            if value <= 0.03928 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    fn contrast(a: u32, b: u32) -> f32 {
+        let (la, lb) = (luminance(a), luminance(b));
+        let (light, dark) = if la > lb { (la, lb) } else { (lb, la) };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    #[test]
+    fn every_scheme_is_readable_and_distinct() {
+        let mut backgrounds = Vec::new();
+        for scheme in Scheme::ALL {
+            let palette = scheme.palette();
+            let ratio = contrast(palette.text, palette.background);
+            assert!(
+                ratio >= 7.0,
+                "{}: text on background is only {ratio:.1}:1",
+                scheme.label()
+            );
+            assert!(
+                contrast(palette.text_dim, palette.background) >= 4.5,
+                "{}: dimmed text is too dim",
+                scheme.label()
+            );
+            assert!(
+                contrast(palette.primary, palette.background) >= 3.0,
+                "{}: the accent disappears into the background",
+                scheme.label()
+            );
+            backgrounds.push(palette.background);
+        }
+        backgrounds.dedup();
+        assert!(
+            backgrounds.len() >= 5,
+            "the schemes should not all share one background"
+        );
+    }
+
+    #[test]
+    fn a_scheme_slug_survives_a_config_file() {
+        for scheme in Scheme::ALL {
+            assert_eq!(Scheme::from_slug(scheme.slug()), Some(scheme));
+            assert_eq!(
+                Scheme::from_slug(&format!(" {} ", scheme.slug())),
+                Some(scheme)
+            );
+        }
+        assert_eq!(Scheme::from_slug("solarized"), None);
+        assert_eq!(
+            scheme_from_config("# a comment\ntheme=nord\n"),
+            Some(Scheme::Nord)
+        );
+        assert_eq!(scheme_from_config("theme=nope"), None);
+        assert_eq!(scheme_from_config(""), None);
+    }
+
+    #[test]
+    fn matugens_json_is_read_by_key() {
+        // The shape matugen writes, trimmed to the roles this application uses.
+        let json = r##"{
+ "primary": "#b3c5ff",
+ "primaryText": "#1a2e60",
+ "background": "#121318",
+ "surface": "#121318",
+ "surfaceText": "#e3e2e9",
+ "surfaceVariantText": "#c5c6d0",
+ "surfaceContainerLow": "#1a1b21",
+ "surfaceContainer": "#1e1f25",
+ "surfaceContainerHigh": "#292a2f",
+ "outline": "#8f909a",
+ "outlineVariant": "#45464f",
+ "error": "#ffb4ab"
+}"##;
+        let roles = Md3Roles::from_json(json);
+        assert_eq!(roles.background, 0x121318);
+        assert_eq!(roles.surface_container, 0x1e1f25);
+        assert_eq!(roles.primary, 0xb3c5ff);
+        assert_eq!(roles.error, 0xffb4ab);
+
+        let palette = Palette::from_md3(&roles);
+        assert_eq!(palette.background, 0x121318);
+        assert_eq!(palette.primary, 0xb3c5ff);
+        assert_eq!(palette.surface_high, 0x292a2f);
+        assert!(contrast(palette.text, palette.background) > 7.0);
+    }
+
+    #[test]
+    fn a_palette_with_missing_keys_falls_back_instead_of_failing() {
+        let roles = Md3Roles::from_json(r##"{"primary": "#ff0000"}"##);
+        assert_eq!(roles.primary, 0xff0000);
+        assert_eq!(roles.background, Palette::nextlayer_default().background);
+        assert_eq!(json_color(r##"{"a": "#12"}"##, "a"), None);
+        assert_eq!(json_color("not json", "a"), None);
+    }
+
+    #[test]
+    fn the_selector_wraps_through_every_scheme() {
+        let mut scheme = Scheme::ALL[0];
+        for _ in 0..Scheme::ALL.len() {
+            scheme = scheme.next();
+        }
+        assert_eq!(scheme, Scheme::ALL[0], "six steps return where we started");
+        assert_eq!(Scheme::Matugen.next(), Scheme::Catppuccin);
+    }
+
+    #[test]
+    fn the_choice_is_remembered_in_a_file() {
+        let path = std::env::temp_dir().join(format!(
+            "nextlayer-theme-{}-{}.conf",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let theme = Theme::new(Scheme::Dracula);
+        theme.save_to(&path);
+        let text = std::fs::read_to_string(&path).expect("the choice was written");
+        assert_eq!(scheme_from_config(&text), Some(Scheme::Dracula));
+        assert_eq!(
+            Theme::new(Scheme::Dracula).palette,
+            Scheme::Dracula.palette()
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn mixing_moves_between_two_colours() {
+        assert_eq!(mix(0x000000, 0xffffff, 0.0), 0x000000);
+        assert_eq!(mix(0x000000, 0xffffff, 1.0), 0xffffff);
+        assert_eq!(mix(0x000000, 0xffffff, 0.5), 0x808080);
+        assert_eq!(mix(0x102030, 0x102030, 0.7), 0x102030);
+    }
+}

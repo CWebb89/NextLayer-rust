@@ -83,6 +83,28 @@ and the plate grows to 350 x 350 mm in the viewport — the plate comes from the
 profile, not from a constant. Changing a preset drops the preview and marks a
 finished slice stale.
 
+## The look, and matugen
+
+The header's right-hand button cycles the colour scheme: `System (matugen)`,
+Catppuccin, Nord, Gruvbox, Dracula, Tokyo Night. The choice is saved in
+`~/.config/nextlayer-rust/ui.conf`, and `NEXTLAYER_THEME=<slug>` overrides it for one run
+(`slug` is one of `matugen`, `catppuccin`, `nord`, `gruvbox`, `dracula`, `tokyo-night`).
+
+To make the application follow your matugen wallpaper:
+
+```fish
+cp assets/matugen/nextlayer-colors.json ~/.config/matugen/templates/
+```
+```toml
+# ~/.config/matugen/config.toml
+[templates.nextlayer]
+input_path = '~/.config/matugen/templates/nextlayer-colors.json'
+output_path = '~/.cache/matugen/nextlayer-colors.json'
+```
+
+Then re-run matugen and start the application: with no saved choice it picks `System
+(matugen)` by itself. Check it with the first line on stderr (`nextlayer: theme …`).
+
 ## Opening and saving from the window
 
 - **Open…** in the header opens the desktop's file dialog (the XDG portal: no toolkit

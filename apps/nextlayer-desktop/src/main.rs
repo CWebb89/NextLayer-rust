@@ -16,6 +16,7 @@ mod picker;
 mod preview;
 mod shell;
 mod slice_panel;
+mod theme;
 mod transform_panel;
 mod viewport_view;
 
@@ -61,6 +62,11 @@ fn main() {
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
+            // The look is a global so every panel reads the same tokens without a chain
+            // of parameters; the header's selector replaces it at run time.
+            let theme = theme::Theme::load();
+            eprintln!("nextlayer: theme {}", theme.scheme.label());
+            cx.set_global(theme);
             app::open_main_window(cx, model.take(), slice_on_start, save_gcode, save_project);
             cx.activate(true);
         });

@@ -16,12 +16,12 @@ use gpui::{
 
 use nextlayer_core::{Axis, Document, Placement};
 
+use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
+
 const TEXT: u32 = 0xe6e8ec;
 const TEXT_DIM: u32 = 0x9aa2af;
-const ACCENT: u32 = 0x4f9cf9;
 const FIELD_BG: u32 = 0x23272f;
 const FIELD_EDITING_BG: u32 = 0x35507a;
-const ERROR_TEXT: u32 = 0xe07a7a;
 
 /// One editable number: a component of the position, the rotation or the scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,6 +297,8 @@ impl TransformPanel {
     }
 
     fn value_row(&self, field: Field, cx: &Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         let editing = self
             .editing
             .as_ref()
@@ -356,11 +358,12 @@ impl TransformPanel {
                         "step-down",
                         Field::ALL.iter().position(|f| *f == field).unwrap_or(0),
                     ))
-                    .px_1()
-                    .rounded_sm()
-                    .bg(rgb(FIELD_BG))
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.surface_container))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
                     .cursor_pointer()
                     .child("−")
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -374,11 +377,12 @@ impl TransformPanel {
                         "step-up",
                         Field::ALL.iter().position(|f| *f == field).unwrap_or(0),
                     ))
-                    .px_1()
-                    .rounded_sm()
-                    .bg(rgb(FIELD_BG))
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.surface_container))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
                     .cursor_pointer()
                     .child("+")
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -393,9 +397,12 @@ impl Render for TransformPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selection = self.document.read(cx).selected().cloned();
 
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
         let mut column = div()
             .flex()
             .flex_col()
+            .font_family(FONT_FAMILY)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if this.handle_key(event, cx) {
@@ -404,30 +411,31 @@ impl Render for TransformPanel {
             }))
             .child(
                 div()
-                    .px_3()
-                    .py_2()
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::PANEL_PADDING))
+                    .pb(px(Metrics::SPACING))
+                    .text_size(px(TypeScale::HEADING))
+                    .text_color(rgb(palette.text))
                     .child("Transform"),
             );
 
         let Some(selected) = selection else {
             return column.child(
                 div()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .py(px(TypeScale::CAPTION))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
                     .child("Select an object to move, rotate or scale it."),
             );
         };
 
         column = column.child(
             div()
-                .px_3()
-                .pb_1()
-                .text_xs()
-                .text_color(rgb(ACCENT))
+                .px(px(Metrics::PANEL_PADDING))
+                .pb(px(4.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.primary))
                 .child(format!("{} {}", selected.id, selected.name)),
         );
 
@@ -437,10 +445,10 @@ impl Render for TransformPanel {
                 group = field.group();
                 column = column.child(
                     div()
-                        .px_3()
-                        .pt_2()
-                        .text_xs()
-                        .text_color(rgb(TEXT_DIM))
+                        .px(px(Metrics::PANEL_PADDING))
+                        .pt(px(Metrics::SPACING))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_muted))
                         .child(group),
                 );
             }
@@ -450,20 +458,21 @@ impl Render for TransformPanel {
         if let Some(error) = self.error.clone() {
             column = column.child(
                 div()
-                    .px_3()
-                    .pt_2()
-                    .text_xs()
-                    .text_color(rgb(ERROR_TEXT))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::SPACING))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.error))
                     .child(error),
             );
         }
 
         column.child(
             div()
-                .px_3()
-                .pt_2()
-                .text_xs()
-                .text_color(rgb(TEXT_DIM))
+                .px(px(Metrics::PANEL_PADDING))
+                .pt(px(Metrics::SPACING))
+                .pb(px(Metrics::SPACING))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
                 .child("Click a value to type. Drag the gizmo to move."),
         )
     }
