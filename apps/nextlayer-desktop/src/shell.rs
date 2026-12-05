@@ -1325,6 +1325,27 @@ impl Shell {
                         .child(button("rail-orient", "autorenew", false)),
                 )
             })
+            .when(has_objects, |rail| {
+                // Qt's rail tool is the same idea: lay the plate out so nothing overlaps.
+                rail.child(
+                    div()
+                        .id("rail-arrange")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            let moved = this.document.update(cx, |document, cx| {
+                                let moved = document.arrange_all();
+                                cx.notify();
+                                moved
+                            });
+                            this.notice = Some(if moved == 0 {
+                                "one object: nothing to arrange".to_string()
+                            } else {
+                                format!("arranged {moved} objects")
+                            });
+                            cx.notify();
+                        }))
+                        .child(button("rail-arrange", "grid_view", false)),
+                )
+            })
             .child(
                 div()
                     .id("rail-copy")
@@ -2000,6 +2021,26 @@ impl Shell {
                     }
                     None => "error nothing is selected".to_owned(),
                 }
+            }
+            Command::Duplicate => {
+                let copied = self
+                    .viewport
+                    .update(cx, |viewport, cx| viewport.duplicate_selection(cx));
+                cx.notify();
+                if copied {
+                    "ok duplicated the selection".to_owned()
+                } else {
+                    "error nothing is selected to duplicate".to_owned()
+                }
+            }
+            Command::Arrange => {
+                let moved = self.document.update(cx, |document, cx| {
+                    let moved = document.arrange_all();
+                    cx.notify();
+                    moved
+                });
+                cx.notify();
+                format!("ok arranged {moved} objects")
             }
             Command::Orient => {
                 let oriented = self.document.update(cx, |document, cx| {

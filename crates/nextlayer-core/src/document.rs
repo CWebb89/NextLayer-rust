@@ -393,6 +393,59 @@ impl Document {
         ids.into_iter().filter(|id| self.place_on_bed(*id)).count()
     }
 
+    /// Lays every object out on the plate so none overlap, as one command.
+    ///
+    /// Returns how many objects moved. The layout keeps each part's own orientation and only
+    /// moves it in X and Y: arranging is a plate operation, not a rotate, and a part that
+    /// ends up off the plate should be the part's own check, not this one.
+    pub fn arrange_all(&mut self) -> usize {
+        if self.objects.len() < 2 {
+            return 0;
+        }
+        let (low, high) = self.bed.usable();
+        let footprints: Vec<crate::orient::Footprint> = self
+            .objects
+            .iter()
+            .map(|object| {
+                let (min, max) = object.world_bounds();
+                crate::orient::Footprint {
+                    width_mm: max.x - min.x,
+                    depth_mm: max.y - min.y,
+                }
+            })
+            .collect();
+        let centres = crate::orient::arrange(&footprints, low, high);
+        // Collect the commands first: building each one reads the object the loop would
+        // otherwise hold borrowed while it records the command.
+        let mut commands = Vec::new();
+        for (object, centre) in self.objects.iter().zip(centres) {
+            let (min, max) = object.world_bounds();
+            let current = glam::Vec2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
+            if (current - centre).length() < 1e-3 {
+                continue;
+            }
+            commands.push(Command::SetPlacement {
+                id: object.id,
+                before: object.placement,
+                after: crate::Placement {
+                    translation_mm: glam::Vec3::new(
+                        object.placement.translation_mm.x + centre.x - current.x,
+                        object.placement.translation_mm.y + centre.y - current.y,
+                        object.placement.translation_mm.z,
+                    ),
+                    ..object.placement
+                },
+            });
+        }
+        let moved = commands.len();
+        for command in commands {
+            // Recorded through the same command as a drag, so undo takes the whole layout back
+            // in one press rather than once per object.
+            self.apply(command);
+        }
+        moved
+    }
+
     /// Undoes the last command. Returns whether anything happened.
     pub fn undo(&mut self) -> bool {
         let Some(command) = self.undo.pop() else {

@@ -17,7 +17,7 @@ Rules for this file:
   its row. The owner's requirement is parity, not an equivalent.
 
 Last reviewed: 2026-12-05. Gate that day: `tools/nl-build gate` — fmt, clippy
-`-D warnings`, **290 tests passing** (core 44, desktop 121, hfw 50, render 30,
+`-D warnings`, **294 tests passing** (core 48, desktop 121, hfw 50, render 30,
 viewport 45), measured with `cargo test --workspace`.
 
 **This file is the state. These three are the target and the route:**
@@ -67,7 +67,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Settings rows as `− value unit +` steppers | implemented | `stepped()` + `SettingsPage::bump` + `step_button` (D59); increment = decimals shown, floored at 2; unit kept through a step; only steppable kinds get buttons |
 | Stepper parity detail: wheel / Up-Down stepping, commit on focus loss | not started | D59 names them; Return already commits |
 | Applied / partial / missing marking per setting | implemented | `capability_badge` + `unavailable_text` (D61): `partial` tagged after the label and still editable, `missing`/`n/a` say "not in this engine" / "not applicable here". 309 / 6 / 57 / 11 rows; counts from an ignored test |
-| Tool rail: Qt's full tool set | in progress | 7 buttons: move, drop-to-bed, auto-orient, duplicate, delete, frame, preview — Qt's rail carries far more (scale, supports, cut, colour, …) |
+| Tool rail: Qt's full tool set | in progress | 8 buttons: move, drop-to-bed, auto-orient, arrange, duplicate, delete, frame, preview — Qt's rail carries more (scale, supports, cut, colour, …) |
 | Auto-orient (`autorenew`) | implemented | `nextlayer-core::orient` (D62): scores the overhang area then the height; 7 tests, and the Benchy tipped on its side comes back upright through the window |
 | `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` and `Send to printer…` are drawn disabled with their reason |
 | Printer host: `Send to printer…` | intentionally excluded for now | brief stage 7 item 7; the menu entry says "no printer host yet" |
@@ -82,7 +82,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Multiple objects in one project | implemented | import adds; `document.add_placed`, `duplicate` |
 | Object list, select, delete, duplicate | implemented | floating object card |
 | **Multiple plates** | **not started** | `Document` holds one `Bed` and one object list; brief stage 7 item 1 |
-| **Auto-arrange** | **not started** | `place_all_on_bed` drops them onto the bed but does not lay them out |
+| **Auto-arrange** | implemented | `nextlayer-core::orient::arrange` (D63): shelf packing, 2 mm gap, 4 tests; rail button + `arrange` command. Undo takes back one object per press |
 | Bed-boundary checks / off-bed warning | implemented | `objects_off_bed`, warning colour, `B` |
 | Capability handling for unsupported settings | implemented | `nextlayer-hfw` settings surface reports what HFW honours |
 | Project recovery from invalid files | in progress | typed errors; no recovery UI |

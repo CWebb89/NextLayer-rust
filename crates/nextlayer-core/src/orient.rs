@@ -458,3 +458,194 @@ mod tests {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// Arrange: lay the plate's parts out so they do not overlap and do fit.
+// ---------------------------------------------------------------------------------------
+
+/// Space left between two parts when they are arranged, in millimetres.
+///
+/// A skirt and a brim grow outward from each part, so parts placed exactly touching fail the
+/// engine's bed check with a part-plus-skirt message. 2 mm is the same margin the plate
+/// carries; enough for a brim, not so much that a plate loses a part's worth of room.
+pub const ARRANGE_GAP_MM: f32 = 2.0;
+
+/// One part to arrange: what it occupies on the bed, and what to move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footprint {
+    /// Extent along X and Y in millimetres.
+    pub width_mm: f32,
+    pub depth_mm: f32,
+}
+
+/// Shelf-packed positions on a plate, in the order the parts were given.
+///
+/// The layout is the one every slicer uses: sort the parts by depth, fill a shelf from the
+/// front-left corner, start a new shelf when the next part does not fit beside the last. It
+/// is not optimal — a genuinely packed layout is a research problem — but it is predictable,
+/// it never overlaps, and it recovers the layout a person would draw by hand.
+///
+/// A part too large for the usable plate is put at the corner on its own rather than being
+/// refused here: the plate's own check reports "does not fit", and that is a better message
+/// than an arrange that silently hides it.
+pub fn arrange(
+    footprints: &[Footprint],
+    bed_low: glam::Vec2,
+    bed_high: glam::Vec2,
+) -> Vec<glam::Vec2> {
+    let gap = ARRANGE_GAP_MM;
+    let mut order: Vec<usize> = (0..footprints.len()).collect();
+    order.sort_by(|left, right| {
+        footprints[*right]
+            .depth_mm
+            .partial_cmp(&footprints[*left].depth_mm)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut centres = vec![glam::Vec2::ZERO; footprints.len()];
+    let (mut x, mut y) = (bed_low.x, bed_low.y);
+    let mut shelf_depth: f32 = 0.0;
+    for index in order {
+        let footprint = footprints[index];
+        if x > bed_low.x && x + footprint.width_mm > bed_high.x {
+            x = bed_low.x;
+            y += shelf_depth + gap;
+            shelf_depth = 0.0;
+        }
+        centres[index] =
+            glam::Vec2::new(x + footprint.width_mm * 0.5, y + footprint.depth_mm * 0.5);
+        x += footprint.width_mm + gap;
+        shelf_depth = shelf_depth.max(footprint.depth_mm);
+    }
+    centres
+}
+
+#[cfg(test)]
+mod arrange_tests {
+    use super::*;
+    use glam::Vec2;
+
+    fn bed() -> (Vec2, Vec2) {
+        (Vec2::new(0.0, 0.0), Vec2::new(100.0, 100.0))
+    }
+
+    fn overlaps(a: (Vec2, Footprint), b: (Vec2, Footprint)) -> bool {
+        let (a_centre, a_size) = a;
+        let (b_centre, b_size) = b;
+        (a_centre - b_centre).abs().x < (a_size.width_mm + b_size.width_mm) * 0.5 - 1e-3
+            && (a_centre - b_centre).abs().y < (a_size.depth_mm + b_size.depth_mm) * 0.5 - 1e-3
+    }
+
+    #[test]
+    fn parts_are_laid_out_in_rows_without_touching() {
+        let (low, high) = bed();
+        let footprints = vec![
+            Footprint {
+                width_mm: 40.0,
+                depth_mm: 30.0,
+            },
+            Footprint {
+                width_mm: 40.0,
+                depth_mm: 30.0,
+            },
+            Footprint {
+                width_mm: 40.0,
+                depth_mm: 30.0,
+            },
+        ];
+        let centres = arrange(&footprints, low, high);
+        assert_eq!(centres.len(), 3);
+        for (index, centre) in centres.iter().enumerate() {
+            let footprint = footprints[index];
+            assert!(
+                centre.x - footprint.width_mm * 0.5 >= low.x - 1e-3,
+                "left of the plate"
+            );
+            assert!(
+                centre.y - footprint.depth_mm * 0.5 >= low.y - 1e-3,
+                "in front of the plate"
+            );
+            assert!(
+                centre.x + footprint.width_mm * 0.5 <= high.x + 1e-3,
+                "off the right"
+            );
+            assert!(
+                centre.y + footprint.depth_mm * 0.5 <= high.y + 1e-3,
+                "off the back"
+            );
+        }
+        for left in 0..centres.len() {
+            for right in (left + 1)..centres.len() {
+                assert!(
+                    !overlaps(
+                        (centres[left], footprints[left]),
+                        (centres[right], footprints[right])
+                    ),
+                    "{left} and {right} overlap"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_row_that_fills_starts_a_new_one() {
+        // Four 24 mm parts across a 100 mm plate: three fit in a row (24*3 + gaps), the
+        // fourth must go behind them rather than off the edge.
+        let (low, high) = bed();
+        let footprints = vec![
+            Footprint {
+                width_mm: 24.0,
+                depth_mm: 24.0,
+            };
+            4
+        ];
+        let centres = arrange(&footprints, low, high);
+        let rows: Vec<f32> = {
+            let mut ys: Vec<f32> = centres.iter().map(|centre| centre.y).collect();
+            ys.dedup();
+            ys
+        };
+        assert!(
+            rows.len() >= 2,
+            "four 24 mm parts need more than one row: {centres:?}"
+        );
+        assert!(
+            centres
+                .iter()
+                .all(|centre| centre.y + 12.0 <= high.y + 1e-3)
+        );
+    }
+
+    #[test]
+    fn the_order_of_the_parts_is_preserved_even_though_the_rows_are_sorted() {
+        // The caller passes objects; it must get centres back in the same order, or the
+        // layout would move the wrong parts.
+        let (low, high) = bed();
+        let footprints = vec![
+            Footprint {
+                width_mm: 10.0,
+                depth_mm: 80.0,
+            },
+            Footprint {
+                width_mm: 10.0,
+                depth_mm: 10.0,
+            },
+        ];
+        let centres = arrange(&footprints, low, high);
+        // The deep part is placed first (deeper parts first), so it owns the left edge.
+        assert!(centres[0].x < centres[1].x);
+    }
+
+    #[test]
+    fn a_part_too_large_for_the_plate_is_still_given_a_position() {
+        // It cannot be made to fit; the plate's own check says so. Arrange must not refuse
+        // the whole layout because of it.
+        let (low, high) = bed();
+        let footprints = vec![Footprint {
+            width_mm: 400.0,
+            depth_mm: 400.0,
+        }];
+        let centres = arrange(&footprints, low, high);
+        assert_eq!(centres.len(), 1);
+        assert!(centres[0].x.is_finite() && centres[0].y.is_finite());
+    }
+}

@@ -1670,3 +1670,34 @@ wedge, empty mesh, the support rule, the Euler round-trip) and, through the wind
 `rotate 90 0 0` then `orient` puts the Benchy back upright, standing on the plate,
 photographed full size. Two control commands were added to make that checkable:
 `orient` and `rotate X Y Z`. Gate: 290 tests.
+
+## D63 — Arrange: shelves, not an optimiser
+
+**The gap.** Two parts on a plate had to be dragged apart by hand, and the plate's own
+check then refused the slice for overlapping or for being off the plate. `FEATURES.md` had
+this as a notch on the brief's stage 7 ("auto-arrange: not started").
+
+**The layout.** Shelf packing, which is what every slicer's arrange does in practice: sort
+by depth (deepest first), fill a row from the plate's front-left usable corner, start a new
+row when the next part does not fit beside the last. Not optimal — genuinely packed layouts
+are a research problem — but predictable, never overlapping, and it recovers the layout a
+person would draw. A 2 mm gap is left between parts: a skirt or brim grows outward, and
+parts placed exactly touching fail the engine's bed check with a part-plus-skirt message.
+
+**What it does not do.** It does not rotate parts to fit (that is the auto-orient
+question, and doing both at once makes neither explainable), and it does not refuse a part
+that is too large for the plate — it gives it a corner and lets the plate's own check say
+"does not fit", which is a better message than an arrange that hides it.
+
+**Undo.** Each moved object records the same `SetPlacement` command a drag does, and
+`arrange_all` returns how many moved, so "nothing to arrange" is not an undo step. One
+honest limit: pressing undo after arranging takes back **one object per press**, because
+the command type is per-object. A plate-wide command would be better; it is not worth a new
+command variant until something else needs grouping.
+
+**Verified.** Four unit tests: rows without touching (pairwise overlap check plus every part
+inside the usable plate), a row that fills starting a new one, the caller's order preserved
+although the rows are sorted, and an oversized part still getting a position. Through the
+window: load the Benchy, `duplicate`, move the copy to 300,300 (`placement`), `arrange` →
+"ok arranged 2 objects", photographed side by side at the front-left corner. Control
+channel gains `arrange` and `duplicate`, which is how that was driven. Gate: 294 tests.

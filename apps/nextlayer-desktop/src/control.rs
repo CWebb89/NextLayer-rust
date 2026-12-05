@@ -81,6 +81,10 @@ pub enum Command {
     Settings(Option<String>),
     /// Auto-orients the selection, as the rail's `autorenew` button does.
     Orient,
+    /// Lays the plate out so no two objects overlap.
+    Arrange,
+    /// Copies the selection, as the rail's copy button does.
+    Duplicate,
     /// Turns the selection, in degrees about X, Y and Z.
     Rotate { x: f32, y: f32, z: f32 },
     /// Puts text in the settings page's search box: the way to photograph or read a
@@ -208,6 +212,8 @@ impl Command {
             }),
             "search" => Command::Search(need("search")?),
             "orient" => Command::Orient,
+            "arrange" => Command::Arrange,
+            "duplicate" => Command::Duplicate,
             "rotate" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
                 if parts.len() != 3 {
@@ -261,6 +267,8 @@ impl Command {
             "search TEXT               type into the settings page's search box",
             "orient                    auto-orient the selection: its lowest pose",
             "rotate X Y Z              turn the selection, in degrees",
+            "arrange                   lay the plate out so nothing overlaps",
+            "duplicate                 copy the selection",
             "preview                   back to the model",
             "frame                     frame the plate",
             "place-on-bed              put every object on the plate",
