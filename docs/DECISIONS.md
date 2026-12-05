@@ -1581,3 +1581,45 @@ empty/running/one-plate/export cases, `chevron_pressed` toggling, and the anchor
 existing and being ordered. Photographed full size: `Slice plate | ▾` in
 on-primary text on the accent pill, `Export G-code | ▾` bordered and muted until a
 slice exists. Gate: 281 tests.
+
+## D61 — Every settings row says whether the engine honours it
+
+**The gap.** HFW's settings surface publishes a status per setting — `applied`
+(the engine reads it), `partial` (it reads it, not everywhere), `missing` (the name
+exists, the engine does not implement it), `n/a` (no such setting here). The page
+drew `applied` and `partial` identically, so six rows that the engine only partly
+honours looked exactly like the 309 it honours, and every unimplemented row said the
+same flat "not implemented". Brief stage 7 item 4 asks for exactly this to be clear.
+
+**What was built.** `capability_badge(status)` and `unavailable_text(status)`:
+
+| Status | Row | Evidence today |
+| --- | --- | --- |
+| `applied` | value, editable | 309 rows |
+| `partial` | value, editable, small `partial` tag after the label | 6 rows (`fill_pattern`, `avoid_crossing_perimeters`, `max_volumetric_extrusion_rate_slope_*`, `support_material_style`, `ensure_vertical_shell_thickness`) |
+| `missing` | field reads **not in this engine** | 57 rows |
+| `n/a` | field reads **not applicable here** | 11 rows |
+
+The counts come from an ignored test kept for the purpose:
+`cargo test -p nextlayer-desktop how_many_rows -- --ignored --nocapture`.
+
+`partial` rows stay editable: the engine does read them, so refusing the edit would
+be the opposite error. The tag is quiet (caption minus two, `text_dim` on
+`surface_high`) and deliberately has no colour of its own — this theme has no
+warning tone, and inventing one would make the tag mean something the rest of the
+interface does not.
+
+**A guard, because the list is data from another crate.** A test asserts every row's
+status is one of those four spellings, so a new status arriving from HFW fails the
+gate instead of being silently drawn as "not implemented" for ever.
+
+**Also added:** a `search TEXT` command on the control channel (`tools/nl-cockpit
+cmd "search toolchange"`). Marking a row is only verifiable by looking at *that*
+row, and a pointer cannot be injected here; typing into the search box is how the
+photographs above were taken.
+
+**Verified.** Tests: the four statuses map to their badge and text, unknown
+statuses are caught, and the ignored count test prints the distribution (383 rows:
+309 applied, 57 missing, 11 n/a, 6 partial). Photographed full size: `Fill pattern
+[partial]` with its value; `Retract length toolchange` reading "not in this engine".
+Gate: 281 tests.

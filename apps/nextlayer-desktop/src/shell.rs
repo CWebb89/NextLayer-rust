@@ -1959,6 +1959,14 @@ impl Shell {
                 cx.notify();
                 "ok settings open".to_owned()
             }
+            Command::Search(text) => {
+                self.settings_open = true;
+                self.settings.update(cx, |page, cx| {
+                    page.search_for(&text, cx);
+                });
+                cx.notify();
+                format!("ok search {text}")
+            }
             Command::Preview => {
                 self.settings_open = false;
                 cx.notify();

@@ -17,7 +17,7 @@ Rules for this file:
   its row. The owner's requirement is parity, not an equivalent.
 
 Last reviewed: 2026-12-05. Gate that day: `tools/nl-build gate` — fmt, clippy
-`-D warnings`, **281 tests passing** (core 37, desktop 119, hfw 50, render 30,
+`-D warnings`, **283 tests passing** (core 37, desktop 121, hfw 50, render 30,
 viewport 45), measured with `cargo test --workspace`.
 
 **This file is the state. These three are the target and the route:**
@@ -66,7 +66,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | The artwork image itself (grid, VORON mark, `Plate 1` label) | not started | not ours to ship: the Qt app's `voron24_350_bed.png` is AGPL. The owner copies a picture in; until then the plate is flat |
 | Settings rows as `− value unit +` steppers | implemented | `stepped()` + `SettingsPage::bump` + `step_button` (D59); increment = decimals shown, floored at 2; unit kept through a step; only steppable kinds get buttons |
 | Stepper parity detail: wheel / Up-Down stepping, commit on focus loss | not started | D59 names them; Return already commits |
-| Applied / partial / missing marking per setting | not started | brief stage 7 item 4: the page lists everything HFW's surface exposes, but does not say which of them HFW honours or partly honours |
+| Applied / partial / missing marking per setting | implemented | `capability_badge` + `unavailable_text` (D61): `partial` tagged after the label and still editable, `missing`/`n/a` say "not in this engine" / "not applicable here". 309 / 6 / 57 / 11 rows; counts from an ignored test |
 | Tool rail: Qt's full tool set | in progress | 6 buttons: move, drop-to-bed, duplicate, delete, frame, preview — Qt's rail carries far more (lay flat, orient, scale, supports, cut, colour, …) |
 | `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` and `Send to printer…` are drawn disabled with their reason |
 | Printer host: `Send to printer…` | intentionally excluded for now | brief stage 7 item 7; the menu entry says "no printer host yet" |

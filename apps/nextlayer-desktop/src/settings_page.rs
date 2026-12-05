@@ -129,6 +129,15 @@ impl SettingsPage {
         }
     }
 
+    /// Puts text in the search box, as typing it would: the page filters to matching rows.
+    pub fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.search.set(text);
+        self.focus = Focus::Search;
+        self.editing = None;
+        self.error = None;
+        cx.notify();
+    }
+
     /// Puts the search field in focus.
     pub fn focus_search(&mut self, cx: &mut Context<Self>) {
         self.focus = Focus::Search;
@@ -507,7 +516,7 @@ impl SettingsPage {
                 field = field.child(
                     div()
                         .text_color(rgb(palette.text_muted))
-                        .child("not implemented"),
+                        .child(unavailable_text(&row.status)),
                 );
                 return row_frame(
                     row,
@@ -515,6 +524,7 @@ impl SettingsPage {
                     field.into_any_element(),
                     None,
                     error,
+                    capability_badge(&row.status),
                     cx,
                 );
             }
@@ -590,7 +600,15 @@ impl SettingsPage {
 
         let revert = overrides_changed.then_some(row.name.clone());
         let row_click = row.name.clone();
-        let body = row_frame(row, overrides_changed, field, revert, error, cx);
+        let body = row_frame(
+            row,
+            overrides_changed,
+            field,
+            revert,
+            error,
+            capability_badge(&row.status),
+            cx,
+        );
         // The click target is the whole row, so the label starts the edit too: a 40 px
         // row with a 30 px field is otherwise a small target for a small pointer.
         div()
@@ -654,6 +672,31 @@ fn default_text(default: &str) -> String {
     }
     // `5.` is how Rust prints a whole `f64`; a person writes `5`.
     text.strip_suffix('.').unwrap_or(text).to_owned()
+}
+
+/// The word a row carries when the engine only partly honours it, or `None`.
+///
+/// HFW's settings surface publishes a status per setting: `applied` (the engine reads it),
+/// `partial` (it reads it, not everywhere), `missing` (the surface knows the name, the engine
+/// does not implement it) and `n/a` (no such setting here). The brief asks for that to be
+/// *clear* rather than implicit (stage 7 item 4), so `partial` rows are editable and marked,
+/// and rows the engine does not read say what they are instead of looking like a field that
+/// silently does nothing.
+pub fn capability_badge(status: &str) -> Option<&'static str> {
+    match status {
+        "partial" => Some("partial"),
+        _ => None,
+    }
+}
+
+/// What a row that cannot be edited says in place of its value.
+pub fn unavailable_text(status: &str) -> &'static str {
+    match status {
+        "partial" | "applied" => "",
+        "missing" => "not in this engine",
+        "n/a" => "not applicable here",
+        _ => "not implemented",
+    }
 }
 
 /// One press-target of a numeric row: the `−` or `+` at the edge of its field.
@@ -755,6 +798,7 @@ fn row_frame(
     field: gpui::AnyElement,
     revert: Option<String>,
     error: Option<String>,
+    badge: Option<&'static str>,
     cx: &Context<SettingsPage>,
 ) -> gpui::AnyElement {
     let palette = Theme::current(cx).palette;
@@ -791,6 +835,21 @@ fn row_frame(
                 }))
                 .child(row.label()),
         );
+    // A quiet word after the label rather than a colour of its own: the theme has no warning
+    // tone, and inventing one would make this mean something the rest of the interface does
+    // not.
+    if let Some(badge) = badge {
+        line = line.child(
+            div()
+                .flex_none()
+                .px(px(4.0))
+                .rounded(px(2.0))
+                .bg(rgb(palette.surface_high))
+                .text_size(px(TypeScale::CAPTION - 2.0))
+                .text_color(rgb(palette.text_dim))
+                .child(badge),
+        );
+    }
     if let Some(name) = revert {
         line = line.child(
             div()
@@ -1115,6 +1174,65 @@ mod tests {
             let page = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
             (page, slice)
         })
+    }
+
+    #[test]
+    fn every_status_says_what_it_means() {
+        // The four statuses HFW publishes, and what a person sees for each. `partial` is the
+        // only one that stays editable with a mark; the other two say why there is no field.
+        assert_eq!(capability_badge("applied"), None);
+        assert_eq!(capability_badge("partial"), Some("partial"));
+        assert_eq!(capability_badge("missing"), None);
+        assert_eq!(capability_badge("n/a"), None);
+
+        assert_eq!(unavailable_text("missing"), "not in this engine");
+        assert_eq!(unavailable_text("n/a"), "not applicable here");
+        // An applied row is never drawn from this text; the empty string keeps a stray call
+        // from putting a word in an editable field.
+        assert_eq!(unavailable_text("applied"), "");
+        assert_eq!(unavailable_text("partial"), "");
+    }
+
+    #[test]
+    fn what_the_page_counts_are_the_only_documented_statuses() {
+        // Guards against a status spelling drifting in from the engine surface and being
+        // silently drawn as "not implemented" for ever.
+        for row in settings::rows() {
+            assert!(
+                matches!(
+                    row.status.as_str(),
+                    "applied" | "partial" | "missing" | "n/a"
+                ),
+                "{} has status '{}', which this page has no words for",
+                row.name,
+                row.status
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn how_many_rows_each_status_has() {
+        // Run by hand: `cargo test -p nextlayer-desktop how_many_rows -- --ignored --nocapture`.
+        // The answer decides how loud the `partial` mark may be.
+        let mut counts = std::collections::BTreeMap::new();
+        for row in settings::rows() {
+            *counts.entry(row.status.clone()).or_insert(0) += 1;
+        }
+        println!("{counts:?} of {} rows", settings::rows().len());
+        for row in settings::rows()
+            .iter()
+            .filter(|row| row.status == "partial")
+        {
+            println!("  partial: {} ({})", row.name, row.label());
+        }
+        for row in settings::rows()
+            .iter()
+            .filter(|row| row.status == "missing")
+            .take(3)
+        {
+            println!("  missing: {} ({})", row.name, row.label());
+        }
     }
 
     #[test]

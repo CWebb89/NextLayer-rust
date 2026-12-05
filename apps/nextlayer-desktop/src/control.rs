@@ -79,6 +79,9 @@ pub enum Command {
     Tool(String),
     /// Show the settings page, optionally on one location.
     Settings(Option<String>),
+    /// Puts text in the settings page's search box: the way to photograph or read a
+    /// particular row without a pointer.
+    Search(String),
     /// Back to the model.
     Preview,
     /// Frame everything on the plate.
@@ -199,6 +202,7 @@ impl Command {
             } else {
                 Some(rest.to_owned())
             }),
+            "search" => Command::Search(need("search")?),
             "preview" => Command::Preview,
             "frame" => Command::Frame,
             "place-on-bed" => Command::PlaceOnBed,
@@ -234,6 +238,7 @@ impl Command {
             "save PATH                 write the G-code there",
             "save-project PATH         write the plate there",
             "settings [LOCATION]       show the settings page",
+            "search TEXT               type into the settings page's search box",
             "preview                   back to the model",
             "frame                     frame the plate",
             "place-on-bed              put every object on the plate",
@@ -441,7 +446,7 @@ mod tests {
     fn help_lists_every_verb_a_person_would_reach_for() {
         let help = Command::help();
         for verb in [
-            "state", "open", "slice", "wait", "save", "preset", "set", "settings", "shot",
+            "state", "open", "slice", "wait", "save", "preset", "set", "settings", "search", "shot",
         ] {
             if verb == "shot" {
                 // `shot` is the client's job: the window cannot capture a screen it is not

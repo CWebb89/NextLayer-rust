@@ -516,3 +516,21 @@ tools/nl-cockpit cmd "reset brim_separation"
 
 There is no key that steps a row yet (Qt also steps on the wheel and on Up/Down):
 that is named as unfinished in `DECISIONS.md` D59.
+
+## Reading one setting without a pointer
+
+The settings page filters as you type, and the control channel can type for you:
+
+```fish
+tools/nl-cockpit cmd "search toolchange"   # filter the page to matching rows
+tools/nl-cockpit cmd search ""             # clear it
+tools/nl-cockpit shot /tmp/rows.png --crop 0,290,520,300
+```
+
+Each row says what the engine makes of it: a small `partial` tag means HFW reads the
+setting but not everywhere; "not in this engine" means the name exists in the surface
+and HFW does not implement it. Counts, from an ignored test:
+
+```fish
+cargo test -p nextlayer-desktop how_many_rows -- --ignored --nocapture
+```
