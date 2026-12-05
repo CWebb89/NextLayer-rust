@@ -73,11 +73,23 @@ reads them. The library is read-only at the time of writing; the next piece of w
 
 ## Documentation that must stay true
 
+- `docs/QT-PARITY-SPEC.md` — what the Qt NextLayer is, exactly (measured geometry, tokens,
+  control anatomy, behaviour, shortcut table, and the two `--smoke --shot` commands that
+  produce the reference frames). **Read the section you are about to touch.**
+- `docs/HARVEST.md` — what is worth lifting out of the Qt repository and what is not, with
+  what HFW already covers. Check it before writing anything that feels familiar.
+- `docs/PARITY-PLAN.md` — stages 9–14, ordered by visible difference per hour.
 - `docs/DECISIONS.md` — numbered decisions (D30 bed frame, D43–D50 the look, the tools, the
-  presets). A decision that changes gets a new entry, not a rewrite.
+  presets, D56–D57 the reference and what the frame measured). A decision that changes gets
+  a new entry, not a rewrite.
 - `docs/ARCHITECTURE.md` — where each module lives and why.
 - `docs/DEVELOPMENT.md` — how to build, time a slice, drive the window, where presets come from.
 - A number quoted anywhere names the command that produced it.
+
+**`~/dev/NextLayer` is the reference, not the destination** (D56). It is frozen: no more of
+its C++ is ported to Rust, because that plan ends at the same QML front end this project
+exists to replace. Take its data, artwork and freestanding Rust; never its QML, never its
+C++.
 
 ## Look — the rule, in the owner's words
 

@@ -478,3 +478,26 @@ Press `B` in the viewport, or drag the part inwards, and slice again.
 - The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is
   pinned by git revision, so a clone needs no neighbouring checkout; the slicing
   fixtures are checked in.
+
+## The plate's artwork (a bed picture)
+
+The plate's top face is drawn from a PNG if one is there: the grid, the maker's
+mark and the plate label all come from that picture, as they do in the Qt
+application.
+
+```fish
+set dir ~/.local/share/nextlayer-rust/bed     # or set NEXTLAYER_BED_DIR
+mkdir -p $dir
+cp ~/dev/NextLayer/src/qt/assets/bed/voron24_350_bed.png $dir/   # your own copy
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+grep "plate artwork" /run/user/1000/nextlayer-rust/app.log
+```
+
+- Any `*.png` in the directory works; a name containing `bed` wins over others.
+- `NEXTLAYER_BED_DIR=/somewhere tools/nl-cockpit start` points one run at another
+  picture without moving files.
+- The Qt application's bed image is licensed with that project (AGPL), so it is
+  **not** in this repository and must not be committed to it. Copying it to your
+  own machine is fine; the directory is outside the repo.
+- No file means a flat plate and the generated 10 mm line grid. The log line says
+  which of the two you are looking at.

@@ -106,7 +106,16 @@ pub struct MeshVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
+    /// Where this vertex lands on the plate's artwork, in 0..=1 across the plate.
+    ///
+    /// [`NO_UV`] on everything that is not the printed top face. The shader branches on the
+    /// sign of `u` rather than on a second attribute: one flag is cheaper than a vertex
+    /// field, and a triangle either has UVs on all three corners or on none.
+    pub uv: [f32; 2],
 }
+
+/// A vertex that samples no texture, and keeps its flat [`MeshVertex::color`].
+pub const NO_UV: [f32; 2] = [-1.0, -1.0];
 
 /// A vertex of an unlit line.
 #[repr(C)]
@@ -134,6 +143,13 @@ pub struct Scene {
     /// The colours the stage (bed, grid, axes) is drawn with. Taken from the interface
     /// palette, so the canvas belongs to the same scheme as the panels beside it.
     colors: StageColors,
+    /// Whether the plate's top face is drawn from an artwork image instead of one flat tone.
+    ///
+    /// The Qt application loads the printer profile's own bed picture — a PEI surface with a
+    /// grid, the manufacturer's logo and a plate label already printed into it. When such an
+    /// image is available the plate carries UVs and the line grid is dropped, because the
+    /// picture already has one; without it the plate is flat and the grid is drawn.
+    printed: bool,
 }
 
 /// The colours of the stage under the model.
@@ -177,6 +193,7 @@ impl Default for Scene {
             lines: Vec::new(),
             overlay: Vec::new(),
             colors: StageColors::DARK,
+            printed: false,
         }
     }
 }
@@ -189,12 +206,23 @@ impl Scene {
 
     /// [`Scene::stage`] in the colours of the interface palette.
     pub fn stage_with(width_mm: f32, depth_mm: f32, colors: StageColors) -> Self {
+        Self::stage_printed(width_mm, depth_mm, colors, false)
+    }
+
+    /// The stage whose plate face is drawn from an artwork image.
+    ///
+    /// `printed` drops the line grid and puts UVs on the plate's top face: a bed picture
+    /// brings its own grid, and drawing ours over it would double every millimetre line.
+    pub fn stage_printed(width_mm: f32, depth_mm: f32, colors: StageColors, printed: bool) -> Self {
         let mut scene = Scene {
             colors,
+            printed,
             ..Scene::default()
         };
         scene.push_bed(width_mm, depth_mm);
-        scene.push_grid(width_mm, depth_mm, GRID_MM);
+        if !printed {
+            scene.push_grid(width_mm, depth_mm, GRID_MM);
+        }
         scene.push_axes(AXIS_LENGTH_MM);
         scene
     }
@@ -208,7 +236,17 @@ impl Scene {
 
     /// [`Scene::reference`] in the colours of the interface palette.
     pub fn reference_with(width_mm: f32, depth_mm: f32, colors: StageColors) -> Self {
-        let mut scene = Self::stage_with(width_mm, depth_mm, colors);
+        Self::reference_printed(width_mm, depth_mm, colors, false)
+    }
+
+    /// [`Scene::reference_with`] with the plate face drawn from artwork, when there is any.
+    pub fn reference_printed(
+        width_mm: f32,
+        depth_mm: f32,
+        colors: StageColors,
+        printed: bool,
+    ) -> Self {
+        let mut scene = Self::stage_printed(width_mm, depth_mm, colors, printed);
         scene.mesh.extend(cube(
             [width_mm * 0.5, depth_mm * 0.5, TEST_CUBE_MM * 0.5],
             TEST_CUBE_MM,
@@ -264,6 +302,7 @@ impl Scene {
                     .normalize_or_zero()
                     .to_array(),
                 color,
+                uv: NO_UV,
             });
         }
     }
@@ -350,6 +389,7 @@ impl Scene {
                 position: position.to_array(),
                 normal,
                 color,
+                uv: NO_UV,
             });
         }
     }
@@ -429,6 +469,14 @@ impl Scene {
                     position: position.to_array(),
                     normal: [0.0, 0.0, 1.0],
                     color: self.colors.plate,
+                    // The artwork is a bed image seen from above: `u` runs left to right
+                    // with X, and `v` runs top to bottom from the plate's back edge, which
+                    // is how a bed picture is drawn rather than how the bed is indexed.
+                    uv: if self.printed {
+                        [position.x / width_mm, 1.0 - position.y / depth_mm]
+                    } else {
+                        NO_UV
+                    },
                 });
             }
         }
@@ -587,6 +635,7 @@ pub fn cube(center: [f32; 3], size: f32, color: [f32; 3]) -> Vec<MeshVertex> {
                 position,
                 normal,
                 color,
+                uv: NO_UV,
             });
         }
     }
@@ -1070,7 +1119,9 @@ mod tests {
 
     #[test]
     fn vertex_structs_match_the_gpu_layout() {
-        assert_eq!(std::mem::size_of::<MeshVertex>(), 36);
+        // position 12 + normal 12 + colour 12 + uv 8, and no padding: the pipeline's
+        // attribute offsets (0, 12, 24, 36) are these fields' offsets.
+        assert_eq!(std::mem::size_of::<MeshVertex>(), 44);
         assert_eq!(std::mem::size_of::<LineVertex>(), 24);
     }
 }

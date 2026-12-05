@@ -1359,6 +1359,10 @@ Save project, Cancel and Slice, and the Qt application has no footer in Model mo
 line it showed (what the last slice cost, or what is happening) moved to the toast above the
 object card. `Metrics::{FOOTER_HEIGHT, PANEL_MARGIN}` and `TypeScale::BODY` went with it.
 
+> **Corrected by D57.** The Qt application *does* have a footer, 64 px, in every mode. It
+> was empty in the frame this was read from, which is why it looked absent. Restoring it is
+> stage 9b of `docs/PARITY-PLAN.md`.
+
 **The gear opens the preset window, not the sidebar.** The Qt application's gear opens
 `PresetEditorDialog` (a 1180×880 popup with the preset's own toolbar, its settings and typed
 editors, edits applied live). Ours switched the *sidebar* to that location, which is not the
@@ -1374,3 +1378,125 @@ bed plane — both read out of `Viewport.qml`, where the slab is `4.0/100` tall 
 pre-divides each face by the lighting it receives (0.951 on the top face) to land on the same
 tone. A per-vertex "no lighting" flag is the honest fix and is left for the stage that adds
 the plate's printed artwork, which needs a texture anyway.
+
+## D56 — The Qt NextLayer is the reference, not the destination
+
+**Decision.** `~/dev/NextLayer` is frozen as the thing this application is compared
+against. No more of its C++ is ported to Rust. What is taken from it from now on is
+**data, artwork and its own freestanding Rust** — never QML, never C++ — and it is taken
+through the inventory in `docs/HARVEST.md`. `docs/QT-PARITY-SPEC.md` is the contract
+this application is measured against; `docs/PARITY-PLAN.md` is the order of work.
+
+**Why this had to be decided out loud.** That repository carries a plan
+(`docs/rust-engine-plan.md`) whose goal is to stop linking a 605,785-line C++ engine by
+moving its 39 remaining backend modules to Rust. It reads like progress toward this
+application, and it is not: it ends with the **same QML front end** (71 files, 20,205
+lines) and the same toolkit, i.e. exactly what this project exists to replace. Finishing
+it would be a second full application written to a different target — the definition of
+doing more work than necessary.
+
+**What the port already produced that is worth having.** Measured, not assumed: 24 Rust
+files, 15,500 lines, of which four are worth lifting —
+`Orient.rs` (an auto-orient pose scorer HFW does not have), `PlateThumbnail.rs` (the
+textual `; thumbnail` block writer a host reads, which HFW's `bgcode` does not cover),
+`PresetImport.rs` (foreign-slicer install discovery, the two file formats and the
+report), and `ConfigBoxJson.rs`/`SettingsModel.rs`'s value-shape rules. Its dialect
+tables are **already in HFW** — `crates/config/assets/dialect.json` names
+`ForeignSettings.rs` and `PresetImport.rs` as its sources — so re-porting them would be
+work done twice in the other direction.
+
+**What it still owns that this side should not rebuild from scratch.** The curated
+settings pages (`src/qt/assets/settings-layout.json`: 219 / 68 / 65 settings in 8 / 8 / 7
+pages named after the print rather than the engine's data model), the 29-material
+filament library, and the brand artwork. Those are data, and data copies cleanly.
+
+**Consequences.**
+
+- `docs/FEATURES.md` may name a Qt file as the evidence for *what* a feature is; it may
+  never name one as the place a feature will come from.
+- Two facts were inherited from that repository and are now wrong or imprecise, and both
+  are corrected here rather than silently: the footer (D57), and the belief that the Qt
+  palette on this machine is the literals in `Colors.qml` (it is matugen's — compare
+  roles, never hex).
+- The Qt application stays runnable and stays the source of the two reference frames;
+  the commands that produce them are in `QT-PARITY-SPEC.md`, and a look claim without one
+  of them beside our own capture is not a measurement.
+
+## D57 — What the reference frame actually measures: a footer, and pages named after the print
+
+Two corrections, both from the same 1920 × 1080 frame, both recorded because a wrong
+fact in a look decision gets read alone later.
+
+**The footer exists.** D55 removed ours on the reading that "the Qt application has no
+footer in Model mode". The frame says otherwise, and it is measurable rather than
+arguable: the viewport's `(105,85,79)` stops at y = 1015, a hairline `(56,40,35)` sits at
+y = 1016, and `(30,16,11)` — the window background — fills y = 1016…1079, which is
+exactly `Metrics.footerHeight` = 64. In the preview frame its right-hand cell reads
+`19.80 mm Z`, which is `FooterBar.qml`'s `Toolpath.layerZ` label, drawn when layers
+exist. So: a 64 px footer with a hairline above it, in **every** mode, carrying the
+status/cost line on the left and the layer Z on the right, and **empty** — not absent —
+before the first slice. That is why a screenshot of an unsliced window looked footerless.
+
+Ours goes back (stage 9b), with the toast keeping only transient messages: the footer
+carries the last *result*, which is the thing a person looks for after a slice and
+currently has to find in a toast that has already faded.
+
+**The settings pages are the app's, not the engine's.** HFW's surface groups settings by
+its own data model — `Print_LayersSurfaces`, `Print_Infill`, `Filament_Cooling` — because
+that is the shape of its parser. The Qt application shows the same 352 settings in
+8 / 8 / 7 pages named after the print (`Surface`, `Structure`, `Motion`, `Support`,
+`Adhesion`, `Multi-tool`, `Output`, `Advanced`), with sections inside them, and the mapping
+is a checked-in document (`settings-layout.json`) whose keys are already HFW names.
+Sorting by the engine's category is not neutral: it is what makes our page a list of 383
+rows rather than a panel, and it is the single largest look-and-feel difference left on
+the screen the owner uses most.
+
+So the page topology comes from that document, consumed from
+`crates/nextlayer-hfw/assets/settings-layout.json`, with the same gate the Qt side runs:
+every visible setting appears in exactly one section, and a setting the engine has that
+the layout does not name fails the build instead of vanishing. HFW's location and
+category stay in the row (they are what `search` labels and what the override rules are
+decided from); they stop being the *layout*.
+
+## D58 — The plate's artwork is a file the owner supplies, not an asset we ship
+
+**The gap.** The Qt application's plate is not a bare surface: it loads the
+printer profile's own bed picture (`src/qt/assets/bed/voron24_350_bed.png`) and
+paints it on the plate's top face — the grid, the manufacturer's mark and the
+`Plate 1` label are *in the picture*. Ours drew the grid as lines over a flat
+tone, which is why the plate never looked like theirs no matter how its shape was
+adjusted. This is the renderer's first texture, and it is what closed that gap.
+
+**What was built.**
+
+- `MeshVertex` gained a `uv` pair (44-byte stride). The plate's top face carries
+  real coordinates; everything else carries `NO_UV = [-1, -1]`, which the shader
+  reads as "no artwork" from the sign of `u`. One signed flag instead of a second
+  vertex attribute and a second pipeline.
+- Bind group 1 holds the texture and a filtering sampler, bound for every mesh
+  draw. Without artwork it holds a 1x1 white image, so the binding is always
+  valid and no second shader variant exists.
+- `nextlayer-render::plate_asset` decodes the PNG (`image`, png feature only —
+  already in the dependency graph through GPUI, so no new compilation) and looks
+  for it in `$NEXTLAYER_BED_DIR`, else `~/.local/share/nextlayer-rust/bed/`.
+- With artwork present the line grid is dropped (`Scene::stage_printed`) and the
+  plate face samples the picture instead. Without it, everything is as before.
+
+**Why an untracked file, when the Qt application has the same picture in its repo.**
+That picture is licensed with that application (AGPL) and this repository is
+public. Copying it in would import somebody else's artwork under our license —
+and the picture is the *printer's*, not the application's: a Voron's bed art
+belongs to Voron, a Prusa's to Prusa. Making it a runtime input keeps the
+repository free of third-party images and lets one installation serve several
+machines. The owner copies a picture into the directory; nothing local is
+tracked (`git check-ignore -v` on it before it ever could be).
+
+**Verified.** `NEXTLAYER_BED_DIR=<dir with a 4-quadrant PNG> tools/nl-cockpit
+start` renders each colour on its designed corner: image top-left at the plate's
+back-left, `u` running with +X and `v` = 1 − y/depth, which is how a top-down bed
+picture is drawn. Unit tests cover decode, the "not a PNG" error, the name
+preference and an empty directory. Gate: 273 tests.
+
+**Consequence, stated plainly.** With no file in that directory the plate is flat
+with the generated grid — every earlier screenshot. The renderer is honest about
+it: the window logs `plate artwork: none (put a bed PNG in …)` once at startup.

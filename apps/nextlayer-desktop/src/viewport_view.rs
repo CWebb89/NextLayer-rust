@@ -26,7 +26,7 @@ use gpui::{
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
 use nextlayer_core::{Axis, Document, Object, ObjectId, Placement};
 use nextlayer_render::scene::StageColors;
-use nextlayer_render::{Renderer, Scene};
+use nextlayer_render::{PlateTexture, Renderer, Scene};
 use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
 use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transformed};
 
@@ -194,6 +194,15 @@ pub struct ViewportView {
     renderer: Option<Renderer>,
     /// GPU name, shown in the corner so a screenshot proves which device drew it.
     adapter: Option<String>,
+    /// The plate's artwork, read once when the view is built.
+    ///
+    /// Read here rather than per frame or per scene: it is a file on disk, it does not change
+    /// while the window is open, and a debug build repaints at whatever rate the compositor
+    /// asks for.
+    plate_texture: Option<std::sync::Arc<PlateTexture>>,
+    /// Whether the renderer currently holds the artwork. Re-uploading a few megabytes on
+    /// every selection change would be wasted work.
+    plate_uploaded: bool,
 }
 
 impl ViewportView {
@@ -204,6 +213,22 @@ impl ViewportView {
     ) -> Self {
         // Any command from a panel, a shortcut or a drag ends up here: mark the
         // buffers dirty instead of re-uploading on every frame.
+        // Said out loud once: a flat plate is otherwise a mystery that looks like a bug in
+        // the plate rather than a missing picture.
+        let artwork = nextlayer_render::load_plate_texture();
+        match artwork.as_ref() {
+            Some(texture) => eprintln!(
+                "plate artwork: {}x{} from {}",
+                texture.width,
+                texture.height,
+                nextlayer_render::plate_asset::bed_asset_dir().display()
+            ),
+            None => eprintln!(
+                "plate artwork: none (put a bed PNG in {})",
+                nextlayer_render::plate_asset::bed_asset_dir().display()
+            ),
+        }
+        let artwork = artwork.map(std::sync::Arc::new);
         let subscription = cx.observe(&document, |view, _, cx| {
             view.scene_dirty = true;
             cx.notify();
@@ -235,6 +260,8 @@ impl ViewportView {
             target: None,
             renderer: None,
             adapter: None,
+            plate_texture: artwork,
+            plate_uploaded: false,
         }
     }
 
@@ -379,11 +406,17 @@ impl ViewportView {
     }
 
     /// The scene to draw: the stage, every object, and the gizmo for the selection.
+    /// The plate's artwork, if the owner has supplied a bed picture.
+    fn plate_artwork(&self) -> Option<&PlateTexture> {
+        self.plate_texture.as_deref()
+    }
+
     fn build_scene(&self, width_px: f32, height_px: f32, cx: &App) -> Scene {
         let document = self.document.read(cx);
         let bed = document.bed();
         let stage = stage_colors(cx);
-        let mut scene = Scene::stage_with(bed.width_mm, bed.depth_mm, stage);
+        let printed = self.plate_artwork().is_some();
+        let mut scene = Scene::stage_printed(bed.width_mm, bed.depth_mm, stage, printed);
 
         // A preview replaces the models: the beads sit *inside* the mesh, so drawing
         // both would show only the solid shell. It is checked before the empty-plate
@@ -413,7 +446,7 @@ impl ViewportView {
         if document.objects().is_empty() {
             // Nothing imported yet: keep the Stage 2 test cube so the viewport is
             // not an empty grid.
-            return Scene::reference_with(bed.width_mm, bed.depth_mm, stage);
+            return Scene::reference_printed(bed.width_mm, bed.depth_mm, stage, printed);
         }
 
         let selection = document.selection();
@@ -529,12 +562,26 @@ impl ViewportView {
             let logical_width = f32::from(bounds.size.width);
             let logical_height = f32::from(bounds.size.height);
             let scene = self.build_scene(logical_width, logical_height, cx);
+            let artwork = self.plate_texture.clone();
             match self.renderer.as_mut() {
                 Some(renderer) if renderer.color_format() == format => {
                     renderer.upload_scene(context.device(), &scene);
+                    renderer.set_plate_texture(
+                        context.device(),
+                        context.queue(),
+                        artwork.as_deref(),
+                    );
                 }
                 _ => {
-                    self.renderer = Some(Renderer::new(context.device(), format, &scene));
+                    let mut renderer =
+                        Renderer::new(context.device(), context.queue(), format, &scene);
+                    renderer.set_plate_texture(
+                        context.device(),
+                        context.queue(),
+                        artwork.as_deref(),
+                    );
+                    self.renderer = Some(renderer);
+                    self.plate_uploaded = true;
                 }
             }
             self.scene_dirty = false;

@@ -20,6 +20,17 @@ Last reviewed: 2026-12-05. Gate that day: `tools/nl-build gate` — fmt, clippy
 `-D warnings`, **269 tests passing** (core 37, desktop 111, hfw 50, render 26,
 viewport 45), measured with `cargo test --workspace`.
 
+**This file is the state. These three are the target and the route:**
+
+- `docs/QT-PARITY-SPEC.md` — what the Qt NextLayer *is*, exactly: measured geometry,
+  token values, control anatomy, behaviour per surface, the full shortcut table, and
+  the commands that produce the two reference frames.
+- `docs/HARVEST.md` — what is worth taking out of the Qt repository (data, artwork, its
+  own freestanding Rust) and what is not, with what HFW already covers.
+- `docs/PARITY-PLAN.md` — the order to close the gap in, by visible difference per hour.
+
+The Qt application is the reference, not the destination — `DECISIONS.md` D56.
+
 ## Foundations (brief stages 0–6)
 
 | Feature | State | Evidence |
@@ -51,7 +62,8 @@ viewport 45), measured with `cargo test --workspace`.
 | Docked sidebar: preset selectors, gear windows, settings page | implemented | screenshot, full size, workspace 8 |
 | Plate toolbar over the viewport | implemented | `Plate 1 ⌄ · + copy delete · Slice plate ⌄ · Export G-code` |
 | Build plate: rounded, chamfered, 4 mm, unlit top | implemented | `scene::push_bed`, `PLATE_*`; screenshot |
-| **Plate artwork: grid texture, VORON logo, `Plate 1` label** | **not started** | needs the renderer's first texture path (UVs + sampler + WGSL branch + PNG decode). The Qt app loads `assets/bed/voron24_350_bed.png` and `voron24_350_plate.stl`; ours generates the shape and prints nothing |
+| Plate artwork: a bed picture on the plate's top face | implemented | `plate_asset.rs` + UVs + `mesh.wgsl` sampling; drop a PNG in `~/.local/share/nextlayer-rust/bed/` (D58). Verified with a 4-quadrant image: each colour on its designed corner |
+| The artwork image itself (grid, VORON mark, `Plate 1` label) | not started | not ours to ship: the Qt app's `voron24_350_bed.png` is AGPL. The owner copies a picture in; until then the plate is flat |
 | Settings rows as `− value unit +` steppers | not started | today they are text fields; Qt has steppers with the unit after the value |
 | Applied / partial / missing marking per setting | not started | brief stage 7 item 4: the page lists everything HFW's surface exposes, but does not say which of them HFW honours or partly honours |
 | Tool rail: Qt's full tool set | in progress | 6 buttons: move, drop-to-bed, duplicate, delete, frame, preview — Qt's rail carries far more (lay flat, orient, scale, supports, cut, colour, …) |
@@ -82,12 +94,17 @@ looks at every session:
 1. **The plate prints nothing.** This is the single biggest visual difference from
    the Qt application and it is a renderer capability, not a layout tweak. It is
    also a prerequisite for every later texture: plate labels, object thumbnails on
-   a Home screen, printed bed logos.
-2. **Settings rows are text fields where Qt has steppers.** Smaller, but the
-   settings page is the second-most-seen surface.
+   a Home screen, printed bed logos. In flight (`plate_asset.rs`); stage 9a.
+2. **Settings rows are text fields where Qt has steppers**, and the page topology is
+   the engine's categories where Qt has 8 / 8 / 7 pages named after the print. The
+   settings page is the second-most-seen surface and this is its whole look; stage 9c.
+
+A third, found by measuring the reference frame rather than reading it: **the Qt
+application has a 64 px footer in every mode** and we removed ours on a misreading.
+Stage 9b, `DECISIONS.md` D57.
 
 Everything else in the list is either a placeholder we already name honestly
 (chevrons, plate list), a feature the brief deliberately defers (multi-plate is
 stage 7 but the owner has asked for parity first, host connectivity, other
-platforms), or large enough to deserve its own stage (Stage 8 comparison and
-performance work, which this file has now started).
+platforms), or large enough to deserve its own stage. `docs/PARITY-PLAN.md` is where
+the remaining rows turn into stages 9–14.

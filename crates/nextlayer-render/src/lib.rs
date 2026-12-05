@@ -7,12 +7,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod plate_asset;
 pub mod scene;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
 use wgpu::util::DeviceExt;
 
+pub use plate_asset::{PlateTexture, load_plate_texture};
 pub use scene::{LineVertex, MeshVertex, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -43,6 +45,9 @@ pub struct Renderer {
     overlay_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    /// Bind group 1: the plate's artwork, or a 1x1 white image when there is none.
+    texture_layout: wgpu::BindGroupLayout,
+    texture_bind_group: wgpu::BindGroup,
     mesh_buffer: wgpu::Buffer,
     mesh_vertices: u32,
     line_buffer: wgpu::Buffer,
@@ -71,7 +76,12 @@ struct MsaaTarget {
 impl Renderer {
     /// Builds the pipelines and uploads the scene. `color_format` must be the format
     /// of the texture the caller renders into (`WgpuContextHandle::texture_format`).
-    pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat, scene: &Scene) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color_format: wgpu::TextureFormat,
+        scene: &Scene,
+    ) -> Self {
         let globals = Globals {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             light_dir: [LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2], 0.0],
@@ -105,9 +115,36 @@ impl Renderer {
             }],
         });
 
+        // Group 1 is the plate's artwork. It is bound for every mesh draw, texture or not:
+        // a pipeline whose layout declares a texture needs one bound, and an unused binding
+        // is cheaper than a second pipeline and a second shader.
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nextlayer plate artwork layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let texture_bind_group =
+            plate_bind_group(device, queue, &texture_layout, &PlateTexture::white());
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nextlayer pipeline layout"),
-            bind_group_layouts: &[Some(&bind_group_layout)],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&texture_layout)],
             immediate_size: 0,
         });
 
@@ -145,6 +182,11 @@ impl Renderer {
                             format: wgpu::VertexFormat::Float32x3,
                             offset: 24,
                             shader_location: 2,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 36,
+                            shader_location: 3,
                         },
                     ],
                 }],
@@ -301,6 +343,8 @@ impl Renderer {
             overlay_pipeline,
             globals_buffer,
             bind_group,
+            texture_layout,
+            texture_bind_group,
             mesh_buffer,
             mesh_vertices: scene.mesh.len() as u32,
             line_buffer,
@@ -333,6 +377,25 @@ impl Renderer {
         self.line_vertices = scene.lines.len() as u32;
         self.overlay_buffer = vertex_buffer(device, "nextlayer overlay vertices", &scene.overlay);
         self.overlay_vertices = scene.overlay.len() as u32;
+    }
+
+    /// Puts a bed picture on the plate, or takes it away (`None`).
+    ///
+    /// Separate from [`Renderer::upload_scene`] because the artwork changes when the owner
+    /// drops a file in the bed directory, not when the model or the selection does. Uploading
+    /// a few megabytes on every click would be wasted work.
+    pub fn set_plate_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        texture: Option<&PlateTexture>,
+    ) {
+        self.texture_bind_group = plate_bind_group(
+            device,
+            queue,
+            &self.texture_layout,
+            texture.unwrap_or(&PlateTexture::white()),
+        );
     }
 
     /// Draws `scene` into `view`, whose size is `size` in device pixels.
@@ -402,6 +465,7 @@ impl Renderer {
             if self.mesh_vertices > 0 {
                 pass.set_pipeline(&self.mesh_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.texture_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.mesh_buffer.slice(..));
                 pass.draw(0..self.mesh_vertices, 0..1);
             }
@@ -481,6 +545,75 @@ impl Renderer {
     }
 }
 
+/// Builds bind group 1 from an image: the texture, its view and a filtering sampler.
+///
+/// Filtering, not nearest: a bed picture is drawn on a surface seen at an angle, and nearest
+/// sampling would show the grid as stair steps along the whole plate.
+fn plate_bind_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    image: &PlateTexture,
+) -> wgpu::BindGroup {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("nextlayer plate artwork"),
+        size: wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("nextlayer plate artwork sampler"),
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        address_mode_w: wgpu::AddressMode::ClampToEdge,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &image.rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(image.width * 4),
+            rows_per_image: Some(image.height),
+        },
+        wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        },
+    );
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nextlayer plate artwork"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&sampler),
+            },
+        ],
+    })
+}
+
 /// Uploads vertices, tolerating an empty list (wgpu rejects a zero-sized buffer, and
 /// the scene legitimately has no mesh before a model is loaded).
 fn vertex_buffer<T: Pod>(device: &wgpu::Device, label: &str, vertices: &[T]) -> wgpu::Buffer {
@@ -525,7 +658,8 @@ mod tests {
 
     #[test]
     fn vertex_strides_match_the_pipeline_layouts() {
-        assert_eq!(std::mem::size_of::<MeshVertex>() as u64, 36);
+        // position 12 + normal 12 + colour 12 + uv 8
+        assert_eq!(std::mem::size_of::<MeshVertex>() as u64, 44);
         assert_eq!(std::mem::size_of::<LineVertex>() as u64, 24);
     }
 }
