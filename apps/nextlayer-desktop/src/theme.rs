@@ -37,7 +37,6 @@ impl Metrics {
     pub const SPACING: f32 = 8.0;
     pub const RADIUS_SMALL: f32 = 8.0;
     pub const RADIUS_MEDIUM: f32 = 13.0;
-    pub const RADIUS_LARGE: f32 = 17.0;
     pub const CONTROL_HEIGHT: f32 = 38.0;
     pub const ROW_HEIGHT: f32 = 40.0;
     pub const CONTROL_PADDING_X: f32 = 16.0;
@@ -45,15 +44,12 @@ impl Metrics {
     /// The Qt application's footer: the slice button and what the plate will cost. 64 px,
     /// because it carries the action rather than a line of text.
     pub const FOOTER_HEIGHT: f32 = 64.0;
-    /// The properties panel (transform + slice).
+    /// The settings sidebar's width, from the Qt application's `Metrics.settingsWidth`.
     ///
-    /// The Qt application's *settings page* is 514 px wide, but that panel holds a list
-    /// of controls; this one is a column of numbers and buttons. 514 px of it beside a
-    /// 280 px object list leaves no viewport in a tiled 948 px window, so the two panels
-    /// are sized for what they hold — the 514 px figure arrives with the settings page.
-    pub const SIDE_PANEL_WIDTH: f32 = 340.0;
-    /// The objects list: a name and a triangle count per row.
-    pub const OBJECTS_PANEL_WIDTH: f32 = 280.0;
+    /// A narrower one cuts labels (`Default extrusion width`) that the Qt application shows
+    /// in full, and the width is what makes the sidebar a real second column rather than a
+    /// squeezed one.
+    pub const SETTINGS_WIDTH: f32 = 514.0;
     /// Never let the panels squeeze the viewport below this.
     pub const VIEWPORT_MIN_WIDTH: f32 = 240.0;
 }
@@ -65,7 +61,6 @@ impl TypeScale {
     pub const CAPTION: f32 = 14.0;
     pub const SMALL: f32 = 16.0;
     pub const BODY: f32 = 18.0;
-    pub const TITLE: f32 = 19.0;
     pub const HEADING: f32 = 22.0;
 }
 

@@ -469,6 +469,32 @@ impl SlicePanel {
         cx.notify();
     }
 
+    /// The cell one row reports its screen rectangle into.
+    ///
+    /// The rows are drawn by the window now (they belong to the docked sidebar), and the list
+    /// still opens under the row that asked for it, so the anchor cells stay here with the menu
+    /// state that needs them.
+    pub fn row_anchor(
+        &self,
+        kind: PresetKind,
+    ) -> std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> {
+        match kind {
+            PresetKind::Machine => self.machine_anchor.clone(),
+            PresetKind::Process => self.process_anchor.clone(),
+            PresetKind::Filament => self.filament_anchor.clone(),
+        }
+    }
+
+    /// Opens the list for a row the window drew, with that row's rectangle.
+    pub fn open_menu_for(
+        &mut self,
+        kind: PresetKind,
+        anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_preset_menu(kind, anchor, cx);
+    }
+
     /// Closes the list without changing anything.
     pub fn close_preset_menu(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() {

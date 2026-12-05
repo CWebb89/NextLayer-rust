@@ -15,6 +15,7 @@ use gpui::{
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 use nextlayer_core::{Document, ObjectId};
+use nextlayer_viewport::{Projection, ViewPreset};
 
 use crate::control::{Command, ControlServer};
 use crate::icons;
@@ -33,7 +34,13 @@ pub struct Shell {
     settings: Entity<SettingsPage>,
     /// Whether the right-hand column is the settings page rather than the slice panel. The
     /// Qt application offers both from the same workspace.
+    /// Whether the left settings sidebar is showing. It is part of the workspace, as the Qt
+    /// application's is; this exists so `preview` on the control channel can hide it for a
+    /// full-width screenshot.
     settings_open: bool,
+    /// Whether the `File` menu is open, and where the button that opens it sits.
+    file_menu: bool,
+    file_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The armed tool. Only `move` exists so far, and it is what draws the axis handles and
     /// the numeric card: selecting an object is not a tool.
     tool_move: bool,
@@ -132,7 +139,9 @@ impl Shell {
             preset_card,
             preset_card_open: false,
             _preset_card_events: preset_card_events,
-            settings_open: false,
+            settings_open: true,
+            file_menu: false,
+            file_anchor: Default::default(),
             _panel_events: panel_events,
             control: None,
             control_polling: false,
@@ -145,9 +154,10 @@ impl Shell {
         }
     }
 
-    /// Opens with the settings page showing, for `--settings` and for screenshots.
-    pub fn with_settings_open(mut self, open: bool) -> Self {
-        self.settings_open = open;
+    /// Kept for the command line's `--settings`: the sidebar is part of the workspace now, so
+    /// there is nothing to open — the flag only has to not close it.
+    pub fn with_settings_open(mut self, _open: bool) -> Self {
+        self.settings_open = true;
         self
     }
 
@@ -332,111 +342,433 @@ impl Shell {
         }
     }
 
-    /// One row in the objects list. Clicking it selects that object.
-    fn object_row(
-        id: ObjectId,
-        label: String,
-        selected: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let palette = theme.palette;
+    /// The docked settings sidebar: the three presets at the top, then HFW's settings surface.
+    ///
+    /// The Qt application never hides this. A slicer's numbers *are* the interface — the
+    /// profile rows say what the plate will print with, and the rows under them are what a
+    /// person changes all day — so it is a column, not a page behind a toggle.
+    fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
         div()
-            .id(("object", id.get() as usize))
             .flex()
-            .items_center()
-            .justify_between()
-            .px(px(Metrics::CONTROL_PADDING_X))
-            .h(px(Metrics::ROW_HEIGHT))
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .mx(px(Metrics::SPACING))
-            .text_size(px(TypeScale::SMALL))
-            .text_color(rgb(palette.text))
-            .when(selected, |row| {
-                row.bg(rgb(palette.primary))
-                    .text_color(rgb(palette.on_primary))
-            })
-            .cursor_pointer()
+            .flex_col()
+            .h_full()
+            .w(px(Metrics::SETTINGS_WIDTH))
+            .min_w(px(Metrics::SETTINGS_WIDTH))
+            .bg(rgb(palette.surface_low))
+            .border_r_1()
+            .border_color(rgb(palette.edge))
+            .when(!self.settings_open, |column| column.hidden())
+            .child(self.preset_block(cx))
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
-                    .min_w(px(0.0))
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(label),
+                    .min_h(px(0.0))
+                    .child(self.settings.clone()),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if selected {
-                        palette.on_primary
-                    } else {
-                        palette.text_dim
-                    }))
-                    .child(id.to_string()),
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                this.document.update(cx, |document, cx| {
-                    document.select(Some(id));
-                    cx.notify();
-                });
-                cx.notify();
-            }))
     }
 
-    fn objects_panel(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let palette = theme.palette;
-        let rows: Vec<(ObjectId, String, bool)> = {
+    /// The three preset rows, with the gear that opens the settings behind each one.
+    ///
+    /// Drawn by the window rather than by a panel because the sidebar is the window's: the
+    /// list that opens under a row is a popup, and popups belong to the window (D48).
+    fn preset_block(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let slice = self.slice.read(cx);
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .pt(px(Metrics::PANEL_PADDING))
+            .pb(px(Metrics::SPACING));
+        for kind in [
+            PresetKind::Machine,
+            PresetKind::Process,
+            PresetKind::Filament,
+        ] {
+            let name = slice.preset_name(kind).to_owned();
+            let available = slice.preset_names_for(kind).contains(&name);
+            let anchor = slice.row_anchor(kind);
+            let report = anchor.clone();
+            let open = slice.open_menu().is_some_and(|menu| menu.kind == kind);
+            block = block.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .child(
+                        div()
+                            .w(px(70.0))
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .child(kind.label()),
+                    )
+                    .child(
+                        div()
+                            .id(("sidebar-preset", kind as usize))
+                            .relative()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .px(px(10.0))
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .bg(rgb(palette.surface_container))
+                            .border_1()
+                            .border_color(rgb(if open { palette.primary } else { palette.edge }))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if available {
+                                        palette.text
+                                    } else {
+                                        palette.error
+                                    }))
+                                    .child(name),
+                            )
+                            .child(icons::icon("arrow_drop_down", 20.0, palette.text_muted))
+                            .child(
+                                gpui::canvas(
+                                    move |bounds, _window, _cx| report.set(Some(bounds)),
+                                    |_bounds, _prepared, _window, _cx| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                let anchor = anchor.clone();
+                                this.slice
+                                    .update(cx, |slice, cx| slice.open_menu_for(kind, anchor, cx));
+                            })),
+                    )
+                    .child(
+                        // The gear beside a row opens the settings *behind that preset*: the
+                        // Qt application's behaviour, and the reason a location is showing at
+                        // all.
+                        div()
+                            .id(("sidebar-gear", kind as usize))
+                            .w(px(Metrics::CONTROL_HEIGHT))
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(palette.surface_container)))
+                            .child(icons::icon("settings", 18.0, palette.text_dim))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                let location = kind.location().to_owned();
+                                this.settings
+                                    .update(cx, |page, cx| page.show_location(&location, cx));
+                                this.settings_open = true;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        block.child(
+            div()
+                .pt(px(2.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
+                .child(slice.profile_label()),
+        )
+    }
+
+    /// The object card in the viewport's bottom-left corner: what is on the plate, how big it
+    /// is, and where it sits. The Qt application has the same card.
+    fn object_card(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let objects: Vec<(ObjectId, String, bool)> = {
             let document = self.document.read(cx);
             let selection = document.selection();
             document
                 .objects()
                 .iter()
                 .map(|object| {
+                    let size =
+                        glam::Vec3::from(object.mesh.max_mm) - glam::Vec3::from(object.mesh.min_mm);
                     (
                         object.id,
-                        format!("{} · {} tris", object.name, object.triangle_count()),
+                        format!(
+                            "{}  ·  {:.0} × {:.0} × {:.0} mm",
+                            object.name, size.x, size.y, size.z
+                        ),
                         Some(object.id) == selection,
                     )
                 })
                 .collect()
         };
+        let placement = self
+            .document
+            .read(cx)
+            .selected()
+            .map(|object| object.placement.translation_mm);
 
-        let mut panel = div()
+        let mut card = div()
+            .absolute()
+            .left(px(12.0))
+            .bottom(px(12.0))
             .flex()
             .flex_col()
-            .h_full()
-            .w(px(Metrics::OBJECTS_PANEL_WIDTH))
+            .gap(px(4.0))
+            .w(px(340.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .py(px(Metrics::SPACING))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
             .bg(rgb(palette.surface_low))
-            .border_r_1()
-            .border_color(rgb(palette.edge))
-            .child(
+            .border_1()
+            .border_color(rgb(palette.edge));
+        if objects.is_empty() {
+            return card.child(
                 div()
-                    .px(px(Metrics::PANEL_PADDING))
-                    .pt(px(Metrics::PANEL_PADDING))
-                    .pb(px(Metrics::SPACING))
                     .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_dim))
-                    .child("OBJECTS"),
-            );
-
-        if rows.is_empty() {
-            return panel.child(
-                div()
-                    .px(px(Metrics::PANEL_PADDING))
-                    .py_1()
-                    .text_size(px(TypeScale::SMALL))
                     .text_color(rgb(palette.text_muted))
-                    .child("No objects loaded"),
+                    .child("No objects on the plate"),
             );
         }
-
-        for (id, label, selected) in rows {
-            panel = panel.child(Self::object_row(id, label, selected, cx));
+        for (id, label, selected) in objects {
+            card = card.child(
+                div()
+                    .id(("object-card", id.get() as usize))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .cursor_pointer()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if selected {
+                        palette.primary
+                    } else {
+                        palette.text_dim
+                    }))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.document.update(cx, |document, cx| {
+                            document.select(Some(id));
+                            cx.notify();
+                        });
+                        cx.notify();
+                    })),
+            );
         }
-        panel
+        if let Some(at) = placement {
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(12.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child(format!("X {:.1}", at.x))
+                    .child(format!("Y {:.1}", at.y))
+                    .child(format!("Z {:.1}", at.z)),
+            );
+        }
+        card
+    }
+
+    /// The view buttons in the bottom-right corner, where the Qt application keeps its cube.
+    ///
+    /// Text labels rather than glyphs: the Qt cluster is a view cube (top, front, iso, a grid)
+    /// and this application has no cube to draw yet, so naming the view is the honest version
+    /// of the same control.
+    fn view_buttons(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let viewport = self.viewport.read(cx);
+        let current = viewport.preset();
+        let orthographic = viewport.projection_mode() == Projection::Orthographic;
+        let mut cluster = div()
+            .absolute()
+            .right(px(12.0))
+            .bottom(px(12.0))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(6.0));
+
+        let mut row: Vec<gpui::AnyElement> = Vec::new();
+        for preset in ViewPreset::ALL {
+            let active = current == Some(preset);
+            row.push(
+                div()
+                    .id(format!("view-{}", preset.label()))
+                    .flex_none()
+                    .w(px(58.0))
+                    .h(px(34.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(if active {
+                        palette.primary
+                    } else {
+                        palette.surface_high
+                    }))
+                    .border_1()
+                    .border_color(rgb(palette.edge))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if active {
+                        palette.on_primary
+                    } else {
+                        palette.text_dim
+                    }))
+                    .cursor_pointer()
+                    .child(preset.label())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.viewport
+                            .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
+                    }))
+                    .into_any_element(),
+            );
+            if row.len() == 4 {
+                cluster = cluster.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .children(std::mem::take(&mut row)),
+                );
+            }
+        }
+        if !row.is_empty() {
+            cluster = cluster.child(div().flex().flex_row().gap(px(6.0)).children(row));
+        }
+
+        cluster.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("view-projection")
+                        .flex_none()
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(rgb(palette.surface_high))
+                        .border_1()
+                        .border_color(rgb(palette.edge))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .cursor_pointer()
+                        .child(if orthographic { "Ortho" } else { "Persp" })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.flip_projection(cx));
+                        })),
+                )
+                .child(
+                    div()
+                        .id("view-fit")
+                        .flex_none()
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(rgb(palette.surface_high))
+                        .border_1()
+                        .border_color(rgb(palette.edge))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .cursor_pointer()
+                        .child("Fit")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.frame_all(cx));
+                        })),
+                ),
+        )
+    }
+
+    /// The `File` menu: the actions that act on the document rather than on the plate.
+    fn file_popup(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let mut popup = div();
+        if !self.file_menu {
+            return popup;
+        }
+        let Some(anchor) = self.file_anchor.get() else {
+            return popup;
+        };
+        let theme_label = format!("Theme: {}", Theme::current(cx).scheme.label());
+        let items: Vec<(&'static str, String)> = vec![
+            ("file-open", "Open…".to_owned()),
+            ("file-save-project", "Save project…".to_owned()),
+            ("file-save-gcode", "Save G-code…".to_owned()),
+            ("file-theme", theme_label),
+            ("file-quit", "Quit".to_owned()),
+        ];
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(240.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        for (id, label) in items {
+            list = list.child(
+                div()
+                    .id(id)
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .items_center()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text))
+                    .hover(|style| style.bg(rgb(palette.surface_container)))
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.file_menu = false;
+                        match id {
+                            "file-open" => this.open_file_dialog(window, cx),
+                            "file-save-project" => {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_project_dialog(window, cx);
+                                });
+                            }
+                            "file-save-gcode" => {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_gcode_dialog(window, cx);
+                                });
+                            }
+                            "file-theme" => this.cycle_theme(cx),
+                            "file-quit" => cx.quit(),
+                            _ => {}
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
     }
 
     /// The footer: what the plate will cost on the left, the buttons on the right.
@@ -789,10 +1121,10 @@ impl Shell {
     /// What the last action did, in the corner the rail lives in.
     fn status_toast(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        let text = self
-            .notice
-            .clone()
-            .or_else(|| self.viewport.read(cx).status_text(cx).into());
+        // Only what just happened. The object card says what is on the plate, and the viewport's
+        // own status line is what the card is built from — showing both stacked the same
+        // sentence twice in the corner.
+        let text = self.notice.clone();
         div()
             .absolute()
             .left(px(12.0))
@@ -841,15 +1173,13 @@ impl Render for Shell {
                     .flex_1()
                     .flex()
                     .overflow_hidden()
-                    // The object list and the settings page are both 300–514 px of a
-                    // tiled window: showing them at once leaves the viewport too narrow
-                    // to be useful, so the settings page takes the list's place as well
-                    // as the properties column's.
-                    .when(!self.settings_open, |row| row.child(self.objects_panel(cx)))
-                    // The viewport fills the space the two fixed panels leave. It needs
-                    // an explicit `flex_1` wrapper: the viewport's own root is
-                    // `size_full()`, which against a flex row means "100% of the row",
-                    // not "what is left".
+                    // The settings sidebar is docked and permanent, the way the Qt application
+                    // has it: a person editing numbers is the normal state of a slicer, not a
+                    // mode to enter. It sits on the left, 514 px, full height under the header.
+                    .child(self.sidebar(cx))
+                    // The viewport takes everything else. It needs an explicit `flex_1`
+                    // wrapper: its own root is `size_full()`, which against a flex row means
+                    // "100% of the row", not "what is left".
                     .child(
                         div()
                             .relative()
@@ -858,10 +1188,12 @@ impl Render for Shell {
                             .min_w(px(Metrics::VIEWPORT_MIN_WIDTH))
                             .overflow_hidden()
                             .child(self.viewport.clone())
-                            // The chrome floats over the viewport, as the Qt
-                            // application's does: the tool rail down the left edge and
-                            // the status toast in the bottom-left corner.
+                            // Chrome floats over the viewport, as the Qt application's does:
+                            // the tool rail down the left edge, the object card bottom-left,
+                            // the view buttons bottom-right.
                             .child(self.tool_rail(cx))
+                            .child(self.object_card(cx))
+                            .child(self.view_buttons(cx))
                             .child(self.status_toast(cx))
                             .when(self.preset_card_open, |area| {
                                 // Top-right, so it never covers the move card and never
@@ -871,7 +1203,7 @@ impl Render for Shell {
                                     div()
                                         .absolute()
                                         .right(px(12.0))
-                                        .top(px(56.0))
+                                        .top(px(12.0))
                                         .child(self.preset_card.clone()),
                                 )
                             })
@@ -884,24 +1216,11 @@ impl Render for Shell {
                                         .child(self.panel.clone()),
                                 )
                             }),
-                    )
-                    .when(self.settings_open, |row| row.child(self.settings.clone()))
-                    .when(!self.settings_open, |row| {
-                        row.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .h_full()
-                                .w(px(Metrics::SIDE_PANEL_WIDTH))
-                                .bg(rgb(theme.palette.surface_low))
-                                .border_l_1()
-                                .border_color(rgb(theme.palette.edge))
-                                .child(self.slice.clone()),
-                        )
-                    }),
+                    ),
             )
             .child(self.footer(cx))
             .child(self.preset_popup(cx))
+            .child(self.file_popup(cx))
     }
 }
 
@@ -947,74 +1266,150 @@ impl Shell {
                     .gap(px(Metrics::SPACING * 2.0))
                     .child(
                         div()
-                            .text_size(px(TypeScale::TITLE))
+                            .text_size(px(TypeScale::HEADING))
                             .text_color(rgb(palette.primary))
                             .child("NextLayer"),
                     )
+                    // The Qt header carries the version as an outlined chip beside the logo.
                     .child(
                         div()
-                            .text_size(px(TypeScale::SMALL))
+                            .px(px(8.0))
+                            .h(px(24.0))
+                            .flex()
+                            .items_center()
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .border_1()
+                            .border_color(rgb(palette.edge_strong))
+                            .text_size(px(TypeScale::CAPTION))
                             .text_color(rgb(palette.text_dim))
-                            .child("Rust"),
+                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                     )
+                    .child(self.file_button(palette, cx))
                     .child(
                         div()
-                            .id("open-file")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_file_dialog(window, cx);
-                            }))
-                            .child(chip("open-file", "Open…".to_string(), false)),
+                            .min_w(px(0.0))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(TypeScale::SMALL))
+                            .text_color(rgb(palette.text))
+                            .child(self.document_name(cx)),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(Metrics::SPACING * 2.0))
+                    .gap(px(Metrics::SPACING))
                     .child(
                         div()
-                            .id("settings-toggle")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.toggle_settings(cx);
+                            .id("save-preset")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.save_preset_here(window, cx);
                             }))
-                            .child(chip(
-                                "settings-toggle",
-                                if self.settings_open {
-                                    "Preview"
-                                } else {
-                                    "Settings"
-                                }
-                                .to_string(),
-                                self.settings_open,
-                            )),
+                            .child(chip("save-preset", "Save preset".to_string(), false)),
                     )
-                    .child(
-                        div()
-                            .id("theme")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.cycle_theme(cx);
-                            }))
-                            .child(chip("theme", theme.scheme.label().to_string(), false)),
-                    )
-                    .when(self.settings_open, |row| {
-                        // The settings page is where numbers are changed; keeping them is a
-                        // decision made right there, so the button lives in the same header.
-                        row.child(
-                            div()
-                                .id("save-preset")
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.save_preset_here(window, cx);
-                                }))
-                                .child(chip("save-preset", "Save as…".to_string(), false)),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_dim))
-                            .child("Stage 8 — settings"),
-                    ),
+                    .child(self.mode_switch(cx)),
             )
+    }
+
+    /// The name of the file on the plate, as the Qt header shows it.
+    fn document_name(&self, cx: &Context<Self>) -> String {
+        let document = self.document.read(cx);
+        match document.objects().first() {
+            Some(object) if document.objects().len() == 1 => object.name.clone(),
+            Some(_) => format!("{} objects", document.objects().len()),
+            None => "Untitled".to_owned(),
+        }
+    }
+
+    /// `≡ File`, which opens the menu of things that act on the document.
+    fn file_button(&self, palette: crate::theme::Palette, cx: &Context<Self>) -> impl IntoElement {
+        let report = self.file_anchor.clone();
+        div()
+            .id("file-menu")
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .border_1()
+            .border_color(rgb(if self.file_menu {
+                palette.primary
+            } else {
+                palette.edge_strong
+            }))
+            .text_size(px(TypeScale::CAPTION))
+            .text_color(rgb(palette.text))
+            .cursor_pointer()
+            .child(icons::icon("menu", 18.0, palette.text_dim))
+            .child("File")
+            .child(
+                gpui::canvas(
+                    move |bounds, _window, _cx| report.set(Some(bounds)),
+                    |_bounds, _prepared, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.file_menu = !this.file_menu;
+                cx.notify();
+            }))
+    }
+
+    /// `Model | Preview`: which of the two the viewport shows. The Qt header has four of these
+    /// (Home, Model, Preview, Device); the two this application has are the two that do
+    /// something, because a switch that does nothing is a lie about progress.
+    fn mode_switch(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let has_preview = self.preview.read(cx).toolpath().is_some();
+        let showing = self.preview.read(cx).show();
+        let mut group = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .border_1()
+            .border_color(rgb(palette.edge));
+        for (id, label, active, target) in [
+            ("mode-model", "Model", has_preview && !showing, false),
+            ("mode-preview", "Preview", has_preview && showing, true),
+        ] {
+            group = group.child(
+                div()
+                    .id(id)
+                    .h(px(Metrics::CONTROL_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .items_center()
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(if active {
+                        palette.surface_high
+                    } else {
+                        palette.surface
+                    }))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if active {
+                        palette.text
+                    } else {
+                        palette.text_dim
+                    }))
+                    .when(has_preview, |button| button.cursor_pointer())
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if this.preview.read(cx).toolpath().is_none() {
+                            return;
+                        }
+                        if !target || this.preview.read(cx).show() {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.toggle_preview(cx));
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        group
     }
 
     /// Runs one control command and answers it.
@@ -1328,12 +1723,6 @@ impl Shell {
         self.tool_move
     }
 
-    /// Shows or hides the settings page.
-    pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
-        self.settings_open = !self.settings_open;
-        cx.notify();
-    }
-
     /// Opens the save-as card for one scope.
     pub fn open_preset_card(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
         self.preset_card.update(cx, |card, cx| card.open(kind, cx));
@@ -1433,7 +1822,7 @@ mod tests {
         // the profile the slice panel will use. If focus or the key routing is wrong this
         // fails, and no other test would notice.
         let (_app, mut window) = open_shell();
-        window.update(|shell, _window, cx| shell.toggle_settings(cx));
+        // The sidebar is part of the workspace, so there is nothing to open.
         let before = window.read(|shell, cx| shell.slice.read(cx).profile_label());
         assert!(
             !before.starts_with("no profile"),

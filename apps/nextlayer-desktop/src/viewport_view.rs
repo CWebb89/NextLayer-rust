@@ -18,11 +18,10 @@
 use std::path::Path;
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, DevicePixels, Entity, FocusHandle, HitboxBehavior,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
-    StatefulInteractiveElement, Styled, Subscription, SurfaceSource, Window, canvas, div,
-    prelude::FluentBuilder, px, rgb, size,
+    App, Bounds, Context, DevicePixels, Entity, FocusHandle, HitboxBehavior, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent, Styled, Subscription,
+    SurfaceSource, Window, canvas, div, prelude::FluentBuilder, px, rgb, size,
 };
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
 use nextlayer_core::{Axis, Document, Object, ObjectId, Placement};
@@ -44,7 +43,12 @@ pub const SNAP_MM: f32 = 1.0;
 const MODEL_COLOR: [f32; 3] = [0.85, 0.76, 0.73];
 /// Colour of the selected model: an accent tint, as the Qt application redraws a selection.
 /// The blue here is the fallback; the theme's accent is used when one is set.
-const SELECTED_COLOR: [f32; 3] = [0.30, 0.62, 0.98];
+/// Colour of the selected model: the part's own colour, lifted toward the accent.
+///
+/// The Qt application does not paint a selected part a different hue — it keeps the material
+/// and adds an accent tint (`selectionNode`), because a part that changes colour reads as a
+/// different object rather than as the one you picked.
+const SELECTED_COLOR: [f32; 3] = [0.98, 0.82, 0.73];
 /// Colour of an object that hangs off the plate: it will not slice, and saying so in
 /// the viewport is faster than a failed slice twenty seconds later.
 const OFF_BED_COLOR: [f32; 3] = [0.85, 0.32, 0.28];
@@ -200,6 +204,7 @@ impl ViewportView {
     }
 
     /// The camera, for readouts and tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn camera(&self) -> Camera {
         self.camera
     }
@@ -516,6 +521,18 @@ impl ViewportView {
     fn apply_preset(&mut self, preset: ViewPreset) {
         self.camera.preset(preset);
         self.preset = Some(preset);
+    }
+
+    /// Applies a named view, for the buttons the window draws in the viewport's corner.
+    pub fn use_preset(&mut self, preset: ViewPreset, cx: &mut Context<Self>) {
+        self.apply_preset(preset);
+        cx.notify();
+    }
+
+    /// Turns perspective/orthographic over, for the same corner.
+    pub fn flip_projection(&mut self, cx: &mut Context<Self>) {
+        self.toggle_projection();
+        cx.notify();
     }
 
     /// Frames the selection when there is one, everything on the plate otherwise.
@@ -973,18 +990,8 @@ impl ViewportView {
     /// The keys live in the footer and the meaning of the last action in the toast, so this
     /// stays short enough to read at a glance: the Qt application's viewport says the same
     /// thing in the same corner and no more.
-    fn caption(&self) -> String {
-        let device = self.adapter.as_deref().unwrap_or("no GPU context");
-        let camera = self.camera();
-        format!(
-            "{device} · {} · {:.0} mm · snap {:.0} mm",
-            camera.projection_mode().label(),
-            camera.distance(),
-            self.snap_mm,
-        )
-    }
-
-    /// One line for the status bar: what is loaded, or the last load error.
+    /// One line describing the plate: what is loaded, or the last load error.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn status_text(&self, cx: &App) -> String {
         if let Some(error) = self.last_error.as_ref() {
             return error.clone();
@@ -1025,124 +1032,9 @@ impl ViewportView {
         moved > 0
     }
 
-    /// One clickable chip in the view toolbar.
-    fn chip(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        active: bool,
-        cx: &Context<Self>,
-        on_click: impl Fn(&mut Self) + 'static,
-    ) -> impl IntoElement {
-        let palette = Theme::current(cx).palette;
-        div()
-            .id(id)
-            .px(px(10.0))
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(if active {
-                palette.primary
-            } else {
-                palette.surface_container
-            }))
-            .text_color(rgb(if active {
-                palette.on_primary
-            } else {
-                palette.text_dim
-            }))
-            .text_size(px(TypeScale::CAPTION))
-            .child(label)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                on_click(this);
-                cx.notify();
-            }))
-    }
-
-    /// A chip whose action needs the entity's context (to update another entity).
-    fn action_chip(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        active: bool,
-        _width: f32,
-        cx: &Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let palette = Theme::current(cx).palette;
-        div()
-            .id(id)
-            .px(px(10.0))
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(if active {
-                palette.primary
-            } else {
-                palette.surface_container
-            }))
-            .text_color(rgb(if active {
-                palette.on_primary
-            } else {
-                palette.text_dim
-            }))
-            .text_size(px(TypeScale::CAPTION))
-            .child(label)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                on_click(this, cx);
-                cx.notify();
-            }))
-    }
-
-    fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let mut bar = div()
-            .absolute()
-            .left_2()
-            .right_2()
-            .top_2()
-            .flex()
-            .flex_wrap()
-            .gap_1();
-
-        for preset in ViewPreset::ALL {
-            bar = bar.child(self.chip(
-                preset.label(),
-                preset.label(),
-                self.preset() == Some(preset),
-                cx,
-                move |view| view.apply_preset(preset),
-            ));
-        }
-
-        if self.preview.read(cx).toolpath().is_some() {
-            let showing = self.preview.read(cx).show();
-            bar = bar.child(self.action_chip(
-                "toolpath",
-                if showing { "Toolpath" } else { "Model" },
-                showing,
-                60.0,
-                cx,
-                |view, cx| {
-                    view.toggle_preview(cx);
-                },
-            ));
-        }
-
-        let mode = self.camera.projection_mode();
-        bar.child(self.chip(
-            "projection",
-            match mode {
-                Projection::Perspective => "Persp",
-                Projection::Orthographic => "Ortho",
-            },
-            false,
-            cx,
-            |view| view.toggle_projection(),
-        ))
+    /// Whether the camera is in orthographic projection, for the corner buttons.
+    pub fn projection_mode(&self) -> Projection {
+        self.camera.projection_mode()
     }
 }
 
@@ -1157,9 +1049,7 @@ impl Render for ViewportView {
 
         let palette = Theme::current(cx).palette;
         let weak = cx.weak_entity();
-        let caption = self.caption();
         let error = self.last_error.clone();
-        let toolbar = self.toolbar(cx);
 
         div()
             .size_full()
@@ -1266,20 +1156,6 @@ impl Render for ViewportView {
                     },
                 )
                 .size_full(),
-            )
-            .child(toolbar)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(Metrics::SPACING))
-                    .bottom(px(Metrics::SPACING))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .rounded(px(Metrics::RADIUS_LARGE))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_dim))
-                    .bg(rgb(palette.surface_container))
-                    .child(caption),
             )
             .when_some(error, |root, error| {
                 root.child(

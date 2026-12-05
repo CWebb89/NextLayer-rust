@@ -1268,3 +1268,45 @@ viewport's top, an object card bottom-left, a view-cube cluster bottom-right, an
 carrying `File`, the document name and the Home/Model/Preview/Device switches. This one is
 objects list | viewport | slice panel with the settings page behind a toggle. Colours were
 one afternoon; that is a stage of its own.
+
+## D53 — The settings sidebar is the workspace, and the header is the Qt header
+
+Stage 1 of look parity, done after looking at the Qt application *live* on an empty workspace
+(a full-size 1902×1022 window, not a half-tiled one) rather than only at the headless smoke
+shot. What the comparison showed and what changed:
+
+* **The Qt application's main screen is settings + viewport.** Its `SettingsPanel` is docked
+  left, 514 px (`Metrics.settingsWidth`), always: the three preset rows from the top, a tab
+  strip, then HFW's rows. Ours had an objects list (280 px) on the left, the viewport in the
+  middle and a slice panel (340 px) on the right, with the settings page behind a *Settings*
+  toggle — three columns of chrome around a narrow canvas. Now: `Shell::sidebar` (514 px)
+  holds `PresetKind` rows (label, combo, gear), the resolved profile line, and
+  `SettingsPage`; the viewport takes the rest. The objects list is gone as a column and comes
+  back as the Qt application's **object card** (name, `60 × 31 × 48 mm`, `X Y Z`) floating in
+  the viewport's bottom-left corner.
+* **The header is the Qt header.** Logo, version chip (`v0.1.0` from the crate version,
+  outlined), `≡ File` (a real menu: Open…, Save project…, Save G-code…, Theme, Quit),
+  the document name, then `Save preset` and a segmented `Model | Preview`. The theme selector
+  and the settings toggle left the header because neither belongs on a screen where the
+  sidebar is permanent. `Home` and `Device` are *not* faked: those screens do not exist yet.
+* **The camera chips left the viewport's top-left corner** (a row of eight pills, the least
+  Qt-looking thing on screen) for a bottom-right cluster of view buttons, where the Qt
+  application keeps its view cube, plus `Persp/Ortho` and `Fit`. Circles at 40 px could not
+  hold "Front" and the shot showed the labels spilling out of them, so they are 58×34 pills;
+  the real cube is stage 2.
+* **The selection is a tint, not a new colour.** The imported part was rendered bright blue
+  because it is selected — the Qt application keeps the material and adds an accent tint.
+  `SELECTED_COLOR` is now the part's pale warm colour lifted toward the accent.
+* **A duplicate status line went away**: the viewport's own caption and the object card were
+  stacked in the same corner saying the same thing; the card is built from that text, and the
+  toast is now only for what just happened.
+
+Gate: **269 tests**, fmt + clippy clean. Verified by a live full-size capture of both
+applications with the same model (`~/downloads/3DBenchy.stl`).
+
+Not done, and next: the **bed is still a grid, not a plate**. The Qt application draws a real
+3D plate — a dark PEI top surface stepped 38 % toward black from the canvas, a bevel/skirt in
+`viewportPlateSide`, a printed Voron logo and a `Plate 1` label — and the plate toolbar
+(`Plate 1 · + copy delete · Slice plate · Export G-code`) across the viewport's top. Then the
+settings rows get Qt's `− value unit +` steppers (the panel already validates and normalises),
+and the footer's buttons move into that toolbar.

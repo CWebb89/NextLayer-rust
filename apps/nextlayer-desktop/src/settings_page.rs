@@ -24,7 +24,7 @@
 use gpui::{
     ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window,
-    div, px, rgb,
+    div, prelude::FluentBuilder, px, rgb,
 };
 use nextlayer_hfw::settings::{self, SettingRow};
 
@@ -344,44 +344,84 @@ impl SettingsPage {
             }))
     }
 
+    /// The location tabs, drawn the way the Qt application draws its tab strip: plain labels
+    /// with the active one underlined, and a hairline under the whole row.
+    ///
+    /// Pills were the wrong shape here. A pill says "a button you may press"; this strip says
+    /// "which page you are on", and the Qt application has said it with an underline since the
+    /// first mockup.
     fn location_strip(
         &self,
         cx: &Context<Self>,
         palette: crate::theme::Palette,
     ) -> impl IntoElement {
+        let changed_any = !self.slice.read(cx).overrides().is_empty();
         let mut strip = div()
             .flex()
             .flex_row()
-            .flex_wrap()
-            .gap(px(6.0))
-            .px(px(Metrics::PANEL_PADDING));
-        for location in settings::locations() {
-            let count = settings::rows()
-                .iter()
-                .filter(|row| &row.location == location)
-                .count();
+            .items_center()
+            .gap(px(14.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .border_b_1()
+            .border_color(rgb(palette.edge));
+        // The strip is the four locations a preset actually holds. The surface also carries
+        // object-, tool- and project-level settings, which are real but are not a page a
+        // person browses: in the strip they crowded four names off the right edge, which the
+        // screenshot showed. Search still reaches them.
+        for location in settings::locations()
+            .iter()
+            .filter(|location| crate::slice_panel::PresetKind::from_location(location).is_some())
+        {
             let changed = self.slice.read(cx).overrides().count_in(location);
             let active = &self.location == location && self.search.text().is_empty();
-            let label = if changed > 0 {
-                format!("{location} {count} · {changed}")
-            } else {
-                format!("{location} {count}")
-            };
             let target = location.clone();
-            strip = strip.child(self.chip(&label, active, cx, move |this, cx| {
-                this.show_location(&target, cx);
-            }));
+            strip = strip.child(
+                div()
+                    .id(format!("settings-tab-{location}"))
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if active {
+                        palette.text
+                    } else {
+                        palette.text_dim
+                    }))
+                    .border_b_1()
+                    .border_color(rgb(if active {
+                        palette.primary
+                    } else {
+                        palette.edge
+                    }))
+                    .child(location.clone())
+                    .when(changed > 0, |tab| {
+                        tab.child(
+                            div()
+                                .text_color(rgb(palette.primary))
+                                .child(format!("· {changed}")),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.show_location(&target, cx);
+                    })),
+            );
         }
-        strip.child(
+        strip.child(div().flex_1()).child(
             div()
-                .flex_1()
+                .id("settings-reset-all")
+                .h(px(Metrics::ROW_HEIGHT))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
                 .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(palette.text_muted))
-                .child(if self.search.text().is_empty() {
-                    String::new()
-                } else {
-                    format!("all locations · {}", self.search.text())
-                }),
+                .text_color(rgb(palette.text_dim))
+                .when(changed_any, |icon| icon.cursor_pointer())
+                .child(ICON_REVERT)
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.revert_all(cx);
+                })),
         )
     }
 
@@ -495,10 +535,6 @@ impl SettingsPage {
                 this.begin_edit(&row_click, cx);
             }))
             .into_any_element()
-    }
-
-    fn page_width(&self) -> f32 {
-        PAGE_WIDTH
     }
 }
 
@@ -641,13 +677,6 @@ impl Render for SettingsPage {
         let palette = theme.palette;
         let slice = self.slice.read(cx);
         let changed = slice.overrides().len();
-        let profile = slice.profile_label();
-        let preset_line = format!(
-            "{} · {} · {}",
-            slice.machine_name(),
-            slice.process_name(),
-            slice.filament_name()
-        );
         let visible = self.visible();
         let mut list = div()
             .id("settings-rows")
@@ -727,62 +756,10 @@ impl Render for SettingsPage {
             }))
             .flex()
             .flex_col()
-            .w(px(self.page_width()))
+            .w_full()
             .h_full()
             .font_family(FONT_FAMILY)
             .bg(rgb(palette.surface_low))
-            .border_l_1()
-            .border_color(rgb(palette.edge))
-            // Title, the presets in force and the change count.
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .px(px(Metrics::PANEL_PADDING))
-                    .pt(px(Metrics::PANEL_PADDING))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(Metrics::SPACING))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(TypeScale::HEADING))
-                                    .text_color(rgb(palette.text))
-                                    .child("Settings"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(if changed > 0 {
-                                        palette.primary
-                                    } else {
-                                        palette.text_muted
-                                    }))
-                                    .child(changed_label),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_muted))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(preset_line),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_dim))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(profile),
-                    ),
-            )
-            .child(div().h(px(Metrics::SPACING)).flex_none())
             .child(self.location_strip(cx, palette))
             // Search, and the way back to the presets.
             .child(
@@ -845,7 +822,8 @@ impl Render for SettingsPage {
             )
             .child(div().h(px(Metrics::SPACING)).flex_none())
             .child(list)
-            // The one line that says what the number does.
+            // What the numbers mean while they are changed, and the one click that puts every
+            // one of them back. The Qt application keeps this at the foot of the sidebar.
             .child(
                 div()
                     .flex()
@@ -861,18 +839,24 @@ impl Render for SettingsPage {
                             .flex_1()
                             .min_w(px(0.0))
                             .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_muted))
+                            .text_color(rgb(if changed > 0 {
+                                palette.primary
+                            } else {
+                                palette.text_muted
+                            }))
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .child(if changed > 0 {
-                                "changes apply to the next slice".to_string()
+                                format!("{changed_label} · applies to the next slice")
                             } else {
                                 "every value is the preset's".to_string()
                             }),
                     )
-                    .child(self.chip("Reset this tab", changed > 0, cx, |this, cx| {
-                        this.revert_location(cx);
-                    })),
+                    .when(changed > 0, |line| {
+                        line.child(self.chip("Reset tab", true, cx, |this, cx| {
+                            this.revert_location(cx);
+                        }))
+                    }),
             )
     }
 }
