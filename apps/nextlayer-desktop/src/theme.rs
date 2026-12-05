@@ -69,9 +69,12 @@ impl TypeScale {
     pub const HEADING: f32 = 22.0;
 }
 
-/// A colour scheme. `Matugen` is whatever matugen last generated.
+/// A colour scheme. `Matugen` is whatever matugen last generated; `NextLayer` is the Qt
+/// application's own palette, which is what this application wears unless somebody asks for
+/// something else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
+    NextLayer,
     Matugen,
     Catppuccin,
     Nord,
@@ -82,7 +85,8 @@ pub enum Scheme {
 
 impl Scheme {
     /// Every scheme, in the order the selector cycles them.
-    pub const ALL: [Scheme; 6] = [
+    pub const ALL: [Scheme; 7] = [
+        Scheme::NextLayer,
         Scheme::Matugen,
         Scheme::Catppuccin,
         Scheme::Nord,
@@ -94,6 +98,7 @@ impl Scheme {
     /// What the header button says.
     pub fn label(self) -> &'static str {
         match self {
+            Scheme::NextLayer => "NextLayer",
             Scheme::Matugen => "System (matugen)",
             Scheme::Catppuccin => "Catppuccin",
             Scheme::Nord => "Nord",
@@ -106,6 +111,7 @@ impl Scheme {
     /// The stable name written to the config file.
     pub fn slug(self) -> &'static str {
         match self {
+            Scheme::NextLayer => "nextlayer",
             Scheme::Matugen => "matugen",
             Scheme::Catppuccin => "catppuccin",
             Scheme::Nord => "nord",
@@ -135,6 +141,10 @@ impl Scheme {
     /// to the Qt application's defaults when none is there.
     pub fn palette(self) -> Palette {
         match self {
+            // The Qt application's compiled-in MD3 palette. Having it as a scheme of its own
+            // is what lets this application look like that one with no matugen template
+            // installed, which is the state this machine is in.
+            Scheme::NextLayer => Palette::nextlayer_default(),
             Scheme::Matugen => matugen_palette().unwrap_or_else(Palette::nextlayer_default),
             Scheme::Catppuccin => Palette::catppuccin(),
             Scheme::Nord => Palette::nord(),
@@ -205,6 +215,40 @@ impl Palette {
             success: 0x4ade80,
             error: 0xffb4ab,
         }
+    }
+
+    /// The 3D view's clear colour, as wgpu wants it.
+    ///
+    /// The Qt application does not paint its viewport black: `viewportBackground` is
+    /// `mix(surfaceVariant, outline, 0.25)`, a warm grey that belongs to the same palette as
+    /// the panels. A black canvas against brown panels reads as two different applications.
+    pub fn viewport(&self) -> [f32; 3] {
+        rgb_components(self.viewport_hex())
+    }
+
+    /// The canvas as hex, for the plate and grid ratios that are computed from it.
+    fn viewport_hex(&self) -> u32 {
+        mix(self.edge, self.edge_strong, 0.25)
+    }
+
+    /// The plate face: the canvas stepped toward black, as `viewportPlate` is.
+    pub fn plate(&self) -> u32 {
+        mix(self.viewport_hex(), 0x000000, 0.38)
+    }
+
+    /// The plate's edge, one step darker again (`viewportPlateSide`).
+    pub fn plate_side(&self) -> [f32; 3] {
+        rgb_components(mix(self.viewport_hex(), 0x000000, 0.62))
+    }
+
+    /// The grid: the plate mixed toward the pale text colour (`viewportGrid`).
+    pub fn grid(&self) -> [f32; 3] {
+        rgb_components(mix(self.plate(), self.text_dim, 0.42))
+    }
+
+    /// The dim text colour as components, for a caller mixing in linear space.
+    pub fn text_dim_components(&self) -> [f32; 3] {
+        rgb_components(self.text_dim)
     }
 
     fn catppuccin() -> Self {
@@ -304,7 +348,7 @@ impl Global for Theme {}
 
 impl Default for Theme {
     fn default() -> Self {
-        Self::new(Scheme::Catppuccin)
+        Self::new(Scheme::NextLayer)
     }
 }
 
@@ -316,8 +360,13 @@ impl Theme {
         }
     }
 
-    /// The theme to start with: `NEXTLAYER_THEME`, else the saved choice, else matugen
-    /// if this machine has a palette for us, else Catppuccin.
+    /// The theme to start with: `NEXTLAYER_THEME`, else the saved choice, else matugen if
+    /// this machine has a palette for us, else the Qt application's own palette.
+    ///
+    /// That last fallback used to be Catppuccin, which is most of why this application did
+    /// not look like the program it replaces: blue-violet against NextLayer's warm
+    /// brown-black and peach. Looking like NextLayer is the default now; the other schemes
+    /// are something a person chooses.
     pub fn load() -> Self {
         if let Some(scheme) = std::env::var("NEXTLAYER_THEME")
             .ok()
@@ -331,7 +380,7 @@ impl Theme {
         if matugen_path().is_some_and(|path| path.is_file()) {
             return Self::new(Scheme::Matugen);
         }
-        Self::new(Scheme::Catppuccin)
+        Self::new(Scheme::NextLayer)
     }
 
     /// Remembers the scheme for the next run. Failure is not an error worth a dialog:
@@ -447,6 +496,16 @@ fn json_color(json: &str, key: &str) -> Option<u32> {
         return None;
     }
     u32::from_str_radix(&digits, 16).ok()
+}
+
+/// One hex colour as the three floats a GPU clear wants, in the same 0..=1 scale, so the
+/// 3D canvas and the panels are painted from one palette rather than two.
+fn rgb_components(colour: u32) -> [f32; 3] {
+    [
+        ((colour >> 16) & 0xff) as f32 / 255.0,
+        ((colour >> 8) & 0xff) as f32 / 255.0,
+        (colour & 0xff) as f32 / 255.0,
+    ]
 }
 
 /// Blends `b` into `a` by `amount` (0 = a, 1 = b), per channel.
@@ -575,8 +634,15 @@ mod tests {
         for _ in 0..Scheme::ALL.len() {
             scheme = scheme.next();
         }
-        assert_eq!(scheme, Scheme::ALL[0], "six steps return where we started");
+        assert_eq!(
+            scheme,
+            Scheme::ALL[0],
+            "seven steps return where we started"
+        );
         assert_eq!(Scheme::Matugen.next(), Scheme::Catppuccin);
+        // The Qt application's palette is what this one wears by default.
+        assert_eq!(Scheme::ALL[0], Scheme::NextLayer);
+        assert_eq!(Theme::default().scheme, Scheme::NextLayer);
     }
 
     #[test]

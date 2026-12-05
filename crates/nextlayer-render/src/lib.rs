@@ -335,21 +335,26 @@ impl Renderer {
         self.overlay_vertices = scene.overlay.len() as u32;
     }
 
-    /// Draws `scene` into `view`, whose size is `(width, height)` in device pixels.
+    /// Draws `scene` into `view`, whose size is `size` in device pixels.
     ///
-    /// Both must be at least 1: a zero-sized attachment is a wgpu validation error,
+    /// `clear` is the colour behind everything, in the same 0..=1 scale wgpu uses. It comes
+    /// from the palette rather than from a constant here: the canvas behind the plate is part
+    /// of the application's look, and the Qt application paints it a warm grey taken from its
+    /// own palette (`viewportBackground`), not black.
+    ///
+    /// Neither dimension may be zero: a zero-sized attachment is a wgpu validation error,
     /// and GPUI can ask for a 0-pixel viewport while a panel is being collapsed.
     pub fn render(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view: &wgpu::TextureView,
-        width: u32,
-        height: u32,
+        size: [u32; 2],
         view_projection: Mat4,
+        clear: [f32; 3],
     ) {
-        let width = width.max(1);
-        let height = height.max(1);
+        let width = size[0].max(1);
+        let height = size[1].max(1);
         self.ensure_targets(device, width, height);
 
         let globals = Globals {
@@ -374,9 +379,9 @@ impl Renderer {
                     resolve_target: Some(view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.055,
-                            g: 0.063,
-                            b: 0.075,
+                            r: clear[0] as f64,
+                            g: clear[1] as f64,
+                            b: clear[2] as f64,
                             a: 1.0,
                         }),
                         store: wgpu::StoreOp::Discard,

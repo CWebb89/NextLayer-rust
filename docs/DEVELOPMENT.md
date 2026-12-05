@@ -168,6 +168,22 @@ how the debug-versus-release difference was found (`DECISIONS.md` D47).
 
 ## Where the presets come from
 
+### Looking at the application this one replaces
+
+The Qt NextLayer renders itself headlessly, which is the reference for any look change:
+
+```fish
+cd ~/dev/NextLayer/upstream
+QT_QPA_PLATFORM=eglfs build/src/next-layer-qt/next-layer-qt \
+    ../oracle/models/cube_20.stl --smoke --shot /tmp/qt.png
+```
+
+1920x1080, one frame, no compositor. `--settings-tab process/surface` opens a named page,
+`--panel-left` docks the panel on the left. Capture this application at the same content
+(`tools/nl-cockpit start --file ~/dev/NextLayer/oracle/models/cube_20.stl` + `shot`) and put
+the two images side by side before claiming a panel looks like theirs. `theme/Colors.qml` and
+`theme/Metrics.qml` hold every number that both applications are supposed to share.
+
 The application reads, in order: `NEXTLAYER_BUNDLE` (any directory), then this machine's own
 store — `~/.local/share/next-layer/presets/local/next-layer-custom`, then `vendor-catalog`,
 then `user` — then the demo bundle in `fixtures/bundle`. The machine's store is YAML

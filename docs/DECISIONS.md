@@ -1235,3 +1235,36 @@ lists exactly what will be written, so the file is never a surprise, and it is d
 headlessly too: `preset-card <scope>` shows it, `preset-save <scope> <name>` does what its
 Save button does, and `state` reports `card open|closed`.
 
+## D52 — The default look is NextLayer's, and the canvas belongs to the palette
+
+The owner: "the UI of nextlayer-rust doesn't look like nextlayer at all, why doesn't it?"
+Measured against the Qt application itself — `QT_QPA_PLATFORM=eglfs
+build/src/next-layer-qt/next-layer-qt ../oracle/models/cube_20.stl --smoke --shot FILE`
+renders the real thing headlessly, which is now the reference for every look change — two
+causes, both of them ours:
+
+* **The default scheme was Catppuccin.** NextLayer's palette (`theme/Colors.qml`, warm
+  brown-black with a `#ffb597` peach accent) had been ported as `Palette::nextlayer_default`
+  and then used only as the *fallback for missing matugen keys*. On a machine with no
+  matugen template, which is this one, the application fell through to Catppuccin: measured
+  header `(30,30,46)` and accent `(136,179,248)` against the Qt app's `(30,16,11)` and
+  `#ffb597`. Same layout, different program.
+* **The 3D canvas was black.** Qt paints `viewportBackground = mix(surfaceVariant, outline,
+  0.25)` — measured `(105,85,79)`, a warm grey — and derives the plate (`→ 38 % black`) and
+  the grid (`plate → 42 % surfaceVariantText`) from it. Ours was a hardcoded near-black
+  `(14,16,19)` with a blue-grey grid, which is why simply switching the palette made the
+  grid disappear.
+
+Both are now one thing: `Scheme::NextLayer` is a scheme of its own (`nextlayer`, the first in
+`Scheme::ALL`, and the fallback in `Theme::default`/`Theme::load`), and `Palette` exposes
+`viewport()`, `plate()`, `plate_side()`, `grid()` with the Qt ratios. `Renderer::render` takes
+the clear colour as an argument, and `Scene` carries `StageColors` (bed, grid, grid major,
+axes) instead of constants, derived from the palette in `viewport_view::stage_colors`.
+Catppuccin, Nord, Gruvbox, Dracula and Tokyo Night stay as explicit choices.
+
+What this does **not** fix, and the next look work is: the *structure*. The Qt application is
+a docked ~500 px settings sidebar + a large viewport, with a plate toolbar across the
+viewport's top, an object card bottom-left, a view-cube cluster bottom-right, and a header
+carrying `File`, the document name and the Home/Model/Preview/Device switches. This one is
+objects list | viewport | slice panel with the settings page behind a toggle. Colours were
+one afternoon; that is a stage of its own.

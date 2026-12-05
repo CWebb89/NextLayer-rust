@@ -100,17 +100,67 @@ pub struct LineVertex {
 ///
 /// `overlay` is drawn after everything else with the depth test off, so the
 /// translate gizmo stays visible even when it sits inside the model.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Scene {
     pub mesh: Vec<MeshVertex>,
     pub lines: Vec<LineVertex>,
     pub overlay: Vec<LineVertex>,
+    /// The colours the stage (bed, grid, axes) is drawn with. Taken from the interface
+    /// palette, so the canvas belongs to the same scheme as the panels beside it.
+    colors: StageColors,
+}
+
+/// The colours of the stage under the model.
+///
+/// The Qt application derives all four from its palette — `viewportPlate` steps the canvas
+/// toward black, `viewportGrid` mixes the plate with `surfaceVariantText` — because a grid
+/// tuned for a black canvas disappears on a warm grey one. `DARK` is the fixed blue-grey set
+/// this renderer started with, kept for tests and for a caller that has no palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StageColors {
+    pub bed: [f32; 3],
+    pub grid: [f32; 3],
+    pub grid_major: [f32; 3],
+    pub axis_x: [f32; 3],
+    pub axis_y: [f32; 3],
+    pub axis_z: [f32; 3],
+}
+
+impl StageColors {
+    /// The blue-grey set this renderer was designed against, on a near-black canvas.
+    pub const DARK: Self = Self {
+        bed: BED_COLOR,
+        grid: GRID_COLOR,
+        grid_major: GRID_MAJOR_COLOR,
+        axis_x: AXIS_X_COLOR,
+        axis_y: AXIS_Y_COLOR,
+        axis_z: AXIS_Z_COLOR,
+    };
+}
+
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            mesh: Vec::new(),
+            lines: Vec::new(),
+            overlay: Vec::new(),
+            colors: StageColors::DARK,
+        }
+    }
 }
 
 impl Scene {
     /// The bed, grid and axes on their own: the stage a loaded model sits on.
     pub fn stage(width_mm: f32, depth_mm: f32) -> Self {
-        let mut scene = Self::default();
+        Self::stage_with(width_mm, depth_mm, StageColors::DARK)
+    }
+
+    /// [`Scene::stage`] in the colours of the interface palette.
+    pub fn stage_with(width_mm: f32, depth_mm: f32, colors: StageColors) -> Self {
+        let mut scene = Scene {
+            colors,
+            ..Scene::default()
+        };
         scene.push_bed(width_mm, depth_mm);
         scene.push_grid(width_mm, depth_mm, GRID_MM);
         scene.push_axes(AXIS_LENGTH_MM);
@@ -121,7 +171,12 @@ impl Scene {
     ///
     /// The cube stands in the middle of the plate.
     pub fn reference(width_mm: f32, depth_mm: f32) -> Self {
-        let mut scene = Self::stage(width_mm, depth_mm);
+        Self::reference_with(width_mm, depth_mm, StageColors::DARK)
+    }
+
+    /// [`Scene::reference`] in the colours of the interface palette.
+    pub fn reference_with(width_mm: f32, depth_mm: f32, colors: StageColors) -> Self {
+        let mut scene = Self::stage_with(width_mm, depth_mm, colors);
         scene.mesh.extend(cube(
             [width_mm * 0.5, depth_mm * 0.5, TEST_CUBE_MM * 0.5],
             TEST_CUBE_MM,
@@ -313,7 +368,7 @@ impl Scene {
             [0.0, depth_mm, 0.0],
         ];
         for index in 0..4 {
-            self.push_line(corners[index], corners[(index + 1) % 4], BED_COLOR);
+            self.push_line(corners[index], corners[(index + 1) % 4], self.colors.bed);
         }
     }
 
@@ -328,18 +383,18 @@ impl Scene {
         for index in 1..=columns {
             let offset = index as f32 * step_mm;
             let color = if index % 5 == 0 {
-                GRID_MAJOR_COLOR
+                self.colors.grid_major
             } else {
-                GRID_COLOR
+                self.colors.grid
             };
             self.push_line([offset, 0.0, 0.0], [offset, depth_mm, 0.0], color);
         }
         for index in 1..=rows {
             let offset = index as f32 * step_mm;
             let color = if index % 5 == 0 {
-                GRID_MAJOR_COLOR
+                self.colors.grid_major
             } else {
-                GRID_COLOR
+                self.colors.grid
             };
             self.push_line([0.0, offset, 0.0], [width_mm, offset, 0.0], color);
         }
@@ -348,9 +403,9 @@ impl Scene {
     /// X, Y and Z axes from the plate's origin corner, lifted clear of the bed.
     pub fn push_axes(&mut self, length_mm: f32) {
         let z = AXIS_LIFT_MM;
-        self.push_line([0.0, 0.0, z], [length_mm, 0.0, z], AXIS_X_COLOR);
-        self.push_line([0.0, 0.0, z], [0.0, length_mm, z], AXIS_Y_COLOR);
-        self.push_line([0.0, 0.0, z], [0.0, 0.0, length_mm], AXIS_Z_COLOR);
+        self.push_line([0.0, 0.0, z], [length_mm, 0.0, z], self.colors.axis_x);
+        self.push_line([0.0, 0.0, z], [0.0, length_mm, z], self.colors.axis_y);
+        self.push_line([0.0, 0.0, z], [0.0, 0.0, length_mm], self.colors.axis_z);
     }
 
     fn push_line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 3]) {

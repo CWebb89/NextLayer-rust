@@ -26,6 +26,7 @@ use gpui::{
 };
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
 use nextlayer_core::{Axis, Document, Object, ObjectId, Placement};
+use nextlayer_render::scene::StageColors;
 use nextlayer_render::{Renderer, Scene};
 use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
 use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transformed};
@@ -37,13 +38,47 @@ use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 /// Default movement snap, in millimetres. Holding Alt during a drag turns it off.
 pub const SNAP_MM: f32 = 1.0;
 
-/// Colour of an unselected model: a light neutral so the bed grid stays readable.
-const MODEL_COLOR: [f32; 3] = [0.62, 0.67, 0.75];
-/// Colour of the selected model.
+/// Colour of an unselected model. The Qt application draws a part in `surfaceVariantText`,
+/// its pale warm text colour, so a part reads as *the part* and not as a blue plastic one; the
+/// value here is that role from the palette, with a fallback for a caller with no theme.
+const MODEL_COLOR: [f32; 3] = [0.85, 0.76, 0.73];
+/// Colour of the selected model: an accent tint, as the Qt application redraws a selection.
+/// The blue here is the fallback; the theme's accent is used when one is set.
 const SELECTED_COLOR: [f32; 3] = [0.30, 0.62, 0.98];
 /// Colour of an object that hangs off the plate: it will not slice, and saying so in
 /// the viewport is faster than a failed slice twenty seconds later.
 const OFF_BED_COLOR: [f32; 3] = [0.85, 0.32, 0.28];
+
+/// The stage colours for this frame, derived the way the Qt application derives them.
+///
+/// Its `Colors.qml` computes every one of these from the palette — the plate is the canvas
+/// stepped 38 % toward black, the grid is the plate mixed 42 % toward `surfaceVariantText` —
+/// and the reason is visible the moment the canvas stops being black: a grid tuned for a dark
+/// background turns into a pale blur on a warm grey one.
+fn stage_colors(cx: &App) -> StageColors {
+    let palette = Theme::current(cx).palette;
+    let grid = palette.grid();
+    StageColors {
+        bed: palette.plate_side(),
+        grid,
+        grid_major: blend(grid, palette.text_dim_components(), 0.45),
+        // Axes keep their meaning (X red, Y green, Z blue) but are lightened for a canvas
+        // that is no longer near-black.
+        axis_x: [0.95, 0.55, 0.55],
+        axis_y: [0.62, 0.92, 0.66],
+        axis_z: [0.62, 0.78, 1.0],
+    }
+}
+
+/// `a` lightened toward `b` by `amount`, per channel.
+fn blend(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
+    let t = amount.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
 
 /// Which camera action a middle-button drag is performing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,7 +341,8 @@ impl ViewportView {
     fn build_scene(&self, width_px: f32, height_px: f32, cx: &App) -> Scene {
         let document = self.document.read(cx);
         let bed = document.bed();
-        let mut scene = Scene::stage(bed.width_mm, bed.depth_mm);
+        let stage = stage_colors(cx);
+        let mut scene = Scene::stage_with(bed.width_mm, bed.depth_mm, stage);
 
         // A preview replaces the models: the beads sit *inside* the mesh, so drawing
         // both would show only the solid shell. It is checked before the empty-plate
@@ -336,7 +372,7 @@ impl ViewportView {
         if document.objects().is_empty() {
             // Nothing imported yet: keep the Stage 2 test cube so the viewport is
             // not an empty grid.
-            return Scene::reference(bed.width_mm, bed.depth_mm);
+            return Scene::reference_with(bed.width_mm, bed.depth_mm, stage);
         }
 
         let selection = document.selection();
@@ -458,14 +494,16 @@ impl ViewportView {
         let width = target_size.width.0.max(1) as u32;
         let height = target_size.height.0.max(1) as u32;
         let projection = self.camera.view_projection(width as f32 / height as f32);
+        // The canvas belongs to the palette, as it does in the Qt application.
+        let clear = Theme::current(cx).palette.viewport();
 
         renderer.render(
             context.device(),
             context.queue(),
             target.view(),
-            width,
-            height,
+            [width, height],
             projection,
+            clear,
         );
 
         Some(SurfaceSource::Texture {
