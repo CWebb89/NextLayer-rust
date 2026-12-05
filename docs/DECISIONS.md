@@ -1125,3 +1125,28 @@ which is what the test asserts.
 
 Still missing for the three-scope parity D46 describes: the printer and filament settings
 have no editor of their own yet — the settings page shows all four locations in one list.
+
+## D49 — A tool owns its numbers, and a selection is a tint
+
+Three things the Qt application does that this version did not, all of them visible the
+moment both are on screen:
+
+1. **`TransformPanel` is a 300 × 220 floating card over the viewport, not a docked column.**
+   It appears only for a tool that takes numbers (`rotate`, `scale`, `move`, `cut`,
+   `duplicate`), and it shows *that tool's* fields: move takes X/Y, rotate three angles,
+   scale a factor. This version had a permanent numeric panel welded beside the properties,
+   showing all nine fields whatever was going on. It is now the same card, floating at the
+   viewport's top-left, shown only while the move tool is armed, and drawing position only —
+   rotation and scale get their own cards when they become tools.
+2. **The move tool is a rail button, and it is what draws the axis handles.** This version
+   drew a red/green/blue trio of axes with squares on *every* selection, which reads as
+   debug drawing once you have seen the application without it. Qt tints the selected object
+   and arms handles for the move tool. `ViewportView::move_tool` now gates both the handle
+   geometry and handle picking, and a test asserts a selection draws zero overlay vertices
+   until the tool is armed.
+3. **Dragging the selection does not need a tool.** Qt lets a selected object be dragged
+   without arming move ("selecting it is the intent"); the tool exists for the axis handles
+   and for grabbing an unselected object. That is what this version already did, so body
+   drag stayed, and only the handles and the card follow the tool.
+
+Escape disarms nothing on its own yet; clicking the rail button again does.

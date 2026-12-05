@@ -119,6 +119,14 @@ conversion. On this machine, a dev build takes ~8 s of which the planner is ~7 s
 build takes ~6 s. If slicing ever feels slow, this is the measurement to run first — it is
 how the debug-versus-release difference was found (`DECISIONS.md` D47).
 
+## Moving a model
+
+Drag the model on the bed — that works as soon as it is selected, no tool needed, because
+selecting it is the intent. The **move tool** (the first button in the rail down the left of
+the viewport) arms the axis handles and the floating 300 px *Move* card, which is where the
+numbers are typed. It is not a docked panel: the Qt application shows the same card over the
+viewport, only for a tool that takes numbers.
+
 ## Where things are on screen
 
 Header (56 px) → workspace → footer (64 px). The **footer** holds the slice action and what

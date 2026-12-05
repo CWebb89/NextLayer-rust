@@ -384,10 +384,27 @@ impl Render for TransformPanel {
 
         let theme = Theme::current(cx);
         let palette = theme.palette;
+        // The Qt application's `TransformPanel` shows the fields of the *active tool* — move
+        // takes X/Y, rotate takes three angles, scale takes a factor. Only the move tool
+        // exists here so far, so the card shows position; rotation and scale get their own
+        // cards when their tools do, rather than nine fields under a heading that says Move.
+        let fields: Vec<Field> = Field::ALL
+            .into_iter()
+            .filter(|field| matches!(field, Field::Position(_)))
+            .collect();
         let mut column = div()
             .flex()
             .flex_col()
             .font_family(FONT_FAMILY)
+            // A floating card over the viewport, 300 px wide like the Qt application's
+            // `TransformPanel`: it shows only for a tool that takes numbers, and it is not a
+            // docked column. A permanent numeric panel beside the model is a different
+            // application's idea of how to move something.
+            .w(px(300.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if this.handle_key(event, cx) {
@@ -401,7 +418,7 @@ impl Render for TransformPanel {
                     .pb(px(Metrics::SPACING))
                     .text_size(px(TypeScale::HEADING))
                     .text_color(rgb(palette.text))
-                    .child("Transform"),
+                    .child("Move"),
             );
 
         let Some(selected) = selection else {
@@ -425,7 +442,7 @@ impl Render for TransformPanel {
         );
 
         let mut group = "";
-        for field in Field::ALL {
+        for field in fields {
             if field.group() != group {
                 group = field.group();
                 column = column.child(

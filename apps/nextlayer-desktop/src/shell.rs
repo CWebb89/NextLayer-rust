@@ -29,9 +29,12 @@ pub struct Shell {
     panel: Entity<TransformPanel>,
     slice: Entity<SlicePanel>,
     settings: Entity<SettingsPage>,
-    /// Whether the right-hand column is the settings page rather than the transform and
-    /// slice panels. The Qt application offers both from the same workspace.
+    /// Whether the right-hand column is the settings page rather than the slice panel. The
+    /// Qt application offers both from the same workspace.
     settings_open: bool,
+    /// The armed tool. Only `move` exists so far, and it is what draws the axis handles and
+    /// the numeric card: selecting an object is not a tool.
+    tool_move: bool,
     preview: Entity<ToolpathState>,
     /// The last thing a dialog had to say: an open failure, or where a file came from.
     notice: Option<String>,
@@ -76,6 +79,7 @@ impl Shell {
             slice,
             settings,
             settings_open: false,
+            tool_move: false,
             preview,
             notice: None,
             pending_saves: (None, None),
@@ -492,6 +496,15 @@ impl Shell {
             .border_color(rgb(palette.edge))
             .child(
                 div()
+                    .id("rail-move")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.toggle_move_tool(cx);
+                    }))
+                    .child(button("rail-move", "open_with", self.tool_move)),
+            )
+            .child(divider())
+            .child(
+                div()
                     .id("rail-bed")
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         let moved = this
@@ -722,7 +735,16 @@ impl Render for Shell {
                             // application's does: the tool rail down the left edge and
                             // the status toast in the bottom-left corner.
                             .child(self.tool_rail(cx))
-                            .child(self.status_toast(cx)),
+                            .child(self.status_toast(cx))
+                            .when(self.tool_move, |area| {
+                                area.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(12.0))
+                                        .top(px(56.0))
+                                        .child(self.panel.clone()),
+                                )
+                            }),
                     )
                     .when(self.settings_open, |row| row.child(self.settings.clone()))
                     .when(!self.settings_open, |row| {
@@ -735,7 +757,6 @@ impl Render for Shell {
                                 .bg(rgb(theme.palette.surface_low))
                                 .border_l_1()
                                 .border_color(rgb(theme.palette.edge))
-                                .child(self.panel.clone())
                                 .child(self.slice.clone()),
                         )
                     }),
@@ -843,6 +864,26 @@ impl Shell {
                             .child("Stage 8 — settings"),
                     ),
             )
+    }
+
+    /// Arms or disarms the move tool: axis handles, the numeric card, and the accent.
+    pub fn toggle_move_tool(&mut self, cx: &mut Context<Self>) {
+        self.tool_move = !self.tool_move;
+        let on = self.tool_move;
+        self.viewport
+            .update(cx, |viewport, cx| viewport.set_move_tool(on, cx));
+        self.notice = Some(if on {
+            "move tool: drag an axis handle, or drag the model".to_string()
+        } else {
+            "move tool off".to_string()
+        });
+        cx.notify();
+    }
+
+    /// Whether the move tool is armed.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn move_tool(&self) -> bool {
+        self.tool_move
     }
 
     /// Shows or hides the settings page.
@@ -990,6 +1031,20 @@ mod tests {
                 slice.status_text(cx)
             );
         });
+    }
+
+    #[test]
+    fn the_move_tool_is_what_arms_the_handles() {
+        // What the Qt application does and this version got wrong: a selection is a tint, and
+        // the axis handles belong to the move tool. Arming it is a rail button, so the
+        // document is untouched by arming and disarming.
+        let (_app, mut window) = open_shell();
+        assert!(!window.read(|shell, _| shell.move_tool()));
+        assert!(!window.read(|shell, cx| shell.viewport.read(cx).move_tool()));
+        window.update(|shell, _window, cx| shell.toggle_move_tool(cx));
+        assert!(window.read(|shell, cx| shell.viewport.read(cx).move_tool()));
+        window.update(|shell, _window, cx| shell.toggle_move_tool(cx));
+        assert!(!window.read(|shell, cx| shell.viewport.read(cx).move_tool()));
     }
 
     #[test]

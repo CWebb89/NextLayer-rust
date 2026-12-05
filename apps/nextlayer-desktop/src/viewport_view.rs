@@ -103,6 +103,11 @@ pub struct ViewportView {
     last_cursor: Option<Point<Pixels>>,
     focus_handle: FocusHandle,
     focused_once: bool,
+    /// Whether the move tool is armed. The Qt application draws its axis handles only for
+    /// the move tool; with no tool the selection is a tint and dragging the object itself is
+    /// the gesture. A permanently drawn trio of axes on every selection is what that
+    /// difference looks like when it is got wrong.
+    move_tool: bool,
     /// Snap step for gizmo drags, in millimetres.
     snap_mm: f32,
     /// Set when the geometry changed and the GPU buffers need re-uploading.
@@ -141,6 +146,7 @@ impl ViewportView {
             preview,
             _preview_subscription: preview_subscription,
             camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
+            move_tool: false,
             preset: Some(ViewPreset::Isometric),
             drag: None,
             object_drag: None,
@@ -315,7 +321,11 @@ impl ViewportView {
                 .object_drag
                 .as_ref()
                 .and_then(|drag| drag.source.handle());
-            if let Some((_object, gizmo)) = self.selection_gizmo(width_px, height_px, cx) {
+            if let Some((_object, gizmo)) = self
+                .move_tool
+                .then(|| self.selection_gizmo(width_px, height_px, cx))
+                .flatten()
+            {
                 for (start, end, color) in gizmo.handle_lines(active, &self.camera) {
                     scene.push_overlay_line(start, end, color);
                 }
@@ -352,7 +362,11 @@ impl ViewportView {
             .object_drag
             .as_ref()
             .and_then(|drag| drag.source.handle());
-        if let Some((_object, gizmo)) = self.selection_gizmo(width_px, height_px, cx) {
+        if let Some((_object, gizmo)) = self
+            .move_tool
+            .then(|| self.selection_gizmo(width_px, height_px, cx))
+            .flatten()
+        {
             for (start, end, color) in gizmo.handle_lines(active, &self.camera) {
                 scene.push_overlay_line(start, end, color);
             }
@@ -538,7 +552,10 @@ impl ViewportView {
             return;
         };
 
-        if let Some((object, gizmo)) = self.selection_gizmo(width, height, cx)
+        if let Some((object, gizmo)) = self
+            .move_tool
+            .then(|| self.selection_gizmo(width, height, cx))
+            .flatten()
             && let Some(handle) = gizmo.pick(ray, &self.camera, width, height)
             && let Some(drag) =
                 GizmoDrag::begin(handle, &gizmo, object.placement.translation_mm, ray)
@@ -789,6 +806,27 @@ impl ViewportView {
                 }
             }
         }
+    }
+
+    /// Arms or disarms the move tool.
+    ///
+    /// Armed, the selection gets axis handles and can be dragged by them; disarmed, the
+    /// object is still draggable as a body, which is what the Qt application does — selecting
+    /// something is the intent to move it, and reaching for a tool afterwards to do the
+    /// obvious next thing is not.
+    pub fn set_move_tool(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.move_tool == on {
+            return;
+        }
+        self.move_tool = on;
+        self.drag = None;
+        cx.notify();
+    }
+
+    /// Whether the move tool is armed.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn move_tool(&self) -> bool {
+        self.move_tool
     }
 
     /// Shows or hides the toolpath preview (`T`).
@@ -1883,10 +1921,25 @@ mod tests {
     }
 
     #[test]
-    fn selecting_draws_the_gizmo_as_overlay_lines() {
+    fn the_move_tool_is_what_draws_the_gizmo() {
+        // A selection on its own draws no handles: the Qt application tints the object and
+        // arms handles only for the move tool, and a trio of axes on every selection was the
+        // first version's mistake.
         let (_dir, path) = write_plate();
         let (_app, mut window, _document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
+        window.draw();
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let selected_lines =
+            window.read(|view, cx| view.scene_for_test(width, height, cx).overlay.len());
+        assert_eq!(
+            selected_lines, 0,
+            "a selection drew {selected_lines} overlay vertices without the move tool"
+        );
+
+        window.update(|view, _window, cx| view.set_move_tool(true, cx));
         window.draw();
 
         let (width, height) = window
@@ -1904,8 +1957,22 @@ mod tests {
             "the gizmo drew {with_selection} overlay vertices"
         );
 
-        // Clearing the selection removes the gizmo.
+        // Disarming the tool removes the handles, and the object stays selected.
+        window.update(|view, _window, cx| view.set_move_tool(false, cx));
+        window.draw();
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            scene.overlay.is_empty(),
+            "the handles outlived the tool being disarmed"
+        );
+        assert!(
+            window.read(|view, cx| view.document.read(cx).selection().is_some()),
+            "disarming the tool dropped the selection"
+        );
+
+        // Clearing the selection with the tool armed removes them too.
         window.update(|view, _window, cx| {
+            view.set_move_tool(true, cx);
             view.document.update(cx, |document, cx| {
                 document.select(None);
                 cx.notify();
