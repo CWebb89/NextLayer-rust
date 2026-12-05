@@ -61,6 +61,8 @@ pub enum Command {
     PresetSave { kind: String, name: String },
     /// Show the save-as card for one scope, for a screenshot without a pointer.
     PresetCard(String),
+    /// Show the preset dialog (what the gear beside a preset row opens) for one scope.
+    PresetEditor(String),
     /// Change one setting, as the settings page does.
     Set { name: String, value: String },
     /// Put one setting back to its preset value.
@@ -167,6 +169,7 @@ impl Command {
             }
             "reset" => Command::Reset(need("reset")?),
             "preset-card" => Command::PresetCard(need("preset-card")?),
+            "preset-editor" => Command::PresetEditor(need("preset-editor")?),
             "overrides" => Command::Overrides,
             "objects" => Command::Objects,
             "select" => {
@@ -221,6 +224,7 @@ impl Command {
             "preset machine|process|filament NAME   choose one",
             "preset-save machine|process|filament NAME   save these settings as a new preset",
             "preset-card machine|process|filament   show the save-as card",
+            "preset-editor machine|process|filament   what the gear opens: that scope's settings",
             "set NAME=VALUE            change a setting, as the page does",
             "reset NAME                put one setting back",
             "overrides                 every changed setting",

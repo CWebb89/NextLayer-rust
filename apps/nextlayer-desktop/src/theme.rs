@@ -33,7 +33,6 @@ impl Metrics {
     /// Padding inside a panel.
     pub const PANEL_PADDING: f32 = 22.0;
     /// Gap between a panel and the window edge.
-    pub const PANEL_MARGIN: f32 = 20.0;
     pub const SPACING: f32 = 8.0;
     pub const RADIUS_SMALL: f32 = 8.0;
     pub const RADIUS_MEDIUM: f32 = 13.0;
@@ -43,7 +42,6 @@ impl Metrics {
     pub const HEADER_HEIGHT: f32 = 56.0;
     /// The Qt application's footer: the slice button and what the plate will cost. 64 px,
     /// because it carries the action rather than a line of text.
-    pub const FOOTER_HEIGHT: f32 = 64.0;
     /// The settings sidebar's width, from the Qt application's `Metrics.settingsWidth`.
     ///
     /// A narrower one cuts labels (`Default extrusion width`) that the Qt application shows
@@ -60,7 +58,6 @@ pub struct TypeScale;
 impl TypeScale {
     pub const CAPTION: f32 = 14.0;
     pub const SMALL: f32 = 16.0;
-    pub const BODY: f32 = 18.0;
     pub const HEADING: f32 = 22.0;
 }
 

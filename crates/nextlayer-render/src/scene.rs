@@ -42,7 +42,13 @@ const BEAD_CAP_MIN_MM: f32 = 0.001;
 /// is right. 0.05 mm is invisible at bed scale and enough to win.
 pub const AXIS_LIFT_MM: f32 = 0.05;
 /// How thick the build plate is, below the print surface at Z = 0.
-pub const PLATE_THICKNESS_MM: f32 = 1.6;
+///
+/// The Qt application models its plate as a 4 mm slab whose top face sits 0.03 mm *below* the
+/// bed plane, so the grid drawn just above Z = 0 is not covered by it. A 1.6 mm plate read as a
+/// sheet of paper beside that.
+pub const PLATE_THICKNESS_MM: f32 = 4.0;
+/// How far the plate's top face sits below the bed plane a model rests on.
+pub const PLATE_TOP_MM: f32 = -0.03;
 /// How far the grid floats above the plate's face.
 pub const GRID_LIFT_MM: f32 = 0.02;
 
@@ -371,7 +377,7 @@ impl Scene {
         (
             // The plate hangs below the print surface; framing that stopped at Z = 0 cut its
             // edge off the bottom of the window.
-            Vec3::new(0.0, 0.0, -PLATE_THICKNESS_MM),
+            Vec3::new(0.0, 0.0, PLATE_TOP_MM - PLATE_THICKNESS_MM),
             Vec3::new(width_mm, depth_mm, AXIS_LENGTH_MM.max(TEST_CUBE_MM)),
         )
     }
@@ -387,45 +393,46 @@ impl Scene {
     /// hangs below it, so nothing moves when the plate stops being an outline.
     pub fn push_bed(&mut self, width_mm: f32, depth_mm: f32) {
         let (w, d, t) = (width_mm, depth_mm, PLATE_THICKNESS_MM);
-        // Top face.
+        // Top face, just under the bed plane.
+        let top = PLATE_TOP_MM;
         self.push_quad(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(w, 0.0, 0.0),
-            Vec3::new(w, d, 0.0),
-            Vec3::new(0.0, d, 0.0),
+            Vec3::new(0.0, 0.0, top),
+            Vec3::new(w, 0.0, top),
+            Vec3::new(w, d, top),
+            Vec3::new(0.0, d, top),
             [0.0, 0.0, 1.0],
             self.colors.plate,
         );
         // The four sides, outward-facing so the plate has an edge from a low camera.
         self.push_quad(
-            Vec3::new(0.0, 0.0, -t),
-            Vec3::new(w, 0.0, -t),
-            Vec3::new(w, 0.0, 0.0),
-            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, top - t),
+            Vec3::new(w, 0.0, top - t),
+            Vec3::new(w, 0.0, top),
+            Vec3::new(0.0, 0.0, top),
             [0.0, -1.0, 0.0],
             self.colors.plate_side,
         );
         self.push_quad(
-            Vec3::new(w, 0.0, -t),
-            Vec3::new(w, d, -t),
-            Vec3::new(w, d, 0.0),
-            Vec3::new(w, 0.0, 0.0),
+            Vec3::new(w, 0.0, top - t),
+            Vec3::new(w, d, top - t),
+            Vec3::new(w, d, top),
+            Vec3::new(w, 0.0, top),
             [1.0, 0.0, 0.0],
             self.colors.plate_side,
         );
         self.push_quad(
-            Vec3::new(w, d, -t),
-            Vec3::new(0.0, d, -t),
-            Vec3::new(0.0, d, 0.0),
-            Vec3::new(w, d, 0.0),
+            Vec3::new(w, d, top - t),
+            Vec3::new(0.0, d, top - t),
+            Vec3::new(0.0, d, top),
+            Vec3::new(w, d, top),
             [0.0, 1.0, 0.0],
             self.colors.plate_side,
         );
         self.push_quad(
-            Vec3::new(0.0, d, -t),
-            Vec3::new(0.0, 0.0, -t),
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(0.0, d, 0.0),
+            Vec3::new(0.0, d, top - t),
+            Vec3::new(0.0, 0.0, top - t),
+            Vec3::new(0.0, 0.0, top),
+            Vec3::new(0.0, d, top),
             [-1.0, 0.0, 0.0],
             self.colors.plate_side,
         );
@@ -719,7 +726,7 @@ mod tests {
 
         let (min, max) = scene.bounds();
         assert!(
-            (min.z + PLATE_THICKNESS_MM).abs() < 1e-4,
+            (min.z - (PLATE_TOP_MM - PLATE_THICKNESS_MM)).abs() < 1e-4,
             "bounds start at the plate's underside, not its face: {}",
             min.z
         );

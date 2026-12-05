@@ -51,6 +51,10 @@ pub struct Shell {
     pending_saves: (Option<PathBuf>, Option<PathBuf>),
     /// The panel asks to edit the settings behind a preset row; this keeps that alive.
     _panel_events: Subscription,
+    /// The preset dialog: the gear beside a preset row opens that scope's settings in a window
+    /// of their own, as the Qt application's `PresetEditorDialog` does. A second settings page,
+    /// so the sidebar keeps its own scroll and focus while the dialog is open.
+    preset_editor: Option<Entity<SettingsPage>>,
     /// The "save these settings as a preset" card, and whether it is showing.
     preset_card: Entity<PresetCard>,
     preset_card_open: bool,
@@ -138,6 +142,7 @@ impl Shell {
             settings,
             preset_card,
             preset_card_open: false,
+            preset_editor: None,
             _preset_card_events: preset_card_events,
             settings_open: true,
             file_menu: false,
@@ -469,11 +474,7 @@ impl Shell {
                             .hover(|style| style.bg(rgb(palette.surface_container)))
                             .child(icons::icon("settings", 18.0, palette.text_dim))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                let location = kind.location().to_owned();
-                                this.settings
-                                    .update(cx, |page, cx| page.show_location(&location, cx));
-                                this.settings_open = true;
-                                cx.notify();
+                                this.open_preset_editor(kind, cx);
                             })),
                     ),
             );
@@ -775,149 +776,164 @@ impl Shell {
         popup
     }
 
-    /// The footer: what the plate will cost on the left, the buttons on the right.
+    /// The strip across the viewport's top: the plate's name on the left, the slice and export
+    /// actions on the right.
     ///
-    /// The Qt application's footer is 64 px and carries the slice button; putting the one
-    /// action that matters beside the numbers it produces means a person never has to look
-    /// in two places to answer "what will this cost and how do I start it".
-    fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = Theme::current(cx);
-        let palette = theme.palette;
+    /// The Qt application's `ViewportToolbar` is one row in a rounded panel —
+    /// `Metrics.rowHeight + Metrics.md * 2` tall (56 px), `surfaceContainer` at 94 % alpha — with
+    /// the plate selector at the left in the accent colour, a divider, the object actions, and
+    /// `Slice plate` / `Export G-code` split pills at the right. This is that strip with the
+    /// actions this application has: one plate, so the selector names it; add/clone/delete are
+    /// the document's object actions, which is what those icons do in a one-plate session.
+    fn plate_toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
         let slice = self.slice.read(cx);
         let running = slice.is_running();
+        let can_slice = !self.document.read(cx).objects().is_empty() && !running;
         let can_save = slice.result().is_some();
         let has_objects = !self.document.read(cx).objects().is_empty();
-        let status = slice.status_text(cx);
-        // The first line is the summary; this one is the numbers that only matter when
-        // something looks wrong, which is the order the Qt footer prints them in.
-        let cost = slice.result().map(|result| {
-            format!(
-                "{} moves  ·  {:.0} ms planning  ·  {}",
-                result.report.moves,
-                result.elapsed_ms,
-                result.verification()
-            )
-        });
-        let preview = self.preview.read(cx).summary();
-        let notice = self.notice.clone();
-        let objects = self.document.read(cx).objects().len();
 
-        let button = |id: &'static str, label: String, primary: bool, enabled: bool| {
+        let icon_button = |id: &'static str, name: &'static str, enabled: bool| {
             div()
                 .id(id)
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .h(px(Metrics::CONTROL_HEIGHT))
+                .flex_none()
+                .w(px(Metrics::ROW_HEIGHT))
+                .h(px(Metrics::ROW_HEIGHT))
                 .flex()
                 .items_center()
+                .justify_center()
                 .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(if primary && enabled {
-                    palette.primary
-                } else {
-                    palette.surface_container
-                }))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if primary && enabled {
-                    palette.on_primary
-                } else if enabled {
-                    palette.text
-                } else {
-                    palette.text_muted
-                }))
-                .when(enabled, |button| button.cursor_pointer())
-                .child(label)
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                })
+                .child(icons::icon(
+                    name,
+                    18.0,
+                    if enabled {
+                        palette.text_dim
+                    } else {
+                        palette.text_muted
+                    },
+                ))
         };
 
         div()
-            .h(px(Metrics::FOOTER_HEIGHT))
+            .absolute()
+            .left(px(Metrics::SPACING))
+            .right(px(Metrics::SPACING))
+            .top(px(Metrics::SPACING))
+            .h(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 2.0))
             .flex()
+            .flex_row()
             .items_center()
-            .justify_between()
-            .px(px(Metrics::PANEL_MARGIN))
-            .gap(px(Metrics::SPACING))
-            .bg(rgb(palette.surface))
-            .border_t_1()
+            .gap(px(6.0))
+            .px(px(Metrics::SPACING))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
             .border_color(rgb(palette.edge))
+            // Plate name, in the accent colour and bold, as the Qt selector draws it.
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .min_w(px(0.0))
-                    .child(
-                        div()
-                            .text_size(px(TypeScale::BODY))
-                            .text_color(rgb(palette.text))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(status),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_dim))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(
-                                cost.or_else(|| preview.clone())
-                                    .or_else(|| notice.clone())
-                                    .unwrap_or_else(|| {
-                                        format!("{objects} object(s) on the plate · ready to slice")
-                                    }),
-                            ),
-                    ),
-            )
-            .child(
-                div()
+                    .id("plate-selector")
+                    .flex_none()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(Metrics::SPACING))
-                    .child(
-                        div()
-                            .id("footer-save-gcode")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.slice.update(cx, |slice, cx| {
-                                    slice.save_gcode_dialog(window, cx);
-                                });
-                            }))
-                            .child(button(
-                                "footer-save-gcode",
-                                "Save G-code".into(),
-                                false,
-                                can_save,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("footer-save-project")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.slice.update(cx, |slice, cx| {
-                                    slice.save_project_dialog(window, cx);
-                                });
-                            }))
-                            .child(button(
-                                "footer-save-project",
-                                "Save project".into(),
-                                false,
-                                has_objects,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("footer-cancel")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.slice.update(cx, |slice, cx| slice.cancel(cx));
-                            }))
-                            .child(button("footer-cancel", "Cancel".into(), false, running)),
-                    )
-                    .child(
-                        div()
-                            .id("footer-slice")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.slice.update(cx, |slice, cx| slice.start(cx));
-                            }))
-                            .child(button("footer-slice", "Slice".into(), true, !running)),
-                    ),
+                    .gap(px(4.0))
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(10.0))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.surface_high))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.primary))
+                    .cursor_pointer()
+                    .child("Plate 1  ▾"),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(1.0))
+                    .h(px(24.0))
+                    .bg(rgb(palette.edge)),
+            )
+            .child(
+                div()
+                    .id("plate-add")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_file_dialog(window, cx);
+                    }))
+                    .child(icon_button("plate-add", "add", true)),
+            )
+            .child(
+                div()
+                    .id("plate-duplicate")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.viewport.update(cx, |viewport, cx| {
+                            viewport.duplicate_selection(cx);
+                        });
+                    }))
+                    .child(icon_button("plate-duplicate", "content_copy", has_objects)),
+            )
+            .child(
+                div()
+                    .id("plate-delete")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.viewport.update(cx, |viewport, cx| {
+                            viewport.delete_selection(cx);
+                        });
+                    }))
+                    .child(icon_button("plate-delete", "delete", has_objects)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("plate-slice")
+                    .flex_none()
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.primary))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.on_primary))
+                    .when(can_slice, |button| button.cursor_pointer())
+                    .opacity(if can_slice { 1.0 } else { 0.5 })
+                    .child(if running { "Slicing…" } else { "Slice plate" })
+                    .child("▾")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.slice.update(cx, |slice, cx| slice.start(cx));
+                    })),
+            )
+            .child(
+                div()
+                    .id("plate-export")
+                    .flex_none()
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.surface_high))
+                    .border_1()
+                    .border_color(rgb(palette.edge))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if can_save {
+                        palette.text
+                    } else {
+                        palette.text_muted
+                    }))
+                    .when(can_save, |button| button.cursor_pointer())
+                    .child("Export G-code")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.slice
+                            .update(cx, |slice, cx| slice.save_gcode_dialog(window, cx));
+                    })),
             )
     }
 
@@ -947,7 +963,7 @@ impl Shell {
         div()
             .absolute()
             .left(px(12.0))
-            .top(px(56.0))
+            .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -1125,14 +1141,17 @@ impl Shell {
     /// What the last action did, in the corner the rail lives in.
     fn status_toast(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        // Only what just happened. The object card says what is on the plate, and the viewport's
-        // own status line is what the card is built from — showing both stacked the same
-        // sentence twice in the corner.
-        let text = self.notice.clone();
+        // What just happened, or what the last slice cost. The footer that used to carry this
+        // is gone (the Qt application has no footer in Model mode); the object card says what
+        // is on the plate, so this is only the status line.
+        let text = self
+            .notice
+            .clone()
+            .or_else(|| Some(self.slice.read(cx).status_text(cx)));
         div()
             .absolute()
             .left(px(12.0))
-            .bottom(px(12.0))
+            .bottom(px(96.0))
             .when_some(text, |toast, text| {
                 toast
                     .px(px(Metrics::CONTROL_PADDING_X))
@@ -1195,10 +1214,12 @@ impl Render for Shell {
                             // Chrome floats over the viewport, as the Qt application's does:
                             // the tool rail down the left edge, the object card bottom-left,
                             // the view buttons bottom-right.
+                            .child(self.plate_toolbar(cx))
                             .child(self.tool_rail(cx))
                             .child(self.object_card(cx))
                             .child(self.view_buttons(cx))
                             .child(self.status_toast(cx))
+                            .child(self.preset_dialog(cx))
                             .when(self.preset_card_open, |area| {
                                 // Top-right, so it never covers the move card and never
                                 // grows the workspace: a card over the viewport, not a
@@ -1207,7 +1228,7 @@ impl Render for Shell {
                                     div()
                                         .absolute()
                                         .right(px(12.0))
-                                        .top(px(12.0))
+                                        .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
                                         .child(self.preset_card.clone()),
                                 )
                             })
@@ -1216,13 +1237,12 @@ impl Render for Shell {
                                     div()
                                         .absolute()
                                         .left(px(12.0))
-                                        .top(px(56.0))
+                                        .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
                                         .child(self.panel.clone()),
                                 )
                             }),
                     ),
             )
-            .child(self.footer(cx))
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
     }
@@ -1554,6 +1574,21 @@ impl Shell {
                 },
                 None => "error preset-save wants machine, process or filament".to_owned(),
             },
+            Command::PresetEditor(kind) => match preset_kind(&kind) {
+                Some(kind) => {
+                    self.open_preset_editor(kind, cx);
+                    format!(
+                        "ok preset editor {} for {}",
+                        if self.preset_editor_open() {
+                            "open"
+                        } else {
+                            "closed"
+                        },
+                        kind.label().to_lowercase()
+                    )
+                }
+                None => "error preset-editor wants machine, process or filament".to_owned(),
+            },
             Command::PresetCard(kind) => match preset_kind(&kind) {
                 Some(kind) => {
                     self.open_preset_card(kind, cx);
@@ -1725,6 +1760,135 @@ impl Shell {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn move_tool(&self) -> bool {
         self.tool_move
+    }
+
+    /// Opens the preset dialog on one scope: the Qt application's gear behaviour.
+    pub fn open_preset_editor(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
+        let location = kind.location().to_owned();
+        match self.preset_editor.clone() {
+            Some(page) => page.update(cx, |page, cx| page.as_compact(&location, cx)),
+            None => {
+                let slice = self.slice.clone();
+                let page = cx.new(|cx| {
+                    let mut page = SettingsPage::new(cx, slice);
+                    page.as_compact(&location, cx);
+                    page
+                });
+                self.preset_editor = Some(page);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Closes the preset dialog.
+    pub fn close_preset_editor(&mut self, cx: &mut Context<Self>) {
+        if self.preset_editor.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Whether the preset dialog is showing.
+    pub fn preset_editor_open(&self) -> bool {
+        self.preset_editor.is_some()
+    }
+
+    /// The dialog's frame: a header naming the scope and the preset, the editors, and the two
+    /// actions that matter — save these numbers as a preset, or close.
+    fn preset_dialog(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let Some(page) = self.preset_editor.clone() else {
+            return div().into_any_element();
+        };
+        let slice = self.slice.read(cx);
+        let location = page.read(cx).location().to_owned();
+        let kind = PresetKind::from_location(&location).unwrap_or(PresetKind::Process);
+        let name = slice.preset_name(kind).to_owned();
+        div()
+            .absolute()
+            .left(px(0.0))
+            .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
+            .bottom(px(0.0))
+            .right(px(0.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(900.0))
+                    .h(px(680.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .rounded(px(Metrics::RADIUS_MEDIUM))
+                    .bg(rgb(palette.surface_container))
+                    .border_1()
+                    .border_color(rgb(palette.edge_strong))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(Metrics::SPACING))
+                            .px(px(Metrics::PANEL_PADDING))
+                            .h(px(Metrics::HEADER_HEIGHT))
+                            .border_b_1()
+                            .border_color(rgb(palette.edge))
+                            .child(
+                                div()
+                                    .text_size(px(TypeScale::SMALL))
+                                    .text_color(rgb(palette.text))
+                                    .child(format!("{} preset", kind.label())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.primary))
+                                    .child(name),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .id("preset-dialog-save-as")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(rgb(palette.primary))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.on_primary))
+                                    .cursor_pointer()
+                                    .child("Save as preset")
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.open_preset_card(kind, cx);
+                                            this.preset_card
+                                                .update(cx, |card, cx| card.focus(window, cx));
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("preset-dialog-close")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(rgb(palette.surface_high))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text))
+                                    .cursor_pointer()
+                                    .child("Close")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.close_preset_editor(cx);
+                                    })),
+                            ),
+                    )
+                    .child(div().flex_1().min_h(px(0.0)).child(page)),
+            )
+            .into_any_element()
     }
 
     /// Opens the save-as card for one scope.

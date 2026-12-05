@@ -1344,3 +1344,33 @@ Gate: **269 tests**, fmt + clippy clean. Not done, and next: the **plate toolbar
 viewport's top (`Plate 1 · + copy delete · Slice plate · Export G-code`) with the footer's
 buttons moving into it, then the settings rows' `− value unit +` steppers, then the plate's
 printed logo and `Plate 1` label (they need a texture, which this renderer does not have yet).
+
+## D55 — The strip over the viewport, and the gear opens a window
+
+Two more items from using the application beside the Qt one.
+
+**The plate toolbar.** `ViewportToolbar.qml` is one row in a rounded panel, `rowHeight + md*2`
+= 56 px, `surfaceContainer` at 94 % alpha, with the plate selector at the left in the accent
+colour (a lock glyph and `Plate N ▾`) and `Slice plate` / `Export G-code` split pills at the
+right. `Shell::plate_toolbar` is that strip: `Plate 1 ▾`, a divider, add (opens a file),
+duplicate and delete (the document's object actions, which is what those icons do with one
+plate), then the two actions at the right. The **footer is gone** — it carried Save G-code,
+Save project, Cancel and Slice, and the Qt application has no footer in Model mode. The one
+line it showed (what the last slice cost, or what is happening) moved to the toast above the
+object card. `Metrics::{FOOTER_HEIGHT, PANEL_MARGIN}` and `TypeScale::BODY` went with it.
+
+**The gear opens the preset window, not the sidebar.** The Qt application's gear opens
+`PresetEditorDialog` (a 1180×880 popup with the preset's own toolbar, its settings and typed
+editors, edits applied live). Ours switched the *sidebar* to that location, which is not the
+same thing. Now the gear opens `Shell::preset_dialog`: a 900×680 card over the viewport with
+the scope and preset in its header, `Save as preset` and `Close`, and a **second
+`SettingsPage`** in `compact` mode as its body (its own scroll and focus, so the sidebar keeps
+its state). `preset-editor <scope>` drives it headlessly.
+
+**The plate is 4 mm thick, not 1.6**, and its top face sits `PLATE_TOP_MM = -0.03` below the
+bed plane — both read out of `Viewport.qml`, where the slab is `4.0/100` tall with its top at
+`-0.03` so the grid just above Z = 0 is not covered. The Qt plate is also **unlit**
+(`NoLighting`) and therefore one flat tone; this renderer lights everything, so `stage_colors`
+pre-divides each face by the lighting it receives (0.951 on the top face) to land on the same
+tone. A per-vertex "no lighting" flag is the honest fix and is left for the stage that adds
+the plate's printed artwork, which needs a texture anyway.

@@ -78,6 +78,10 @@ pub struct SettingsPage {
     scroll: ScrollHandle,
     /// How tall the row list was last frame, so this frame can build only the lines that fit.
     list_height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// True when this page is drawn inside the preset dialog rather than as the sidebar: the
+    /// same editors, without the tab strip and the search row, because the dialog already
+    /// says which scope it is showing.
+    compact: bool,
     _profile_subscription: Subscription,
 }
 
@@ -99,12 +103,18 @@ impl SettingsPage {
             error: None,
             scroll: ScrollHandle::new(),
             list_height: Default::default(),
+            compact: false,
             _profile_subscription: subscription,
         }
     }
 
+    /// Draws the page as the preset dialog's body: one scope, no tabs, no search.
+    pub fn as_compact(&mut self, location: &str, cx: &mut Context<Self>) {
+        self.compact = true;
+        self.show_location(location, cx);
+    }
+
     /// The location strip's active entry.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn location(&self) -> &str {
         &self.location
     }
@@ -810,67 +820,74 @@ impl Render for SettingsPage {
             .w_full()
             .h_full()
             .font_family(FONT_FAMILY)
-            .bg(rgb(palette.surface_low))
-            .child(self.location_strip(cx, palette))
-            // Search, and the way back to the presets.
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(Metrics::PANEL_PADDING))
-                    .pt(px(Metrics::SPACING))
-                    .child(
-                        div()
-                            .id("settings-search")
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_1()
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(10.0))
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(palette.surface_container))
-                            .border_1()
-                            .border_color(rgb(if search_active {
-                                palette.primary
-                            } else {
-                                palette.edge
-                            }))
-                            .text_size(px(TypeScale::SMALL))
-                            .cursor_pointer()
-                            .child(
-                                div()
-                                    .text_color(rgb(if search_active {
-                                        palette.text_dim
-                                    } else {
-                                        palette.text_muted
-                                    }))
-                                    .child(ICON_SEARCH),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(search_colour))
-                                    .child(if search_active {
-                                        format!("{search_display}▏")
-                                    } else {
-                                        search_display
-                                    }),
-                            )
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.focus_search(cx);
-                            })),
-                    )
-                    .child(self.chip("Reset", changed > 0, cx, |this, cx| {
-                        this.revert_all(cx);
-                    })),
-            )
+            .bg(rgb(if self.compact {
+                palette.surface_container
+            } else {
+                palette.surface_low
+            }))
+            .when(!self.compact, |page| {
+                page.child(self.location_strip(cx, palette))
+            })
+            .when(!self.compact, |page| {
+                page.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .px(px(Metrics::PANEL_PADDING))
+                        .pt(px(Metrics::SPACING))
+                        .child(
+                            div()
+                                .id("settings-search")
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .flex_1()
+                                .h(px(Metrics::CONTROL_HEIGHT))
+                                .px(px(10.0))
+                                .rounded(px(Metrics::RADIUS_SMALL))
+                                .bg(rgb(palette.surface_container))
+                                .border_1()
+                                .border_color(rgb(if search_active {
+                                    palette.primary
+                                } else {
+                                    palette.edge
+                                }))
+                                .text_size(px(TypeScale::SMALL))
+                                .cursor_pointer()
+                                .child(
+                                    div()
+                                        .text_color(rgb(if search_active {
+                                            palette.text_dim
+                                        } else {
+                                            palette.text_muted
+                                        }))
+                                        .child(ICON_SEARCH),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(search_colour))
+                                        .child(if search_active {
+                                            format!("{search_display}▏")
+                                        } else {
+                                            search_display
+                                        }),
+                                )
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.focus_search(cx);
+                                })),
+                        )
+                        .child(self.chip("Reset", changed > 0, cx, |this, cx| {
+                            this.revert_all(cx);
+                        })),
+                )
+            })
             .child(div().h(px(Metrics::SPACING)).flex_none())
             .child(list)
             // What the numbers mean while they are changed, and the one click that puts every

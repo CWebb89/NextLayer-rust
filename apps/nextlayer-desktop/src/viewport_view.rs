@@ -66,9 +66,14 @@ const OFF_BED_COLOR: [f32; 3] = [0.85, 0.32, 0.28];
 fn stage_colors(cx: &App) -> StageColors {
     let palette = Theme::current(cx).palette;
     let grid = palette.grid();
+    // The Qt application's plate is *unlit* (`PrincipledMaterial.NoLighting`), so it reads as
+    // one flat tone from every angle. This renderer lights everything, and pre-dividing by the
+    // lighting its faces will receive lands on the same tone: the top face catches
+    // 0.32 + 0.55*0.82 + 0.18 (the shader's own constants), the front/back/left/right sides
+    // less. Real per-vertex "no lighting" is the proper fix and is noted in DECISIONS.
     StageColors {
-        plate: rgb_components(palette.plate()),
-        plate_side: palette.plate_side(),
+        plate: brighten(rgb_components(palette.plate()), 0.951),
+        plate_side: brighten(palette.plate_side(), 0.60),
         bed: palette.plate_side(),
         grid,
         grid_major: blend(grid, palette.text_dim_components(), 0.45),
@@ -78,6 +83,17 @@ fn stage_colors(cx: &App) -> StageColors {
         axis_y: [0.62, 0.92, 0.66],
         axis_z: [0.62, 0.78, 1.0],
     }
+}
+
+/// Divides a colour by the lighting factor a face will receive, so the lit result is the
+/// colour that was asked for. Clamped, because a compensation above 1 is not a colour.
+fn brighten(colour: [f32; 3], light: f32) -> [f32; 3] {
+    let inv = 1.0 / light.max(0.05);
+    [
+        (colour[0] * inv).min(1.0),
+        (colour[1] * inv).min(1.0),
+        (colour[2] * inv).min(1.0),
+    ]
 }
 
 /// One hex colour as the three floats a GPU colour wants.
