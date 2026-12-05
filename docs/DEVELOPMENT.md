@@ -59,7 +59,8 @@ checkout — only the pinned HFW revision, which Cargo fetches from GitHub.
    responding (orbit works while it runs — that is the point of the thread).
 3. When it finishes the panel shows `N layers · X.XX m filament · ~M min`, HFW's
    verdict (`verified: … layers, … moves, … warnings`), and the slice time.
-4. **Save G-code** writes `~/Downloads/cone.gcode` (or `$XDG_DOWNLOAD_DIR`) and the
+4. **Save G-code** writes `~/downloads/cone.gcode` on this machine (the XDG download
+   folder; the dialog offers it, and "Save as…" can override) and the
    panel prints the path. `head -20` on that file shows HFW's header.
 5. The viewport now shows **beads, not the model**: solid extruded beads, 0.4 mm and up
    wide and one layer high, one per planned move. `T` shows the model again; `[` / `]`
@@ -98,7 +99,7 @@ finished slice stale.
    it in the panel.
 2. Right panel → **Save project**: choose where, and the panel prints
    `project saved to /path/you/chose/cone.3mf`.
-3. Quit, then open that file: `./run.sh ~/Downloads/cone.3mf`. The objects come back
+3. Quit, then open that file: `./run.sh ~/downloads/cone.3mf`. The objects come back
    with the placements they were saved with, and the first is selected.
 4. A file written by the Qt NextLayer also opens:
    `./run.sh fixtures/projects/plate-overrides.3mf` — that fixture is a *project*, which
@@ -236,7 +237,7 @@ EOF
 Ask the adapter, not the screen:
 
 ```fish
-NEXTLAYER_DIAG_MODEL=~/Downloads/3DBenchy.stl \
+NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
   cargo test -p nextlayer-hfw diagnose_benchy -- --ignored --nocapture
 ```
 
@@ -251,6 +252,13 @@ The preview is 4x multisampled and beads overlap their joints by a micrometre. I
 speckles still show at a grazing angle, the next suspects are the bead end caps (not
 drawn) and the missing overlap *between* beads that touch side to side; report the camera
 angle and the file, and the fix is geometric rather than a smudge.
+
+## Saving fails with "No such file or directory"
+
+The folder a save needs does not exist. The application resolves the XDG download folder
+from `$XDG_DOWNLOAD_DIR` and `~/.config/user-dirs.dirs`, and only picks a name that is a
+real directory (`DECISIONS.md` D42), so this should not happen from the UI; if it does,
+the message names the folder, and the save dialog can be pointed anywhere.
 
 ## "part plus skirt … does not sit inside the bed outline"
 

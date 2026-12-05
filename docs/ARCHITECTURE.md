@@ -197,7 +197,8 @@ current settings onto the plate.
   is nothing to report between start and finish, so the panel shows elapsed seconds.
   Cancel takes effect between objects (see `DECISIONS.md` D32).
 - **Saving writes exactly the verified text**: `Save G-code` writes
-  `$XDG_DOWNLOAD_DIR/<stem>.gcode` (else `~/Downloads`), the same bytes the report
+  into the XDG download folder (`$XDG_DOWNLOAD_DIR`, else `user-dirs.dirs`, else a
+  `Downloads`/`downloads` that exists), the same bytes the report
   was computed from.
 
 ### Slicing, from the document to verified G-code (Stage 5A)

@@ -10,7 +10,8 @@ bed), click selection, a **translate gizmo with 1 mm snapping**, **drag-the-mode
 bed moves**, **numeric position/rotation/scale fields** and **undo/redo**. Slicing
 works: the **Slice** button runs HFW on a worker thread, shows layers, filament and
 print time, reports HFW's own verification of the G-code, saves it to
-`~/Downloads`, and marks the result stale if the plate changes. The preview draws the
+your XDG download folder (`~/downloads` here), and marks the result stale if the plate
+changes. The preview draws the
 **planned beads** as solid extrusions — real widths, real layer height, coloured by
 role — with `T` switching
 between toolpath and model and `[` / `]` moving the visible layer range. The profile is picked from a preset bundle (the one shipped in `fixtures/`, or

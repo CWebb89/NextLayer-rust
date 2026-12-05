@@ -448,8 +448,7 @@ impl SlicePanel {
         let Some(result) = self.result() else {
             return Err("nothing to save: slice the plate first".to_string());
         };
-        std::fs::write(path, &result.gcode)
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        std::fs::write(path, &result.gcode).map_err(|error| write_error(path, &error))?;
         self.saved_path = Some(path.to_path_buf());
         self.save_error = None;
         Ok(path.to_path_buf())
@@ -610,6 +609,16 @@ pub fn gcode_path(dir: &Path, name: &str) -> PathBuf {
         .filter(|stem| !stem.trim().is_empty())
         .unwrap_or_else(|| "design".to_string());
     dir.join(format!("{stem}.gcode"))
+}
+
+/// A write failure that names the folder when the folder is the problem.
+fn write_error(path: &Path, error: &std::io::Error) -> String {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() && !parent.is_dir() => {
+            format!("the folder {} does not exist", parent.display())
+        }
+        _ => format!("could not write {}: {error}", path.display()),
+    }
 }
 
 /// The first line of an engine message, for a one-line status field.

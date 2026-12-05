@@ -560,7 +560,7 @@ Tested both ways: HFW-level (`cancelling_stops_the_job_and_returns_no_gcode`) an
 panel-level (`cancelling_never_leaves_the_panel_stuck`).
 
 Saving: `Save G-code` writes `$XDG_DOWNLOAD_DIR/<stem>.gcode`, else
-`~/Downloads`, and shows the path. No file dialog yet (that is a platform picker and
+the XDG download folder, and shows the path. No file dialog yet (that is a platform picker and
 belongs with project files, Stage 7); the write is a pure function of the verified
 text, which is why the test compares the file byte-for-byte with the result.
 
@@ -684,7 +684,7 @@ Two details worth stating:
 
 An empty plate is refused when saving: a project file with nothing in it is a file the
 user opens expecting their work. There is still **no file dialog** — `Save project`
-writes `~/Downloads/<stem>.3mf` (or `$XDG_DOWNLOAD_DIR`) and shows the path, and
+writes `<download dir>/<stem>.3mf` and shows the path, and
 opening is a command-line argument. That is the smallest honest step; a platform picker
 is its own piece of work, not something to half-do with a guessed path.
 
@@ -823,7 +823,7 @@ work, not smuggled into the dialog change.
 
 ## D41 — "Blocky compared to Prusa" was the renderer's bead joins, not the engine
 
-Measured on the owner's file (`~/Downloads/3DBenchy.stl`, 225,706 triangles, demo
+Measured on the owner's file (`~/downloads/3DBenchy.stl`, 225,706 triangles, demo
 profile) with the diagnostic in `nextlayer-hfw`'s toolpath tests
 (`NEXTLAYER_DIAG_MODEL=… cargo test -p nextlayer-hfw diagnose_benchy -- --ignored
 --nocapture`):
@@ -859,3 +859,24 @@ Honest note on evidence: the A/B screenshots I tried to compare were invalid —
 than beads. The geometric argument above is what the change rests on, plus the owner's
 eyes. A measured before/after needs two captures of a finished preview, which is a
 minute of slicing each and cannot be driven by the assistant (no pointer injection).
+
+## D42 — The download folder is read, not guessed
+
+A save failed with `could not write /home/cwebb/Downloads/object 1.gcode: No such file
+or directory`. The folder was never called `Downloads`: this machine's
+`~/.config/user-dirs.dirs` says
+
+```
+XDG_DOWNLOAD_DIR="$HOME/downloads"
+```
+
+`picker::download_dir()` now resolves in the standard order, and every candidate has to
+be a directory that exists: `$XDG_DOWNLOAD_DIR`, then `XDG_DOWNLOAD_DIR` from
+`user-dirs.dirs` (parsed by `user_dir`, which understands `$HOME/…`), then `~/Downloads`
+or `~/downloads` **if one exists**, then `$HOME` itself. A save that silently targets a
+non-existent folder is the failure mode this replaces; if a chosen path's parent is
+missing, the message now names the folder rather than reporting `os error 2`.
+
+Tested with the file format `xdg-user-dirs-update` writes, with a temp home that has
+only the lower-case folder, and with an assertion that whatever this machine's answer is,
+it is a directory.
