@@ -880,3 +880,38 @@ missing, the message now names the folder rather than reporting `os error 2`.
 Tested with the file format `xdg-user-dirs-update` writes, with a temp home that has
 only the lower-case folder, and with an assertion that whatever this machine's answer is,
 it is a directory.
+
+## D43 — Adopt NextLayer's own design system, starting now
+
+The owner wants this application to look like the Qt/QML NextLayer. That app already
+has a design system, and re-deriving it would be both slower and worse:
+
+| Where | What it holds |
+| --- | --- |
+| `~/dev/NextLayer/src/qt/qml/theme/Colors.qml` | a matugen **MD3** palette: 36 role colours, plus derived tokens (`textSecondary`/`textTertiary`/`textMuted`, `edge`/`edgeStrong`, `selectedFill`/`hoverFill`/`pressedFill`, `separator`, `accentDim`, `success`) |
+| `theme/Metrics.qml` | spacing 8, panel padding 22 / margin 20, radii 8/13/17, control height 38, row height 40, header 56, footer 64, settings panel 514, drawer 386 |
+| `theme/Type.qml` | **JetBrainsMono Nerd Font Mono**, sizes 14/16/18/19/22/27/33/38, icon cell 14/18/22 |
+
+Key numbers to start from (dark scheme): `background`/`surface` `#1a110e`,
+`surfaceContainerLow` `#231a16`, `surfaceContainer` `#271e1a`,
+`surfaceContainerHigh` `#322824`, `surfaceContainerHighest` `#3d322e`,
+`surfaceText` `#f1dfd9`, `surfaceVariantText` `#d8c2ba`, `outlineVariant` `#53433e`,
+`outline` `#a08d86`, `primary` `#ffb597`, `success` `#4ade80`. So this application's
+current ad-hoc greys (`0x14161a`, `0x1b1e24`, `0x2b2f38`) are *not* it: the real scheme
+is a warm brown-black with a peach accent.
+
+**When to do it: now, before the settings panel, not after.** The settings UI is the
+first panel with real content and it is the largest piece of chrome in the window; a
+`theme.rs` with these tokens costs a day and means every later panel is built in the
+final language instead of being restyled. The font is already installed on this machine
+(`JetBrainsMono Nerd Font Mono`), so nothing is missing to match the type.
+
+Sequence: tokens and a `theme.rs`; restyle the shell (header 56, footer 64, side panel
+514, radii and separators) and the existing panels; then the settings panel; then the
+workspace chrome (menus, tabs, cards) that parity needs.
+
+**Licence, stated rather than assumed:** the Qt NextLayer is AGPL-3.0-or-later and this
+repository is not. The palette is a *matugen/MD3 scheme* (generated numbers), so
+mirroring the values is low risk, and the owner holds the copyright on both projects.
+Copying QML files across is a different matter and is not what this plan does — this
+application draws its own UI in GPUI and only takes the tokens.

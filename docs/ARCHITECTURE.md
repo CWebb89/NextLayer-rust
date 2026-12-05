@@ -379,6 +379,13 @@ is safe Rust.
   `183,157,89` lines. Those overlay colours are the proof that the always-on-top
   pipeline runs, because no other element uses them.
 
+## Matching the Qt application's look (planned)
+
+`DECISIONS.md` D43 holds the tokens: the palette, metrics and type scale come from
+`~/dev/NextLayer/src/qt/qml/theme/{Colors,Metrics,Type}.qml`, and they land here as a
+`theme.rs` that the shell and every panel read instead of hard-coded hexes. The typeface
+(`JetBrainsMono Nerd Font Mono`) is already installed on this machine.
+
 ## Open questions
 
 1. GPUI Kit (widgets/docking) does not support GPUI-CE — `DECISIONS.md` D2.
