@@ -1770,3 +1770,44 @@ menus' tests and forces them to grow honestly.
 **Verified.** Four tests: a new document has one named plate; renaming trims, leaves the bed
 and revision alone and adds no undo step; an empty or unchanged name is refused; two
 documents do not share a name. Gate: 298 tests.
+
+## D66 — The docked sidebar is the process page, and the machine is a printed "Printer"
+
+**The owner's report, and what the reference actually says.** "The process settings are the
+only changeable settings there; the filament and machine settings are in the gear icon
+popups. This is how next-layer does it?" — it is, and `SettingsPanel.qml` states the reason
+in its header:
+
+> Process only, as the reference slicers have it. A filament and a machine are edited in
+> their own window, because they are their own presets: they carry settings a process does
+> not have, they outlive the process in use, and three sets of tabs in one 490 px column
+> made every one of them a cramped half-page. The gears beside the Filament and Printer rows
+> open those windows.
+
+Its own `activeTab` is the literal `"process"`, and its rows are **Printer**, **Process**,
+**Filament** in that order.
+
+**What was wrong here.** The docked page carried a Print / Filament / Printer location strip
+and could show any of the three, so the same settings existed twice — once docked, once in
+the gear window — and the sidebar read as three half-pages rather than one. The first row was
+labelled "Machine", which is the *store's* word, not the one a person uses.
+
+**What changed.**
+
+- The docked page is the process page, always: `show_location` pins it to `Print` unless the
+  page is the compact one inside a gear window. The location strip is deleted, not hidden —
+  a control with one option is furniture.
+- The gear windows keep working as they were: `as_compact(location)` opens that scope's own
+  settings, which is where filament and printer belong.
+- The first row reads **Printer**. The preset kind stays `machine` (the store's own key, and
+  what `presets machine` on the control channel means); only the label a person reads
+  changed, and so did the one message that quoted it.
+
+**Verified.** Sidebar photographed at full size: `Printer / Process / Filament` with a gear
+each, one description line, search and Reset, then process rows only — no location strip.
+Gate: 298 tests.
+
+**What is still not Qt's.** Qt's process page has a strip of process *categories*
+(`Print_Infill`, `Print_Supports`, …) above the rows, with a dot on any category holding a
+changed setting; ours uses section headings inside the one scroll. That strip is the next
+visible difference in this panel, and it needs the category list the page already computes.

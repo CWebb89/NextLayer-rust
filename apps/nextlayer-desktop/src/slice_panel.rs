@@ -58,7 +58,9 @@ impl PresetKind {
     /// Row label.
     pub fn label(self) -> &'static str {
         match self {
-            PresetKind::Machine => "Machine",
+            // The Qt application calls this row what a person calls the machine: Printer.
+            // The preset kind stays `machine` because that is the store's own key.
+            PresetKind::Machine => "Printer",
             PresetKind::Process => "Process",
             PresetKind::Filament => "Filament",
         }

@@ -120,7 +120,12 @@ impl SettingsPage {
     }
 
     /// Selects a location, ending any edit: a row can disappear under an editor.
+    ///
+    /// The docked page only ever shows `Print`: it is the process page, as the Qt
+    /// application's sidebar is. The other locations belong to the gear windows, where
+    /// `as_compact` puts them.
     pub fn show_location(&mut self, location: &str, cx: &mut Context<Self>) {
+        let location = if self.compact { location } else { "Print" };
         if settings::locations().iter().any(|entry| entry == location) {
             self.location = location.to_owned();
             self.editing = None;
@@ -401,81 +406,6 @@ impl SettingsPage {
     /// Pills were the wrong shape here. A pill says "a button you may press"; this strip says
     /// "which page you are on", and the Qt application has said it with an underline since the
     /// first mockup.
-    fn location_strip(
-        &self,
-        cx: &Context<Self>,
-        palette: crate::theme::Palette,
-    ) -> impl IntoElement {
-        let changed_any = !self.slice.read(cx).overrides().is_empty();
-        let mut strip = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(14.0))
-            .px(px(Metrics::PANEL_PADDING))
-            .border_b_1()
-            .border_color(rgb(palette.edge));
-        // The strip is the four locations a preset actually holds. The surface also carries
-        // object-, tool- and project-level settings, which are real but are not a page a
-        // person browses: in the strip they crowded four names off the right edge, which the
-        // screenshot showed. Search still reaches them.
-        for location in settings::locations()
-            .iter()
-            .filter(|location| crate::slice_panel::PresetKind::from_location(location).is_some())
-        {
-            let changed = self.slice.read(cx).overrides().count_in(location);
-            let active = &self.location == location && self.search.text().is_empty();
-            let target = location.clone();
-            strip = strip.child(
-                div()
-                    .id(format!("settings-tab-{location}"))
-                    .h(px(Metrics::ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if active {
-                        palette.text
-                    } else {
-                        palette.text_dim
-                    }))
-                    .border_b_1()
-                    .border_color(rgb(if active {
-                        palette.primary
-                    } else {
-                        palette.edge
-                    }))
-                    .child(location.clone())
-                    .when(changed > 0, |tab| {
-                        tab.child(
-                            div()
-                                .text_color(rgb(palette.primary))
-                                .child(format!("· {changed}")),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.show_location(&target, cx);
-                    })),
-            );
-        }
-        strip.child(div().flex_1()).child(
-            div()
-                .id("settings-reset-all")
-                .h(px(Metrics::ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(palette.text_dim))
-                .when(changed_any, |icon| icon.cursor_pointer())
-                .child(ICON_REVERT)
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.revert_all(cx);
-                })),
-        )
-    }
-
     fn row(&self, row: &'static SettingRow, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let overrides_changed = self.slice.read(cx).overrides().is_set(&row.name);
@@ -1028,9 +958,12 @@ impl Render for SettingsPage {
             } else {
                 palette.surface_low
             }))
-            .when(!self.compact, |page| {
-                page.child(self.location_strip(cx, palette))
-            })
+            // No location strip. The Qt application docks **process** settings only: a
+            // filament and a machine are their own presets, edited in their own window,
+            // and three sets of tabs in a 490 px column made each of them a cramped
+            // half-page (`SettingsPanel.qml` says so at the top). The gears beside the
+            // Filament and Printer rows open those windows.
+            .when(!self.compact, |_page| _page)
             .when(!self.compact, |page| {
                 page.child(
                     div()

@@ -2741,7 +2741,7 @@ mod tests {
                     },
                     cx
                 ),
-                "error 'No Such Printer' is not one of the machine presets"
+                "error 'No Such Printer' is not one of the printer presets"
             );
             assert_eq!(
                 shell.execute(
