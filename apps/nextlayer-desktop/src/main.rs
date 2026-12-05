@@ -15,6 +15,7 @@ mod app;
 mod control;
 mod icons;
 mod model;
+mod name_prompt;
 mod picker;
 mod preset_card;
 mod preview;

@@ -239,17 +239,42 @@ impl Scene {
     /// `printed` drops the line grid and puts UVs on the plate's top face: a bed picture
     /// brings its own grid, and drawing ours over it would double every millimetre line.
     pub fn stage_printed(width_mm: f32, depth_mm: f32, colors: StageColors, printed: bool) -> Self {
+        Self::stage_at([0.0, 0.0], width_mm, depth_mm, colors, printed)
+    }
+
+    /// A stage whose bed sits at `origin_mm` in the ground plane (D80).
+    ///
+    /// A document with several plates draws one bed per plate, laid out as Qt lays them out;
+    /// the axes belong to the active plate, so they stay at its own origin.
+    pub fn stage_at(
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        colors: StageColors,
+        printed: bool,
+    ) -> Self {
         let mut scene = Scene {
             colors,
             printed,
             ..Scene::default()
         };
-        scene.push_bed(width_mm, depth_mm);
-        if !printed {
-            scene.push_grid(width_mm, depth_mm, GRID_MM);
-        }
-        scene.push_axes(AXIS_LENGTH_MM);
+        scene.push_stage_at(origin_mm, width_mm, depth_mm, printed);
+        scene.push_axes_at(origin_mm, AXIS_LENGTH_MM);
         scene
+    }
+
+    /// Adds one plate's bed (and its grid, unless the bed is a printed artwork) to a scene.
+    pub fn push_stage_at(
+        &mut self,
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        printed: bool,
+    ) {
+        self.push_bed_at(origin_mm, width_mm, depth_mm);
+        if !printed {
+            self.push_grid_at(origin_mm, width_mm, depth_mm, GRID_MM);
+        }
     }
 
     /// Bed outline, grid, world axes and the test cube (shown until a model loads).
@@ -534,6 +559,20 @@ impl Scene {
     /// The top face is at `PLATE_TOP_MM` (just under the bed plane, so the grid drawn above
     /// Z = 0 is not covered) and the slab is `PLATE_THICKNESS_MM` deep.
     pub fn push_bed(&mut self, width_mm: f32, depth_mm: f32) {
+        self.push_bed_at([0.0, 0.0], width_mm, depth_mm);
+    }
+
+    /// One bed, its front-left corner at `origin_mm` in the ground plane.
+    pub fn push_bed_at(&mut self, origin_mm: [f32; 2], width_mm: f32, depth_mm: f32) {
+        let start = self.mesh.len();
+        self.push_bed_at_origin(width_mm, depth_mm);
+        for vertex in &mut self.mesh[start..] {
+            vertex.position[0] += origin_mm[0];
+            vertex.position[1] += origin_mm[1];
+        }
+    }
+
+    fn push_bed_at_origin(&mut self, width_mm: f32, depth_mm: f32) {
         let top = PLATE_TOP_MM;
         let bottom = top - PLATE_THICKNESS_MM;
         let outer = rounded_outline(width_mm, depth_mm, PLATE_CORNER_MM, 0.0, top);
@@ -610,6 +649,26 @@ impl Scene {
     /// A grid over the plate, skipping the two lines through the origin corners
     /// because the axes are drawn there.
     pub fn push_grid(&mut self, width_mm: f32, depth_mm: f32, step_mm: f32) {
+        self.push_grid_at([0.0, 0.0], width_mm, depth_mm, step_mm);
+    }
+
+    /// One bed's grid, over a bed whose front-left corner is at `origin_mm`.
+    pub fn push_grid_at(
+        &mut self,
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        step_mm: f32,
+    ) {
+        let start = self.lines.len();
+        self.push_grid_at_origin(width_mm, depth_mm, step_mm);
+        for vertex in &mut self.lines[start..] {
+            vertex.position[0] += origin_mm[0];
+            vertex.position[1] += origin_mm[1];
+        }
+    }
+
+    fn push_grid_at_origin(&mut self, width_mm: f32, depth_mm: f32, step_mm: f32) {
         if !step_mm.is_finite() || step_mm <= 0.0 {
             return;
         }
@@ -640,10 +699,18 @@ impl Scene {
 
     /// X, Y and Z axes from the plate's origin corner, lifted clear of the bed.
     pub fn push_axes(&mut self, length_mm: f32) {
+        self.push_axes_at([0.0, 0.0], length_mm);
+    }
+
+    /// The world axes, drawn from a plate's own origin.
+    pub fn push_axes_at(&mut self, origin_mm: [f32; 2], length_mm: f32) {
         let z = AXIS_LIFT_MM;
-        self.push_line([0.0, 0.0, z], [length_mm, 0.0, z], self.colors.axis_x);
-        self.push_line([0.0, 0.0, z], [0.0, length_mm, z], self.colors.axis_y);
-        self.push_line([0.0, 0.0, z], [0.0, 0.0, length_mm], self.colors.axis_z);
+        let [x, y] = origin_mm;
+        self.push_line([x, y, z], [x + length_mm, y, z], self.colors.axis_x);
+        self.push_line([x, y, z], [x, y + length_mm, z], self.colors.axis_y);
+        // The Z axis ends at `length_mm` above the plane, as it always has: the lift below
+        // it is only there to keep it off the plate's face.
+        self.push_line([x, y, z], [x, y, length_mm], self.colors.axis_z);
     }
 
     fn push_line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 3]) {

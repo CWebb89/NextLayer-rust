@@ -134,6 +134,14 @@ pub enum Command {
         object: Object,
         index: usize,
     },
+    /// Empty a plate, remembering everything that was on it so undo puts all of it back.
+    ///
+    /// One command, not one per object: Qt's `clearPlate` is a single undo step, and a
+    /// fourteen-object plate that took fourteen presses to undo would be a different feature.
+    ClearPlate {
+        plate: PlateId,
+        objects: Vec<(Object, usize)>,
+    },
 }
 
 impl Command {
@@ -143,6 +151,7 @@ impl Command {
             Command::SetPlacement { .. } => "move",
             Command::Add { .. } => "add",
             Command::Delete { .. } => "delete",
+            Command::ClearPlate { .. } => "clear plate",
         }
     }
 
@@ -154,7 +163,8 @@ impl Command {
         match self {
             Command::SetPlacement { plate, .. }
             | Command::Add { plate, .. }
-            | Command::Delete { plate, .. } => *plate,
+            | Command::Delete { plate, .. }
+            | Command::ClearPlate { plate, .. } => *plate,
         }
     }
 }
@@ -207,6 +217,10 @@ pub struct Plate {
     bed: Bed,
     objects: Vec<Object>,
     selection: Option<ObjectId>,
+    /// Read-only, as Qt's plate lock is: objects on it cannot be moved, added, deleted or
+    /// cleared while it is on. Part of the document — a project remembers it — but not an
+    /// undo step of its own (D81).
+    locked: bool,
 }
 
 impl Default for Plate {
@@ -225,7 +239,13 @@ impl Plate {
             bed: Bed::default(),
             objects: Vec::new(),
             selection: None,
+            locked: false,
         }
+    }
+
+    /// Whether this plate is read-only.
+    pub fn locked(&self) -> bool {
+        self.locked
     }
 
     /// Which plate this is.
@@ -386,6 +406,145 @@ impl Document {
         id
     }
 
+    /// Where a plate sits in the viewport, in millimetres, relative to the active plate.
+    ///
+    /// Qt's `PlateDocument::plateOffset`: **four plates to a row**, a bed-plus-40 mm step in
+    /// each direction, and the active plate at the origin — so adding a plate slides the
+    /// others over and the camera never has to move. A long line of beds runs off the screen
+    /// at the fifth plate and makes "which plate is where" unguessable, which is why Qt wraps
+    /// at four; this is the same layout, not a coincidence.
+    pub fn plate_offset(&self, id: PlateId) -> Option<(f32, f32)> {
+        const COLUMNS: usize = 4;
+        const GAP_MM: f32 = 40.0;
+        let index = self.plates.iter().position(|plate| plate.id() == id)?;
+        let bed = self.plates[index].bed;
+        let step_x = bed.width_mm + GAP_MM;
+        let step_y = bed.depth_mm + GAP_MM;
+        let columns = |index: usize| (index % COLUMNS) as i32;
+        let rows = |index: usize| (index / COLUMNS) as i32;
+        let column = columns(index) - columns(self.active);
+        let row = rows(index) - rows(self.active);
+        Some((step_x * column as f32, step_y * row as f32))
+    }
+
+    /// Renames a plate. Returns whether the name changed.
+    ///
+    /// Metadata, not an edit: it does not bump the revision, because it cannot change what a
+    /// slice produces and a rename that marked the result stale would be a lie.
+    pub fn rename_plate(&mut self, id: PlateId, name: &str) -> bool {
+        match self.plates.iter_mut().find(|plate| plate.id() == id) {
+            Some(plate) => plate.set_name(name),
+            None => false,
+        }
+    }
+
+    /// Copies a plate's objects onto a new plate after the last one, and switches to it.
+    ///
+    /// Qt's `duplicatePlate`: the copies are new objects (new ids), the plate keeps the same
+    /// bed, and it becomes the active plate — duplicating is the start of editing the copy,
+    /// not of looking at the original.
+    pub fn duplicate_plate(&mut self, id: PlateId) -> Option<PlateId> {
+        let copies: Vec<Object> = self
+            .plates
+            .iter()
+            .find(|plate| plate.id() == id)?
+            .objects
+            .clone();
+        let new = self.add_plate();
+        let index = self.plates.iter().position(|plate| plate.id() == new)?;
+        for mut copy in copies {
+            // New ids from the document's own counter: ids are never reused, so an undo entry
+            // that names the original cannot address the copy.
+            copy.id = ObjectId(self.next_id);
+            self.next_id += 1;
+            if self.plates[index].selection.is_none() {
+                self.plates[index].selection = Some(copy.id);
+            }
+            self.plates[index].objects.push(copy);
+        }
+        self.set_active_plate(new);
+        Some(new)
+    }
+
+    /// Empties a plate as one undo step. Returns how many objects were removed.
+    ///
+    /// Refused on a locked plate, as Qt refuses it: `clearPlate` is an edit.
+    pub fn clear_plate(&mut self, id: PlateId) -> usize {
+        let Some(index) = self.plates.iter().position(|plate| plate.id() == id) else {
+            return 0;
+        };
+        if self.plates[index].locked || self.plates[index].objects.is_empty() {
+            return 0;
+        }
+        let objects: Vec<(Object, usize)> = self.plates[index]
+            .objects
+            .iter()
+            .enumerate()
+            .map(|(index, object)| (object.clone(), index))
+            .collect();
+        let count = objects.len();
+        self.apply(Command::ClearPlate { plate: id, objects });
+        count
+    }
+
+    /// Deletes a plate and everything on it. Returns whether it was removed.
+    ///
+    /// Refused for the last plate (a document always has one, D68) and for a locked plate
+    /// (Qt refuses both). The undo history for that plate goes with it: a command whose plate
+    /// no longer exists would silently no-op, and an undo press that does nothing is worse
+    /// than one that is not offered.
+    pub fn remove_plate(&mut self, id: PlateId) -> bool {
+        if self.plates.len() <= 1 {
+            return false;
+        }
+        let Some(index) = self.plates.iter().position(|plate| plate.id() == id) else {
+            return false;
+        };
+        if self.plates[index].locked {
+            return false;
+        }
+        self.plates.remove(index);
+        self.undo.retain(|command| command.plate() != id);
+        self.redo.retain(|command| command.plate() != id);
+        // The active index has to keep pointing at a plate: it moves with the list when the
+        // removed plate was before it, and falls back to the last plate when the active one
+        // was the one deleted.
+        self.active = if index < self.active {
+            self.active - 1
+        } else {
+            self.active.min(self.plates.len() - 1)
+        };
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Sets or clears a plate's lock. Returns whether it changed.
+    ///
+    /// A lock is part of the document (Qt's `setPlateLocked` says the same and pushes an undo
+    /// step for it); this bumps the revision because the project file changes, and does not
+    /// touch the undo history, because undoing an edit is not undoing a lock.
+    pub fn set_plate_locked(&mut self, id: PlateId, locked: bool) -> bool {
+        let Some(plate) = self.plates.iter_mut().find(|plate| plate.id() == id) else {
+            return false;
+        };
+        if plate.locked == locked {
+            return false;
+        }
+        plate.locked = locked;
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    /// Whether a plate is locked.
+    pub fn plate_locked(&self, id: PlateId) -> bool {
+        self.plate(id).is_some_and(Plate::locked)
+    }
+
+    /// True when the active plate refuses edits.
+    fn active_locked(&self) -> bool {
+        self.active_plate().locked
+    }
+
     /// Switches which plate operations act on. Returns whether the active plate changed.
     ///
     /// An unknown id is refused rather than ignored, so a stale selector entry cannot leave the
@@ -488,6 +647,11 @@ impl Document {
         mesh: ModelMesh,
         placement: Placement,
     ) -> ObjectId {
+        // A locked plate refuses new objects, as Qt's `refuseOnLockedPlate` does at every
+        // import and shape: the lock is "read-only", not "read-mostly".
+        if self.active_locked() {
+            return ObjectId(0);
+        }
         let id = ObjectId(self.next_id);
         self.next_id += 1;
         let object = Object {
@@ -513,6 +677,9 @@ impl Document {
 
     /// Copies an object, offset a little so the copy is visible.
     pub fn duplicate(&mut self, id: ObjectId) -> Option<ObjectId> {
+        if self.active_locked() {
+            return None;
+        }
         let source = self.object(id)?;
         let mut copy = source.clone();
         copy.id = ObjectId(self.next_id);
@@ -534,6 +701,9 @@ impl Document {
 
     /// Removes an object. Returns whether it was on the plate.
     pub fn delete(&mut self, id: ObjectId) -> bool {
+        if self.active_locked() {
+            return false;
+        }
         let Some(index) = self
             .active_plate()
             .objects
@@ -557,7 +727,9 @@ impl Document {
     /// and records nothing when the placement did not actually change, so clicking
     /// a tool and putting it back does not litter the undo history.
     pub fn set_placement(&mut self, id: ObjectId, placement: Placement) -> bool {
-        if !placement.is_valid() {
+        // The funnel every move goes through — a drag, a nudge, drop to bed, auto-orient —
+        // so the lock is checked here once rather than in five callers (D81).
+        if self.active_locked() || !placement.is_valid() {
             return false;
         }
         let Some(before) = self.object(id).map(|object| object.placement) else {
@@ -682,7 +854,7 @@ impl Document {
     /// moves it in X and Y: arranging is a plate operation, not a rotate, and a part that
     /// ends up off the plate should be the part's own check, not this one.
     pub fn arrange_all(&mut self) -> usize {
-        if self.active_plate().objects.len() < 2 {
+        if self.active_locked() || self.active_plate().objects.len() < 2 {
             return 0;
         }
         let (low, high) = self.active_plate().bed.usable();
@@ -810,6 +982,9 @@ impl Document {
             Command::Delete { object, .. } => {
                 plate.objects.retain(|existing| existing.id != object.id);
             }
+            Command::ClearPlate { .. } => {
+                plate.objects.clear();
+            }
         }
         plate.drop_dangling_selection();
     }
@@ -834,6 +1009,12 @@ impl Document {
             Command::Delete { object, index, .. } => {
                 let index = (*index).min(plate.objects.len());
                 plate.objects.insert(index, object.clone());
+            }
+            Command::ClearPlate { objects, .. } => {
+                for (object, index) in objects {
+                    let index = (*index).min(plate.objects.len());
+                    plate.objects.insert(index, object.clone());
+                }
             }
         }
         plate.drop_dangling_selection();
@@ -1429,6 +1610,38 @@ mod tests {
         assert_eq!(plate_one.objects().len(), 1);
         assert_eq!(plate_one.objects()[0].id, first);
         let _ = two;
+    }
+
+    #[test]
+    fn plates_lay_out_four_to_a_row_around_the_active_one() {
+        // Qt's `plateOffset`: four to a row, a bed-plus-40 mm step, the active plate at the
+        // origin. Adding a plate must move the neighbours, never the camera.
+        let mut document = Document::new();
+        let bed = document.bed();
+        let first = document.plate_id();
+        assert_eq!(document.plate_offset(first), Some((0.0, 0.0)));
+
+        let mut ids = vec![first];
+        for _ in 0..4 {
+            ids.push(document.add_plate());
+        }
+        let step = bed.width_mm + 40.0;
+        assert_eq!(document.plate_offset(ids[1]), Some((step, 0.0)));
+        assert_eq!(document.plate_offset(ids[3]), Some((step * 3.0, 0.0)));
+        // The fifth plate wraps to the second row, back at column 0.
+        assert_eq!(
+            document.plate_offset(ids[4]),
+            Some((0.0, bed.depth_mm + 40.0))
+        );
+
+        // Switching re-centres the grid on the new active plate.
+        assert!(document.set_active_plate(ids[1]));
+        assert_eq!(document.plate_offset(ids[1]), Some((0.0, 0.0)));
+        assert_eq!(document.plate_offset(ids[0]), Some((-step, 0.0)));
+        assert_eq!(
+            document.plate_offset(ids[4]),
+            Some((-step, bed.depth_mm + 40.0))
+        );
     }
 
     #[test]

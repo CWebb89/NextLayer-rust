@@ -87,6 +87,16 @@ pub enum Command {
     Arrange,
     /// Copies the selection, as the rail's copy button does.
     Duplicate,
+    /// Opens the rename prompt, as `Rename plate…` in the plate options does.
+    RenamePrompt,
+    /// Locks or unlocks the active plate: `plate-lock on|off|toggle`.
+    PlateLock(String),
+    /// Copies the active plate (its objects included) onto a new one.
+    PlateDuplicate,
+    /// Empties the active plate.
+    PlateClear,
+    /// Deletes the active plate.
+    PlateDelete,
     /// Renames the plate.
     RenamePlate(String),
     /// Adds an empty plate and switches to it, as the plate cluster's `+` does.
@@ -239,6 +249,11 @@ impl Command {
             "arrange" => Command::Arrange,
             "duplicate" => Command::Duplicate,
             "menu" => Command::Menu(need("menu")?),
+            "rename-prompt" => Command::RenamePrompt,
+            "plate-lock" => Command::PlateLock(need("plate-lock")?),
+            "plate-duplicate" => Command::PlateDuplicate,
+            "plate-clear" => Command::PlateClear,
+            "plate-delete" => Command::PlateDelete,
             "rename-plate" => Command::RenamePlate(need("rename-plate")?),
             "plate" => {
                 if rest == "add" {
@@ -306,6 +321,11 @@ impl Command {
             "overrides                 every changed setting",
             "slice                     start slicing",
             "slice-all                 slice every plate in one run",
+            "plate-lock on|off|toggle  lock the active plate (read-only)",
+            "plate-duplicate           copy the active plate onto a new one",
+            "plate-clear               empty the active plate",
+            "plate-delete              delete the active plate",
+            "rename-prompt             open the rename prompt",
             "wait [SECONDS]            wait for the running slice",
             "cancel                    stop the running slice",
             "save PATH                 write the G-code there",

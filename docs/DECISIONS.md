@@ -2312,3 +2312,82 @@ window follows `adopt_plate`. Gate: 334 passed, 6 ignored.
 **Still open in stage 10**: the plate options menu (rename, duplicate, lock, clear, delete — Qt's
 four, of which this menu has drop/arrange/add), and the unsaved-changes guard plus the shortcut
 map.
+
+## D80 — The viewport draws every plate, four to a row
+
+A second plate used to be invisible: the viewport drew the active plate's bed and the active
+plate's objects, so `+` added a plate nobody could see. Qt draws them all — `PlateDocument::
+plateOffset` lays plates out **four to a row**, a bed-plus-40 mm step, with the active plate at
+the origin so the camera never moves when a plate is added — and the owner's report was exactly
+that difference.
+
+- **`Document::plate_offset`** is Qt's function, ported with its comment: `(bed + 40) * (column
+  difference, row difference)`, four columns. A long line of beds runs off screen at the fifth.
+- **The renderer gained an origin**: `Scene::stage_at`, `push_stage_at`, `push_bed_at`,
+  `push_grid_at`, `push_axes_at`. The bed and grid are generated at the origin and translated,
+  so the existing geometry (rounded outline, bevel, UVs for a printed bed) is untouched.
+- **The viewport draws the active plate's stage (with axes) and one stage per other plate**, then
+  every plate's objects: the active plate's with the selection and off-bed colours, the others
+  plain. Only the active plate's objects are pickable — Qt's rule too; its gesture for another
+  plate is a double-click on the bed, and pressing the number badge, both of which switch plates.
+- **A number badge per plate**, drawn in the window over the projected corner nearest the viewer
+  (Qt writes `1`, `2`, … onto the bed with a matrix; ours is 2D over the same spot, which needs
+  no text in the 3D pipeline). The active badge is accent, the others surface; a press emits
+  `ViewportEvent::PlateSelected` and the window switches, so the preview and the slice panel's
+  per-plate result follow (D79). No badges for a single plate: a number that only ever reads "1"
+  is chrome.
+- **Not done**: Qt's per-plate action decals (duplicate/lock/delete drawn on each bed's corner)
+  and its double-click-a-bed switch. The menu and the badge do both jobs; recorded rather than
+  faked.
+
+**Verified.** Two plates, a Benchy on each, full size: both beds with their grid, plate 2 at the
+origin, badges `1` and `2` at the front corners with 2 accent. Test: the document's offsets are
+four-to-a-row with the active plate at the origin and re-centre when the active plate changes; the
+viewport's scene grows a bed and draws a bed at the negative offset, and the active plate's
+objects at the origin.
+
+## D81 — The plate options menu, Qt's five, and the lock
+
+The menu carried drop / arrange / add. Qt's `plateMenuEntries` is `Rename plate…`,
+`Duplicate plate` ("keeps objects"), `Lock plate`/`Unlock plate` ("read-only"),
+`Clear the plate` ("keep it"), a rule, `Delete plate` (disabled at one plate). Those five come
+first now, in that order, with a rule before this application's three.
+
+- **Core first**, because a menu row over a missing operation is a lie: `rename_plate`,
+  `duplicate_plate`, `clear_plate`, `remove_plate`, `set_plate_locked`, `plate_locked`.
+  - `duplicate_plate` copies the objects with **new ids** and switches to the copy — Qt's
+    `duplicatePlate` does both, and duplicating is the start of editing the copy.
+  - `clear_plate` is **one** `Command::ClearPlate` carrying the objects and their indices, so
+    undo puts all of them back in one press; Qt pushes one undo step for the same reason.
+  - `remove_plate` refuses the last plate (a document always has one) and a locked plate, and
+    **drops that plate's undo entries**: a command naming a plate that no longer exists would
+    silently no-op, and an undo press that does nothing is worse than one not offered. The
+    revision moves, because `Slice all plates` would produce something else now.
+  - Plate-list changes are **not** undoable in this model (adding one never was, D68); edits
+    *to* a plate are.
+- **The lock is the document's**, not the window's: `Plate::locked` and a guard at the funnel
+  every edit goes through — `set_placement` — plus `add_placed`, `delete`, `duplicate`,
+  `arrange_all`, `clear_plate`, `remove_plate`. Qt's `refuseOnLockedPlate` sits at the same
+  places (import, add shape, move, remove, centre, drop, clear, remove plate). A lock bumps the
+  revision because the project file changes; it is not an undo step, because undoing an edit is
+  not undoing a lock.
+- **The prompt**: Qt's `textPrompt` is a modal card with a text field. Ours is `NamePrompt`, a
+  new entity with the same field rules as everything else (`text_field::typed`: Enter accepts,
+  Escape cancels, an empty name is refused with a reason), rendered centred over a dimmed window
+  and focused on the next frame — `render` is the only place with a `Window`, so opening the
+  prompt from a control verb sets a flag rather than pretending it has one.
+- **The plate list row says `locked`** instead of `active` when both are true: the hint is one
+  elided line and a read-only plate is the fact that changes what a click does.
+- **Control verbs**: `plate-lock on|off|toggle`, `plate-duplicate`, `plate-clear`, `plate-delete`,
+  `rename-prompt`, and `state` reports the name the document holds.
+
+**Verified.** Full-size: the options menu in Qt's order with Qt's hints; the rename prompt
+pre-filled `Plate 2` with Cancel/Rename. Tests: the menu's rows and their disabled states
+(including a locked plate's), the four operations against a real document (rename sticks, a
+locked plate refuses an object, duplicate makes a new plate with new ids and switches to it,
+delete refuses the last plate), and the prompt path end to end — the shell opens it, it emits,
+the subscription renames the plate it was opened for.
+
+**Still open in stage 10**: a project file that holds **several plates and their locks** — today
+`save_project` writes one HFW plate, so `reopens with both plates and their locks` cannot be
+true yet — the unsaved-changes guard, and the `?` shortcut table.

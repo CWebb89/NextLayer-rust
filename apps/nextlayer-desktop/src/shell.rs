@@ -20,12 +20,13 @@ use nextlayer_viewport::{Projection, ViewPreset};
 
 use crate::control::{Command, ControlServer};
 use crate::icons;
+use crate::name_prompt::{NamePrompt, NamePromptEvent};
 use crate::preset_card::{PresetCard, PresetCardEvent};
 use crate::preview::{LayerMode, ToolpathState};
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
 use crate::transform_panel::TransformPanel;
-use crate::viewport_view::ViewportView;
+use crate::viewport_view::{ViewportEvent, ViewportView};
 
 /// The menus over the viewport, and the list under the plate selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +79,15 @@ fn plate_list_rows(document: &Document) -> Vec<PlateListRow> {
         .map(|plate| PlateListRow {
             plate: Some(plate.id()),
             label: plate.name().to_owned(),
-            hint: if plate.id() == active { "active" } else { "" },
+            // `locked` before `active`: a read-only plate is the fact that changes what a
+            // click does, and the hint is one elided line (D81).
+            hint: if plate.locked() {
+                "locked"
+            } else if plate.id() == active {
+                "active"
+            } else {
+                ""
+            },
             active: plate.id() == active,
             separator: false,
         })
@@ -117,6 +126,7 @@ fn split_entries(
     has_objects: bool,
     running: bool,
     can_save: bool,
+    locked: bool,
 ) -> Vec<(&'static str, &'static str, &'static str, bool)> {
     match menu {
         SplitMenu::Slice => vec![
@@ -138,21 +148,51 @@ fn split_entries(
                 plates > 1 && has_objects && !running,
             ),
         ],
-        SplitMenu::Plate => vec![
-            // Hints are short because they are drawn on one elided line: "every object on
-            // the plate" came out as "every object on the…", which is the same bug D64
-            // recorded when the list was 40 px too narrow.
-            ("plate-drop", "Drop to bed", "the plate", has_objects),
-            ("plate-arrange", "Arrange", "no overlap", has_objects),
-            (
-                "plate-add",
-                "Add plate…",
-                // Live: the document has a plate list, a plate of its own bed and name, and
-                // the window switches to it, as Qt's add does.
-                "same bed",
-                true,
-            ),
-        ],
+        SplitMenu::Plate => {
+            // Qt's `plateMenuEntries`, in Qt's order (D81): rename, duplicate, lock, clear,
+            // rule, delete. `Delete plate` is refused at one plate, as Qt refuses it. The
+            // three rows the old menu carried (drop to bed, arrange, add) follow a rule of
+            // their own: they are plate actions too, but Qt keeps them on the rail and this
+            // menu is where this application has always offered them.
+            let rows = vec![
+                ("plate-rename", "Rename plate…", "", true),
+                ("plate-duplicate", "Duplicate plate", "keeps objects", true),
+                (
+                    "plate-lock",
+                    if locked { "Unlock plate" } else { "Lock plate" },
+                    "read-only",
+                    true,
+                ),
+                (
+                    "plate-clear",
+                    "Clear the plate",
+                    "keep it",
+                    has_objects && !locked,
+                ),
+                ("sep", "", "", false),
+                (
+                    "plate-delete",
+                    "Delete plate",
+                    if plates > 1 { "" } else { "only one plate" },
+                    plates > 1 && !locked,
+                ),
+                ("sep", "", "", false),
+                (
+                    "plate-drop",
+                    "Drop to bed",
+                    "the plate",
+                    has_objects && !locked,
+                ),
+                (
+                    "plate-arrange",
+                    "Arrange",
+                    "no overlap",
+                    has_objects && !locked,
+                ),
+                ("plate-add", "Add plate…", "same bed", true),
+            ];
+            rows
+        }
         // The list is built from the document, not from these rows: it is one row per plate.
         SplitMenu::PlateList => Vec::new(),
         SplitMenu::Export => vec![
@@ -189,6 +229,13 @@ pub struct Shell {
     /// Whether the `File` menu is open, and where the button that opens it sits.
     file_menu: bool,
     file_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Qt's `textPrompt`, opened by `Rename plate…` and by nothing else yet.
+    name_prompt: Entity<NamePrompt>,
+    name_prompt_open: bool,
+    /// Whether the prompt still needs the keyboard. `render` is the only place with a
+    /// `Window`, so opening it anywhere else sets this and the next frame focuses it.
+    name_prompt_needs_focus: bool,
+    _name_prompt_events: Subscription,
     /// Which split button's menu is open, if any: the chevron beside `Slice plate` or
     /// `Export G-code`. Qt keeps the same two menus in the window overlay, because a menu at
     /// the top of the strip has to be drawn over everything rather than cropped by it.
@@ -216,6 +263,8 @@ pub struct Shell {
     preset_card: Entity<PresetCard>,
     preset_card_open: bool,
     _preset_card_events: Subscription,
+    /// Keeps the viewport's plate-badge presses subscribed.
+    _viewport_events: Subscription,
     /// Whether the preview legend is folded away. Qt gives the legend a chevron because the
     /// card sits over the toolpath it describes (D75).
     legend_collapsed: bool,
@@ -260,6 +309,13 @@ impl Shell {
         let viewport = cx.new(|cx| ViewportView::new(cx, document.clone(), preview.clone()));
 
         let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
+        // A press on a plate's number badge asks for that plate; the window is what switches,
+        // because the switch also moves the preview and the panel's result (D79, D80).
+        let viewport_events = cx.subscribe(&viewport, |shell, _viewport, event, cx| {
+            let ViewportEvent::PlateSelected(id) = event;
+            let id = *id;
+            shell.select_plate(id, cx);
+        });
         let slice = cx.new(|cx| SlicePanel::open(library, cx, document.clone(), preview.clone()));
         let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
         // A gear on a preset row asks for that scope's settings; a panel cannot open a page,
@@ -281,6 +337,28 @@ impl Shell {
         });
         // Saving a preset is a card over the viewport; the window is what knows where it goes
         // and what to say about the file.
+        let name_prompt = cx.new(NamePrompt::new);
+        let name_prompt_events = cx.subscribe(&name_prompt, |shell, _prompt, event, cx| {
+            shell.name_prompt_open = false;
+            match event {
+                NamePromptEvent::Accepted { plate, name } => {
+                    let renamed = shell.document.update(cx, |document, cx| {
+                        let renamed = document.rename_plate(*plate, name);
+                        if renamed {
+                            cx.notify();
+                        }
+                        renamed
+                    });
+                    shell.notice = Some(if renamed {
+                        format!("plate renamed to {name}")
+                    } else {
+                        "that plate is not there any more".to_string()
+                    });
+                }
+                NamePromptEvent::Cancelled => {}
+            }
+            cx.notify();
+        });
         let preset_card = cx.new(|cx| PresetCard::new(cx, slice.clone()));
         let preset_card_events =
             cx.subscribe(&preset_card, |shell, _card, event: &PresetCardEvent, cx| {
@@ -319,6 +397,11 @@ impl Shell {
             preset_card_open: false,
             preset_editor: None,
             _preset_card_events: preset_card_events,
+            name_prompt,
+            name_prompt_open: false,
+            name_prompt_needs_focus: false,
+            _name_prompt_events: name_prompt_events,
+            _viewport_events: viewport_events,
             settings_open: true,
             file_menu: false,
             file_anchor: Default::default(),
@@ -1942,6 +2025,20 @@ impl Shell {
         }
     }
 
+    /// Opens the rename prompt on the active plate, pre-filled with its name.
+    pub fn open_rename_prompt(&mut self, cx: &mut Context<Self>) {
+        let (plate, name) = {
+            let document = self.document.read(cx);
+            (document.plate_id(), document.plate_name().to_owned())
+        };
+        self.name_prompt.update(cx, |prompt, _| {
+            prompt.open(plate, "Rename plate", &name, "Rename");
+        });
+        self.name_prompt_open = true;
+        self.name_prompt_needs_focus = true;
+        cx.notify();
+    }
+
     /// Switches the plate the window is working on, and clears the preview.
     ///
     /// The toolpath on screen describes one plate's objects. Leaving it drawn while another
@@ -2067,6 +2164,7 @@ impl Shell {
                     !document.objects().is_empty(),
                     self.slice.read(cx).is_running(),
                     self.slice.read(cx).result().is_some(),
+                    document.plate_locked(document.plate_id()),
                 ),
                 if menu == SplitMenu::PlateList {
                     plate_list_rows(document)
@@ -2191,6 +2289,94 @@ impl Shell {
                         }
                         "plate-add" => {
                             this.add_plate(cx);
+                        }
+                        "plate-rename" => {
+                            this.open_rename_prompt(cx);
+                        }
+                        "plate-duplicate" => {
+                            let active = this.document.read(cx).plate_id();
+                            let copied = this.document.update(cx, |document, cx| {
+                                let copied = document.duplicate_plate(active);
+                                if copied.is_some() {
+                                    cx.notify();
+                                }
+                                copied
+                            });
+                            match copied {
+                                Some(id) => {
+                                    this.select_plate(id, cx);
+                                    this.notice = Some("duplicated the plate".to_string());
+                                }
+                                None => {
+                                    this.notice = Some("could not duplicate the plate".to_string())
+                                }
+                            }
+                        }
+                        "plate-lock" => {
+                            let (plate, locked) = {
+                                let document = this.document.read(cx);
+                                (
+                                    document.plate_id(),
+                                    document.plate_locked(document.plate_id()),
+                                )
+                            };
+                            let changed = this.document.update(cx, |document, cx| {
+                                let changed = document.set_plate_locked(plate, !locked);
+                                if changed {
+                                    cx.notify();
+                                }
+                                changed
+                            });
+                            if changed {
+                                this.notice = Some(if locked {
+                                    "plate unlocked".to_string()
+                                } else {
+                                    "plate locked: it is read-only now".to_string()
+                                });
+                            }
+                        }
+                        "plate-clear" => {
+                            let active = this.document.read(cx).plate_id();
+                            let cleared = this.document.update(cx, |document, cx| {
+                                let cleared = document.clear_plate(active);
+                                if cleared > 0 {
+                                    cx.notify();
+                                }
+                                cleared
+                            });
+                            if cleared > 0 {
+                                this.preview.update(cx, |preview, cx| {
+                                    preview.clear();
+                                    cx.notify();
+                                });
+                                this.notice = Some(format!(
+                                    "cleared the plate: {cleared} object{}",
+                                    if cleared == 1 { "" } else { "s" }
+                                ));
+                            } else {
+                                this.notice =
+                                    Some("nothing to clear, or the plate is locked".to_string());
+                            }
+                        }
+                        "plate-delete" => {
+                            let active = this.document.read(cx).plate_id();
+                            let removed = this.document.update(cx, |document, cx| {
+                                let removed = document.remove_plate(active);
+                                if removed {
+                                    cx.notify();
+                                }
+                                removed
+                            });
+                            if removed {
+                                let now = this.document.read(cx).plate_id();
+                                this.select_plate(now, cx);
+                                this.notice = Some("deleted the plate".to_string());
+                            } else {
+                                this.notice = Some(
+                                    "cannot delete: the plate is locked or it is the last one"
+                                        .to_string(),
+                                );
+                            }
                         }
                         "export-file" => {
                             this.slice.update(cx, |slice, cx| {
@@ -2794,9 +2980,16 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending(cx);
         self.start_control(cx);
+        // The prompt asks for the keyboard where a `Window` is in hand: everywhere else
+        // (a menu row, a control verb) only sets the flag.
+        if self.name_prompt_open && self.name_prompt_needs_focus {
+            self.name_prompt_needs_focus = false;
+            self.name_prompt
+                .update(cx, |prompt, cx| prompt.focus(window, cx));
+        }
         let theme = Theme::current(cx);
         div()
             .size_full()
@@ -2865,6 +3058,7 @@ impl Render for Shell {
                     ),
             )
             .child(self.footer(cx))
+            .child(self.name_prompt_modal(cx))
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
             .child(self.split_popup(cx))
@@ -2872,6 +3066,28 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// The rename prompt, over a dimmed window: Qt's `textPrompt` is modal and so is this.
+    fn name_prompt_modal(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        div()
+            .id("name-prompt-modal")
+            .absolute()
+            .inset_0()
+            .when(self.name_prompt_open, |modal| {
+                modal
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::hsla(0.0, 0.0, 0.0, 0.45))
+                    .child(self.name_prompt.clone())
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim)),
+                    )
+            })
+    }
+
     fn header(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
@@ -3293,6 +3509,93 @@ impl Shell {
                         format!("ok rotated to {x:.1},{y:.1},{z:.1}")
                     }
                     None => "error nothing is selected".to_owned(),
+                }
+            }
+            Command::RenamePrompt => {
+                let name = self.document.read(cx).plate_name().to_owned();
+                self.open_rename_prompt(cx);
+                format!("ok rename prompt for {name}")
+            }
+            Command::PlateLock(spec) => {
+                let (plate, locked) = {
+                    let document = self.document.read(cx);
+                    (
+                        document.plate_id(),
+                        document.plate_locked(document.plate_id()),
+                    )
+                };
+                let next = match spec.trim() {
+                    "on" => true,
+                    "off" => false,
+                    "toggle" => !locked,
+                    other => {
+                        return format!("error plate-lock wants on, off or toggle, not '{other}'");
+                    }
+                };
+                let changed = self.document.update(cx, |document, cx| {
+                    let changed = document.set_plate_locked(plate, next);
+                    if changed {
+                        cx.notify();
+                    }
+                    changed
+                });
+                cx.notify();
+                if changed {
+                    format!("ok plate {}", if next { "locked" } else { "unlocked" })
+                } else {
+                    "error the plate was already in that state".to_owned()
+                }
+            }
+            Command::PlateDuplicate => {
+                let active = self.document.read(cx).plate_id();
+                let copied = self.document.update(cx, |document, cx| {
+                    let copied = document.duplicate_plate(active);
+                    if copied.is_some() {
+                        cx.notify();
+                    }
+                    copied
+                });
+                match copied {
+                    Some(id) => {
+                        self.select_plate(id, cx);
+                        cx.notify();
+                        format!("ok duplicated onto {}", self.document.read(cx).plate_name())
+                    }
+                    None => "error the plate could not be duplicated".to_owned(),
+                }
+            }
+            Command::PlateClear => {
+                let active = self.document.read(cx).plate_id();
+                let cleared = self.document.update(cx, |document, cx| {
+                    let cleared = document.clear_plate(active);
+                    if cleared > 0 {
+                        cx.notify();
+                    }
+                    cleared
+                });
+                cx.notify();
+                if cleared > 0 {
+                    format!("ok cleared {cleared} objects")
+                } else {
+                    "error nothing to clear, or the plate is locked".to_owned()
+                }
+            }
+            Command::PlateDelete => {
+                let active = self.document.read(cx).plate_id();
+                let removed = self.document.update(cx, |document, cx| {
+                    let removed = document.remove_plate(active);
+                    if removed {
+                        cx.notify();
+                    }
+                    removed
+                });
+                if removed {
+                    let now = self.document.read(cx).plate_id();
+                    self.select_plate(now, cx);
+                    cx.notify();
+                    "ok plate deleted".to_owned()
+                } else {
+                    "error cannot delete the last plate, or it is locked".to_owned()
                 }
             }
             Command::RenamePlate(name) => {
@@ -3794,6 +4097,12 @@ impl Shell {
         }
     }
 
+    /// Whether the rename prompt is showing, for the tests that drive it.
+    #[cfg(test)]
+    pub fn name_prompt_open(&self) -> bool {
+        self.name_prompt_open
+    }
+
     /// Whether the save-as card is showing, for the tests that drive it.
     #[cfg(test)]
     pub fn preset_card_open(&self) -> bool {
@@ -3830,6 +4139,17 @@ mod tests {
     use gpui::TestApp;
     use std::path::Path;
 
+    /// Three vertices: enough for an object to exist, not enough to draw anything worth
+    /// looking at. The test is about the plate list, not the picture.
+    fn cube_mesh() -> nextlayer_core::ModelMesh {
+        nextlayer_core::ModelMesh {
+            positions: vec![[0.0; 3]; 3],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            min_mm: [0.0; 3],
+            max_mm: [10.0; 3],
+        }
+    }
+
     fn open_shell() -> (TestApp, gpui::TestAppWindow<Shell>) {
         let mut app = TestApp::new();
         let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
@@ -3844,7 +4164,7 @@ mod tests {
         // The chevrons used to be painted and do nothing. Each menu is Qt's list with the
         // entries it cannot honour switched off and explained, so a screenshot of the menu is
         // a true statement about the application rather than a plan.
-        let with_a_plate = split_entries(SplitMenu::Slice, 1, true, false, false);
+        let with_a_plate = split_entries(SplitMenu::Slice, 1, true, false, false, false);
         assert_eq!(with_a_plate[0].0, "slice-plate");
         assert!(
             with_a_plate[0].3,
@@ -3857,42 +4177,65 @@ mod tests {
         );
         assert_eq!(with_a_plate[1].2, "only one plate");
 
-        let empty_plate = split_entries(SplitMenu::Slice, 1, false, false, false);
+        let empty_plate = split_entries(SplitMenu::Slice, 1, false, false, false, false);
         assert!(!empty_plate[0].3, "an empty plate cannot be sliced");
 
-        let running = split_entries(SplitMenu::Slice, 1, true, true, false);
+        let running = split_entries(SplitMenu::Slice, 1, true, true, false, false);
         assert!(!running[0].3, "no second slice while one is running");
 
         // Two plates are real, and so is the batch (D79): the row is live and says what it
         // will do in the three words the hint has room for.
-        let two_plates = split_entries(SplitMenu::Slice, 2, true, false, false);
+        let two_plates = split_entries(SplitMenu::Slice, 2, true, false, false, false);
         assert!(two_plates[1].3, "two plates can be sliced in one run");
         assert_eq!(two_plates[1].2, "every plate");
-        let running_batch = split_entries(SplitMenu::Slice, 2, true, true, false);
+        let running_batch = split_entries(SplitMenu::Slice, 2, true, true, false, false);
         assert!(!running_batch[1].3, "no second batch while one is running");
 
-        let no_result = split_entries(SplitMenu::Export, 2, true, false, false);
+        let no_result = split_entries(SplitMenu::Export, 2, true, false, false, false);
         assert!(!no_result[0].3, "there is nothing to export before a slice");
         assert!(!no_result[1].3, "no printer host yet");
         assert_eq!(no_result[1].2, "no printer host yet");
 
-        let sliced = split_entries(SplitMenu::Export, 2, true, false, true);
+        let sliced = split_entries(SplitMenu::Export, 2, true, false, true, false);
         assert!(sliced[0].3);
 
-        // The plate options: the plate's own actions are live, and adding a plate is live
-        // because the document has a plate list (D70).
-        let plate = split_entries(SplitMenu::Plate, 1, true, false, false);
-        assert_eq!(plate[0].1, "Drop to bed");
-        assert!(plate[0].3);
-        assert_eq!(plate[1].1, "Arrange");
-        assert!(plate[1].3);
-        assert_eq!(plate[2].1, "Add plate…");
-        assert!(plate[2].3, "adding a plate is built");
-        assert_eq!(plate[2].2, "same bed");
-        let empty = split_entries(SplitMenu::Plate, 2, false, false, false);
-        assert!(!empty[0].3, "an empty plate has nothing to drop");
+        // The plate options are Qt's five, in Qt's order, then this application's three
+        // (D81). The rules are drawn as rows with an empty label, which is how a separator
+        // is spelled in a menu whose entries are a flat list.
+        let plate = split_entries(SplitMenu::Plate, 1, true, false, false, false);
+        let labels: Vec<&str> = plate.iter().map(|row| row.1).collect();
+        assert_eq!(
+            labels[..4],
+            [
+                "Rename plate…",
+                "Duplicate plate",
+                "Lock plate",
+                "Clear the plate"
+            ],
+            "Qt's order: {labels:?}"
+        );
+        assert_eq!(labels[5], "Delete plate");
+        assert_eq!(labels[7], "Drop to bed");
+        assert_eq!(labels[9], "Add plate…");
+        assert!(!plate[5].3, "one plate cannot be deleted");
+        assert_eq!(plate[5].2, "only one plate");
+        assert!(plate[9].3, "adding a plate is built");
+        assert_eq!(plate[9].2, "same bed");
+
+        // A locked plate: the label flips to `Unlock`, and every edit row goes dead while
+        // the two that read the plate stay live.
+        let locked = split_entries(SplitMenu::Plate, 2, true, false, false, true);
+        assert_eq!(locked[2].1, "Unlock plate");
+        assert!(locked[2].3, "the lock itself can always be changed");
+        assert!(!locked[3].3, "a locked plate cannot be cleared");
+        assert!(!locked[5].3, "a locked plate cannot be deleted");
+        assert!(!locked[7].3, "a locked plate's objects cannot be dropped");
+        assert!(!locked[8].3, "or arranged");
+
+        let empty = split_entries(SplitMenu::Plate, 2, false, false, false, false);
+        assert!(!empty[7].3, "an empty plate has nothing to drop");
         assert!(
-            empty[2].3,
+            empty[9].3,
             "an empty document can still take a second plate"
         );
     }
@@ -4078,6 +4421,114 @@ mod tests {
         let switched = window.update(|shell, _window, cx| shell.select_plate(first, cx));
         assert!(switched);
         window.read(|shell, cx| assert_eq!(shell.document.read(cx).plate_id(), first));
+    }
+
+    #[test]
+    fn the_plate_options_rename_duplicate_lock_and_delete() {
+        // Qt's `plateMenuEntries` against a real document: a rename keeps the plate, a lock
+        // makes it read-only, a duplicate is a new plate with copies of its objects, and a
+        // delete refuses the last plate (D81).
+        let (_app, mut window) = open_shell();
+        let first = window.read(|shell, cx| shell.document.read(cx).plate_id());
+
+        // Rename: what the prompt's accept does.
+        let renamed = window.update(|shell, _window, cx| {
+            shell.document.update(cx, |document, _| {
+                document.rename_plate(first, "Voron intake")
+            })
+        });
+        assert!(renamed, "the rename must land");
+        window.read(|shell, cx| assert_eq!(shell.document.read(cx).plate_name(), "Voron intake"));
+
+        // Lock: read-only means every object edit refuses, and the plate still switches.
+        window.update(|shell, _window, cx| {
+            shell
+                .document
+                .update(cx, |document, _| document.set_plate_locked(first, true));
+            let id = shell.document.update(cx, |document, _| {
+                document.add("cube", nextlayer_core::ModelMesh::default())
+            });
+            assert_eq!(id.get(), 0, "a locked plate refused an object");
+        });
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert!(document.plate_locked(first), "the lock did not stick");
+            assert_eq!(document.objects().len(), 0);
+        });
+
+        // Unlock, add an object, then duplicate: the copy is a new plate with copies.
+        window.update(|shell, _window, cx| {
+            shell
+                .document
+                .update(cx, |document, _| document.set_plate_locked(first, false));
+            shell
+                .document
+                .update(cx, |document, _| document.add("cube", cube_mesh()));
+        });
+        let second = window.update(|shell, _window, cx| {
+            shell
+                .document
+                .update(cx, |document, _| document.duplicate_plate(first))
+                .expect("the plate should duplicate")
+        });
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert_eq!(document.plates().len(), 2);
+            assert_eq!(
+                document.plate_id(),
+                second,
+                "duplicating switches to the copy, as Qt does"
+            );
+            assert_eq!(document.objects().len(), 1, "the copy has the object");
+            assert_ne!(
+                document.objects()[0].id.get(),
+                document.plate(first).unwrap().objects()[0].id.get(),
+                "the copy's object is a new object"
+            );
+        });
+
+        // Delete refuses the last plate and a locked one, and removes a plain one.
+        window.update(|shell, _window, cx| {
+            let removed = shell
+                .document
+                .update(cx, |document, _| document.remove_plate(second));
+            assert!(removed);
+            let refused = shell
+                .document
+                .update(cx, |document, _| document.remove_plate(first));
+            assert!(!refused, "the last plate cannot be deleted");
+        });
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert_eq!(document.plates().len(), 1);
+            assert_eq!(document.plate_name(), "Voron intake");
+        });
+    }
+
+    #[test]
+    fn the_rename_prompt_renames_the_plate_it_was_opened_for() {
+        // The whole path, because it crosses three owners: the shell opens the prompt, the
+        // prompt emits, the shell's subscription renames. A prompt that edited the document
+        // itself would need a cancel path that could fail.
+        let (_app, mut window) = open_shell();
+        let plate = window.read(|shell, cx| shell.document.read(cx).plate_id());
+        window.update(|shell, _window, cx| shell.open_rename_prompt(cx));
+        window.read(|shell, cx| {
+            assert!(shell.name_prompt_open());
+            let text = shell.name_prompt.read(cx).text().to_owned();
+            assert_eq!(text, "Plate 1", "the prompt is pre-filled with the name");
+        });
+        window.update(|shell, _window, cx| {
+            shell.name_prompt.update(cx, |prompt, cx| {
+                prompt.type_text("Voron intake", cx);
+                prompt.accept(cx);
+            });
+        });
+        window.read(|shell, cx| {
+            assert!(!shell.name_prompt_open(), "accepting closes the prompt");
+            assert_eq!(shell.document.read(cx).plate_name(), "Voron intake");
+            assert_eq!(shell.document.read(cx).plate_id(), plate, "same plate");
+        });
     }
 
     #[test]

@@ -24,7 +24,7 @@ use gpui::{
     SurfaceSource, Window, canvas, div, prelude::FluentBuilder, px, rgb, size,
 };
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
-use nextlayer_core::{Axis, Document, Object, ObjectId, Placement};
+use nextlayer_core::{Axis, Document, Object, ObjectId, Placement, PlateId};
 use nextlayer_render::scene::StageColors;
 use nextlayer_render::{PlateTexture, Renderer, Scene};
 use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
@@ -113,6 +113,12 @@ fn blend(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
         a[1] + (b[1] - a[1]) * t,
         a[2] + (b[2] - a[2]) * t,
     ]
+}
+
+/// What the viewport tells the window about, so the window stays the one that switches plates.
+pub enum ViewportEvent {
+    /// A plate's number badge was pressed: make that plate the active one.
+    PlateSelected(PlateId),
 }
 
 /// Which camera action a middle-button drag is performing.
@@ -416,7 +422,17 @@ impl ViewportView {
         let bed = document.bed();
         let stage = stage_colors(cx);
         let printed = self.plate_artwork().is_some();
-        let mut scene = Scene::stage_printed(bed.width_mm, bed.depth_mm, stage, printed);
+        // Every plate is drawn, laid out as Qt lays them out: four to a row, the active one
+        // at the origin, a bed-plus-40 mm step (D80). A window with one plate is the same
+        // picture it always was.
+        let mut scene = Scene::stage_at([0.0, 0.0], bed.width_mm, bed.depth_mm, stage, printed);
+        for plate in document.plates() {
+            if plate.id() == document.plate_id() {
+                continue;
+            }
+            let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
+            scene.push_stage_at([origin.0, origin.1], bed.width_mm, bed.depth_mm, printed);
+        }
 
         // A preview replaces the models: the beads sit *inside* the mesh, so drawing
         // both would show only the solid shell. It is checked before the empty-plate
@@ -459,6 +475,23 @@ impl ViewportView {
 
         let selection = document.selection();
         let off_bed = document.objects_off_bed();
+        // The other plates' objects: drawn, not selectable. Then the active plate's, which
+        // carry the selection and off-bed colours because those are facts about *it*.
+        for plate in document.plates() {
+            if plate.id() == document.plate_id() {
+                continue;
+            }
+            let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
+            let shift = glam::Mat4::from_translation(glam::Vec3::new(origin.0, origin.1, 0.0));
+            for object in plate.objects() {
+                scene.push_mesh(
+                    &object.mesh.positions,
+                    &object.mesh.normals,
+                    &(shift * object.transform()),
+                    MODEL_COLOR,
+                );
+            }
+        }
         for object in document.objects() {
             let placement = self.preview_placement(object.id, &object.placement);
             let color = if off_bed.contains(&object.id) {
@@ -490,6 +523,67 @@ impl ViewportView {
             }
         }
         scene
+    }
+
+    /// One badge per plate, at the front-right corner of its bed, as Qt draws its numbers.
+    ///
+    /// Qt puts the number *on* the bed with a matrix transform; this draws it in the window
+    /// over the projected point, which is the same place and does not need text in the 3D
+    /// pipeline. Empty for a single-plate document: a number that only ever reads "1" is
+    /// chrome.
+    fn plate_badges(&self, cx: &App) -> Vec<(PlateId, String, f32, f32, bool)> {
+        let document = self.document.read(cx);
+        if document.plates().len() < 2 {
+            return Vec::new();
+        }
+        let Some((width_px, height_px, _)) = self.canvas else {
+            return Vec::new();
+        };
+        let bed = document.bed();
+        let mut badges = Vec::new();
+        for (index, plate) in document.plates().iter().enumerate() {
+            let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
+            // The corner nearest the viewer, a little in from the edge. Qt names it
+            // "front-right" in bed coordinates; under this camera that is whichever corner
+            // projects lowest on the screen, so it is picked by projection rather than by a
+            // fixed pair of numbers — the plates sit at different depths.
+            let centre = glam::Vec3::new(
+                origin.0 + bed.width_mm * 0.5,
+                origin.1 + bed.depth_mm * 0.5,
+                0.0,
+            );
+            let mut best: Option<(f32, glam::Vec3)> = None;
+            for (x, y) in [
+                (0.0, 0.0),
+                (bed.width_mm, 0.0),
+                (bed.width_mm, bed.depth_mm),
+                (0.0, bed.depth_mm),
+            ] {
+                let corner = glam::Vec3::new(origin.0 + x, origin.1 + y, 0.0);
+                let Some(screen) = self.camera.world_to_screen(corner, width_px, height_px) else {
+                    continue;
+                };
+                if best.is_none_or(|(y_screen, _)| screen.y > y_screen) {
+                    best = Some((screen.y, corner));
+                }
+            }
+            let Some((_, corner)) = best else {
+                continue;
+            };
+            // 14% of the way to the middle: inside the bed's outline, clear of the edge.
+            let corner = corner + (centre - corner) * 0.14;
+            let Some(screen) = self.camera.world_to_screen(corner, width_px, height_px) else {
+                continue;
+            };
+            badges.push((
+                plate.id(),
+                format!("{}", index + 1),
+                screen.x,
+                screen.y,
+                plate.id() == document.plate_id(),
+            ));
+        }
+        badges
     }
 
     /// Remembers where the canvas is, so a click can be turned into a ray.
@@ -1142,6 +1236,8 @@ impl ViewportView {
     }
 }
 
+impl gpui::EventEmitter<ViewportEvent> for ViewportView {}
+
 impl Render for ViewportView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Keyboard shortcuts need focus. Take it on the first frame so the viewport
@@ -1276,6 +1372,48 @@ impl Render for ViewportView {
                         .child(error),
                 )
             })
+            .children(
+                self.plate_badges(cx)
+                    .into_iter()
+                    .map(move |(id, number, x, y, active)| {
+                        div()
+                            .id(gpui::ElementId::Name(
+                                format!("plate-badge-{number}").into(),
+                            ))
+                            .absolute()
+                            .left(px(x - 13.0))
+                            .top(px(y - 13.0))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .text_size(px(TypeScale::CAPTION))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(if active {
+                                palette.on_primary
+                            } else {
+                                palette.text
+                            }))
+                            .bg(rgb(if active {
+                                palette.primary
+                            } else {
+                                palette.surface_container
+                            }))
+                            .border_1()
+                            .border_color(rgb(palette.edge))
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |_this, _event, _window, cx| {
+                                    cx.emit(ViewportEvent::PlateSelected(id));
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            .child(number)
+                    }),
+            )
     }
 }
 
@@ -1945,6 +2083,55 @@ mod tests {
             "the Stage 2 cube is the placeholder, on the plate"
         );
         assert!(scene.overlay.is_empty(), "no selection, no gizmo");
+    }
+
+    #[test]
+    fn a_second_plate_is_drawn_beside_the_first() {
+        // Qt lays plates out four to a row with the active one at the origin (D80); the
+        // viewport has to agree, bed by bed and object by object.
+        let (_dir, path) = write_corner_cube();
+        let (mut app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("the cube should load");
+        window.draw();
+        let one_plate = window.read(|view, cx| view.scene_for_test(800.0, 600.0, cx));
+        let single = one_plate.mesh.len();
+
+        // A second plate with the same cube on it: the beds and both cubes are drawn.
+        let mesh = app.update_entity(&document, |document, _| document.objects()[0].mesh.clone());
+        let plate = app.update_entity(&document, |document, _| document.add_plate());
+        app.update_entity(&document, |document, _| {
+            assert!(document.set_active_plate(plate));
+            document.add("corner_cube.stl", mesh.clone());
+        });
+        window.draw();
+        let two_plates = window.read(|view, cx| view.scene_for_test(800.0, 600.0, cx));
+        assert!(
+            two_plates.mesh.len() > single,
+            "the second bed was not drawn: {} vertices, was {single}",
+            two_plates.mesh.len()
+        );
+
+        // The two beds are a bed-plus-40 mm apart, and the second plate is the active one,
+        // so it sits at the origin and the *first* one is off to the left.
+        let bed = app.update_entity(&document, |document, _| document.bed());
+        let offset = app.update_entity(&document, |document, _| {
+            let first = document.plates()[0].id();
+            document.plate_offset(first)
+        });
+        let (x, y) = offset.expect("the first plate has an offset");
+        assert!(
+            (x + bed.width_mm + 40.0).abs() < 1e-3 && y.abs() < 1e-3,
+            "the first plate should be one step to the left: {offset:?}"
+        );
+        let lowest = two_plates
+            .mesh
+            .iter()
+            .map(|vertex| vertex.position[0])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            lowest < -bed.width_mm * 0.5,
+            "no bed was drawn at the offset plate's place: leftmost vertex {lowest}"
+        );
     }
 
     #[test]
