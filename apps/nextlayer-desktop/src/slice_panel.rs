@@ -1044,6 +1044,7 @@ mod tests {
                 preview.set(Toolpath {
                     layers: vec![ToolpathLayer {
                         print_z: 0.2,
+                        bottom_z: 0.0,
                         first_move: 0,
                         move_count: 1,
                     }],

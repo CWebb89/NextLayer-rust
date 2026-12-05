@@ -223,8 +223,10 @@ A finished slice leaves two things: a G-code file, and a **plan** —
    width at each end (beads taper) and the role the writer would label it with.
 2. `nextlayer_core::Toolpath` stores them as plain data with a layer table, so the
    renderer can draw "the first N layers" without sorting anything.
-3. `Scene::push_toolpath` turns each bead into a flat ribbon — a rectangle as wide as
-   the extrusion, at its layer's height — and colours it by role.
+3. `Scene::push_toolpath` turns each bead into a small box — as wide as the extrusion,
+   as tall as the layer — with its top and two long sides, and colours it by role. The
+   sides are why a stack of beads looks like a printed wall rather than a screen you can
+   see through.
 
 That is why a preview shows a thin wall as thin and an infill line as fat: the width
 is real data from the engine, not a line style. The model is hidden while the preview

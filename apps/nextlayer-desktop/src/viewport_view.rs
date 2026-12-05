@@ -2239,6 +2239,7 @@ mod tests {
             }
             layers.push(ToolpathLayer {
                 print_z: layer as f32 * 0.2 + 0.2,
+                bottom_z: layer as f32 * 0.2,
                 first_move,
                 move_count: 2,
             });
@@ -2261,8 +2262,8 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
-        // Eight beads, two triangles each, and no model mesh in sight.
-        assert_eq!(scene.mesh.len(), 8 * 6);
+        // Eight solid beads (six triangles each) and no model mesh in sight.
+        assert_eq!(scene.mesh.len(), 8 * 18);
         let colour = scene.mesh[0].color;
         assert_eq!(
             colour,
@@ -2294,7 +2295,7 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
-        assert_eq!(scene.mesh.len(), 2 * 2 * 6, "two layers of two beads");
+        assert_eq!(scene.mesh.len(), 2 * 2 * 18, "two layers of two beads");
 
         window.simulate_keystroke("]");
         window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 3));

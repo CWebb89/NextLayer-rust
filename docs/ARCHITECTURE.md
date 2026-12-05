@@ -236,8 +236,8 @@ nextlayer_core::Toolpath { layers: [{print_z, first_move, move_count}], moves: [
   │   Toolpath::moves_in_layers(n)   the layer range a preview shows
   ▼
 Scene::push_toolpath(&toolpath, visible_layers)
-  │   one flat ribbon (2 triangles) per bead at its layer's Z, width honoured,
-  │   colour by role (the palette lives in the renderer, not the engine)
+  │   one solid bead per move (top + two long sides, layer height deep), width
+  │   honoured, colour by role (the palette lives in the renderer, not the engine)
   ▼
 wgpu: the same mesh pipeline as models, so no new shader and no new pass
 ```
@@ -348,12 +348,12 @@ is safe Rust.
 
 ## Verification today
 
-- **194 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
-  undo and toolpath data (35), camera/presets/projection/picking/gizmo and bed-drag
-  maths (45), scene, GPU layout and bead geometry (23), HFW import + slicing + preview
-  conversion + preset library + project save/open + progress/cancellation + G-code
-  verification (30), GPUI input, shortcuts, selection, gizmo drag, body drag, edit
-  keys, import placement, numeric fields, off-plate handling, slice panel, preset
+- **197 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
+  undo and toolpath data (37), camera/presets/projection/picking/gizmo and bed-drag
+  maths (45), scene, GPU layout and solid-bead geometry (24), HFW import + slicing +
+  preview conversion + preset library + project save/open + progress/cancellation +
+  G-code verification (30), GPUI input, shortcuts, selection, gizmo drag, body drag,
+  edit keys, import placement, numeric fields, off-plate handling, slice panel, preset
   selection, project opening and preview state (61).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked

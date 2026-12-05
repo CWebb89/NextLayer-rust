@@ -731,3 +731,28 @@ auto-placing everything back on every edit, which would undo the user's placemen
 Cost: the margin is HFW's rule mirrored in our adapter (HFW keeps `skirt_margin`
 private); if the writer's rule changes, this constant drifts. It is one function with a
 comment saying so, and the slice still has the final word.
+
+## D38 — Beads are solids, and the layer range is a height
+
+The preview shipped with beads as flat top faces (D34's "halves the geometry"
+shortcut). Using it made the cost obvious: from the side a stack of top faces is a
+Venetian blind, and you look straight through a wall into the infill behind it.
+
+`push_toolpath` now builds a box without end caps per bead — top face plus the two
+long sides, from the layer's `bottom_z` up to its `print_z`. `ToolpathLayer` carries
+both heights (HFW's `PlannedLayer` has them, so the adapter was throwing one away).
+One normal per face, so the lit side and the shaded side read as a wall, which is what
+makes a stack look like a print instead of a sparkle.
+
+Cost: 18 vertices per bead instead of 6. A two-cube plate at 0.2 mm (8.5k beads) is
+153k vertices, ~5.5 MB, uploaded when the layer range changes. The alternative — a
+geometry shader or instanced quads — is a bigger change for a smaller win at these
+sizes.
+
+The same change fixed a **layer-range bug** found while wiring it: a plate is sliced
+object by object, so two 20 mm cubes give a **200-entry** layer table whose heights
+climb to 20 mm twice (HFW's own docs count a two-cube plate as 200 layers). Selecting
+"the first N entries" therefore showed one cube and hid the other. `visible_moves(n)`
+now selects by **height**: everything printed up to the height of the `n`th entry. That
+is what a layer slider means, and it is why `[` and `]` now reveal both objects a layer
+at a time.

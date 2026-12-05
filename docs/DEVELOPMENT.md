@@ -37,10 +37,10 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **194** — `nextlayer-core` (bed and its usable strip,
-document, placement, undo, revision, toolpath data) 35, `nextlayer-viewport` (camera,
+Expected test count today: **197** — `nextlayer-core` (bed and its usable strip,
+document, placement, undo, revision, toolpath data) 37, `nextlayer-viewport` (camera,
 projection, picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU
-layout, bead geometry) 23, `nextlayer-hfw` (import, units, slicing, preview
+layout, solid-bead geometry) 24, `nextlayer-hfw` (import, units, slicing, preview
 conversion, preset library, project save/open, progress, cancellation, G-code
 verification) 30, and `nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo
 drag, body drag, edit keys, bed following, import placement, off-plate handling,
@@ -61,9 +61,9 @@ checkout — only the pinned HFW revision, which Cargo fetches from GitHub.
    verdict (`verified: … layers, … moves, … warnings`), and the slice time.
 4. **Save G-code** writes `~/Downloads/cone.gcode` (or `$XDG_DOWNLOAD_DIR`) and the
    panel prints the path. `head -20` on that file shows HFW's header.
-5. The viewport now shows **beads, not the model**: coloured ribbons, 0.4 mm and up
-   wide, one per planned move. `T` shows the model again; `[` / `]` hide or reveal a
-   layer at a time and the status bar reads
+5. The viewport now shows **beads, not the model**: solid extruded beads, 0.4 mm and up
+   wide and one layer high, one per planned move. `T` shows the model again; `[` / `]`
+   hide or reveal a layer of height (both objects at once) and the status bar reads
    `Toolpath: 12 of 25 layers · 1250 beads · 4 roles · shown · top 2.60 mm`.
 6. Move the object after slicing: the status bar says
    `… — stale: the plate changed since this slice`. That is the intended behaviour,

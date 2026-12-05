@@ -27,6 +27,7 @@ pub fn toolpath_from_job(job: &Job) -> Toolpath {
         }
         layers.push(ToolpathLayer {
             print_z: z,
+            bottom_z: layer.bottom_z as f32,
             first_move,
             move_count: moves.len() as u32 - first_move,
         });
@@ -217,6 +218,10 @@ mod tests {
         assert_eq!(toolpath.layers[1].first_move, 1);
         assert_eq!(toolpath.layers[1].move_count, 2);
         assert!((toolpath.layers[1].print_z - 0.4).abs() < 1e-5);
+        assert!(
+            (toolpath.layers[1].bottom_z - 0.2).abs() < 1e-5,
+            "the layer bottom is what gives a bead its thickness"
+        );
         assert_eq!(
             toolpath.roles_used(),
             vec![ToolpathRole::OuterWall, ToolpathRole::Sparse]

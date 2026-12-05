@@ -11,7 +11,8 @@ bed moves**, **numeric position/rotation/scale fields** and **undo/redo**. Slici
 works: the **Slice** button runs HFW on a worker thread, shows layers, filament and
 print time, reports HFW's own verification of the G-code, saves it to
 `~/Downloads`, and marks the result stale if the plate changes. The preview draws the
-**planned beads** — real extrusion widths, coloured by role — with `T` switching
+**planned beads** as solid extrusions — real widths, real layer height, coloured by
+role — with `T` switching
 between toolpath and model and `[` / `]` moving the visible layer range. The profile is picked from a preset bundle (the one shipped in `fixtures/`, or
 `NEXTLAYER_BUNDLE`): cycle the machine, process and filament rows and the plate
 resizes to the printer you chose.

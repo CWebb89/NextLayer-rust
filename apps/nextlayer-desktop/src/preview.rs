@@ -139,6 +139,7 @@ mod tests {
             });
             table.push(ToolpathLayer {
                 print_z: z,
+                bottom_z: index as f32 * 0.2,
                 first_move,
                 move_count: 1,
             });

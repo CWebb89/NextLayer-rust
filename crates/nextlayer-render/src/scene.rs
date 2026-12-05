@@ -163,22 +163,21 @@ impl Scene {
         }
     }
 
-    /// Appends a preview of the planned toolpath: one flat ribbon per bead.
+    /// Appends a preview of the planned toolpath: one solid bead per move.
     ///
-    /// A bead is a real extrusion: it has a width, it changes width along its length
-    /// (a tapered wall, a gap fill), and it sits at its layer's print height. Drawing
-    /// it as a line would throw that away and make a thin wall look like a fat one.
+    /// A bead is a real extrusion: it has a width, that width changes along its length
+    /// (a tapered wall, a gap fill), and it has the height of its layer. Drawing it as a
+    /// line throws the width away; drawing only its top face throws the height away, and
+    /// a stack of top faces is a Venetian blind you can see through from the side. So
+    /// each bead is a box without end caps: top face plus the two long sides, from the
+    /// layer's `bottom_z` up to its `print_z`.
     ///
-    /// `visible_layers` shows only the first N layers — a whole print as ribbons is a
-    /// solid block, and the layer range is how a slicer lets you see inside.
-    ///
-    /// The ribbon is the bead's **top face**; its vertical sides are not drawn. At the
-    /// viewing angles a slicer uses that is what reads as a printed layer, and it
-    /// halves the geometry.
+    /// `visible_layers` shows the print up to the height of the `n`th layer — a whole
+    /// print as solids is an opaque block, and the layer range is how a slicer lets you
+    /// see inside. Selection is by height, so a plate sliced object by object still
+    /// shows every object's layers up to that Z.
     pub fn push_toolpath(&mut self, toolpath: &Toolpath, visible_layers: usize) {
-        let moves = toolpath.moves_in_layers(visible_layers);
-        self.mesh.reserve(moves.len() * 6);
-        for bead in moves {
+        for bead in toolpath.visible_moves(visible_layers) {
             let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
             if flat.length_squared() <= 1e-12 {
                 continue;
@@ -188,20 +187,57 @@ impl Scene {
             let across = Vec3::new(-along.y, along.x, 0.0);
             let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
             let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
+            let height = toolpath
+                .layer(bead.layer)
+                .map(|layer| layer.height_mm())
+                .unwrap_or(0.2)
+                .max(1e-3);
             let color = role_color(bead.role);
-            let normal = [0.0, 0.0, 1.0];
 
-            let a = bead.start - half_start;
-            let b = bead.start + half_start;
-            let c = bead.end + half_end;
-            let d = bead.end - half_end;
-            for position in [a, b, c, a, c, d] {
-                self.mesh.push(MeshVertex {
-                    position: position.to_array(),
-                    normal,
-                    color,
-                });
-            }
+            let left_start = bead.start - half_start;
+            let right_start = bead.start + half_start;
+            let right_end = bead.end + half_end;
+            let left_end = bead.end - half_end;
+            let drop = |point: Vec3| Vec3::new(point.x, point.y, point.z - height);
+
+            // Top face: what a slicer shows when you look straight down.
+            self.push_quad(
+                left_start,
+                right_start,
+                right_end,
+                left_end,
+                [0.0, 0.0, 1.0],
+                color,
+            );
+            // The two long sides. Their normals point away from the bead, so one side is
+            // lit and the other is in shade — that difference is what reads as a wall.
+            self.push_quad(
+                left_end,
+                left_start,
+                drop(left_start),
+                drop(left_end),
+                (-across).to_array(),
+                color,
+            );
+            self.push_quad(
+                right_start,
+                right_end,
+                drop(right_end),
+                drop(right_start),
+                across.to_array(),
+                color,
+            );
+        }
+    }
+
+    /// Appends two triangles for a quad, with one normal for the whole face.
+    fn push_quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, normal: [f32; 3], color: [f32; 3]) {
+        for position in [a, b, c, a, c, d] {
+            self.mesh.push(MeshVertex {
+                position: position.to_array(),
+                normal,
+                color,
+            });
         }
     }
 
@@ -627,6 +663,7 @@ mod tests {
         Toolpath {
             layers: vec![ToolpathLayer {
                 print_z: 0.2,
+                bottom_z: 0.0,
                 first_move: 0,
                 move_count: 2,
             }],
@@ -652,22 +689,67 @@ mod tests {
     }
 
     #[test]
-    fn a_bead_becomes_two_triangles_as_wide_as_the_extrusion() {
+    fn a_bead_becomes_a_solid_as_wide_as_the_extrusion() {
         let mut scene = Scene::default();
         scene.push_toolpath(&two_beads(), 10);
-        assert_eq!(scene.mesh.len(), 12, "two beads, two triangles each");
+        // Six triangles per bead: a top face and two sides.
+        assert_eq!(scene.mesh.len(), 2 * 18, "two solid beads");
 
         // The first bead lies along X at y = 10 with a 0.4 mm width: its vertices
         // straddle that line by 0.2 mm.
-        let ys: Vec<f32> = scene.mesh[..6].iter().map(|v| v.position[1]).collect();
+        let ys: Vec<f32> = scene.mesh[..18].iter().map(|v| v.position[1]).collect();
         assert!((ys.iter().cloned().fold(f32::INFINITY, f32::min) - 9.8).abs() < 1e-4);
         assert!((ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max) - 10.2).abs() < 1e-4);
 
         // The second is 0.8 mm wide, so twice the spread — the whole point of
         // drawing beads instead of lines.
-        let ys: Vec<f32> = scene.mesh[6..].iter().map(|v| v.position[1]).collect();
+        let ys: Vec<f32> = scene.mesh[18..].iter().map(|v| v.position[1]).collect();
         assert!((ys.iter().cloned().fold(f32::INFINITY, f32::min) - 19.6).abs() < 1e-4);
         assert!((ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max) - 20.4).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bead_hangs_from_its_layer_height_down_to_the_layer_bottom() {
+        // The reason the preview is opaque: a bead is a box, not a plane. Its top is at
+        // the layer's print height and its sides reach the layer's bottom.
+        let mut scene = Scene::default();
+        let toolpath = Toolpath {
+            layers: vec![ToolpathLayer {
+                print_z: 0.4,
+                bottom_z: 0.2,
+                first_move: 0,
+                move_count: 1,
+            }],
+            moves: vec![ToolpathMove {
+                start: Vec3::new(10.0, 10.0, 0.4),
+                end: Vec3::new(20.0, 10.0, 0.4),
+                width_start_mm: 0.45,
+                width_end_mm: 0.45,
+                role: ToolpathRole::OuterWall,
+                layer: 0,
+            }],
+        };
+        scene.push_toolpath(&toolpath, 10);
+
+        let zs: Vec<f32> = scene.mesh.iter().map(|v| v.position[2]).collect();
+        let low = zs.iter().cloned().fold(f32::INFINITY, f32::min);
+        let high = zs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!((high - 0.4).abs() < 1e-5, "top of the bead at {high}");
+        assert!(
+            (low - 0.2).abs() < 1e-5,
+            "sides stop at the layer bottom, not at the plate: {low}"
+        );
+        // Three faces with three different normals: top up, and one side each way.
+        let normals: Vec<[f32; 3]> = scene.mesh.iter().map(|v| v.normal).collect();
+        assert!(normals.iter().any(|normal| normal[2] > 0.9), "no top face");
+        assert!(
+            normals.iter().any(|normal| normal[1] < -0.9),
+            "no side facing -Y"
+        );
+        assert!(
+            normals.iter().any(|normal| normal[1] > 0.9),
+            "no side facing +Y"
+        );
     }
 
     #[test]
@@ -675,7 +757,11 @@ mod tests {
         let mut scene = Scene::default();
         scene.push_toolpath(&two_beads(), 10);
         assert_eq!(scene.mesh[0].color, role_color(ToolpathRole::OuterWall));
-        assert_eq!(scene.mesh[6].color, role_color(ToolpathRole::Sparse));
+        assert_eq!(
+            scene.mesh[18].color,
+            role_color(ToolpathRole::Sparse),
+            "the second bead's six triangles start at vertex 18"
+        );
         assert_ne!(
             role_color(ToolpathRole::OuterWall),
             role_color(ToolpathRole::Sparse)
@@ -688,7 +774,7 @@ mod tests {
         scene.push_toolpath(&two_beads(), 0);
         assert!(scene.mesh.is_empty(), "zero layers shows nothing");
         scene.push_toolpath(&two_beads(), 1);
-        assert_eq!(scene.mesh.len(), 12);
+        assert_eq!(scene.mesh.len(), 36);
     }
 
     #[test]
@@ -696,6 +782,7 @@ mod tests {
         let toolpath = Toolpath {
             layers: vec![ToolpathLayer {
                 print_z: 0.2,
+                bottom_z: 0.0,
                 first_move: 0,
                 move_count: 1,
             }],

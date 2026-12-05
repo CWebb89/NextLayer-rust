@@ -130,6 +130,9 @@ impl ToolpathMove {
 pub struct ToolpathLayer {
     /// Height of the nozzle for this layer, in millimetres.
     pub print_z: f32,
+    /// Where this layer's plastic starts, in millimetres. A bead spans
+    /// `bottom_z..print_z`, which is what gives the preview its thickness.
+    pub bottom_z: f32,
     /// Index of the layer's first move in [`Toolpath::moves`].
     pub first_move: u32,
     /// How many moves belong to this layer.
@@ -141,6 +144,11 @@ impl ToolpathLayer {
     pub fn range(&self) -> std::ops::Range<usize> {
         let start = self.first_move as usize;
         start..start + self.move_count as usize
+    }
+
+    /// Height of this layer's plastic, in millimetres.
+    pub fn height_mm(&self) -> f32 {
+        (self.print_z - self.bottom_z).max(0.0)
     }
 }
 
@@ -187,18 +195,39 @@ impl Toolpath {
         min.is_finite().then_some((min, max))
     }
 
-    /// The moves of the first `layers` layers, in print order.
+    /// The moves visible when `layers` layers are shown, in print order.
     ///
     /// A preview that draws every layer of a tall print is a solid block: the layer
     /// range is how a slicer shows what is inside. Clamped, so a caller can pass a
     /// counter without bounds-checking it.
-    pub fn moves_in_layers(&self, layers: usize) -> &[ToolpathMove] {
+    ///
+    /// Selection is **by height**, not by position in the table: a plate is sliced
+    /// object by object, so two cubes print 100 layers each and the table holds 200
+    /// entries that climb to 20 mm twice. Showing "the first 50 entries" would show one
+    /// cube and hide the other; showing "everything up to this height" shows both, the
+    /// way a layer slider does.
+    pub fn visible_moves(&self, layers: usize) -> impl Iterator<Item = &ToolpathMove> + '_ {
         let layers = layers.min(self.layers.len());
-        let end = match layers.checked_sub(1).and_then(|last| self.layers.get(last)) {
-            Some(layer) => layer.first_move as usize + layer.move_count as usize,
-            None => 0,
+        let top = match layers.checked_sub(1).and_then(|last| self.layers.get(last)) {
+            Some(layer) => layer.print_z,
+            None => -1.0,
         };
-        &self.moves[..end.min(self.moves.len())]
+        self.moves
+            .iter()
+            .filter(move |bead| self.layer_z(bead.layer) <= top + 1e-4)
+    }
+
+    /// The print height of a layer, or 0 for an index the table does not hold.
+    pub fn layer_z(&self, layer: u32) -> f32 {
+        self.layers
+            .get(layer as usize)
+            .map(|layer| layer.print_z)
+            .unwrap_or(0.0)
+    }
+
+    /// The layer a bead belongs to, for its `bottom_z`/`print_z` span.
+    pub fn layer(&self, layer: u32) -> Option<&ToolpathLayer> {
+        self.layers.get(layer as usize)
     }
 
     /// Which roles actually appear, for a legend that does not list empty categories.
@@ -241,6 +270,7 @@ mod tests {
             }
             layers.push(ToolpathLayer {
                 print_z: layer as f32 * 0.2 + 0.2,
+                bottom_z: layer as f32 * 0.2,
                 first_move,
                 move_count: 2,
             });
@@ -277,14 +307,54 @@ mod tests {
     #[test]
     fn a_layer_limit_returns_the_first_layers_in_print_order() {
         let toolpath = toolpath();
-        assert_eq!(toolpath.moves_in_layers(0).len(), 0);
-        assert_eq!(toolpath.moves_in_layers(1).len(), 2);
-        assert_eq!(toolpath.moves_in_layers(2).len(), 4);
+        assert_eq!(toolpath.visible_moves(0).count(), 0);
+        assert_eq!(toolpath.visible_moves(1).count(), 2);
+        assert_eq!(toolpath.visible_moves(2).count(), 4);
         assert_eq!(
-            toolpath.moves_in_layers(99).len(),
+            toolpath.visible_moves(99).count(),
             toolpath.move_count(),
             "a limit past the end clamps instead of panicking"
         );
+    }
+
+    #[test]
+    fn two_stacks_sharing_heights_are_shown_together() {
+        // A plate is sliced object by object: cube A's 3 layers then cube B's 3 layers,
+        // the same heights again. A layer limit is a height, so half the table shows
+        // what is printed up to that height on *both* objects.
+        let one_stack = toolpath();
+        let mut two_stacks = one_stack.clone();
+        for layer in 0..3u32 {
+            let first_move = two_stacks.moves.len() as u32;
+            for _ in 0..2 {
+                let mut bead = bead(layer, ToolpathRole::OuterWall);
+                bead.start.x += 50.0;
+                bead.end.x += 50.0;
+                two_stacks.moves.push(bead);
+            }
+            two_stacks.layers.push(ToolpathLayer {
+                print_z: layer as f32 * 0.2 + 0.2,
+                bottom_z: layer as f32 * 0.2,
+                first_move,
+                move_count: 2,
+            });
+        }
+        assert_eq!(two_stacks.layer_count(), 6);
+        assert_eq!(
+            two_stacks.visible_moves(1).count(),
+            4,
+            "one layer of height means one layer of each object"
+        );
+        assert_eq!(two_stacks.visible_moves(3).count(), 12);
+    }
+
+    #[test]
+    fn a_layer_knows_its_own_thickness() {
+        let toolpath = toolpath();
+        assert!((toolpath.layers[0].height_mm() - 0.2).abs() < 1e-5);
+        assert!((toolpath.layers[2].print_z - 0.6).abs() < 1e-5);
+        assert_eq!(toolpath.layer(1).map(|layer| layer.bottom_z), Some(0.2));
+        assert!(toolpath.layer(99).is_none());
     }
 
     #[test]
@@ -292,6 +362,7 @@ mod tests {
         let toolpath = Toolpath {
             layers: vec![ToolpathLayer {
                 print_z: 0.2,
+                bottom_z: 0.0,
                 first_move: 0,
                 move_count: 1,
             }],
