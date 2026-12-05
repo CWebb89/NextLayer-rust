@@ -20,12 +20,86 @@ use std::fmt;
 use std::path::Path;
 use std::time::Instant;
 
-use hfw_config::{Bundle, PrinterConfig};
+use hfw_config::{Bundle, Kind, PrinterConfig};
 use hfw_engine::{MeshTransform, PlateOrder, Settings};
 use hfw_gcode::VerifyReport;
 use hfw_mesh::{Mesh, Point3, Triangle};
 use hfw_plate::{Plate, PlateError};
 use nextlayer_core::{Document, ModelMesh, Object, Toolpath};
+
+/// A preset bundle the interface can offer: what machines, processes and materials
+/// it holds, and how to resolve one of each into a [`Profile`].
+///
+/// This exists so the application never names a preset by guesswork and never keeps
+/// its own copy of a bundle's contents: the list comes from HFW, and resolving a
+/// selection is HFW's own layering.
+pub struct PresetLibrary {
+    root: std::path::PathBuf,
+    bundle: Bundle,
+}
+
+impl PresetLibrary {
+    /// Indexes a bundle directory (or one sectioned vendor file).
+    pub fn discover(root: impl AsRef<Path>) -> Result<Self, SliceError> {
+        let root = root.as_ref().to_path_buf();
+        let bundle = Bundle::discover(&root).map_err(SliceError::Config)?;
+        Ok(Self { root, bundle })
+    }
+
+    /// The directory the presets came from, for the panel.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Machine names, in the bundle's order.
+    pub fn machines(&self) -> Vec<String> {
+        self.bundle
+            .names(Kind::Machine)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Process (print settings) names.
+    pub fn processes(&self) -> Vec<String> {
+        self.bundle
+            .names(Kind::Process)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Filament names.
+    pub fn filaments(&self) -> Vec<String> {
+        self.bundle
+            .names(Kind::Filament)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Layers one machine, process and material into a profile.
+    pub fn resolve(
+        &self,
+        machine: &str,
+        process: &str,
+        filament: &str,
+    ) -> Result<Profile, SliceError> {
+        let loaded = self
+            .bundle
+            .load(machine, process, filament)
+            .map_err(SliceError::Config)?;
+        Profile::from_config(loaded.into_config())
+    }
+}
+
+impl std::fmt::Debug for PresetLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PresetLibrary")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Everything a slice needs that is not geometry: the printer, the process and the
 /// material, resolved from a preset bundle.
@@ -92,6 +166,31 @@ impl Profile {
     /// Layer height, in millimetres.
     pub fn layer_height_mm(&self) -> f64 {
         self.config.layer_height
+    }
+
+    /// The plate this profile prints on, in millimetres: `(width, depth)`.
+    ///
+    /// The application's frame has its origin at the plate's front-left corner, which
+    /// is the frame a profile's `bed_shape` uses. A profile that centres its origin
+    /// instead (`origin_center`) cannot be drawn by this viewport yet, so it is
+    /// refused with a message rather than sliced in the wrong frame.
+    pub fn bed_mm(&self) -> Result<(f32, f32), SliceError> {
+        if self.config.origin_center {
+            return Err(SliceError::Profile(format!(
+                "'{}' centres its bed origin; this viewport draws beds from the front-left \
+                 corner, so the frame would disagree with the G-code",
+                self.config.name
+            )));
+        }
+        let width = self.config.bed_x;
+        let depth = self.config.bed_y;
+        if !(width.is_finite() && depth.is_finite() && width > 0.0 && depth > 0.0) {
+            return Err(SliceError::Profile(format!(
+                "'{}' has no usable bed size ({width} x {depth} mm)",
+                self.config.name
+            )));
+        }
+        Ok((width as f32, depth as f32))
     }
 
     /// How to name this profile in the interface: machine / process / material.
@@ -626,6 +725,38 @@ mod tests {
             message.contains("bed") || message.contains("outline"),
             "unexpected error: {message}"
         );
+    }
+
+    #[test]
+    fn the_library_lists_the_bundle_and_resolves_a_selection() {
+        let library = PresetLibrary::discover(fixtures().join("bundle")).expect("bundle");
+        assert!(library.machines().contains(&"Demo Klipper 220".to_string()));
+        assert!(library.machines().contains(&"Demo Orca 350".to_string()));
+        assert_eq!(library.processes().len(), 1);
+        assert_eq!(library.filaments().len(), 1);
+
+        let profile = library
+            .resolve(DEMO_MACHINE, DEMO_PROCESS, DEMO_FILAMENT)
+            .expect("the demo machine resolves");
+        assert_eq!(profile.bed_mm().expect("a plate"), (220.0, 220.0));
+
+        let big = library
+            .resolve("Demo Orca 350", DEMO_PROCESS, DEMO_FILAMENT)
+            .expect("the orca machine resolves");
+        assert_eq!(
+            big.bed_mm().expect("a plate"),
+            (350.0, 350.0),
+            "the bed has to follow the profile"
+        );
+    }
+
+    #[test]
+    fn resolving_an_unknown_preset_is_a_readable_error() {
+        let library = PresetLibrary::discover(fixtures().join("bundle")).expect("bundle");
+        let error = library
+            .resolve("No Such Machine", DEMO_PROCESS, DEMO_FILAMENT)
+            .expect_err("nothing resolves");
+        assert!(error.to_string().contains("machine"), "error was {error}");
     }
 
     #[test]

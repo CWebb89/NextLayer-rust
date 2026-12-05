@@ -161,9 +161,14 @@ impl Document {
         self.bed
     }
 
-    /// Adopts a plate from the printer profile. Not an undoable edit.
+    /// Adopts a plate from the printer profile. Not an undoable edit — but it does
+    /// bump the revision, because a slice of a 220 mm plate is not a slice of a
+    /// 350 mm one: any preview or G-code computed before the change is stale.
     pub fn set_bed(&mut self, bed: Bed) {
-        self.bed = bed;
+        if self.bed != bed {
+            self.bed = bed;
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     /// The objects, in plate order.
@@ -616,6 +621,24 @@ mod tests {
         assert_eq!(document.revision(), after_add + 2);
         document.redo();
         assert_eq!(document.revision(), after_add + 3);
+    }
+
+    #[test]
+    fn changing_the_bed_counts_as_a_change_but_not_an_undo_step() {
+        let (mut document, _id) = document_with_cube();
+        let revision = document.revision();
+        let depth = document.undo_depth();
+
+        document.set_bed(Bed::new(350.0, 350.0));
+        assert_eq!(document.revision(), revision + 1, "a new plate is a change");
+        assert_eq!(document.undo_depth(), depth, "but not an edit to undo");
+
+        document.set_bed(Bed::new(350.0, 350.0));
+        assert_eq!(
+            document.revision(),
+            revision + 1,
+            "setting the same plate again is not a change"
+        );
     }
 
     #[test]

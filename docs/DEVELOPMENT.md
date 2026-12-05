@@ -37,13 +37,14 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **173** — `nextlayer-core` (bed, document, placement,
-undo, revision, toolpath data) 30, `nextlayer-viewport` (camera, projection,
+Expected test count today: **179** — `nextlayer-core` (bed, document, placement,
+undo, revision, toolpath data) 31, `nextlayer-viewport` (camera, projection,
 picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU layout, bead
-geometry) 23, `nextlayer-hfw` (import, units, slicing, preview conversion,
-progress, cancellation, G-code verification) 24, and `nextlayer-desktop` (GPUI
-input, shortcuts, selection, gizmo drag, body drag, edit keys, bed following,
-import placement, slice panel, preview state) 43 plus its transform panel 8.
+geometry) 23, `nextlayer-hfw` (import, units, slicing, preview conversion, preset
+library, progress, cancellation, G-code verification) 26, and
+`nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo drag, body drag, edit
+keys, bed following, import placement, slice panel, preset selection, preview
+state) 46 plus its transform panel 8.
 
 The `nextlayer-hfw` suite takes ~20 s because six of its tests really slice: HFW's
 cost is roughly triangles x layers. They use this repository's `fixtures/`
@@ -70,9 +71,15 @@ checkout — only the pinned HFW revision, which Cargo fetches from GitHub.
    that object's planning (HFW's progress granularity); it prevents the file being
    written.
 
-The profile is the demo bundle in `fixtures/bundle` (`Demo Klipper 220` / `0.20mm
-Demo` / `Demo PLA`). Point `NEXTLAYER_BUNDLE` at another bundle directory to slice
-with different presets; profile *selection* is Stage 7.
+The profile comes from the bundle in `fixtures/bundle` (`Demo Klipper 220` /
+`0.20mm Demo` / `Demo PLA`). Point `NEXTLAYER_BUNDLE` at another bundle directory to
+slice with different presets.
+
+**Choosing a profile:** the three rows above the Slice button cycle the bundle's
+machines, processes and filaments with `‹ ›`. Change the machine to `Demo Orca 350`
+and the plate grows to 350 x 350 mm in the viewport — the plate comes from the
+profile, not from a constant. Changing a preset drops the preview and marks a
+finished slice stale.
 
 Headless alternative, for the same code path without the window:
 
@@ -213,9 +220,9 @@ EOF
   undo/redo, slicing through HFW to verified G-code saved as a file, and a toolpath
   preview drawn from the planned beads with a layer range.
 - Translate is the only gizmo mode; rotation and scale are numeric fields.
-- Slicing uses the demo preset bundle in `fixtures/bundle`; profile selection, a
-  file dialog for saving, travel moves in the preview, a layer *slider* and project
-  files are still missing.
+- The profile is chosen from a preset bundle by cycling three rows; the plate
+  follows the chosen machine. A file dialog for saving, travel moves in the preview,
+  a layer *slider*, a real settings UI and project files are still missing.
 - Cancel stops between objects, not mid-object (HFW's progress granularity).
 - `Cargo.lock` is kept (binary workspace): versions are deliberate.
 - The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is

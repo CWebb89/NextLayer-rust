@@ -8,6 +8,7 @@ checkout.
 | `models/cone.stl` | 20 mm cone, 106 triangles | HFW `fixtures/cone.stl` |
 | `models/cube_20mm_binary.stl` | 20 mm binary STL cube, 12 triangles | HFW `fixtures/cube_20mm_binary.stl` |
 | `bundle/machine/demo.json` | machine preset `Demo Klipper 220` (220 x 220 bed) | HFW `fixtures/bundle/machine/demo.json` |
+| `bundle/machine/orca.json` | machine preset `Demo Orca 350` (350 x 350 bed) | HFW `fixtures/bundle/machine/orca.json` |
 | `bundle/process/demo.json` | process preset `0.20mm Demo` | HFW `fixtures/bundle/process/demo.json` |
 | `bundle/filament/demo.json` | filament preset `Demo PLA` | HFW `fixtures/bundle/filament/demo.json` |
 

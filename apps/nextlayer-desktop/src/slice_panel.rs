@@ -26,10 +26,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Task, Window, div, rgb,
+    StatefulInteractiveElement, Styled, Task, Window, div, px, rgb,
 };
-use nextlayer_core::Document;
-use nextlayer_hfw::slice::{Profile, SliceResult, slice_document_with_progress};
+use nextlayer_core::{Bed, Document};
+use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_with_progress};
 
 use crate::preview::ToolpathState;
 
@@ -61,10 +61,36 @@ pub fn default_bundle() -> PathBuf {
     }
 }
 
+/// Which of the three presets a selector row changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetKind {
+    Machine,
+    Process,
+    Filament,
+}
+
+impl PresetKind {
+    /// Row label.
+    pub fn label(self) -> &'static str {
+        match self {
+            PresetKind::Machine => "Machine",
+            PresetKind::Process => "Process",
+            PresetKind::Filament => "Filament",
+        }
+    }
+}
+
 pub struct SlicePanel {
     document: Entity<Document>,
     /// Where a finished preview goes: the viewport draws it.
     preview: Entity<ToolpathState>,
+    /// The bundle the interface offers. Until a settings UI exists (Stage 7B) its
+    /// three name lists are cycled with `‹ ›` next to the Slice button.
+    library: Result<PresetLibrary, String>,
+    /// Names of the three chosen presets, inside `library`.
+    machine: String,
+    process: String,
+    filament: String,
     /// The profile to slice with, or why it could not be loaded.
     profile: Result<Profile, String>,
     state: State,
@@ -120,34 +146,115 @@ struct Done {
 impl SlicePanel {
     /// Builds the panel and resolves the profile from the shipped bundle.
     pub fn new(
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
         document: Entity<Document>,
         preview: Entity<ToolpathState>,
     ) -> Self {
-        let profile = Profile::from_bundle(
-            default_bundle(),
-            DEFAULT_MACHINE,
-            DEFAULT_PROCESS,
-            DEFAULT_FILAMENT,
-        )
-        .map_err(|error| error.to_string());
-        Self::with_profile(document, preview, profile)
-    }
-
-    /// A panel that slices with an already-resolved profile, for the tests.
-    fn with_profile(
-        document: Entity<Document>,
-        preview: Entity<ToolpathState>,
-        profile: Result<Profile, String>,
-    ) -> Self {
-        Self {
+        let library = PresetLibrary::discover(default_bundle()).map_err(|error| error.to_string());
+        // Start on the demo preset when the bundle has it, otherwise on the first of
+        // each list: a bundle is somebody's, and guessing a name it does not contain
+        // would make the panel look broken.
+        let (machine, process, filament) = match &library {
+            Ok(library) => (
+                pick(&library.machines(), DEFAULT_MACHINE),
+                pick(&library.processes(), DEFAULT_PROCESS),
+                pick(&library.filaments(), DEFAULT_FILAMENT),
+            ),
+            Err(_) => (
+                DEFAULT_MACHINE.to_string(),
+                DEFAULT_PROCESS.to_string(),
+                DEFAULT_FILAMENT.to_string(),
+            ),
+        };
+        let profile = library.as_ref().map_err(Clone::clone).and_then(|library| {
+            library
+                .resolve(&machine, &process, &filament)
+                .map_err(|error| error.to_string())
+        });
+        let mut panel = Self {
             document,
             preview,
+            library,
+            machine,
+            process,
+            filament,
             profile,
             state: State::Idle,
             saved_path: None,
             save_error: None,
+        };
+        panel.adopt_bed(cx);
+        panel
+    }
+
+    /// Puts the resolved profile's plate into the document.
+    ///
+    /// This is the loop D30 promised: the plate the viewport draws is the plate the
+    /// profile prints on. A profile whose bed cannot be expressed is left unresolved
+    /// rather than drawn in the wrong frame.
+    fn adopt_bed(&mut self, cx: &mut Context<Self>) {
+        let Ok(profile) = &self.profile else {
+            return;
+        };
+        match profile.bed_mm() {
+            Ok((width, depth)) => {
+                let bed = Bed::new(width, depth);
+                self.document.update(cx, |document, cx| {
+                    if document.bed() != bed {
+                        document.set_bed(bed);
+                        cx.notify();
+                    }
+                });
+            }
+            Err(error) => {
+                self.profile = Err(error.to_string());
+            }
         }
+    }
+
+    /// Moves one preset selection by `step` places, wrapping, and re-resolves.
+    ///
+    /// Re-resolving resizes the plate and drops the preview: a slice of the previous
+    /// profile is not a slice of this one.
+    pub fn cycle_preset(&mut self, kind: PresetKind, step: i32, cx: &mut Context<Self>) {
+        let Ok(library) = &self.library else {
+            return;
+        };
+        let (names, current) = match kind {
+            PresetKind::Machine => (library.machines(), &mut self.machine),
+            PresetKind::Process => (library.processes(), &mut self.process),
+            PresetKind::Filament => (library.filaments(), &mut self.filament),
+        };
+        if names.is_empty() {
+            return;
+        }
+        let index = names.iter().position(|name| name == current).unwrap_or(0) as i32;
+        let next = (index + step).rem_euclid(names.len() as i32) as usize;
+        *current = names[next].clone();
+
+        self.profile = library
+            .resolve(&self.machine, &self.process, &self.filament)
+            .map_err(|error| error.to_string());
+        self.saved_path = None;
+        self.save_error = None;
+        self.state = State::Idle;
+        self.preview.update(cx, |preview, cx| {
+            preview.clear();
+            cx.notify();
+        });
+        self.adopt_bed(cx);
+        cx.notify();
+    }
+
+    /// The three chosen preset names. The panel renders the fields directly, so this
+    /// accessor exists for the tests that check what a selector row moved to.
+    #[cfg(test)]
+    pub fn preset_names(&self) -> (String, String, String) {
+        (
+            self.machine.clone(),
+            self.process.clone(),
+            self.filament.clone(),
+        )
     }
 
     /// The profile the panel will slice with, for the panel and the status bar.
@@ -388,6 +495,16 @@ pub fn gcode_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{stem}.gcode"))
 }
 
+/// The preferred name if the bundle has it, else the first one it does have.
+fn pick(names: &[String], preferred: &str) -> String {
+    names
+        .iter()
+        .find(|name| name.as_str() == preferred)
+        .or_else(|| names.first())
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// One clickable chip, same look as the viewport toolbar.
 fn chip(label: &'static str, enabled: bool) -> impl IntoElement {
     div()
@@ -399,6 +516,70 @@ fn chip(label: &'static str, enabled: bool) -> impl IntoElement {
         .text_xs()
         .cursor_pointer()
         .child(label)
+}
+
+impl SlicePanel {
+    /// `Machine  ‹ Demo Klipper 220 ›`, with the arrows cycling the bundle.
+    fn preset_row(&self, kind: PresetKind, name: &str, cx: &Context<Self>) -> impl IntoElement {
+        let available = self.library.as_ref().is_ok();
+        let step = |direction: i32| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _window, cx| {
+                this.cycle_preset(kind, direction, cx);
+                cx.notify();
+            })
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(
+                div()
+                    .w(px(56.0))
+                    .text_xs()
+                    .text_color(rgb(TEXT_DIM))
+                    .child(kind.label()),
+            )
+            .child(
+                div()
+                    .id(("preset-prev", kind as usize))
+                    .px_1()
+                    .rounded_sm()
+                    .bg(rgb(if available {
+                        BUTTON_ACTIVE_BG
+                    } else {
+                        BUTTON_BG
+                    }))
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .cursor_pointer()
+                    .child("‹")
+                    .on_click(step(-1)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(rgb(if available { TEXT } else { ERROR_TEXT }))
+                    .child(name.to_string()),
+            )
+            .child(
+                div()
+                    .id(("preset-next", kind as usize))
+                    .px_1()
+                    .rounded_sm()
+                    .bg(rgb(if available {
+                        BUTTON_ACTIVE_BG
+                    } else {
+                        BUTTON_BG
+                    }))
+                    .text_xs()
+                    .text_color(rgb(TEXT))
+                    .cursor_pointer()
+                    .child("›")
+                    .on_click(step(1)),
+            )
+    }
 }
 
 impl Render for SlicePanel {
@@ -416,8 +597,12 @@ impl Render for SlicePanel {
             .py_2()
             .border_t_1()
             .border_color(rgb(BORDER))
-            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child("Slice"))
+            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child("Profile"))
+            .child(self.preset_row(PresetKind::Machine, &self.machine, cx))
+            .child(self.preset_row(PresetKind::Process, &self.process, cx))
+            .child(self.preset_row(PresetKind::Filament, &self.filament, cx))
             .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(profile))
+            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child("Slice"))
             .child(
                 div()
                     .flex()
@@ -711,6 +896,97 @@ mod tests {
             !window.read(|panel, _| panel.is_running()),
             "still running: {status}"
         );
+    }
+
+    #[test]
+    fn the_panel_starts_on_the_demo_presets_and_the_bed_they_print_on() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (window, _preview) = open_panel(&mut app, document.clone());
+
+        let (names, bed, label) = window.read(|panel, cx| {
+            (
+                panel.preset_names(),
+                document.read(cx).bed(),
+                panel.profile_label(),
+            )
+        });
+        assert_eq!(names.0, DEFAULT_MACHINE);
+        assert_eq!(names.1, DEFAULT_PROCESS);
+        assert_eq!(names.2, DEFAULT_FILAMENT);
+        assert_eq!(
+            (bed.width_mm, bed.depth_mm),
+            (220.0, 220.0),
+            "the plate has to come from the profile, not from a constant"
+        );
+        assert!(label.contains("Demo Klipper 220"), "label was {label}");
+    }
+
+    #[test]
+    fn cycling_the_machine_resizes_the_plate_to_that_printer() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+
+        window.update(|panel, _window, cx| {
+            panel.cycle_preset(PresetKind::Machine, 1, cx);
+        });
+
+        let (machine, bed, label) = window.read(|panel, cx| {
+            (
+                panel.preset_names().0,
+                document.read(cx).bed(),
+                panel.profile_label(),
+            )
+        });
+        assert_ne!(machine, DEFAULT_MACHINE, "the selector did not move");
+        assert_eq!(machine, "Demo Orca 350");
+        assert_eq!(
+            (bed.width_mm, bed.depth_mm),
+            (350.0, 350.0),
+            "the plate did not follow the profile"
+        );
+        assert!(label.contains("Demo Orca 350"), "label was {label}");
+    }
+
+    #[test]
+    fn cycling_drops_a_preview_because_it_belongs_to_the_old_profile() {
+        use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, preview) = open_panel(&mut app, document.clone());
+
+        app.update(|cx| {
+            preview.update(cx, |preview, cx| {
+                preview.set(Toolpath {
+                    layers: vec![ToolpathLayer {
+                        print_z: 0.2,
+                        first_move: 0,
+                        move_count: 1,
+                    }],
+                    moves: vec![ToolpathMove {
+                        start: glam::Vec3::new(10.0, 10.0, 0.2),
+                        end: glam::Vec3::new(20.0, 10.0, 0.2),
+                        width_start_mm: 0.45,
+                        width_end_mm: 0.45,
+                        role: ToolpathRole::OuterWall,
+                        layer: 0,
+                    }],
+                });
+                cx.notify();
+            });
+        });
+
+        window.update(|panel, _window, cx| {
+            panel.cycle_preset(PresetKind::Process, 1, cx);
+        });
+        app.update(|cx| {
+            assert!(
+                preview.read(cx).toolpath().is_none(),
+                "the preview survived a profile change"
+            );
+        });
     }
 
     #[test]

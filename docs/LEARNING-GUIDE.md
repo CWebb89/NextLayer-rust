@@ -198,6 +198,17 @@ The gizmo's handles are sized from the camera so they look the same at any zoom,
 and picking compares screen pixels (9 px from a line), which is why a handle is
 equally easy to grab when you are zoomed out.
 
+## Where a print's settings come from
+
+A slicer does not invent numbers: a **preset bundle** is a directory of machine,
+process and material presets, and resolving one of each gives a `PrinterConfig`. The
+application asks HFW for the list of names, resolves the three chosen ones, and takes
+the plate size from the result — so the bed on screen is the bed the G-code is
+written for. Changing the machine to a 350 mm printer grows the plate.
+
+The profile is resolved once per selection and handed to the slice worker as a
+snapshot: changing presets while a job runs cannot change the job.
+
 ## How the toolpath preview is drawn
 
 A finished slice leaves two things: a G-code file, and a **plan** —

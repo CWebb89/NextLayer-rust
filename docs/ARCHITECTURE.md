@@ -136,6 +136,21 @@ Typed numbers and stepper buttons call the same `Document::set_placement`, so th
 panel, the gizmo and (Stage 5) HFW's `Plate::set_placement` see one transform per
 object and one undo entry per edit.
 
+### Profiles, and the plate they print on
+
+```
+PresetLibrary::discover(fixtures/bundle | $NEXTLAYER_BUNDLE)
+  ├─ machines() / processes() / filaments()      Bundle::names, for the selector rows
+  └─ resolve(machine, process, filament)         Bundle::load -> PrinterConfig -> Profile
+       └─ Profile::bed_mm()                      bed_x x bed_y from the profile
+            └─ Document::set_bed(Bed::new(w, d)) the plate the viewport draws
+```
+
+The panel shows the three chosen names and cycles them with `‹ ›`. A profile with a
+centred origin (`origin_center`) is refused with a message rather than sliced in a
+frame the viewport cannot draw. Changing a preset clears the preview and bumps the
+document revision, so a finished slice is marked stale.
+
 ### Slicing from the panel (Stage 5B)
 
 ```
@@ -313,12 +328,12 @@ is safe Rust.
 
 ## Verification today
 
-- **173 tests** (`cargo test --workspace`): bed/document/placement/undo/toolpath
-  data (30), camera/presets/projection/picking/gizmo and bed-drag maths (45), scene,
+- **179 tests** (`cargo test --workspace`): bed/document/placement/undo/toolpath
+  data (31), camera/presets/projection/picking/gizmo and bed-drag maths (45), scene,
   GPU layout and bead geometry (23), HFW import + slicing + preview conversion +
-  progress/cancellation + G-code verification (24), GPUI input, shortcuts,
-  selection, gizmo drag, body drag, edit keys, import placement, numeric fields,
-  slice panel and preview state (51).
+  preset library + progress/cancellation + G-code verification (26), GPUI input,
+  shortcuts, selection, gizmo drag, body drag, edit keys, import placement, numeric
+  fields, slice panel, preset selection and preview state (54).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a

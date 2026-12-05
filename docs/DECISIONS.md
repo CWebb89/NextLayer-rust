@@ -628,3 +628,35 @@ Cost: the preview is rebuilt on every slice (no incremental update), and a large
 (500k beads) becomes 3M vertices — fine for wgpu, but the scene is re-uploaded when
 the layer range changes. The fix, if it ever matters, is a vertex buffer per layer
 range or an index range, not a new design.
+
+## D35 — The profile comes from a bundle, and the plate follows it
+
+`nextlayer_hfw::slice::PresetLibrary` wraps `hfw_config::Bundle`: it lists the
+machines, processes and filaments the bundle holds (`Bundle::names`) and resolves one
+of each into a `Profile` (`Bundle::load`). The slice panel starts on the demo preset if
+the bundle has it, else on the first name in each list, and three `‹ name ›` rows
+cycle the lists.
+
+Two behaviours matter more than the widget:
+
+- **The plate follows the profile.** `Profile::bed_mm()` reads `bed_x`/`bed_y` from
+  the resolved `PrinterConfig`, and the panel pushes it into
+  `Document::set_bed`. This closes the loop D30 opened: before this, nothing set the
+  document's bed from a profile, so the drawn plate and the sliced plate agreed only
+  by both being 220 mm. A test changes the machine to `Demo Orca 350` and asserts the
+  document's plate becomes 350 x 350.
+- **A profile whose frame cannot be drawn is refused, not approximated.**
+  `origin_center` (a bed whose origin is its middle) is a legal profile and an
+  illegal plate for this viewport, so `bed_mm()` returns an error naming the machine
+  and the panel shows it instead of drawing the wrong frame.
+
+Changing a preset also clears the preview (it belongs to the previous plan and plate)
+and, because `Document::set_bed` bumps the revision, turns a finished slice stale.
+
+Rejected for now: dropdowns and a search box. A bundle has two or three names; cycling
+is honest, keyboard-free and testable. A real settings UI (Stage 7B) replaces it, and
+`PresetLibrary` is the surface it will use.
+
+Cost: the shipped bundle is still the demo one — the panel now *can* choose, but the
+names come from whatever `NEXTLAYER_BUNDLE` (or the checked-in `fixtures/bundle`)
+holds. Pointing it at a real preset library is a run-time matter, not a code change.
