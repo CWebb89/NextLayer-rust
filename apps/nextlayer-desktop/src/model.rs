@@ -1,13 +1,22 @@
-//! Loading a model file.
+//! Opening a file: a model (STL/3MF/OBJ) or a saved project.
 //!
-//! The import itself is HFW's job (`nextlayer-hfw` wraps it). This module only
-//! decides what the object is called and turns an engine error into a message the
-//! status bar can show. The document assigns the id and records the add.
+//! Both go through `nextlayer-hfw`. A project is preferred for `.3mf` because HFW's
+//! project format is a 3MF archive; a plain 3MF mesh fails that read and is imported as
+//! a model instead, so one command line opens either.
 
 use std::path::Path;
 
 use nextlayer_core::ModelMesh;
 use nextlayer_hfw::load_model;
+use nextlayer_hfw::project::{ProjectObject, open_project_default};
+
+/// What a file turned out to be.
+pub enum Opened {
+    /// One mesh, placed by the application on the plate.
+    Model { name: String, mesh: ModelMesh },
+    /// A saved plate: objects with the placements they were saved with.
+    Project(Vec<ProjectObject>),
+}
 
 /// Name to show for a path: the file name, or the whole path if it has none.
 pub fn display_name(path: &Path) -> String {
@@ -21,4 +30,23 @@ pub fn load(path: impl AsRef<Path>) -> Result<(String, ModelMesh), String> {
     let path = path.as_ref();
     let mesh = load_model(path).map_err(|error| error.to_string())?;
     Ok((display_name(path), mesh))
+}
+
+/// Opens a model or a project, deciding by what HFW can read.
+pub fn open(path: impl AsRef<Path>) -> Result<Opened, String> {
+    let path = path.as_ref();
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("3mf"))
+    {
+        match open_project_default(path) {
+            Ok(objects) if !objects.is_empty() => return Ok(Opened::Project(objects)),
+            // Falling through is deliberate: a plain 3MF is a mesh, not a broken
+            // project, and the importer below is the right reader for it.
+            _ => {}
+        }
+    }
+    let (name, mesh) = load(path)?;
+    Ok(Opened::Model { name, mesh })
 }

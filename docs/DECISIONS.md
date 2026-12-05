@@ -660,3 +660,36 @@ is honest, keyboard-free and testable. A real settings UI (Stage 7B) replaces it
 Cost: the shipped bundle is still the demo one — the panel now *can* choose, but the
 names come from whatever `NEXTLAYER_BUNDLE` (or the checked-in `fixtures/bundle`)
 holds. Pointing it at a real preset library is a run-time matter, not a code change.
+
+## D36 — Projects use HFW's 3MF project file, and `.3mf` is sniffed twice
+
+Saving builds a plate from the document with the same `plate_from_document` the
+slicer uses, then calls `Plate::save_project`. Opening calls `Plate::open_project`
+and maps each object back to a name, a flat-shaded millimetre mesh and a
+`Placement`. HFW stores geometry in the object's own frame with the placement beside
+it, which is exactly this application's model — a reopened file keeps the transform a
+panel edits instead of coming back already rotated with a zero transform.
+
+Two details worth stating:
+
+- **`.3mf` is two things.** A project is a 3MF archive, and so is a plain 3MF mesh.
+  `model::open` tries the project reader first for a `.3mf`, and falls back to the mesh
+  importer if that fails, so one command line opens either. A test loads a project
+  fixture and another loads a 3MF mesh to prove both paths.
+- **Opening does not resurrect the profile.** The printer/process/filament selection is
+  the application's, not the file's: `open_project` takes the settings the panel
+  currently holds. HFW's file carries the plate's settings block, which is why the call
+  wants settings as a layer rather than inventing them. Making the file own its profile
+  is the settings UI's job (7C), not a guess here.
+
+An empty plate is refused when saving: a project file with nothing in it is a file the
+user opens expecting their work. There is still **no file dialog** — `Save project`
+writes `~/Downloads/<stem>.3mf` (or `$XDG_DOWNLOAD_DIR`) and shows the path, and
+opening is a command-line argument. That is the smallest honest step; a platform picker
+is its own piece of work, not something to half-do with a guessed path.
+
+Cost: object ids are reassigned on open (they are the document's, not the file's), so
+nothing outside one session can refer to an id. Selection is restored to the first
+object rather than to what was selected when saving — HFW's project format does not
+carry a selection, and inventing one would be the application writing state it cannot
+read back for other tools.

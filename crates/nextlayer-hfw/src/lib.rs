@@ -20,6 +20,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use hfw_mesh::Mesh;
+pub mod project;
 pub mod slice;
 pub mod toolpath;
 

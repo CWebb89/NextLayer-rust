@@ -37,14 +37,14 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **179** — `nextlayer-core` (bed, document, placement,
+Expected test count today: **186** — `nextlayer-core` (bed, document, placement,
 undo, revision, toolpath data) 31, `nextlayer-viewport` (camera, projection,
 picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU layout, bead
 geometry) 23, `nextlayer-hfw` (import, units, slicing, preview conversion, preset
-library, progress, cancellation, G-code verification) 26, and
+library, project save/open, progress, cancellation, G-code verification) 30, and
 `nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo drag, body drag, edit
-keys, bed following, import placement, slice panel, preset selection, preview
-state) 46 plus its transform panel 8.
+keys, bed following, import placement, project opening, slice panel, preset
+selection, preview state) 49 plus its transform panel 8.
 
 The `nextlayer-hfw` suite takes ~20 s because six of its tests really slice: HFW's
 cost is roughly triangles x layers. They use this repository's `fixtures/`
@@ -80,6 +80,20 @@ machines, processes and filaments with `‹ ›`. Change the machine to `Demo Or
 and the plate grows to 350 x 350 mm in the viewport — the plate comes from the
 profile, not from a constant. Changing a preset drops the preview and marks a
 finished slice stale.
+
+## Saving and reopening a plate
+
+1. Import something and move it: `./run.sh ~/dev/HFW/fixtures/cone.stl`, drag it, rotate
+   it in the panel.
+2. Right panel → **Save project**: the panel prints
+   `project saved to /home/<you>/Downloads/cone.3mf`.
+3. Quit, then open that file: `./run.sh ~/Downloads/cone.3mf`. The objects come back
+   with the placements they were saved with, and the first is selected.
+4. A file written by the Qt NextLayer also opens:
+   `./run.sh fixtures/projects/plate-overrides.3mf`.
+
+HFW's project format keeps geometry in the object's own frame and the placement
+beside it, so a reopened object is still editable rather than baked.
 
 Headless alternative, for the same code path without the window:
 

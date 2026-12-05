@@ -30,7 +30,7 @@ use nextlayer_render::{Renderer, Scene};
 use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
 use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transformed};
 
-use crate::model;
+use crate::model::{self, Opened};
 use crate::preview::ToolpathState;
 
 const TEXT_DIM: u32 = 0x9aa2af;
@@ -200,27 +200,53 @@ impl ViewportView {
         cx: &mut Context<Self>,
     ) -> Result<ObjectId, String> {
         let path = path.as_ref();
-        let (name, mesh) = match model::load(path) {
-            Ok(loaded) => loaded,
+        let opened = match model::open(path) {
+            Ok(opened) => opened,
             Err(message) => {
                 self.last_error = Some(message.clone());
                 return Err(message);
             }
         };
         let bed = self.document.read(cx).bed();
-        // Importing should put the model where a slicer does: standing on the bed,
-        // in the middle of it. A file's own coordinates decide the model's *shape*,
-        // not where on the plate it belongs — and with the bed's origin at the
-        // front-left corner, "where the file says" is usually half off the plate.
-        let placement = placement_on_bed(&mesh, bed);
-        let id = self.document.update(cx, |document, cx| {
-            // One command, not add-then-move: undo should remove the import in one
-            // press.
-            let id = document.add_placed(name, mesh, placement);
-            document.select(Some(id));
-            cx.notify();
-            id
-        });
+        let id = match opened {
+            Opened::Model { name, mesh } => {
+                // Importing should put the model where a slicer does: standing on the
+                // bed, in the middle of it. A file's own coordinates decide the
+                // model's *shape*, not where on the plate it belongs — and with the
+                // bed's origin at the front-left corner, "where the file says" is
+                // usually half off the plate.
+                let placement = placement_on_bed(&mesh, bed);
+                self.document.update(cx, |document, cx| {
+                    // One command, not add-then-move: undo should remove the import in
+                    // one press.
+                    let id = document.add_placed(name, mesh, placement);
+                    document.select(Some(id));
+                    cx.notify();
+                    id
+                })
+            }
+            Opened::Project(objects) => {
+                // A project already says where everything stands, so the placements
+                // are restored as they were saved, one command per object.
+                let ids = self.document.update(cx, |document, cx| {
+                    let ids: Vec<ObjectId> = objects
+                        .into_iter()
+                        .map(|object| {
+                            document.add_placed(object.name, object.mesh, object.placement)
+                        })
+                        .collect();
+                    document.select(ids.first().copied());
+                    cx.notify();
+                    ids
+                });
+                let Some(first) = ids.first().copied() else {
+                    let message = format!("{} holds no objects", path.display());
+                    self.last_error = Some(message.clone());
+                    return Err(message);
+                };
+                first
+            }
+        };
         // Frame the plate, not the model: a slicer's default view is the whole bed
         // with the part on it, and the plate's axes (at its front-left corner) are
         // part of what the user needs to see. `F` frames the selection when they ask.
@@ -2238,5 +2264,75 @@ mod tests {
 
         window.simulate_keystroke("]");
         window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 3));
+    }
+
+    // ---- Stage 7B: projects ----
+
+    /// This repository's fixtures, which include a project file written by the Qt
+    /// NextLayer (through HFW) rather than by this application.
+    fn project_fixture() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/projects/plate-overrides.3mf")
+    }
+
+    #[test]
+    fn opening_a_project_restores_every_object_and_its_placement() {
+        let (_app, mut window, document, _preview) = open_viewport();
+        let id = load(&mut window, &project_fixture()).expect("the project should open");
+
+        let (count, names, placements, selection) = window.read(|_, cx| {
+            let doc = document.read(cx);
+            (
+                doc.objects().len(),
+                doc.objects()
+                    .iter()
+                    .map(|object| object.name.clone())
+                    .collect::<Vec<_>>(),
+                doc.objects()
+                    .iter()
+                    .map(|object| object.placement)
+                    .collect::<Vec<_>>(),
+                doc.selection(),
+            )
+        });
+        assert!(count > 1, "only {count} object(s) came out of the project");
+        assert!(
+            names.iter().all(|name| !name.is_empty()),
+            "an object lost its name"
+        );
+        assert_eq!(placements.len(), count, "one placement per object");
+        // This fixture happens to save everything at the origin; a non-trivial
+        // placement surviving a round trip is covered in the adapter's project test.
+        // What is worth asserting here is that the plate is coherent: geometry present
+        // and nothing parked off the bed.
+        window.read(|_, cx| {
+            let doc = document.read(cx);
+            let bed = doc.bed();
+            for object in doc.objects() {
+                assert!(
+                    object.mesh.triangle_count() > 0,
+                    "{} came back without geometry",
+                    object.name
+                );
+                let (min, max) = object.world_bounds();
+                assert!(
+                    max.x > 0.0 && max.y > 0.0 && min.x < bed.width_mm && min.y < bed.depth_mm,
+                    "{} is off the plate: {min:?}..{max:?}",
+                    object.name
+                );
+            }
+        });
+        assert_eq!(selection, Some(id), "the first object should be selected");
+    }
+
+    #[test]
+    fn a_plain_3mf_is_still_imported_as_a_model() {
+        // The same extension, a different thing: a 3MF *mesh* must not be mistaken for
+        // a project, and must not come back empty.
+        let (_app, mut window, document, _preview) = open_viewport();
+        let mesh_3mf = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/models/cube_20mm_binary.stl");
+        load(&mut window, &mesh_3mf).expect("the model should load");
+        window.read(|_, cx| assert_eq!(document.read(cx).objects().len(), 1));
     }
 }

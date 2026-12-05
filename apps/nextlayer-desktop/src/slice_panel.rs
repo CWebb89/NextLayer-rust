@@ -29,6 +29,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Task, Window, div, px, rgb,
 };
 use nextlayer_core::{Bed, Document};
+use nextlayer_hfw::project::save_project;
 use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_with_progress};
 
 use crate::preview::ToolpathState;
@@ -96,6 +97,8 @@ pub struct SlicePanel {
     state: State,
     /// Where the last result was written, if it was saved.
     saved_path: Option<PathBuf>,
+    /// Where the plate was last saved as a project, if it was.
+    saved_project: Option<PathBuf>,
     /// Why the last save failed, until the next attempt.
     save_error: Option<String>,
 }
@@ -181,6 +184,7 @@ impl SlicePanel {
             profile,
             state: State::Idle,
             saved_path: None,
+            saved_project: None,
             save_error: None,
         };
         panel.adopt_bed(cx);
@@ -444,6 +448,32 @@ impl SlicePanel {
         Ok(path)
     }
 
+    /// Saves the plate as a project file, so the session can be reopened.
+    pub fn save_project(&mut self, cx: &App) -> Result<PathBuf, String> {
+        let dir = download_dir();
+        self.save_project_to(&dir, cx)
+    }
+
+    /// Saves into an explicit directory, which is what the tests use.
+    pub fn save_project_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+        let Ok(profile) = self.profile.clone() else {
+            return Err("no profile: cannot write a project yet".to_string());
+        };
+        let stem = self
+            .document
+            .read(cx)
+            .objects()
+            .first()
+            .map(|object| object.name.clone())
+            .unwrap_or_else(|| "plate".to_string());
+        let path = project_path(dir, &stem);
+        let document = self.document.read(cx).clone();
+        save_project(&document, profile.settings(), &path).map_err(|error| error.to_string())?;
+        self.saved_project = Some(path.clone());
+        self.save_error = None;
+        Ok(path)
+    }
+
     /// One line for the shell's status bar.
     pub fn status_text(&self, cx: &App) -> String {
         match &self.state {
@@ -483,6 +513,11 @@ pub fn download_dir() -> PathBuf {
         return PathBuf::from(home).join("Downloads");
     }
     PathBuf::from(".")
+}
+
+/// The file a plate is saved as: the model's stem with `.3mf`.
+pub fn project_path(dir: &Path, name: &str) -> PathBuf {
+    gcode_path(dir, name).with_extension("3mf")
 }
 
 /// The file a design is saved as: the model's stem with `.gcode`.
@@ -634,6 +669,17 @@ impl Render for SlicePanel {
                                 cx.notify();
                             }))
                             .child(chip("Save G-code", can_save)),
+                    )
+                    .child(
+                        div()
+                            .id("slice-save-project")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                if let Err(message) = this.save_project(cx) {
+                                    this.save_error = Some(message);
+                                }
+                                cx.notify();
+                            }))
+                            .child(chip("Save project", true)),
                     ),
             )
             .child(div().text_xs().text_color(rgb(TEXT)).child(status));
@@ -677,6 +723,14 @@ impl Render for SlicePanel {
                     .text_xs()
                     .text_color(rgb(OK_TEXT))
                     .child(format!("saved to {}", path.display())),
+            );
+        }
+        if let Some(path) = &self.saved_project {
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(OK_TEXT))
+                    .child(format!("project saved to {}", path.display())),
             );
         }
         if let Some(error) = &self.save_error {
@@ -990,6 +1044,46 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_project_writes_a_file_that_reopens_with_the_same_objects() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-project-panel-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let path = window.update(|panel, _window, cx| {
+            panel.save_project_to(&dir, cx).expect("saving should work")
+        });
+        assert!(path.exists(), "no project file at {}", path.display());
+        assert_eq!(
+            path.file_name().unwrap().to_string_lossy(),
+            "corner_cube.3mf",
+            "unexpected file name: {}",
+            path.display()
+        );
+
+        // The file is a project HFW can read back, with the object still on it.
+        let objects = nextlayer_hfw::project::open_project_default(&path).expect("reopen");
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].name, "corner_cube.stl");
+        assert!(
+            (objects[0].placement.translation_mm - glam::Vec3::new(60.0, 60.0, 0.0)).length()
+                < 1e-3,
+            "the placement did not survive: {:?}",
+            objects[0].placement.translation_mm
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_gcode_file_name_comes_from_the_model() {
         let dir = Path::new("/tmp/designs");
         assert_eq!(gcode_path(dir, "cone.stl"), dir.join("cone.gcode"));
@@ -998,5 +1092,6 @@ mod tests {
             dir.join("no extension.gcode")
         );
         assert_eq!(gcode_path(dir, ""), dir.join("design.gcode"));
+        assert_eq!(project_path(dir, "cone.stl"), dir.join("cone.3mf"));
     }
 }

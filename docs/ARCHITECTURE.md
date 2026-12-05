@@ -22,7 +22,7 @@ dependency**, so a clone builds on any machine (`DECISIONS.md` D31).
 apps/nextlayer-desktop        GPUI-CE application
 ├── main.rs                   entry point, quit-on-last-window
 ├── app.rs                    window options (title, app id, 1280x800 centred)
-├── model.rs                  load a file through HFW -> name + mesh
+├── model.rs                  opens a model or a project (.3mf tried both ways)
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── preview.rs                the toolpath the panel produced, and which layers show
 ├── shell.rs                  header / Objects | viewport | Transform / status bar
@@ -35,8 +35,8 @@ crates/nextlayer-viewport     camera, presets, projection, screen<->world, gizmo
 crates/nextlayer-render       wgpu pipelines: bed, grid, axes, model mesh, toolpath
                               ribbons, overlay lines
 └── src/shaders/*.wgsl        two small shaders (lit mesh, unlit lines)
-crates/nextlayer-hfw          HFW adapter: import (HFW -> mm triangles) and slicing
-                              (document -> HFW plate -> G-code -> verification)
+crates/nextlayer-hfw          HFW adapter: import, slicing (plate -> G-code ->
+                              verification) and project save/open
 ```
 
 Ownership after Stage 4B: `nextlayer-core::Document` is the single source of truth
@@ -150,6 +150,25 @@ The panel shows the three chosen names and cycles them with `‹ ›`. A profile
 centred origin (`origin_center`) is refused with a message rather than sliced in a
 frame the viewport cannot draw. Changing a preset clears the preview and bumps the
 document revision, so a finished slice is marked stale.
+
+### Projects: the plate as a file (Stage 7B)
+
+```
+Save project ──► project::save_project(&document, profile.settings(), path)
+                   ├─ plate_from_document   the same conversion the slicer uses
+                   └─ Plate::save_project   HFW's 3MF project, placement beside geometry
+
+nextlayer-desktop project.3mf
+  └─ model::open: .3mf -> Plate::open_project -> objects_from_plate
+       ├─ from_mesh(object.mesh())            flat-shaded mm triangles
+       └─ placement_from_hfw(object.placement())
+     fallback: .3mf that is not a project -> the mesh importer
+  └─ Document::add_placed(..) per object      one command each, first one selected
+```
+
+`Save project` writes `~/Downloads/<stem>.3mf` (no file dialog yet) and prints the
+path; opening is the command-line argument. The profile is not carried in the file —
+it belongs to the panel, and opening layers the current settings onto the plate.
 
 ### Slicing from the panel (Stage 5B)
 
@@ -328,12 +347,13 @@ is safe Rust.
 
 ## Verification today
 
-- **179 tests** (`cargo test --workspace`): bed/document/placement/undo/toolpath
+- **186 tests** (`cargo test --workspace`): bed/document/placement/undo/toolpath
   data (31), camera/presets/projection/picking/gizmo and bed-drag maths (45), scene,
   GPU layout and bead geometry (23), HFW import + slicing + preview conversion +
-  preset library + progress/cancellation + G-code verification (26), GPUI input,
-  shortcuts, selection, gizmo drag, body drag, edit keys, import placement, numeric
-  fields, slice panel, preset selection and preview state (54).
+  preset library + project save/open + progress/cancellation + G-code verification
+  (30), GPUI input, shortcuts, selection, gizmo drag, body drag, edit keys, import
+  placement, numeric fields, slice panel, preset selection, project opening and
+  preview state (57).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a

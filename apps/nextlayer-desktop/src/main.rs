@@ -4,7 +4,10 @@
 //! HFW's mesh importer, selection, a translate gizmo, numeric transform fields and
 //! undo. No slicing yet.
 //!
-//! Usage: `nextlayer-desktop [model.stl|.3mf|.obj]`
+//! Usage: `nextlayer-desktop [model.stl|.3mf|.obj | project.3mf]`
+//!
+//! A `.3mf` is read as a project first and as a mesh if that fails, so one command
+//! line opens either.
 
 mod app;
 mod model;
@@ -23,7 +26,7 @@ fn main() {
     if let Some(path) = model.as_ref()
         && (path == "--help" || path == "-h")
     {
-        println!("usage: nextlayer-desktop [model.stl|.3mf|.obj]");
+        println!("usage: nextlayer-desktop [model.stl|.3mf|.obj | project.3mf]");
         return;
     }
 

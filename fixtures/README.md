@@ -11,6 +11,7 @@ checkout.
 | `bundle/machine/orca.json` | machine preset `Demo Orca 350` (350 x 350 bed) | HFW `fixtures/bundle/machine/orca.json` |
 | `bundle/process/demo.json` | process preset `0.20mm Demo` | HFW `fixtures/bundle/process/demo.json` |
 | `bundle/filament/demo.json` | filament preset `Demo PLA` | HFW `fixtures/bundle/filament/demo.json` |
+| `projects/plate-overrides.3mf` | a saved plate with per-object overrides | HFW `fixtures/plate-overrides.3mf` |
 
 The models and presets are copies of test data from HFW
 (<https://github.com/CWebb89/HFW>, MIT OR Apache-2.0). They are data, not source:
