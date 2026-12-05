@@ -1156,7 +1156,7 @@ impl Shell {
                 toast
                     .px(px(Metrics::CONTROL_PADDING_X))
                     .h(px(Metrics::ROW_HEIGHT))
-                    .right(px(12.0))
+                    .max_w(px(460.0))
                     .flex()
                     .items_center()
                     .rounded(px(Metrics::RADIUS_SMALL))

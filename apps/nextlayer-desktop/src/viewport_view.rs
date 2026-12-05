@@ -34,9 +34,9 @@ use crate::model::{self, Opened};
 use crate::preview::ToolpathState;
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
-/// Vertex count of the build plate: a top face and four sides, two triangles each.
+/// Vertex count of the build plate, from the renderer that builds it.
 #[cfg(test)]
-const PLATE_VERTICES: usize = 5 * 6;
+use nextlayer_render::scene::PLATE_VERTICES;
 
 /// Default movement snap, in millimetres. Holding Alt during a drag turns it off.
 pub const SNAP_MM: f32 = 1.0;
@@ -2151,11 +2151,12 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        // The plate's rim is drawn as lines; its far corner sits at the bed's far corner.
         assert!(
             scene
                 .lines
                 .iter()
-                .any(|v| v.position == [350.0, 350.0, 0.0]),
+                .any(|v| v.position[0] > 340.0 && v.position[1] > 340.0),
             "the stage did not grow to the document's bed"
         );
         assert!(

@@ -52,8 +52,21 @@ pub const PLATE_TOP_MM: f32 = -0.03;
 /// How far the grid floats above the plate's face.
 pub const GRID_LIFT_MM: f32 = 0.02;
 
-/// Vertices in the plate: a top face and four sides, two triangles each.
-pub const PLATE_VERTICES: usize = 5 * 6;
+/// How many points the plate's outline is sampled at: four straight sides and four corners of
+/// [`PLATE_CORNER_SEGMENTS`] each.
+pub const PLATE_OUTLINE_POINTS: usize = 4 + 4 * PLATE_CORNER_SEGMENTS;
+/// Vertices in the plate: a top face fanned from its centre, a bevel ring and a side wall.
+pub const PLATE_VERTICES: usize = PLATE_OUTLINE_POINTS * (3 + 6 + 6);
+
+/// The plate's corner radius, and how many segments approximate one corner.
+///
+/// The Qt application's plate is a real printed plate — a rounded rectangle with a chamfered
+/// rim, loaded from the printer profile's own plate mesh. This is that shape generated, so the
+/// plate reads as a plate from any angle rather than as a square of card.
+pub const PLATE_CORNER_MM: f32 = 6.0;
+pub const PLATE_CORNER_SEGMENTS: usize = 8;
+/// How far the rim's chamfer runs in from the plate's edge.
+pub const PLATE_BEVEL_MM: f32 = 1.6;
 
 const BED_COLOR: [f32; 3] = [0.42, 0.45, 0.50];
 const GRID_COLOR: [f32; 3] = [0.20, 0.22, 0.26];
@@ -382,64 +395,80 @@ impl Scene {
         )
     }
 
-    /// The build plate: a slab whose top face is the print surface, and its edges.
+    /// The build plate: a rounded, chamfered slab whose top face is the print surface.
     ///
-    /// The Qt application's plate is a modelled object — a dark PEI top, a side skirt a step
-    /// darker, the plate's own thickness visible from the corner view. Four lines on Z = 0
-    /// read as a wireframe where the other application reads as a machine, which is exactly
-    /// how the two screenshots differed.
+    /// The Qt application's plate is a real printed plate from the printer profile — a rounded
+    /// rectangle with a chamfered rim, so its edge catches light as a second tone and its
+    /// silhouette is not a square. This generates that shape instead of loading a mesh: the
+    /// outline is a rounded rectangle sampled at [`PLATE_OUTLINE_POINTS`] points, the top face
+    /// is fanned from its centre, the chamfer is a ring of quads from the inset top outline
+    /// down to the full outline, and the side wall drops from there.
     ///
-    /// The top face is at Z = 0 because that is where a model rests; `PLATE_THICKNESS_MM`
-    /// hangs below it, so nothing moves when the plate stops being an outline.
+    /// The top face is at `PLATE_TOP_MM` (just under the bed plane, so the grid drawn above
+    /// Z = 0 is not covered) and the slab is `PLATE_THICKNESS_MM` deep.
     pub fn push_bed(&mut self, width_mm: f32, depth_mm: f32) {
-        let (w, d, t) = (width_mm, depth_mm, PLATE_THICKNESS_MM);
-        // Top face, just under the bed plane.
         let top = PLATE_TOP_MM;
-        self.push_quad(
-            Vec3::new(0.0, 0.0, top),
-            Vec3::new(w, 0.0, top),
-            Vec3::new(w, d, top),
-            Vec3::new(0.0, d, top),
-            [0.0, 0.0, 1.0],
-            self.colors.plate,
+        let bottom = top - PLATE_THICKNESS_MM;
+        let outer = rounded_outline(width_mm, depth_mm, PLATE_CORNER_MM, 0.0, top);
+        let inner = rounded_outline(
+            width_mm,
+            depth_mm,
+            PLATE_CORNER_MM - PLATE_BEVEL_MM,
+            PLATE_BEVEL_MM,
+            top,
         );
-        // The four sides, outward-facing so the plate has an edge from a low camera.
-        self.push_quad(
-            Vec3::new(0.0, 0.0, top - t),
-            Vec3::new(w, 0.0, top - t),
-            Vec3::new(w, 0.0, top),
-            Vec3::new(0.0, 0.0, top),
-            [0.0, -1.0, 0.0],
-            self.colors.plate_side,
-        );
-        self.push_quad(
-            Vec3::new(w, 0.0, top - t),
-            Vec3::new(w, d, top - t),
-            Vec3::new(w, d, top),
-            Vec3::new(w, 0.0, top),
-            [1.0, 0.0, 0.0],
-            self.colors.plate_side,
-        );
-        self.push_quad(
-            Vec3::new(w, d, top - t),
-            Vec3::new(0.0, d, top - t),
-            Vec3::new(0.0, d, top),
-            Vec3::new(w, d, top),
-            [0.0, 1.0, 0.0],
-            self.colors.plate_side,
-        );
-        self.push_quad(
-            Vec3::new(0.0, d, top - t),
-            Vec3::new(0.0, 0.0, top - t),
-            Vec3::new(0.0, 0.0, top),
-            Vec3::new(0.0, d, top),
-            [-1.0, 0.0, 0.0],
-            self.colors.plate_side,
-        );
-        // The outline, so the top face's edge stays crisp against the canvas.
-        let corners = [[0.0, 0.0, 0.0], [w, 0.0, 0.0], [w, d, 0.0], [0.0, d, 0.0]];
-        for index in 0..4 {
-            self.push_line(corners[index], corners[(index + 1) % 4], self.colors.bed);
+        let corners = outer.len();
+
+        // Top face: a fan from the middle, one triangle per outline segment.
+        let centre = Vec3::new(width_mm * 0.5, depth_mm * 0.5, top);
+        for index in 0..corners {
+            let a = inner[index];
+            let b = inner[(index + 1) % corners];
+            for position in [centre, a, b] {
+                self.mesh.push(MeshVertex {
+                    position: position.to_array(),
+                    normal: [0.0, 0.0, 1.0],
+                    color: self.colors.plate,
+                });
+            }
+        }
+
+        // The chamfer: from the inset outline down and out to the full outline.
+        for index in 0..corners {
+            let a = inner[index];
+            let b = inner[(index + 1) % corners];
+            let c = outer[(index + 1) % corners];
+            let d = outer[index];
+            let outward = Vec3::new(
+                (a.x + b.x) * 0.5 - width_mm * 0.5,
+                (a.y + b.y) * 0.5 - depth_mm * 0.5,
+                0.0,
+            )
+            .normalize_or_zero();
+            let normal = (outward + Vec3::new(0.0, 0.0, 0.9)).normalize_or_zero();
+            self.push_quad(a, b, c, d, normal.to_array(), self.colors.plate_side);
+        }
+
+        // The side wall.
+        for index in 0..corners {
+            let a = outer[index];
+            let b = outer[(index + 1) % corners];
+            let c = Vec3::new(b.x, b.y, bottom);
+            let d = Vec3::new(a.x, a.y, bottom);
+            let outward = Vec3::new(
+                (a.x + b.x) * 0.5 - width_mm * 0.5,
+                (a.y + b.y) * 0.5 - depth_mm * 0.5,
+                0.0,
+            )
+            .normalize_or_zero();
+            self.push_quad(a, b, c, d, outward.to_array(), self.colors.plate_side);
+        }
+
+        // The rim, drawn as a line so the edge stays crisp against the canvas.
+        for index in 0..corners {
+            let a = outer[index];
+            let b = outer[(index + 1) % corners];
+            self.push_line(a.to_array(), b.to_array(), self.colors.bed);
         }
     }
 
@@ -492,6 +521,34 @@ impl Scene {
             color,
         });
     }
+}
+
+/// A rounded rectangle's outline at `z`, inset by `inset` from the plate's edge, sampled
+/// counter-clockwise from the front-left corner's start.
+fn rounded_outline(width: f32, depth: f32, radius: f32, inset: f32, z: f32) -> Vec<Vec3> {
+    let radius = radius.max(0.1);
+    let (left, right) = (inset, width - inset);
+    let (front, back) = (inset, depth - inset);
+    let mut points = Vec::with_capacity(PLATE_OUTLINE_POINTS);
+    // Corners in anticlockwise order: front-left, front-right, back-right, back-left.
+    let corners = [
+        (left + radius, front + radius, std::f32::consts::PI),
+        (right - radius, front + radius, std::f32::consts::PI * 1.5),
+        (right - radius, back - radius, 0.0),
+        (left + radius, back - radius, std::f32::consts::FRAC_PI_2),
+    ];
+    for (cx, cy, start) in corners {
+        for step in 0..=PLATE_CORNER_SEGMENTS {
+            let angle =
+                start + std::f32::consts::FRAC_PI_2 * step as f32 / PLATE_CORNER_SEGMENTS as f32;
+            points.push(Vec3::new(
+                cx + radius * angle.cos(),
+                cy + radius * angle.sin(),
+                z,
+            ));
+        }
+    }
+    points
 }
 
 /// An axis-aligned cube, each face with its own outward normal.
@@ -794,26 +851,24 @@ mod tests {
     }
 
     #[test]
-    fn bed_outline_is_four_closed_edges_from_the_front_left_corner() {
+    fn the_plate_rim_is_a_closed_rounded_outline_under_the_bed_plane() {
         let mut scene = Scene::default();
         scene.push_bed(220.0, 220.0);
-        assert_eq!(scene.lines.len(), 8, "4 edges x 2 vertices");
+        // The rim is the plate's own outline, sampled: four sides and four corners.
+        assert_eq!(scene.lines.len(), PLATE_OUTLINE_POINTS * 2, "a closed rim");
         for vertex in &scene.lines {
-            assert_eq!(vertex.position[2], 0.0);
+            assert_eq!(vertex.position[2], PLATE_TOP_MM);
             let [x, y, _] = vertex.position;
             assert!((0.0..=220.0).contains(&x), "x left the plate: {x}");
             assert!((0.0..=220.0).contains(&y), "y left the plate: {y}");
         }
+        // Rounded, not square: nothing is drawn at the corner itself.
         assert!(
-            scene.lines.iter().any(|v| v.position == [0.0, 0.0, 0.0]),
-            "the plate must start at the origin"
-        );
-        assert!(
-            scene
+            !scene
                 .lines
                 .iter()
-                .any(|v| v.position == [220.0, 220.0, 0.0]),
-            "the plate must reach its far corner"
+                .any(|v| v.position[0] < 0.5 && v.position[1] < 0.5),
+            "the plate still has square corners"
         );
     }
 
