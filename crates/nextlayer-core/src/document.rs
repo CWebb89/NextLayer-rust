@@ -332,6 +332,28 @@ impl Document {
     /// corner is nudged to 0, a part hanging off the back-right is pulled in by its
     /// overshoot. The height is never touched. Recorded as one `SetPlacement`, so it is
     /// undoable like any other move.
+    /// Auto-orients one object: the lowest pose it can stand in, on the bed, as one command.
+    ///
+    /// Returns whether anything changed. A part already in its best pose is left alone, so a
+    /// press of the tool does not put an empty step in the undo history.
+    pub fn auto_orient(&mut self, id: ObjectId) -> bool {
+        let Some(object) = self.object(id) else {
+            return false;
+        };
+        let Some(placement) = crate::orient::auto_orient(&object.mesh, object.placement) else {
+            return false;
+        };
+        self.set_placement(id, placement)
+    }
+
+    /// Auto-orients the selection, if there is one.
+    pub fn auto_orient_selected(&mut self) -> bool {
+        let Some(id) = self.selection else {
+            return false;
+        };
+        self.auto_orient(id)
+    }
+
     pub fn place_on_bed(&mut self, id: ObjectId) -> bool {
         let (low, high) = self.bed.usable();
         let Some(object) = self.object(id) else {

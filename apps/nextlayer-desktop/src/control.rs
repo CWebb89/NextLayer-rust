@@ -79,6 +79,10 @@ pub enum Command {
     Tool(String),
     /// Show the settings page, optionally on one location.
     Settings(Option<String>),
+    /// Auto-orients the selection, as the rail's `autorenew` button does.
+    Orient,
+    /// Turns the selection, in degrees about X, Y and Z.
+    Rotate { x: f32, y: f32, z: f32 },
     /// Puts text in the settings page's search box: the way to photograph or read a
     /// particular row without a pointer.
     Search(String),
@@ -203,6 +207,22 @@ impl Command {
                 Some(rest.to_owned())
             }),
             "search" => Command::Search(need("search")?),
+            "orient" => Command::Orient,
+            "rotate" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 3 {
+                    return Err("rotate wants X Y Z in degrees".to_owned());
+                }
+                let number = |text: &str| {
+                    text.parse::<f32>()
+                        .map_err(|_| format!("'{text}' is not a number"))
+                };
+                Command::Rotate {
+                    x: number(parts[0])?,
+                    y: number(parts[1])?,
+                    z: number(parts[2])?,
+                }
+            }
             "preview" => Command::Preview,
             "frame" => Command::Frame,
             "place-on-bed" => Command::PlaceOnBed,
@@ -239,6 +259,8 @@ impl Command {
             "save-project PATH         write the plate there",
             "settings [LOCATION]       show the settings page",
             "search TEXT               type into the settings page's search box",
+            "orient                    auto-orient the selection: its lowest pose",
+            "rotate X Y Z              turn the selection, in degrees",
             "preview                   back to the model",
             "frame                     frame the plate",
             "place-on-bed              put every object on the plate",

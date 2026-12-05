@@ -1623,3 +1623,50 @@ statuses are caught, and the ignored count test prints the distribution (383 row
 309 applied, 57 missing, 11 n/a, 6 partial). Photographed full size: `Fill pattern
 [partial]` with its value; `Retract length toolchange` reading "not in this engine".
 Gate: 281 tests.
+
+## D62 — Auto-orient: score the overhangs, then the height
+
+**The gap.** The rail had six buttons against Qt's many. Its `autorenew` tool —
+"Auto-orient the selection: lowest, least-supported pose" — was the cheapest real one to
+build, because it needs no engine call: the mesh's own faces say everything.
+
+**The rule, and why it is not "lay it on its largest face".** A slicer's auto-orient
+exists to save support material. So a pose is scored by **the area that would need
+support**, and only then by **height**:
+
+- A face needs support when its world normal points down more steeply than 45° from the
+  bed — the printable overhang limit every profile states.
+- The face the part stands on is excluded; resting on a face is not an overhang.
+- Support and height are compared in that order, never added: they are different
+  quantities (mm² and mm).
+
+That ordering matters on the owner's own fixture. Tipped 90° onto its side, the Benchy is
+**31 mm tall** instead of 48 — a height-only rule would call that better and leave it
+lying down, and the hull's whole side becomes unsupported. On support area, upright wins,
+which is the pose somebody printing a Benchy wants.
+
+Candidates are the model's distinct face directions, grouped at 2.6° and cut to the 24
+largest by area: the rest are cylinder walls and fillets that cannot carry a part. A part
+already in its best pose returns `None`, so pressing the tool does not add an undo step
+that appears to do nothing.
+
+**The trap found while building it.** The first version laid the Benchy on its side
+because it scored height alone — and a test of a *wedge* passed, because for a wedge
+height alone happens to be right. The fixture that exposed it was the real model through
+the window, not the unit tests.
+
+**Second trap.** The fixture box was wound inconsistently (both of its Z faces came out
+pointing +Z), so the face search found three faces where a box has six. `candidates` now
+prefers `mesh.normals` — what the renderer shades with, so "up" means what it looks like —
+and falls back to the cross product only when normals are missing.
+
+**Angles are not glam's Euler order.** `Placement` rebuilds its rotation as
+`Rz·Ry·Rx`; `Quat::to_euler(EulerRot::XYZ)` is not that, and using it drew the part in
+one pose and sliced it in another. `orient::euler_degrees` inverts our own product by
+hand, with a test that every rotation round-trips.
+
+**Verified.** Seven unit tests (face grouping, a slab laid down, a part left alone, a
+wedge, empty mesh, the support rule, the Euler round-trip) and, through the window:
+`rotate 90 0 0` then `orient` puts the Benchy back upright, standing on the plate,
+photographed full size. Two control commands were added to make that checkable:
+`orient` and `rotate X Y Z`. Gate: 290 tests.

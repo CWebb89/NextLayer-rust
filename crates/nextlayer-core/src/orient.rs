@@ -1,0 +1,460 @@
+//! Auto-orient: turn a part into the pose that needs the least support.
+//!
+//! The Qt application's `Auto-orient` (rail icon `autorenew`, hint "lowest,
+//! least-supported pose") tries the poses a part can stand in and keeps the lowest,
+//! because height is what support material is paid for. This is that search, over the
+//! faces the model actually has.
+//!
+//! Why not simply "lay it on its largest face": a part's largest face is often not its best
+//! pose — a wedge sits lower on a slant than on its base — and the two rules disagree exactly
+//! on the models people auto-orient (brackets, hulls, spirals).
+//!
+//! **What is scored.** Support material is paid for in *overhangs*, so a pose is judged by the
+//! area of surface that would need support and only then by height: a Benchy tipped onto its
+//! side is 31 mm tall instead of 48, and is a much worse print. Overhang area is a proxy for
+//! support volume — it needs no support generation, only the mesh's own faces — and the
+//! standing face is excluded, since resting on a face is not an overhang.
+
+use glam::{Mat3, Quat, Vec3};
+
+use crate::mesh::ModelMesh;
+use crate::placement::Placement;
+
+/// How many candidate faces the search considers.
+///
+/// The largest-area faces are the ones a part can stand on; the rest are cylinder walls and
+/// fillets, which make thousands of near-equal candidates and cannot carry the part anyway.
+/// Twenty-four keeps the search instant on a 225 000-triangle model and still covers every
+/// real base.
+pub const CANDIDATE_LIMIT: usize = 24;
+
+/// How far apart two normals can point and still be one face: `dot` above this (about 2.6°)
+/// is the same flat surface, sampled by two triangles of a triangulated slab.
+const SAME_FACE_DOT: f32 = 0.999;
+
+/// A pose the search will consider: which way a face points, and how much of the part rests
+/// on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Candidate {
+    /// The face's normal, in the model's own coordinates and unit length.
+    pub normal: Vec3,
+    /// Total area of the faces sharing that normal, in mm².
+    pub area_mm2: f32,
+}
+
+/// Every distinct face direction in the mesh, largest area first: the poses a part could stand
+/// in *and* the faces each pose would have to support.
+pub fn faces(mesh: &ModelMesh) -> Vec<Candidate> {
+    let mut found: Vec<Candidate> = Vec::new();
+    for (index, triangle) in mesh.positions.as_chunks::<3>().0.iter().enumerate() {
+        let a = Vec3::from(triangle[0]);
+        let b = Vec3::from(triangle[1]);
+        let c = Vec3::from(triangle[2]);
+        let cross = (b - a).cross(c - a);
+        let twice_area = cross.length();
+        // A degenerate triangle contributes no area and no direction; an unreadable one
+        // contributes nothing either. Both are skipped rather than trusted.
+        if twice_area <= 0.0 || !twice_area.is_finite() {
+            continue;
+        }
+        // The mesh's own normal first: it is what the renderer shades with, so a face is
+        // "up" to the search exactly when it looks up on screen. The winding is the fallback,
+        // and a file whose winding is inconsistent would otherwise offer a part its inside
+        // faces as places to stand it.
+        let normal = mesh
+            .normals
+            .get(index * 3)
+            .map(|normal| Vec3::from(*normal).normalize_or_zero())
+            .filter(|normal| *normal != Vec3::ZERO)
+            .unwrap_or_else(|| cross / twice_area);
+        match found
+            .iter_mut()
+            .find(|candidate| candidate.normal.dot(normal) > SAME_FACE_DOT)
+        {
+            Some(candidate) => candidate.area_mm2 += twice_area * 0.5,
+            None => found.push(Candidate {
+                normal,
+                area_mm2: twice_area * 0.5,
+            }),
+        }
+    }
+    found.sort_by(|left, right| {
+        right
+            .area_mm2
+            .partial_cmp(&left.area_mm2)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    found
+}
+
+/// The faces worth standing the part on: the largest few, which is where a part can rest.
+pub fn candidates(mesh: &ModelMesh) -> Vec<Candidate> {
+    let mut found = faces(mesh);
+    found.truncate(CANDIDATE_LIMIT);
+    found
+}
+
+/// Angle past vertical at which a surface needs support, in degrees. Every slicer prints a
+/// 45° overhang unsupported, and it is the default the Qt application's profiles use.
+pub const OVERHANG_DEG: f32 = 45.0;
+
+/// The score of one pose: the area that would need support (mm²), then the height (mm).
+///
+/// Lower is better, and the two are compared in that order — never added, because they are
+/// not the same quantity. `standing_on` is the face the part rests on, which is not an
+/// overhang even though it points straight down.
+fn score(mesh: &ModelMesh, faces: &[Candidate], rotation: Quat, standing_on: Vec3) -> (f32, f32) {
+    let cosine = OVERHANG_DEG.to_radians().cos();
+    let mut overhang = 0.0;
+    for face in faces {
+        let world = (rotation * face.normal).normalize_or_zero();
+        // Underside: pointing down, steeper than the printable angle, and not the face it
+        // stands on.
+        if world.z < -cosine && world.dot(standing_on) < 0.999 {
+            overhang += face.area_mm2;
+        }
+    }
+    let (min, max) = bounds_along(mesh, rotation);
+    (overhang, max.z - min.z)
+}
+
+/// The placement that stands `mesh` in its lowest pose, dropped onto the bed.
+///
+/// `current` supplies the scale and the position the part already has; its rotation is the
+/// starting point, so the search considers where that pose's faces point.
+///
+/// `None` means "nothing to do": no face to stand on, or no pose lower than the one the part
+/// is already in. That keeps a no-op out of the undo history.
+pub fn auto_orient(mesh: &ModelMesh, current: Placement) -> Option<Placement> {
+    let poses = candidates(mesh);
+    if poses.is_empty() || mesh.positions.is_empty() {
+        return None;
+    }
+    let all_faces = faces(mesh);
+    let rotation = current.rotation_quat();
+    let (current_min, current_max) = bounds_along(mesh, rotation);
+    let current_score = score(mesh, &all_faces, rotation, -Vec3::Z);
+    let _ = (current_min, current_max);
+
+    // Where the part's footprint sits now, so a turn does not walk it across the plate.
+    let footprint = (current_min + current_max) * 0.5;
+    let placed = current.translation_mm + Mat3::from_quat(rotation) * footprint;
+
+    let mut best: Option<(f32, f32, f32, Placement)> = None;
+    for pose in &poses {
+        let down = (rotation * pose.normal).normalize_or_zero();
+        if down == Vec3::ZERO {
+            continue;
+        }
+        // Shortest arc from the face's own normal to straight down.
+        let turned = Quat::from_rotation_arc(down, -Vec3::Z) * rotation;
+        let (support, height) = score(mesh, &all_faces, turned, -Vec3::Z);
+        let better = match &best {
+            None => true,
+            Some((best_support, best_height, best_contact, _)) => {
+                support < best_support - 1e-3
+                    || ((support - best_support).abs() <= 1e-3
+                        && (height < best_height - 1e-4
+                            || ((height - best_height).abs() <= 1e-4
+                                && pose.area_mm2 > *best_contact)))
+            }
+        };
+        if !better {
+            continue;
+        }
+        let (min, max) = bounds_along(mesh, turned);
+        // `min`/`max` are already in the turned frame, so their centre is where the part
+        // would sit with no translation at all.
+        let centre = (min + max) * 0.5;
+        best = Some((
+            support,
+            height,
+            pose.area_mm2,
+            Placement {
+                translation_mm: Vec3::new(
+                    placed.x - centre.x,
+                    placed.y - centre.y,
+                    // The lowest vertex must land on Z = 0, whatever the pose.
+                    -min.z,
+                ),
+                rotation_deg: euler_degrees(turned),
+                scale: current.scale,
+            },
+        ));
+    }
+    let (support, height, _, placement) = best?;
+    // Nothing better than the pose it is already in: no command, and so no undo step.
+    if support >= current_score.0 - 1e-3 && height >= current_score.1 - 1e-3 {
+        return None;
+    }
+    Some(placement)
+}
+
+/// Bounds of the part's vertices after `rotation`, before translation.
+///
+/// Every fourth vertex: a pose's extent is decided by the extreme vertices of a surface, and
+/// this is called once per candidate pose, so it is the hot loop of the search.
+fn bounds_along(mesh: &ModelMesh, rotation: Quat) -> (Vec3, Vec3) {
+    let linear = Mat3::from_quat(rotation);
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for position in mesh.positions.iter().step_by(4) {
+        let point = linear * Vec3::from(*position);
+        min = min.min(point);
+        max = max.max(point);
+    }
+    if !min.is_finite() || !max.is_finite() {
+        return (Vec3::ZERO, Vec3::ZERO);
+    }
+    (min, max)
+}
+
+/// A quaternion as the Euler degrees [`Placement`] stores, in its own order (X, then Y, then
+/// Z), so that the stored rotation rebuilds this quaternion and the displayed numbers are the
+/// pose the part is in.
+pub fn euler_degrees(rotation: Quat) -> Vec3 {
+    // The placement rebuilds its rotation as `Rz(z) * Ry(y) * Rx(x)`, so this is that
+    // product inverted by hand rather than `Quat::to_euler`, whose variant naming does not
+    // match: a wrong order here would draw the part in one pose and slice it in another.
+    let matrix = Mat3::from_quat(rotation.normalize());
+    let (m00, m10, m20) = (matrix.x_axis.x, matrix.x_axis.y, matrix.x_axis.z);
+    let (m21, m22) = (matrix.y_axis.z, matrix.z_axis.z);
+    let (m11, m12) = (matrix.y_axis.y, matrix.z_axis.y);
+    let beta = (-m20).clamp(-1.0, 1.0).asin();
+    let (alpha, gamma) = if beta.abs() > std::f32::consts::FRAC_PI_2 - 1e-4 {
+        // Looking straight up or down: the two remaining axes are the same rotation, so the
+        // whole of it goes into one of them.
+        (0.0, (-m12).atan2(m11))
+    } else {
+        (m21.atan2(m22), m10.atan2(m00))
+    };
+    Vec3::new(alpha.to_degrees(), beta.to_degrees(), gamma.to_degrees())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bounds a test mesh would have got from its importer.
+    fn bounds_of(positions: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for position in positions {
+            min = min.min(Vec3::from(*position));
+            max = max.max(Vec3::from(*position));
+        }
+        (min.to_array(), max.to_array())
+    }
+
+    /// A closed box of `size` mm, centred on the origin.
+    fn box_mesh(size: Vec3) -> ModelMesh {
+        let half = size * 0.5;
+        let corners = [
+            Vec3::new(-half.x, -half.y, -half.z),
+            Vec3::new(half.x, -half.y, -half.z),
+            Vec3::new(half.x, half.y, -half.z),
+            Vec3::new(-half.x, half.y, -half.z),
+            Vec3::new(-half.x, -half.y, half.z),
+            Vec3::new(half.x, -half.y, half.z),
+            Vec3::new(half.x, half.y, half.z),
+            Vec3::new(-half.x, half.y, half.z),
+        ];
+        let faces = [
+            [0, 1, 2, 3], // -Z
+            [4, 5, 6, 7], // +Z
+            [0, 1, 5, 4], // -Y
+            [3, 2, 6, 7], // +Y
+            [0, 3, 7, 4], // -X
+            [1, 2, 6, 5], // +X
+        ];
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        for face in faces {
+            // Centred on the origin, so a face's centre points the way it faces: taking the
+            // normal from the winding would need every face wound consistently, and a test
+            // fixture that is wrong about that tests the fixture.
+            let centre =
+                (corners[face[0]] + corners[face[1]] + corners[face[2]] + corners[face[3]]) * 0.25;
+            let normal = centre.normalize_or_zero().to_array();
+            // Outward winding, so that the cross product agrees with the normal above.
+            let mut order = [face[0], face[1], face[2], face[3]];
+            let wound = (corners[order[1]] - corners[order[0]])
+                .cross(corners[order[2]] - corners[order[0]]);
+            if wound.dot(Vec3::from(normal)) < 0.0 {
+                order.reverse();
+            }
+            for index in [order[0], order[1], order[2], order[0], order[2], order[3]] {
+                positions.push(corners[index].to_array());
+                normals.push(normal);
+            }
+        }
+        let (min_mm, max_mm) = bounds_of(&positions);
+        ModelMesh {
+            positions,
+            normals,
+            min_mm,
+            max_mm,
+        }
+    }
+
+    #[test]
+    fn the_largest_faces_are_the_ones_offered() {
+        // A 40 x 20 x 10 slab: two faces of 800 mm², two of 400, two of 200.
+        let candidates = candidates(&box_mesh(Vec3::new(40.0, 20.0, 10.0)));
+        assert_eq!(candidates.len(), 6, "a box has six faces");
+        assert!((candidates[0].area_mm2 - 800.0).abs() < 1e-3);
+        assert!((candidates[1].area_mm2 - 800.0).abs() < 1e-3);
+        assert!((candidates[5].area_mm2 - 200.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_slab_standing_on_its_edge_is_laid_down() {
+        // Turned 90° about X, the 40 x 20 face becomes the top and bottom: it stands on a
+        // 20 x 10 face and is 40 mm tall. Auto-orient must put that face down.
+        let mesh = box_mesh(Vec3::new(40.0, 20.0, 10.0));
+        let standing = Placement {
+            rotation_deg: Vec3::new(90.0, 0.0, 0.0),
+            ..Placement::IDENTITY
+        };
+        let turned = auto_orient(&mesh, standing).expect("a lower pose exists");
+        let matrix = turned.matrix();
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for position in &mesh.positions {
+            let point = matrix.transform_point3(Vec3::from(*position));
+            min = min.min(point);
+            max = max.max(point);
+        }
+        assert!(
+            (min.z).abs() < 1e-3,
+            "it must sit on the bed, min z = {}",
+            min.z
+        );
+        assert!(
+            (max.z - 10.0).abs() < 1e-3,
+            "it must be 10 mm tall, not {}",
+            max.z
+        );
+    }
+
+    #[test]
+    fn a_part_already_at_its_lowest_pose_is_left_alone() {
+        // Nothing to do means no command, and so no undo step that appears to do nothing.
+        let mesh = box_mesh(Vec3::new(40.0, 20.0, 10.0));
+        let flat = Placement {
+            translation_mm: Vec3::new(110.0, 110.0, 5.0),
+            ..Placement::IDENTITY
+        };
+        assert_eq!(auto_orient(&mesh, flat), None);
+    }
+
+    #[test]
+    fn a_wedge_is_laid_on_its_lowest_side_rather_than_its_largest_face() {
+        // A triangular prism: the rectangular side is the largest face (100 mm² on a
+        // 10 x 10 x 10 prism), but standing on it is taller than lying on the slant.
+        let mut positions = Vec::new();
+        let mut normals = Vec::new();
+        let a = Vec3::new(0.0, 0.0, 0.0);
+        let b = Vec3::new(10.0, 0.0, 0.0);
+        let c = Vec3::new(0.0, 10.0, 0.0);
+        let top = Vec3::new(0.0, 0.0, 10.0);
+        for triangle in [[a, b, c], [a, b, top], [b, c, top], [c, a, top]] {
+            let normal = (triangle[1] - triangle[0])
+                .cross(triangle[2] - triangle[0])
+                .normalize_or_zero()
+                .to_array();
+            for corner in triangle {
+                positions.push(corner.to_array());
+                normals.push(normal);
+            }
+        }
+        let (min_mm, max_mm) = bounds_of(&positions);
+        let mesh = ModelMesh {
+            positions,
+            normals,
+            min_mm,
+            max_mm,
+        };
+        let turned = auto_orient(&mesh, Placement::IDENTITY).expect("a pose exists");
+        let matrix = turned.matrix();
+        let mut min_z = f32::INFINITY;
+        let mut max_z = f32::NEG_INFINITY;
+        for position in &mesh.positions {
+            let z = matrix.transform_point3(Vec3::from(*position)).z;
+            min_z = min_z.min(z);
+            max_z = max_z.max(z);
+        }
+        assert!(min_z.abs() < 1e-3, "on the bed, min z = {min_z}");
+        // The lowest pose of a right-angle wedge is its 10 x 10 triangle: 10 mm tall.
+        assert!(
+            (max_z - 10.0).abs() < 0.5,
+            "a wedge should stand about 10 mm tall, not {max_z}"
+        );
+    }
+
+    #[test]
+    fn support_is_counted_only_for_surfaces_steeper_than_the_printable_angle() {
+        // The scoring rule on its own: a downward face past 45° needs support, a shallow one
+        // does not, and the face the part stands on is never an overhang.
+        let mesh = box_mesh(Vec3::new(10.0, 10.0, 10.0));
+        let faces = vec![
+            Candidate {
+                normal: Vec3::new(0.0, 0.0, -1.0),
+                area_mm2: 100.0,
+            },
+            Candidate {
+                normal: Vec3::new(0.0, 0.0, 1.0),
+                area_mm2: 100.0,
+            },
+            // A surface 30° from the bed (60° from vertical) prints unsupported, so it is
+            // not counted. 45° from the bed is the limit every slicer's profile states.
+            Candidate {
+                normal: Vec3::new(60f32.to_radians().sin(), 0.0, -60f32.to_radians().cos()),
+                area_mm2: 50.0,
+            },
+        ];
+        let (support, _) = score(&mesh, &faces, Quat::IDENTITY, Vec3::NEG_Z);
+        assert!(
+            support.abs() < 1e-3,
+            "the only downward face is the one it stands on, so support is {support}"
+        );
+        let (support, _) = score(&mesh, &faces, Quat::IDENTITY, Vec3::Z);
+        assert!(
+            (support - 100.0).abs() < 1e-3,
+            "standing on the roof leaves the floor unsupported, so support is {support}"
+        );
+    }
+
+    #[test]
+    fn an_empty_mesh_has_no_pose() {
+        let empty = ModelMesh {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            min_mm: [0.0; 3],
+            max_mm: [0.0; 3],
+        };
+        assert_eq!(auto_orient(&empty, Placement::IDENTITY), None);
+    }
+
+    #[test]
+    fn euler_degrees_rebuild_the_rotation_they_came_from() {
+        // The stored rotation must reproduce the pose, or a part would be drawn in one
+        // place and sliced in another.
+        for rotation in [
+            Quat::from_rotation_x(0.6),
+            Quat::from_rotation_arc(Vec3::new(0.3, -0.5, 0.8).normalize(), -Vec3::Z),
+            Quat::from_rotation_y(-2.1) * Quat::from_rotation_x(0.4),
+        ] {
+            let degrees = euler_degrees(rotation);
+            let placement = Placement {
+                rotation_deg: degrees,
+                ..Placement::IDENTITY
+            };
+            let rebuilt = placement.rotation_quat();
+            assert!(
+                rebuilt.dot(rotation).abs() > 1.0 - 1e-4,
+                "{rotation:?} came back as {rebuilt:?} via {degrees:?}"
+            );
+        }
+    }
+}

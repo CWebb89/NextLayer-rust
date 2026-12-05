@@ -14,6 +14,7 @@
 pub mod bed;
 pub mod document;
 pub mod mesh;
+pub mod orient;
 pub mod placement;
 pub mod toolpath;
 

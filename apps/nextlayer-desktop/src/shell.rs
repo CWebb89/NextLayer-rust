@@ -1301,6 +1301,30 @@ impl Shell {
                     }))
                     .child(button("rail-bed", "vertical_align_bottom", false)),
             )
+            .when(has_objects, |rail| {
+                // Qt's rail: `autorenew`, "Auto-orient the selection: lowest, least-supported
+                // pose" (`Ctrl+R`). The search is nextlayer-core's `orient` module; a part
+                // already in its best pose is left alone, so a press never adds an undo step
+                // that appears to do nothing.
+                rail.child(
+                    div()
+                        .id("rail-orient")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            let oriented = this.document.update(cx, |document, cx| {
+                                let changed = document.auto_orient_selected();
+                                cx.notify();
+                                changed
+                            });
+                            this.notice = Some(if oriented {
+                                "auto-oriented the selection".to_string()
+                            } else {
+                                "nothing to orient".to_string()
+                            });
+                            cx.notify();
+                        }))
+                        .child(button("rail-orient", "autorenew", false)),
+                )
+            })
             .child(
                 div()
                     .id("rail-copy")
@@ -1958,6 +1982,37 @@ impl Shell {
                 }
                 cx.notify();
                 "ok settings open".to_owned()
+            }
+            Command::Rotate { x, y, z } => {
+                let id = self.document.read(cx).selection();
+                match id {
+                    Some(id) => {
+                        self.document.update(cx, |document, cx| {
+                            let mut placement = document
+                                .selected()
+                                .map(|object| object.placement)
+                                .unwrap_or_default();
+                            placement.rotation_deg = glam::Vec3::new(x, y, z);
+                            document.set_placement(id, placement);
+                            cx.notify();
+                        });
+                        format!("ok rotated to {x:.1},{y:.1},{z:.1}")
+                    }
+                    None => "error nothing is selected".to_owned(),
+                }
+            }
+            Command::Orient => {
+                let oriented = self.document.update(cx, |document, cx| {
+                    let changed = document.auto_orient_selected();
+                    cx.notify();
+                    changed
+                });
+                cx.notify();
+                if oriented {
+                    "ok auto-oriented the selection".to_owned()
+                } else {
+                    "nothing to orient".to_owned()
+                }
             }
             Command::Search(text) => {
                 self.settings_open = true;

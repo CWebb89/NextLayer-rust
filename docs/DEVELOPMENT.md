@@ -534,3 +534,19 @@ and HFW does not implement it. Counts, from an ignored test:
 ```fish
 cargo test -p nextlayer-desktop how_many_rows -- --ignored --nocapture
 ```
+
+## Auto-orienting a part
+
+The rail's `autorenew` button (and the control channel) puts a part in the pose that needs
+the least support, then the lowest one, and drops it on the bed:
+
+```fish
+tools/nl-cockpit cmd "rotate 90 0 0"   # tip the selection onto its side
+tools/nl-cockpit cmd orient            # "ok auto-oriented the selection"
+tools/nl-cockpit shot /tmp/upright.png --crop 700,180,1200,860
+```
+
+It reports `nothing to orient` when the part is already in its best pose — that is not a
+failure, it is why pressing the button does not add an empty undo step. The score is the
+overhang area (faces pointing down past 45°, minus the one it stands on), then the height;
+`DECISIONS.md` D62 says why height alone is the wrong rule.
