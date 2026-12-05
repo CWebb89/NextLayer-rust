@@ -109,18 +109,31 @@ impl Object {
 ///
 /// A command stores both sides of the change, so undoing needs no recomputation
 /// and a drag is a single entry rather than one per mouse move.
+///
+/// Every command names **the plate it edits**. The undo history is the document's, not a
+/// plate's: pressing undo while looking at plate 2 can step back a move made on plate 1, and
+/// it does so on plate 1 — see [`Command::plate`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Move / rotate / scale one object (the whole drag, committed once).
     SetPlacement {
+        plate: PlateId,
         id: ObjectId,
         before: Placement,
         after: Placement,
     },
     /// Add an object (loading a model, duplicating one).
-    Add { object: Object, index: usize },
+    Add {
+        plate: PlateId,
+        object: Object,
+        index: usize,
+    },
     /// Remove an object, remembering it so undo can put it back.
-    Delete { object: Object, index: usize },
+    Delete {
+        plate: PlateId,
+        object: Object,
+        index: usize,
+    },
 }
 
 impl Command {
@@ -132,101 +145,126 @@ impl Command {
             Command::Delete { .. } => "delete",
         }
     }
+
+    /// The plate this command edits.
+    ///
+    /// `index` in `Add`/`Delete` counts positions **within this plate**, and `undo`/`redo`
+    /// resolve this id rather than using whichever plate happens to be active.
+    pub fn plate(&self) -> PlateId {
+        match self {
+            Command::SetPlacement { plate, .. }
+            | Command::Add { plate, .. }
+            | Command::Delete { plate, .. } => *plate,
+        }
+    }
 }
 
-/// What a plate is called and which plate it is, before there is more than one.
+/// Which plate a [`Plate`] is.
 ///
-/// `Document` still holds one plate's objects and bed, so this is the identity half of
-/// multi-plate (D65): every plate has an id and a name, and the name is what the selector and
-/// the slice report say. Moving `objects`/`bed` behind a list of plates is the next step and a
-/// different kind of change — it rewrites the document model rather than adding a field.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// Ids are handed out by the document and never reused, the way [`ObjectId`]s are: an undo
+/// entry outlives the selection that made it, and a plate that is renamed or moved in the
+/// list is still the same plate. `Command` carries one so `undo` can address a plate other
+/// than the active one (D69).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PlateId(u64);
 
 impl PlateId {
     /// The first plate, and the one every document opens with.
     pub const FIRST: Self = Self(1);
 
+    /// The raw number, for display and tests.
     pub fn get(self) -> u64 {
         self.0
+    }
+}
+
+impl Default for PlateId {
+    /// `FIRST`, not the derived `0`: zero is not a plate, and a default that is not a
+    /// real plate is a bug waiting for the first struct that is built with
+    /// `..Default::default()`.
+    fn default() -> Self {
+        Self::FIRST
     }
 }
 
 /// The name a plate has until somebody renames it, as the Qt application's first plate is.
 pub const DEFAULT_PLATE_NAME: &str = "Plate 1";
 
-/// The objects on the plate plus the undo history.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Document {
+/// One plate: what it is called, the bed it sits on, its objects and its selection.
+///
+/// A plate owns its objects, its bed and its selection (D68). The document holds a list of
+/// them and an index saying which is active; commands name a plate, so undo lands on the
+/// plate the edit was made on (D69).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plate {
+    id: PlateId,
+    /// Metadata, not an edit: a name does not change what a slice produces, so neither a
+    /// rename nor anything else here is undoable for the name's sake. Undo reverses
+    /// *edits to the plate*, and renaming the plate is not one.
+    name: String,
+    /// Printer state, not an edit: it comes from the profile, so changing it is not
+    /// something undo should reverse.
+    bed: Bed,
     objects: Vec<Object>,
     selection: Option<ObjectId>,
-    undo: Vec<Command>,
-    redo: Vec<Command>,
-    next_id: u64,
-    /// The plate the objects sit on. Printer state, not an edit: it comes from the
-    /// profile, so changing it is not something undo should reverse.
-    bed: Bed,
-    /// Which plate this document's objects are on, and what it is called.
-    ///
-    /// Both are metadata: a name does not change what a slice produces, so neither is an
-    /// undoable edit and neither bumps the revision. Undo reverses *edits to the plate*, and
-    /// renaming the plate is not one.
-    plate_id: PlateId,
-    plate_name: String,
-    /// Bumped by every applied, undone or redone command.
-    ///
-    /// A slice runs on a snapshot; comparing this counter when the result comes back
-    /// says whether the plate still matches what was sliced, without holding a lock
-    /// on the document for the length of a slice.
-    revision: u64,
 }
 
-impl Document {
-    /// An empty plate.
-    pub fn new() -> Self {
+impl Default for Plate {
+    /// The plate a document opens with: `FIRST`, named, empty.
+    fn default() -> Self {
+        Self::new(PlateId::FIRST, DEFAULT_PLATE_NAME)
+    }
+}
+
+impl Plate {
+    /// An empty plate with an identity and a name.
+    fn new(id: PlateId, name: &str) -> Self {
         Self {
-            next_id: 1,
-            plate_id: PlateId::FIRST,
-            plate_name: DEFAULT_PLATE_NAME.to_owned(),
-            ..Self::default()
+            id,
+            name: name.to_owned(),
+            bed: Bed::default(),
+            objects: Vec::new(),
+            selection: None,
         }
     }
 
-    /// Which plate these objects are on.
-    pub fn plate_id(&self) -> PlateId {
-        self.plate_id
+    /// Which plate this is.
+    pub fn id(&self) -> PlateId {
+        self.id
     }
 
-    /// What that plate is called: what the selector shows and what a report names.
-    pub fn plate_name(&self) -> &str {
-        &self.plate_name
+    /// What it is called: what the selector shows and what a report names.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    /// Renames the plate. Not an undoable edit — a name is not an edit to the plate's
-    /// contents — and an empty name is refused rather than stored, because a nameless plate
-    /// is unclickable.
-    pub fn set_plate_name(&mut self, name: &str) -> bool {
+    /// Renames the plate, trimming the name.
+    ///
+    /// An empty name is refused rather than stored, because a nameless plate is
+    /// unclickable, and so is an unchanged one, so a caller can tell "renamed" from
+    /// "nothing happened".
+    pub fn set_name(&mut self, name: &str) -> bool {
         let name = name.trim();
-        if name.is_empty() || name == self.plate_name {
+        if name.is_empty() || name == self.name {
             return false;
         }
-        self.plate_name = name.to_owned();
+        self.name = name.to_owned();
         true
     }
 
-    /// The plate the objects sit on: size and origin come from the printer profile.
+    /// Size and origin of the bed, from the printer profile.
     pub fn bed(&self) -> Bed {
         self.bed
     }
 
-    /// Adopts a plate from the printer profile. Not an undoable edit — but it does
-    /// bump the revision, because a slice of a 220 mm plate is not a slice of a
-    /// 350 mm one: any preview or G-code computed before the change is stale.
-    pub fn set_bed(&mut self, bed: Bed) {
-        if self.bed != bed {
-            self.bed = bed;
-            self.revision = self.revision.wrapping_add(1);
+    /// Adopts a bed. Returns whether it changed, so the caller can decide whether the
+    /// document's revision has to move.
+    fn set_bed(&mut self, bed: Bed) -> bool {
+        if self.bed == bed {
+            return false;
         }
+        self.bed = bed;
+        true
     }
 
     /// The objects, in plate order.
@@ -239,14 +277,190 @@ impl Document {
         self.objects.iter().find(|object| object.id == id)
     }
 
+    /// The selected id.
+    pub fn selection(&self) -> Option<ObjectId> {
+        self.selection
+    }
+
+    /// Clears the selection when the object it names is no longer on this plate.
+    ///
+    /// A dangling selection is not an error to report; it is a selection the user made and
+    /// an edit they have since undone, so it goes away quietly.
+    fn drop_dangling_selection(&mut self) {
+        if let Some(id) = self.selection
+            && self.object(id).is_none()
+        {
+            self.selection = None;
+        }
+    }
+}
+
+/// The plates plus the undo history.
+///
+/// One plate is what every document holds today; the list and the active index are here so
+/// the document can delegate to it, which is step two (a) of D65. `Command` gaining a
+/// `PlateId` is step two (b) and does not change this shape.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Document {
+    /// Never empty, and `active` always indexes it.
+    plates: Vec<Plate>,
+    /// The plate every operation acts on.
+    active: usize,
+    undo: Vec<Command>,
+    redo: Vec<Command>,
+    next_id: u64,
+    /// The last [`PlateId`] handed out. Ids are never reused, so a command that names a plate
+    /// can never silently address a different one.
+    next_plate_id: u64,
+    /// Bumped by every applied, undone or redone command.
+    ///
+    /// A slice runs on a snapshot; comparing this counter when the result comes back
+    /// says whether the plate still matches what was sliced, without holding a lock
+    /// on the document for the length of a slice.
+    revision: u64,
+}
+
+impl Default for Document {
+    /// A document with one empty plate.
+    ///
+    /// Written out rather than derived: a document with no plates would panic the first
+    /// time anything read one, because the list is never empty.
+    fn default() -> Self {
+        Self {
+            plates: vec![Plate::default()],
+            active: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            next_id: 1,
+            next_plate_id: PlateId::FIRST.get(),
+            revision: 0,
+        }
+    }
+}
+
+impl Document {
+    /// An empty plate.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The plate operations act on.
+    pub fn active_plate(&self) -> &Plate {
+        &self.plates[self.active]
+    }
+
+    /// Every plate, in plate order.
+    pub fn plates(&self) -> &[Plate] {
+        &self.plates
+    }
+
+    /// The plate with this id, if there is one.
+    pub fn plate(&self, id: PlateId) -> Option<&Plate> {
+        self.plates.iter().find(|plate| plate.id() == id)
+    }
+
+    /// Where the active plate sits in [`Document::plates`], for the selector's ordering.
+    pub fn active_plate_index(&self) -> usize {
+        self.active
+    }
+
+    /// Adds an empty plate after the last one and returns its id.
+    ///
+    /// It does **not** become the active plate; the caller decides, because a menu entry that
+    /// adds a plate and leaves you where you are is a choice, not an accident.
+    ///
+    /// It inherits the active plate's bed: a second plate on the same printer is the same size,
+    /// and a plate that silently fell back to the default bed would slice differently from the
+    /// one on screen.
+    ///
+    /// Adding a plate is not an undo step — undo reverses edits *to* a plate, and the list of
+    /// plates is workspace state like the bed — but it does bump the revision, because
+    /// `Slice all plates` would produce something else now.
+    pub fn add_plate(&mut self) -> PlateId {
+        self.next_plate_id += 1;
+        let id = PlateId(self.next_plate_id);
+        let mut plate = Plate::new(id, &format!("Plate {}", self.plates.len() + 1));
+        plate.bed = self.active_plate().bed;
+        self.plates.push(plate);
+        self.revision = self.revision.wrapping_add(1);
+        id
+    }
+
+    /// Switches which plate operations act on. Returns whether the active plate changed.
+    ///
+    /// An unknown id is refused rather than ignored, so a stale selector entry cannot leave the
+    /// document pointing at a plate that is not there.
+    ///
+    /// The switch bumps the revision. A slice result remembers the revision it started at, and
+    /// a result computed for plate 1 shown while plate 2 is open is exactly the trap
+    /// `is_stale` exists to catch — so switching plates has to make it stale.
+    pub fn set_active_plate(&mut self, id: PlateId) -> bool {
+        let Some(index) = self.plates.iter().position(|plate| plate.id() == id) else {
+            return false;
+        };
+        if index == self.active {
+            return false;
+        }
+        self.active = index;
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    fn plate_mut(&mut self) -> &mut Plate {
+        &mut self.plates[self.active]
+    }
+
+    /// Which plate these objects are on.
+    pub fn plate_id(&self) -> PlateId {
+        self.active_plate().id()
+    }
+
+    /// What that plate is called: what the selector shows and what a report names.
+    pub fn plate_name(&self) -> &str {
+        self.active_plate().name()
+    }
+
+    /// Renames the plate. Not an undoable edit — a name is not an edit to the plate's
+    /// contents — and an empty name is refused rather than stored, because a nameless plate
+    /// is unclickable.
+    pub fn set_plate_name(&mut self, name: &str) -> bool {
+        self.plate_mut().set_name(name)
+    }
+
+    /// The plate the objects sit on: size and origin come from the printer profile.
+    pub fn bed(&self) -> Bed {
+        self.active_plate().bed()
+    }
+
+    /// Adopts a plate from the printer profile. Not an undoable edit — but it does
+    /// bump the revision, because a slice of a 220 mm plate is not a slice of a
+    /// 350 mm one: any preview or G-code computed before the change is stale.
+    pub fn set_bed(&mut self, bed: Bed) {
+        if self.plate_mut().set_bed(bed) {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// The objects, in plate order.
+    pub fn objects(&self) -> &[Object] {
+        self.active_plate().objects()
+    }
+
+    /// Look one up by id.
+    pub fn object(&self, id: ObjectId) -> Option<&Object> {
+        self.active_plate().object(id)
+    }
+
     /// The selected object, if the selection still exists.
     pub fn selected(&self) -> Option<&Object> {
-        self.selection.and_then(|id| self.object(id))
+        self.active_plate()
+            .selection()
+            .and_then(|id| self.object(id))
     }
 
     /// The selected id.
     pub fn selection(&self) -> Option<ObjectId> {
-        self.selection
+        self.active_plate().selection()
     }
 
     /// Selects an object (or clears the selection with `None`).
@@ -254,7 +468,8 @@ impl Document {
     /// Selecting an id that is not on the plate clears the selection instead of
     /// remembering a dangling one.
     pub fn select(&mut self, id: Option<ObjectId>) {
-        self.selection = id.filter(|id| self.object(*id).is_some());
+        let known = id.filter(|id| self.object(*id).is_some());
+        self.plate_mut().selection = known;
     }
 
     /// Adds a model as a new object and returns its id. Not selected yet.
@@ -287,8 +502,12 @@ impl Document {
                 Placement::IDENTITY
             },
         };
-        let index = self.objects.len();
-        self.apply(Command::Add { object, index });
+        let index = self.active_plate().objects.len();
+        self.apply(Command::Add {
+            plate: self.plate_id(),
+            object,
+            index,
+        });
         id
     }
 
@@ -303,9 +522,10 @@ impl Document {
             return None;
         }
         self.next_id += 1;
-        let index = self.objects.len();
+        let index = self.active_plate().objects.len();
         let copied_id = copy.id;
         self.apply(Command::Add {
+            plate: self.plate_id(),
             object: copy,
             index,
         });
@@ -314,11 +534,20 @@ impl Document {
 
     /// Removes an object. Returns whether it was on the plate.
     pub fn delete(&mut self, id: ObjectId) -> bool {
-        let Some(index) = self.objects.iter().position(|object| object.id == id) else {
+        let Some(index) = self
+            .active_plate()
+            .objects
+            .iter()
+            .position(|object| object.id == id)
+        else {
             return false;
         };
-        let object = self.objects[index].clone();
-        self.apply(Command::Delete { object, index });
+        let object = self.active_plate().objects[index].clone();
+        self.apply(Command::Delete {
+            plate: self.plate_id(),
+            object,
+            index,
+        });
         true
     }
 
@@ -338,6 +567,7 @@ impl Document {
             return false;
         }
         self.apply(Command::SetPlacement {
+            plate: self.plate_id(),
             id,
             before,
             after: placement,
@@ -359,8 +589,9 @@ impl Document {
     /// fight the user — but it must not let you *slice* one that hangs off the bed and
     /// then blame the engine. This is the check that closes that loop.
     pub fn objects_off_bed(&self) -> Vec<ObjectId> {
-        let (low, high) = self.bed.usable();
-        self.objects
+        let (low, high) = self.active_plate().bed.usable();
+        self.active_plate()
+            .objects
             .iter()
             .filter(|object| {
                 let (min, max) = object.world_bounds();
@@ -400,14 +631,14 @@ impl Document {
 
     /// Auto-orients the selection, if there is one.
     pub fn auto_orient_selected(&mut self) -> bool {
-        let Some(id) = self.selection else {
+        let Some(id) = self.active_plate().selection else {
             return false;
         };
         self.auto_orient(id)
     }
 
     pub fn place_on_bed(&mut self, id: ObjectId) -> bool {
-        let (low, high) = self.bed.usable();
+        let (low, high) = self.active_plate().bed.usable();
         let Some(object) = self.object(id) else {
             return false;
         };
@@ -451,11 +682,12 @@ impl Document {
     /// moves it in X and Y: arranging is a plate operation, not a rotate, and a part that
     /// ends up off the plate should be the part's own check, not this one.
     pub fn arrange_all(&mut self) -> usize {
-        if self.objects.len() < 2 {
+        if self.active_plate().objects.len() < 2 {
             return 0;
         }
-        let (low, high) = self.bed.usable();
+        let (low, high) = self.active_plate().bed.usable();
         let footprints: Vec<crate::orient::Footprint> = self
+            .active_plate()
             .objects
             .iter()
             .map(|object| {
@@ -467,16 +699,18 @@ impl Document {
             })
             .collect();
         let centres = crate::orient::arrange(&footprints, low, high);
+        let plate = self.plate_id();
         // Collect the commands first: building each one reads the object the loop would
         // otherwise hold borrowed while it records the command.
         let mut commands = Vec::new();
-        for (object, centre) in self.objects.iter().zip(centres) {
+        for (object, centre) in self.active_plate().objects.iter().zip(centres) {
             let (min, max) = object.world_bounds();
             let current = glam::Vec2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
             if (current - centre).length() < 1e-3 {
                 continue;
             }
             commands.push(Command::SetPlacement {
+                plate,
                 id: object.id,
                 before: object.placement,
                 after: crate::Placement {
@@ -548,48 +782,61 @@ impl Document {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    /// Applies a command to the plate it names, not to the active one.
+    ///
+    /// The division matters the moment there are two plates: undo is document-wide, so the
+    /// press that takes back a move made on plate 1 usually happens while plate 2 is on
+    /// screen. Resolving `command.plate()` is what keeps that honest.
     fn reapply(&mut self, command: &Command) {
+        // No plate can be removed yet, so this lookup always succeeds; when removal lands,
+        // dropping a plate has to drop its commands with it rather than silently no-op here.
+        let Some(plate) = self
+            .plates
+            .iter_mut()
+            .find(|plate| plate.id() == command.plate())
+        else {
+            return;
+        };
         match command {
             Command::SetPlacement { id, after, .. } => {
-                if let Some(object) = self.objects.iter_mut().find(|object| object.id == *id) {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
                     object.placement = *after;
                 }
             }
-            Command::Add { object, index } => {
-                let index = (*index).min(self.objects.len());
-                self.objects.insert(index, object.clone());
+            Command::Add { object, index, .. } => {
+                let index = (*index).min(plate.objects.len());
+                plate.objects.insert(index, object.clone());
             }
             Command::Delete { object, .. } => {
-                self.objects.retain(|existing| existing.id != object.id);
+                plate.objects.retain(|existing| existing.id != object.id);
             }
         }
-        self.drop_dangling_selection();
+        plate.drop_dangling_selection();
     }
 
     fn revert(&mut self, command: &Command) {
+        let Some(plate) = self
+            .plates
+            .iter_mut()
+            .find(|plate| plate.id() == command.plate())
+        else {
+            return;
+        };
         match command {
             Command::SetPlacement { id, before, .. } => {
-                if let Some(object) = self.objects.iter_mut().find(|object| object.id == *id) {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
                     object.placement = *before;
                 }
             }
             Command::Add { object, .. } => {
-                self.objects.retain(|existing| existing.id != object.id);
+                plate.objects.retain(|existing| existing.id != object.id);
             }
-            Command::Delete { object, index } => {
-                let index = (*index).min(self.objects.len());
-                self.objects.insert(index, object.clone());
+            Command::Delete { object, index, .. } => {
+                let index = (*index).min(plate.objects.len());
+                plate.objects.insert(index, object.clone());
             }
         }
-        self.drop_dangling_selection();
-    }
-
-    fn drop_dangling_selection(&mut self) {
-        if let Some(id) = self.selection
-            && self.object(id).is_none()
-        {
-            self.selection = None;
-        }
+        plate.drop_dangling_selection();
     }
 }
 
@@ -642,6 +889,18 @@ mod plate_tests {
         let second = Document::new();
         first.set_plate_name("left");
         assert_eq!(second.plate_name(), DEFAULT_PLATE_NAME);
+    }
+
+    #[test]
+    fn the_default_plate_id_is_a_real_plate() {
+        // A derived `Default` would hand out id 0, which no plate ever has; the plate list is
+        // never empty, so a default has to be a plate that could exist.
+        assert_eq!(PlateId::default(), PlateId::FIRST);
+        let plate = Plate::default();
+        assert_eq!(plate.id(), PlateId::FIRST);
+        assert_eq!(plate.name(), DEFAULT_PLATE_NAME);
+        assert!(plate.objects().is_empty());
+        assert_eq!(plate.selection(), None);
     }
 }
 
@@ -1009,5 +1268,178 @@ mod tests {
         );
         let height = document.object(id).unwrap().world_height_mm();
         assert!((height - 40.0).abs() < 1e-4, "height was {height}");
+    }
+
+    #[test]
+    fn the_document_reads_and_writes_through_its_active_plate() {
+        // Step two (a) is delegation: every accessor must read the same plate the mutators
+        // write, or the document and its plate can disagree about what is on the bed.
+        let mut document = Document::new();
+        assert_eq!(document.plates().len(), 1, "one plate is what exists today");
+        assert_eq!(document.active_plate().id(), document.plate_id());
+        assert_eq!(document.active_plate().name(), document.plate_name());
+
+        document.set_bed(Bed::new(350.0, 350.0));
+        assert_eq!(document.active_plate().bed(), document.bed());
+
+        let id = document.add("cube.stl", cube_mesh(20.0));
+        assert_eq!(document.active_plate().objects(), document.objects());
+        assert_eq!(document.active_plate().object(id), document.object(id));
+
+        document.select(Some(id));
+        assert_eq!(document.active_plate().selection(), Some(id));
+        assert_eq!(document.selection(), Some(id));
+        assert_eq!(document.selected().map(|object| object.id), Some(id));
+
+        document.set_plate_name("left");
+        assert_eq!(document.active_plate().name(), "left");
+        assert_eq!(document.plate_name(), "left");
+    }
+
+    #[test]
+    fn adding_a_plate_gives_it_its_own_objects_and_the_same_bed() {
+        let mut document = Document::new();
+        document.set_bed(Bed::new(350.0, 350.0));
+        let first = document.add("cup.stl", cube_mesh(20.0));
+
+        let second_plate = document.add_plate();
+        assert_ne!(second_plate, PlateId::FIRST, "a new plate gets a new id");
+        assert_eq!(
+            document.active_plate().id(),
+            PlateId::FIRST,
+            "adding a plate does not switch to it"
+        );
+        let added = document.plate(second_plate).expect("the new plate");
+        assert_eq!(added.name(), "Plate 2");
+        assert_eq!(
+            added.bed(),
+            Bed::new(350.0, 350.0),
+            "a second plate on the same printer is the same size"
+        );
+        assert!(added.objects().is_empty());
+
+        assert!(document.set_active_plate(second_plate));
+        assert!(document.objects().is_empty(), "objects stay on their plate");
+        assert_eq!(document.objects(), [], "plate 2 starts empty");
+        assert_eq!(document.plate(PlateId::FIRST).unwrap().objects().len(), 1);
+        assert!(
+            document
+                .plate(PlateId::FIRST)
+                .unwrap()
+                .object(first)
+                .is_some()
+        );
+
+        document.add("plate-two.stl", cube_mesh(5.0));
+        assert_eq!(document.objects().len(), 1);
+        assert_eq!(
+            document.plate(PlateId::FIRST).unwrap().objects().len(),
+            1,
+            "adding on plate 2 must not touch plate 1"
+        );
+    }
+
+    #[test]
+    fn a_plate_switch_is_refused_when_it_would_change_nothing_or_is_unknown() {
+        let mut document = Document::new();
+        let second_plate = document.add_plate();
+        assert!(document.set_active_plate(second_plate));
+        assert!(
+            !document.set_active_plate(second_plate),
+            "already active: nothing happened"
+        );
+
+        // Ids are per-document, so a plate from another document is an id this one has
+        // never handed out. Refusing it is what stops a stale selector entry pointing at
+        // a plate that is not here.
+        let mut other = Document::new();
+        let foreign = other.add_plate();
+        assert!(!document.set_active_plate(foreign));
+        assert_eq!(document.active_plate().id(), second_plate);
+    }
+
+    #[test]
+    fn every_plate_keeps_its_own_selection() {
+        let mut document = Document::new();
+        let first = document.add("cup.stl", cube_mesh(20.0));
+        document.select(Some(first));
+
+        let second_plate = document.add_plate();
+        document.set_active_plate(second_plate);
+        assert_eq!(document.selection(), None, "plate 2 has its own selection");
+        let second = document.add("plate-two.stl", cube_mesh(5.0));
+        document.select(Some(second));
+
+        document.set_active_plate(PlateId::FIRST);
+        assert_eq!(document.selection(), Some(first));
+    }
+
+    #[test]
+    fn undo_lands_on_the_plate_the_edit_was_made_on() {
+        let mut document = Document::new();
+        let first = document.add("cup.stl", cube_mesh(20.0));
+        let moved = Placement::translated(Vec3::new(20.0, 0.0, 0.0));
+        assert!(document.set_placement(first, moved));
+
+        let second_plate = document.add_plate();
+        assert!(document.set_active_plate(second_plate));
+
+        // Undo is the document's, not the plate's: taking back a move made on plate 1 while
+        // plate 2 is on screen must move the object on plate 1 rather than look for it on the
+        // active plate and quietly do nothing.
+        assert!(document.undo());
+        let plate_one = document.plate(PlateId::FIRST).expect("plate one");
+        assert_eq!(
+            plate_one.object(first).unwrap().placement,
+            Placement::IDENTITY,
+            "undo did not reach the plate the command named"
+        );
+        assert!(document.active_plate().objects().is_empty());
+
+        assert!(document.redo());
+        assert_eq!(
+            document
+                .plate(PlateId::FIRST)
+                .unwrap()
+                .object(first)
+                .unwrap()
+                .placement,
+            moved
+        );
+    }
+
+    #[test]
+    fn undoing_a_delete_restores_into_its_own_plate() {
+        let mut document = Document::new();
+        let first = document.add("cup.stl", cube_mesh(20.0));
+        assert!(document.delete(first));
+
+        let second_plate = document.add_plate();
+        assert!(document.set_active_plate(second_plate));
+        let two = document.add("plate-two.stl", cube_mesh(5.0));
+
+        assert!(document.undo(), "undo the add on plate 2");
+        assert!(document.objects().is_empty());
+        assert!(document.undo(), "undo the delete on plate 1");
+        assert!(
+            document.objects().is_empty(),
+            "the restored object does not belong on the active plate"
+        );
+        let plate_one = document.plate(PlateId::FIRST).expect("plate one");
+        assert_eq!(plate_one.objects().len(), 1);
+        assert_eq!(plate_one.objects()[0].id, first);
+        let _ = two;
+    }
+
+    #[test]
+    fn plates_get_their_own_id_and_a_numbered_name() {
+        let mut document = Document::new();
+        let second_plate = document.add_plate();
+        let third_plate = document.add_plate();
+        assert_ne!(second_plate, third_plate, "ids are never reused");
+        assert_eq!(document.plate(second_plate).unwrap().name(), "Plate 2");
+        assert_eq!(document.plate(third_plate).unwrap().name(), "Plate 3");
+        assert_eq!(document.plates().len(), 3);
+        assert_eq!(document.active_plate_index(), 0);
     }
 }

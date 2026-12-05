@@ -41,7 +41,7 @@ Goal: a bed that reads as a Voron PEI sheet, not a dark rectangle.
 - Done when: the capture shows the picture on the plate, the label reading
   left-to-right from the front, and the icon column.
 
-### 9b · The footer — **S**
+### 9b · The footer — **landed** (D71)
 
 The reference frame measured the Qt footer at y = 1016…1079 with a hairline above it
 (`QT-PARITY-SPEC.md`, "Footer"): 64 px, in every mode, empty until there is something
@@ -54,7 +54,12 @@ D56/D57 correct that.
 - Done when: the capture has the 64 px row with the hairline, and the cost line
   appears once — not twice — after a slice.
 
-### 9c · Settings rows as Qt draws them — **M**, the highest-value row in this plan
+Landed: 64 px, full width under the sidebar as Qt's is, empty before the first slice;
+left reads `~44 min · 8.9 g · 161 layers · 54193 moves · 6152 ms` after a Benchy slice,
+right reads `48.00 mm Z`. The grams come from HFW's deposited volume and the filament
+preset's `filament_density`; with no density there is no grams part rather than a guess.
+
+### 9c · Settings rows as Qt draws them — **landed** (D72, D73), the highest-value row in this plan
 
 Three separate things, worth doing together because they are one screen:
 
@@ -76,7 +81,15 @@ Done when: a capture of Process › Surface shows `Layer height / First layer he
 `gate` still passing; and one stepper changed by clicking `+` reaches the G-code
 (`--slice --save-gcode`, count the Z levels as stage 8B did).
 
-### 9d · Preview chrome — **M**
+Landed (D72, D73, D74): the pages and sections come from `settings-layout.json`
+(`nextlayer_hfw::layout`, gate 352 placed / 31 named-not-placed), the strip is the page row
+with a dot per changed page, and the row is Qt's 227 × 38 cell — steppers, a square checkbox
+for booleans, `mm or %` for unit-or-percentage, bold two-line labels. Still different: enums
+have no vocabulary to choose from in HFW's surface, so they stay text cells; rows keep a fixed
+40 px pitch where Qt's grow; the page row carries Qts `N changed`, revert and search glyphs but
+not the `list` glyph, whose object drawer is stage 11.
+
+### 9d · Preview chrome — **landed** (D75–D78); see FEATURES.md for the two remaining details
 
 Today: `T` and `[`/`]`. Qt: a right column, a slider at the edge, a strip at the
 bottom, and a G-code window.

@@ -7,43 +7,90 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder, px, relative, rgb,
+    App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
+    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px,
+    relative, rgb,
 };
 
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
-use nextlayer_core::{Document, ObjectId};
+use nextlayer_core::{Document, ObjectId, PlateId};
 use nextlayer_viewport::{Projection, ViewPreset};
 
 use crate::control::{Command, ControlServer};
 use crate::icons;
 use crate::preset_card::{PresetCard, PresetCardEvent};
-use crate::preview::ToolpathState;
+use crate::preview::{LayerMode, ToolpathState};
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
 
-/// How many plates a session has.
-///
-/// One: `Document` holds a single bed and a single object list, so multi-plate is not built
-/// (`docs/FEATURES.md`, brief stage 7 item 1). This constant exists so the menus can say so
-/// out loud — `Slice all plates` is disabled *because of this number* — and so that the test
-/// which pins the menus fails the day a second plate becomes possible.
-pub const PLATE_COUNT: usize = 1;
-
-/// The two split buttons over the viewport, and the menu under each chevron.
+/// The menus over the viewport, and the list under the plate selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SplitMenu {
-    /// `Slice plate ▾`: this plate, or every plate (which needs more than one to exist).
+    /// `Slice plate ▾`: this plate, or every plate.
     Slice,
     /// `Export G-code ▾`: write the file, or send it to the printer.
     Export,
-    /// `Plate 1 ▾`: the plate's own actions. With one bed there is a list of one, so this
-    /// menu does the things a plate can have done to it today and says why the rest is off.
+    /// The selector's list: every plate, the active one marked. Qt's `plateList`, which is
+    /// what keeps fourteen plates down to one control on the bar.
+    PlateList,
+    /// `Plate options…`, opened from the bottom of that list the way Qt opens it: the things
+    /// done to a plate rather than to what is on it.
     Plate,
+}
+
+/// Which of the layer slider's two handles a press is moving.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SliderHandle {
+    /// The cut: everything below it is drawn up to this layer.
+    Upper,
+    /// The bottom of the range: everything below it is hidden.
+    Lower,
+}
+
+/// One row of the plate list.
+///
+/// Qt's `plateListEntries` is one row per plate (its name, `active` while it is the one you
+/// are on, `locked` once locks exist) and then `Plate options…` under a rule. No object counts:
+/// the list is for choosing a plate, and Qt does not turn it into a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlateListRow {
+    /// The plate this row switches to; `None` for the options row.
+    plate: Option<PlateId>,
+    label: String,
+    hint: &'static str,
+    /// The plate the window is working on, drawn with a tick.
+    active: bool,
+    /// A rule above this row: Qt puts one before `Plate options…`.
+    separator: bool,
+}
+
+/// The rows the plate selector opens, built from the document so the list cannot disagree
+/// with what the window is working on.
+fn plate_list_rows(document: &Document) -> Vec<PlateListRow> {
+    let active = document.plate_id();
+    let mut rows: Vec<PlateListRow> = document
+        .plates()
+        .iter()
+        .map(|plate| PlateListRow {
+            plate: Some(plate.id()),
+            label: plate.name().to_owned(),
+            hint: if plate.id() == active { "active" } else { "" },
+            active: plate.id() == active,
+            separator: false,
+        })
+        .collect();
+    rows.push(PlateListRow {
+        plate: None,
+        label: "Plate options…".to_owned(),
+        hint: "",
+        active: false,
+        separator: true,
+    });
+    rows
 }
 
 /// A chevron press: open its menu, or shut it if it is already the one open.
@@ -83,36 +130,31 @@ fn split_entries(
                 "slice-all",
                 "Slice all plates",
                 if plates > 1 {
+                    // Two words: "every plate, in order" came out elided as "every plate, i…".
                     "every plate"
                 } else {
                     "only one plate"
                 },
-                has_objects && !running && plates > 1,
+                plates > 1 && has_objects && !running,
             ),
         ],
         SplitMenu::Plate => vec![
-            (
-                "plate-drop",
-                "Drop to bed",
-                "every object on the plate",
-                has_objects,
-            ),
-            (
-                "plate-arrange",
-                "Arrange",
-                "no overlap",
-                has_objects && plates >= 1,
-            ),
+            // Hints are short because they are drawn on one elided line: "every object on
+            // the plate" came out as "every object on the…", which is the same bug D64
+            // recorded when the list was 40 px too narrow.
+            ("plate-drop", "Drop to bed", "the plate", has_objects),
+            ("plate-arrange", "Arrange", "no overlap", has_objects),
             (
                 "plate-add",
                 "Add plate…",
-                "multi-plate",
-                // One bed per document: `PLATE_COUNT` is what says so, and the row is drawn
-                // disabled rather than left out, so the menu names the gap instead of hiding
-                // it. The day a second plate exists, `PLATE_COUNT` changes and this row opens.
-                false,
+                // Live: the document has a plate list, a plate of its own bed and name, and
+                // the window switches to it, as Qt's add does.
+                "same bed",
+                true,
             ),
         ],
+        // The list is built from the document, not from these rows: it is one row per plate.
+        SplitMenu::PlateList => Vec::new(),
         SplitMenu::Export => vec![
             (
                 "export-file",
@@ -174,6 +216,18 @@ pub struct Shell {
     preset_card: Entity<PresetCard>,
     preset_card_open: bool,
     _preset_card_events: Subscription,
+    /// Whether the preview legend is folded away. Qt gives the legend a chevron because the
+    /// card sits over the toolpath it describes (D75).
+    legend_collapsed: bool,
+    /// Where the layer slider's track is on screen, so a pointer position can become a layer.
+    layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Which handle a press on the track is dragging: the cut, or the bottom of the range.
+    layer_drag: Option<SliderHandle>,
+    /// The moves slider's track, for the same reason the layer track is measured (D77).
+    moves_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    moves_drag: Option<SliderHandle>,
+    /// Whether the preview's G-code window is folded away (D78).
+    gcode_collapsed: bool,
     /// The text control channel, when one was asked for.
     control: Option<ControlServer>,
     /// Whether the polling loop for the control channel has been started.
@@ -211,8 +265,14 @@ impl Shell {
         // A gear on a preset row asks for that scope's settings; a panel cannot open a page,
         // so it says so and the window does it.
         let panel_events = cx.subscribe(&slice, |shell, _slice, event, cx| {
-            let PanelEvent::EditScope(scope) = event;
-            let scope = scope.clone();
+            let scope = match event {
+                PanelEvent::EditScope(scope) => scope.clone(),
+                PanelEvent::Sliced(message) => {
+                    shell.notice = Some(message.clone());
+                    cx.notify();
+                    return;
+                }
+            };
             shell
                 .settings
                 .update(cx, |page, cx| page.show_location(&scope, cx));
@@ -267,6 +327,12 @@ impl Shell {
             export_anchor_menu: Default::default(),
             plate_anchor_menu: Default::default(),
             _panel_events: panel_events,
+            legend_collapsed: false,
+            layer_track: Default::default(),
+            layer_drag: None,
+            moves_track: Default::default(),
+            moves_drag: None,
+            gcode_collapsed: false,
             control: None,
             control_polling: false,
             tool_move: false,
@@ -712,6 +778,973 @@ impl Shell {
     /// Text labels rather than glyphs: the Qt cluster is a view cube (top, front, iso, a grid)
     /// and this application has no cube to draw yet, so naming the view is the honest version
     /// of the same control.
+    /// Width of the legend's usage column: `874mm 121.10g` has to fit on one line, or the
+    /// row wraps and the table stops lining up.
+    const USAGE_WIDTH: f32 = 124.0;
+
+    /// A duration as a legend prints it: `3h25m`, `44m12s`, `7s` — no spaces, because the
+    /// time column is narrow (`PreviewLegend.qml`'s own `clock`).
+    fn clock(seconds: f64) -> String {
+        let total = seconds.max(0.0).round() as u64;
+        let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60);
+        if hours > 0 {
+            format!("{hours}h{minutes}m")
+        } else if minutes > 0 {
+            format!("{minutes}m{secs}s")
+        } else {
+            format!("{secs}s")
+        }
+    }
+
+    /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
+    fn legend_length(mm: f64) -> String {
+        if mm < 1000.0 {
+            format!("{mm:.0}mm")
+        } else {
+            format!("{:.2}m", mm / 1000.0)
+        }
+    }
+
+    /// Width of the layer slider, and of its knob: Qt's `gaugeTrack` 5 and `gaugeKnob` 19 in a
+    /// 132 px column, with 16 px of padding at each end of the travel.
+    const SLIDER_WIDTH: f32 = 132.0;
+    const SLIDER_TRACK: f32 = 5.0;
+    const SLIDER_KNOB: f32 = 19.0;
+    const SLIDER_PAD: f32 = 16.0;
+
+    /// Where a handle sits in a track of `height` pixels, measured from the track's top.
+    ///
+    /// `progress` is 0 at the bed and 1 at the top layer, as Qt's `positionOf` has it. The
+    /// travel stops half a knob short at each end so a handle never hangs out of the track.
+    fn handle_top(height: f32, progress: f32) -> f32 {
+        let travel = (height - Self::SLIDER_KNOB - 2.0 * Self::SLIDER_PAD).max(1.0);
+        let progress = progress.clamp(0.0, 1.0);
+        Self::SLIDER_PAD + Self::SLIDER_KNOB / 2.0 + travel * (1.0 - progress)
+            - Self::SLIDER_KNOB / 2.0
+    }
+
+    /// The two handles as fractions of the track, 0 at the bed and 1 at the top layer.
+    ///
+    /// One layer (`top == 0`) puts both handles at the bottom rather than dividing by zero.
+    fn progress_pair(first: usize, last: usize, top: usize) -> (f32, f32) {
+        if top == 0 {
+            return (0.0, 0.0);
+        }
+        (last as f32 / top as f32, first as f32 / top as f32)
+    }
+
+    /// Where a moves-slider handle sits across a track of `width` pixels: Qt's
+    /// `MovesSlider.positionOf`, which stops half a knob short at each end.
+    fn moves_x(width: f32, progress: f32) -> f32 {
+        let usable = (width - Self::SLIDER_KNOB).max(1.0);
+        Self::SLIDER_KNOB / 2.0 + usable * progress.clamp(0.0, 1.0)
+    }
+
+    /// The move a pointer at `x` is over, in the range `0..=top`.
+    fn move_at(x: f32, width: f32, top: usize) -> usize {
+        let usable = (width - Self::SLIDER_KNOB).max(1.0);
+        let offset = (x - Self::SLIDER_KNOB / 2.0).clamp(0.0, usable);
+        (offset / usable * top as f32)
+            .round()
+            .clamp(0.0, top as f32) as usize
+    }
+
+    /// Which moves-slider handle a press at `x` should move: the nearer one.
+    fn moves_handle_at(x: f32, width: f32, first: usize, last: usize) -> SliderHandle {
+        let top = last.max(first);
+        let progress = |value: usize| {
+            if top == 0 {
+                0.0
+            } else {
+                value as f32 / top as f32
+            }
+        };
+        let first_x = Self::moves_x(width, progress(first));
+        let last_x = Self::moves_x(width, progress(last));
+        if (x - last_x).abs() <= (x - first_x).abs() {
+            SliderHandle::Upper
+        } else {
+            SliderHandle::Lower
+        }
+    }
+
+    /// The layer a pointer at `y` (from the track's top) is over, in the range `0..=top`.
+    fn layer_at(y: f32, height: f32, top: usize) -> usize {
+        let travel = (height - Self::SLIDER_KNOB - 2.0 * Self::SLIDER_PAD).max(1.0);
+        let offset = (y - Self::SLIDER_PAD).clamp(0.0, travel);
+        let progress = 1.0 - offset / travel;
+        (progress * top as f32).round().clamp(0.0, top as f32) as usize
+    }
+
+    /// Which handle a press at `y` should move: the nearer of the two.
+    fn handle_at(y: f32, height: f32, first: usize, last: usize) -> SliderHandle {
+        let total = last.max(first);
+        let first_y = Self::handle_top(
+            height,
+            if total == 0 {
+                0.0
+            } else {
+                first as f32 / total as f32
+            },
+        );
+        let last_y = Self::handle_top(
+            height,
+            if total == 0 {
+                0.0
+            } else {
+                last as f32 / total as f32
+            },
+        );
+        if (y - last_y).abs() <= (y - first_y).abs() {
+            SliderHandle::Upper
+        } else {
+            SliderHandle::Lower
+        }
+    }
+
+    /// A mass as the legend's usage column prints it: `818mg` under a gram, `1.24g` over.
+    fn legend_mass(grams: f64) -> String {
+        if grams < 1.0 {
+            format!("{:.0}mg", grams * 1000.0)
+        } else {
+            format!("{grams:.2}g")
+        }
+    }
+
+    /// The preview legend: Qt's right-hand column card over the toolpath (D75).
+    ///
+    /// Rows are the line types this slice actually printed, with what each one contributes;
+    /// a press hides that role and the viewport rebuilds its beads without it. The totals
+    /// are the same numbers the footer's cost line is made from, so the card and the footer
+    /// cannot disagree.
+    fn preview_legend(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let preview = self.preview.read(cx);
+        let slice = self.slice.read(cx);
+        let collapsed = self.legend_collapsed;
+        let stats = preview.role_stats();
+        let density = slice.filament_density();
+        // The share is of the filament each line type lays down: the legend's own volumes,
+        // which are what is on screen, rather than the G-code's estimate of the same thing.
+        let total_mass: f64 = stats
+            .iter()
+            .map(|entry| entry.volume_mm3 / 1000.0 * density.unwrap_or(0.0))
+            .sum();
+        let total_length: f64 = stats.iter().map(|entry| entry.length_mm).sum();
+        // The same arithmetic the footer's cost line uses, from the same result: one number,
+        // one place it is computed.
+        let total_grams = slice
+            .result()
+            .and_then(|result| slice.filament_grams(result));
+        let (filament_mm, seconds, elapsed_ms) = slice
+            .result()
+            .map(|result| (result.filament_mm, result.est_seconds, result.elapsed_ms))
+            .unwrap_or((0.0, 0.0, 0.0));
+
+        let caption = |text: String, colour: u32, bold: bool| {
+            let cell = div()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(colour))
+                .child(text);
+            if bold {
+                cell.font_weight(gpui::FontWeight::BOLD)
+            } else {
+                cell
+            }
+        };
+
+        let mut card = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .text_size(px(TypeScale::CAPTION));
+
+        // Header: `</>`, the view type, and the chevron that folds the card away. The combo
+        // has one entry — the toolpath has no speed/flow bands yet — so it is a label, not a
+        // control that opens a list of one (D75).
+        card = card.child(
+            div()
+                .id("legend-header")
+                .h(px(Metrics::ROW_HEIGHT))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.legend_collapsed = !this.legend_collapsed;
+                    cx.notify();
+                }))
+                .child(caption("</>".to_string(), palette.text_muted, false))
+                .child(div().flex_1().child(caption(
+                    "Feature type".to_string(),
+                    palette.text,
+                    false,
+                )))
+                .child(caption(
+                    if collapsed {
+                        "▸".to_string()
+                    } else {
+                        "▾".to_string()
+                    },
+                    palette.text_dim,
+                    false,
+                )),
+        );
+
+        if !collapsed {
+            // Column headings, as Qt prints them: line type, share, usage.
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pb(px(2.0))
+                    .border_b_1()
+                    .border_color(rgb(palette.edge))
+                    .child(div().flex_1().child(caption(
+                        "Line type".to_string(),
+                        palette.text_muted,
+                        true,
+                    )))
+                    .child(
+                        div()
+                            .w(px(44.0))
+                            .text_align(gpui::TextAlign::Right)
+                            .child(caption("%".to_string(), palette.text_muted, true)),
+                    )
+                    .child(
+                        div()
+                            .w(px(Self::USAGE_WIDTH))
+                            .whitespace_nowrap()
+                            .text_align(gpui::TextAlign::Right)
+                            .child(caption("Usage".to_string(), palette.text_muted, true)),
+                    ),
+            );
+
+            for entry in &stats {
+                let colour = nextlayer_render::scene::role_color(entry.role);
+                let rgb_colour = ((colour[0] * 255.0) as u32) << 16
+                    | ((colour[1] * 255.0) as u32) << 8
+                    | ((colour[2] * 255.0) as u32);
+                let grams = entry.volume_mm3 / 1000.0 * density.unwrap_or(0.0);
+                let share = if total_mass > 0.0 {
+                    grams / total_mass * 100.0
+                } else if total_length > 0.0 {
+                    entry.length_mm / total_length * 100.0
+                } else {
+                    0.0
+                };
+                let usage = if density.is_some() {
+                    format!(
+                        "{} {}",
+                        Self::legend_length(entry.length_mm),
+                        Self::legend_mass(grams)
+                    )
+                } else {
+                    Self::legend_length(entry.length_mm)
+                };
+                let role = entry.role;
+                let label = role.label();
+                card =
+                    card.child(
+                        div()
+                            .id(format!("legend-role-{}", role.index()))
+                            .h(px(Metrics::ROW_HEIGHT))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .opacity(if entry.visible { 1.0 } else { 0.42 })
+                            .hover(|style| style.bg(rgb(palette.surface_high)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                let hidden = !this.preview.read(cx).role_visible(role);
+                                this.preview.update(cx, |preview, cx| {
+                                    preview.set_role_visible(role, hidden);
+                                    cx.notify();
+                                });
+                                cx.notify();
+                            }))
+                            .child(div().flex_none().w(px(8.0)).h(px(8.0)).rounded(px(2.0)).bg(
+                                rgb(if entry.visible {
+                                    rgb_colour
+                                } else {
+                                    palette.text_muted
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(if entry.visible {
+                                        palette.text
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(44.0))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(format!("{share:.1}%")),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(Self::USAGE_WIDTH))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(usage),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(TypeScale::CAPTION))
+                                    .text_align(gpui::TextAlign::Center)
+                                    .text_color(rgb(if entry.visible {
+                                        palette.primary
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(if entry.visible { "◉" } else { "○" }),
+                            ),
+                    );
+            }
+
+            // The totals, in Qt's rows. Cost is a dash because this application has no price
+            // for a material; prepare time is the slice's own elapsed time, not a constant.
+            card = card.child(
+                div()
+                    .pt(px(4.0))
+                    .border_t_1()
+                    .border_color(rgb(palette.edge))
+                    .child(caption(
+                        "Total estimation".to_string(),
+                        palette.text_dim,
+                        true,
+                    )),
+            );
+            let rows = [
+                (
+                    "Total filament",
+                    match total_grams {
+                        Some(grams) => format!("{:.2} m   {grams:.2} g", filament_mm / 1000.0),
+                        None => format!("{:.2} m", filament_mm / 1000.0),
+                    },
+                ),
+                ("Cost", "—".to_string()),
+                ("Prepare time", format!("{elapsed_ms:.0} ms")),
+                ("Model printing time", Self::clock(seconds)),
+                ("Total time", Self::clock(seconds + elapsed_ms / 1000.0)),
+            ];
+            for (label, value) in rows {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().flex_1().child(caption(
+                            label.to_string(),
+                            palette.text_dim,
+                            false,
+                        )))
+                        .child(caption(value, palette.text, true)),
+                );
+            }
+        }
+
+        card
+    }
+
+    /// The preview's layer slider: Qt's vertical track down the right edge of the viewport (D76).
+    ///
+    /// Two handles, the mode chip above them, and each handle carrying its layer number — the
+    /// upper one with the height the model is cut at. A press on the track moves the nearer
+    /// handle and a drag keeps moving it; the G-code marker ticks Qt draws are absent because
+    /// this project has no layer-marker model yet.
+    fn preview_layer_slider(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let preview = self.preview.read(cx);
+        let total = preview
+            .toolpath()
+            .map(|toolpath| toolpath.layer_count())
+            .unwrap_or(0);
+        let first = preview.first_layer();
+        let last = preview.last_layer();
+        let mode = preview.layer_mode();
+        let z = preview.top_layer_z().unwrap_or(0.0);
+        let top = total.saturating_sub(1);
+
+        let chip = div()
+            .id("layer-mode")
+            .w(px(74.0))
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(if mode == LayerMode::Range {
+                palette.edge
+            } else {
+                palette.primary
+            }))
+            .text_size(px(TypeScale::CAPTION))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(rgb(if mode == LayerMode::Range {
+                palette.text_dim
+            } else {
+                palette.primary
+            }))
+            .cursor_pointer()
+            .child(mode.label())
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.preview.update(cx, |preview, cx| {
+                    preview.cycle_layer_mode();
+                    cx.notify();
+                });
+                cx.notify();
+            }));
+
+        // The track reports its own bounds: a pointer position arrives in window coordinates,
+        // and a layer is a fraction of this box, so the box is measured rather than guessed.
+        let bounds = self.layer_track.clone();
+        let total_for_press = total;
+        let mut track = div()
+            .id("layer-track")
+            .relative()
+            .flex_1()
+            .min_h(px(120.0))
+            .w_full()
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    let Some(bounds) = this.layer_track.get() else {
+                        return;
+                    };
+                    let height = f32::from(bounds.size.height);
+                    let y = f32::from(event.position.y - bounds.top());
+                    let (first, last) = {
+                        let preview = this.preview.read(cx);
+                        (preview.first_layer(), preview.last_layer())
+                    };
+                    let handle = Self::handle_at(y, height, first, last);
+                    this.layer_drag = Some(handle);
+                    let layer = Self::layer_at(y, height, total_for_press.saturating_sub(1));
+                    this.preview.update(cx, |preview, cx| {
+                        match handle {
+                            SliderHandle::Upper => preview.set_last_layer(layer),
+                            SliderHandle::Lower => preview.set_first_layer(layer),
+                        }
+                        cx.notify();
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    return;
+                }
+                let Some(handle) = this.layer_drag else {
+                    return;
+                };
+                let Some(bounds) = this.layer_track.get() else {
+                    return;
+                };
+                let height = f32::from(bounds.size.height);
+                let y = f32::from(event.position.y - bounds.top());
+                let top = this
+                    .preview
+                    .read(cx)
+                    .toolpath()
+                    .map(|toolpath| toolpath.layer_count().saturating_sub(1))
+                    .unwrap_or(0);
+                let layer = Self::layer_at(y, height, top);
+                this.preview.update(cx, |preview, cx| {
+                    match handle {
+                        SliderHandle::Upper => preview.set_last_layer(layer),
+                        SliderHandle::Lower => preview.set_first_layer(layer),
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    this.layer_drag = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::canvas(
+                    move |box_, _window, _cx| bounds.set(Some(box_)),
+                    |_bounds, _prepared, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+        track = track
+            .child({
+                let height = self
+                    .layer_track
+                    .get()
+                    .map(|box_| f32::from(box_.size.height));
+                let (upper_top, lower_top, range_height) = match height {
+                    Some(height) => {
+                        let (upper, lower) = Self::progress_pair(first, last, top);
+                        let upper_top = Self::handle_top(height, upper);
+                        let lower_top = Self::handle_top(height, lower);
+                        (upper_top, lower_top, (lower_top - upper_top).max(0.0))
+                    }
+                    None => (Self::SLIDER_PAD, Self::SLIDER_PAD, 0.0),
+                };
+                let _ = lower_top;
+                div()
+                    .absolute()
+                    .top(px(Self::SLIDER_PAD))
+                    .right(px(6.0))
+                    .w(px(Self::SLIDER_TRACK))
+                    .h(px(match height {
+                        Some(height) => (height - 2.0 * Self::SLIDER_PAD).max(1.0),
+                        None => 200.0,
+                    }))
+                    .rounded(px(Self::SLIDER_TRACK / 2.0))
+                    .bg(rgb(palette.surface_high))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px((upper_top - Self::SLIDER_PAD).max(0.0)))
+                            .w(px(Self::SLIDER_TRACK))
+                            .h(px(range_height))
+                            .rounded(px(Self::SLIDER_TRACK / 2.0))
+                            .bg(rgb(palette.primary)),
+                    )
+            })
+            .child({
+                let height = self
+                    .layer_track
+                    .get()
+                    .map(|box_| f32::from(box_.size.height));
+                let (upper_progress, lower_progress) = Self::progress_pair(first, last, top);
+                let (upper_top, lower_top) = match height {
+                    Some(height) => (
+                        Self::handle_top(height, upper_progress),
+                        Self::handle_top(height, lower_progress),
+                    ),
+                    None => (Self::SLIDER_PAD, Self::SLIDER_PAD),
+                };
+                let knob = |id: &'static str, top: f32, filled: bool| {
+                    div()
+                        .id(id)
+                        .absolute()
+                        .top(px(top))
+                        .right(px(0.0))
+                        .w(px(Self::SLIDER_KNOB))
+                        .h(px(Self::SLIDER_KNOB))
+                        .rounded_full()
+                        .bg(rgb(if filled {
+                            palette.primary
+                        } else {
+                            palette.surface_high
+                        }))
+                        .border_2()
+                        .border_color(rgb(palette.edge_strong))
+                };
+                div()
+                    .absolute()
+                    .size_full()
+                    .child(knob("layer-knob-upper", upper_top, true))
+                    .child(knob("layer-knob-lower", lower_top, false))
+                    // Each handle carries its layer, the upper one with the cut height, so the
+                    // control says where you are without looking at the footer.
+                    // Both labels get a height: a text-only box inside an absolute parent
+                    // measured to nothing, and the two lines drew on top of each other (caught
+                    // in a capture).
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px((upper_top - 14.0).max(0.0)))
+                            .right(px(Self::SLIDER_KNOB + 6.0))
+                            .w(px(92.0))
+                            .h(px(40.0))
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(px(17.0))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(palette.text))
+                                    .child(format!("Layer {}", last + 1)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(px(18.0))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text_dim))
+                                    .child(format!("{z:.2} mm")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px((lower_top - 8.0).max(0.0)))
+                            .right(px(Self::SLIDER_KNOB + 6.0))
+                            .w(px(92.0))
+                            .h(px(17.0))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .child(format!("Layer {}", first + 1)),
+                    )
+            });
+
+        div()
+            .absolute()
+            .right(px(4.0))
+            .top(relative(0.10))
+            .h(relative(0.80))
+            .max_h(px(560.0))
+            .w(px(Self::SLIDER_WIDTH))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.0))
+            .child(chip)
+            .child(track)
+    }
+
+    /// The preview's moves slider: Qt's horizontal track along the bottom, scrubbing the moves
+    /// of the cut layer (D77).
+    ///
+    /// The label above its right end reads `Move 40-120 / 555`; the track carries one tick per
+    /// move while a layer has few enough to draw them, and the two handles bound what is drawn.
+    fn preview_moves_slider(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let preview = self.preview.read(cx);
+        let count = preview.cut_layer_moves();
+        let (first, last) = preview.move_range();
+        let top = count.saturating_sub(1);
+        let bounds = self.moves_track.clone();
+        let count_for_press = count;
+
+        let mut track = div()
+            .id("moves-track")
+            .relative()
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(Self::SLIDER_KNOB))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    let Some(bounds) = this.moves_track.get() else {
+                        return;
+                    };
+                    let width = f32::from(bounds.size.width);
+                    let x = f32::from(event.position.x - bounds.left());
+                    let (first, last) = this.preview.read(cx).move_range();
+                    let handle = Self::moves_handle_at(x, width, first, last);
+                    this.moves_drag = Some(handle);
+                    let index = Self::move_at(x, width, count_for_press.saturating_sub(1));
+                    this.preview.update(cx, |preview, cx| {
+                        match handle {
+                            SliderHandle::Upper => preview.set_last_move(index),
+                            SliderHandle::Lower => preview.set_first_move(index),
+                        }
+                        cx.notify();
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    return;
+                }
+                let Some(handle) = this.moves_drag else {
+                    return;
+                };
+                let Some(bounds) = this.moves_track.get() else {
+                    return;
+                };
+                let width = f32::from(bounds.size.width);
+                let x = f32::from(event.position.x - bounds.left());
+                let top = this.preview.read(cx).cut_layer_moves().saturating_sub(1);
+                let index = Self::move_at(x, width, top);
+                this.preview.update(cx, |preview, cx| {
+                    match handle {
+                        SliderHandle::Upper => preview.set_last_move(index),
+                        SliderHandle::Lower => preview.set_first_move(index),
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    this.moves_drag = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::canvas(
+                    move |box_, _window, _cx| bounds.set(Some(box_)),
+                    |_bounds, _prepared, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+
+        // The track, measured so the handles can be placed; one frame of lag, as on the layer
+        // slider.
+        let width = self
+            .moves_track
+            .get()
+            .map(|box_| f32::from(box_.size.width));
+        let (first_progress, last_progress) = match top {
+            0 => (0.0, 0.0),
+            _ => (first as f32 / top as f32, last as f32 / top as f32),
+        };
+        let (first_x, last_x) = match width {
+            Some(width) => (
+                Self::moves_x(width, first_progress),
+                Self::moves_x(width, last_progress),
+            ),
+            None => (Self::SLIDER_KNOB / 2.0, Self::SLIDER_KNOB / 2.0),
+        };
+        track = track
+            .child(
+                div()
+                    .absolute()
+                    .left(px(Self::SLIDER_KNOB / 2.0))
+                    .right(px(Self::SLIDER_KNOB / 2.0))
+                    .top(px((Self::SLIDER_KNOB - Self::SLIDER_TRACK) / 2.0))
+                    .h(px(Self::SLIDER_TRACK))
+                    .rounded(px(Self::SLIDER_TRACK / 2.0))
+                    .bg(rgb(palette.surface_high))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px((first_x - Self::SLIDER_KNOB / 2.0).max(0.0)))
+                            .top(px(0.0))
+                            .w(px((last_x - first_x).max(0.0)))
+                            .h(px(Self::SLIDER_TRACK))
+                            .rounded(px(Self::SLIDER_TRACK / 2.0))
+                            .bg(rgb(palette.primary)),
+                    ),
+            )
+            .child({
+                let knob = |id: &'static str, left: f32, filled: bool| {
+                    div()
+                        .id(id)
+                        .absolute()
+                        .left(px((left - (Self::SLIDER_KNOB - 4.0) / 2.0).max(0.0)))
+                        .top(px(2.0))
+                        .w(px(Self::SLIDER_KNOB - 4.0))
+                        .h(px(Self::SLIDER_KNOB - 4.0))
+                        .rounded_full()
+                        .bg(rgb(if filled {
+                            palette.primary
+                        } else {
+                            palette.surface_high
+                        }))
+                        .border_2()
+                        .border_color(rgb(palette.edge_strong))
+                };
+                div()
+                    .absolute()
+                    .size_full()
+                    .child(knob("moves-knob-lower", first_x, false))
+                    .child(knob("moves-knob-upper", last_x, true))
+            });
+
+        let label = format!("Move {}-{} / {count}", first + 1, last + 1);
+        div()
+            .absolute()
+            .left(px(Metrics::SPACING))
+            .right(px(Self::SLIDER_WIDTH + Metrics::SPACING + 8.0))
+            .bottom(px(Metrics::SPACING))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
+                    .child(label),
+            )
+            .child(track)
+    }
+
+    /// The preview's G-code window: Qt's 330 px card with numbered monospace lines and the
+    /// line that starts the layer the model is cut at, boxed (D78).
+    ///
+    /// The text is the file the verifier accepted — the same bytes a save writes — and the
+    /// box marks the `;LAYER_CHANGE` that begins the cut layer. HFW's result carries no
+    /// move→line table, so "the line for this move" is not available; the layer's own marker
+    /// is, and pretending otherwise would be a highlight with no source.
+    fn preview_gcode_window(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let slice = self.slice.read(cx);
+        let layer = self.preview.read(cx).last_layer();
+        let marker = slice.layer_line(layer);
+        let collapsed = self.gcode_collapsed;
+        // Six lines: the marker and what follows it. A taller window pushed the card into the
+        // camera cluster below, which a capture showed clipping it.
+        let lines = 6;
+        let from = marker.map(|line| line.saturating_sub(1)).unwrap_or(0);
+        let numbered = slice.gcode_lines(from, lines);
+        let total = slice.gcode_line_count();
+        let mut card = div()
+            .id("gcode-window")
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(8.0));
+        card = card.child(
+            div()
+                .id("gcode-header")
+                .h(px(28.0))
+                .px(px(12.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.gcode_collapsed = !this.gcode_collapsed;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_muted))
+                        .child("</>"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(TypeScale::CAPTION))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(palette.text))
+                        .child("G-code"),
+                )
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .child(if collapsed { "▸" } else { "▾" }),
+                ),
+        );
+        if !collapsed {
+            card = card.child(div().px(px(12.0)).pt(px(4.0)).flex().flex_col().children(
+                numbered.into_iter().map(|(number, line)| {
+                    let is_marker = marker == Some(number - 1);
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .when(is_marker, |row| {
+                            row.px(px(4.0))
+                                .rounded(px(2.0))
+                                .border_1()
+                                .border_color(rgb(palette.edge_strong))
+                        })
+                        .child(
+                            div()
+                                .w(px(52.0))
+                                .text_align(gpui::TextAlign::Right)
+                                .text_size(px(TypeScale::CAPTION - 2.0))
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!("{number}")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .text_size(px(TypeScale::CAPTION - 2.0))
+                                .text_color(rgb(if is_marker {
+                                    palette.primary
+                                } else {
+                                    palette.text_dim
+                                }))
+                                .child(line.to_owned()),
+                        )
+                }),
+            ));
+            card = card.child(
+                div()
+                    .px(px(12.0))
+                    .pt(px(4.0))
+                    .text_size(px(TypeScale::CAPTION - 3.0))
+                    .text_color(rgb(palette.text_muted))
+                    .child(match marker {
+                        Some(line) => format!("layer {} · line {} of {total}", layer + 1, line + 1),
+                        None => "no layer marker".to_string(),
+                    }),
+            );
+        }
+        card
+    }
+
+    /// Qt's `rightStack`: the legend and the G-code window stacked in one column at the
+    /// viewport's right edge, clear of the layer slider and of the camera cluster (D75–D78).
+    ///
+    /// One column rather than two absolutes: the second card used to be placed against the
+    /// window's bottom and disappeared behind the first, which is what a capture showed.
+    fn preview_right_column(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .right(px(Self::SLIDER_WIDTH + 12.0))
+            .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
+            // Clear of the camera cluster at the bottom-right, which owns that corner.
+            .bottom(px(130.0))
+            .w(relative(0.46))
+            .max_w(px(430.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(self.preview_legend(cx))
+            .child(self.preview_gcode_window(cx))
+    }
+
     fn view_buttons(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let viewport = self.viewport.read(cx);
@@ -903,8 +1936,111 @@ impl Shell {
         match menu {
             SplitMenu::Slice => self.slice_anchor_menu.clone(),
             SplitMenu::Export => self.export_anchor_menu.clone(),
-            SplitMenu::Plate => self.plate_anchor_menu.clone(),
+            // The list and the options menu both open under the selector: Qt anchors the
+            // options menu at the point the list was opened from, for the same reason.
+            SplitMenu::PlateList | SplitMenu::Plate => self.plate_anchor_menu.clone(),
         }
+    }
+
+    /// Switches the plate the window is working on, and clears the preview.
+    ///
+    /// The toolpath on screen describes one plate's objects. Leaving it drawn while another
+    /// plate is active is a picture of the wrong plate, and the slice panel's result goes
+    /// stale on its own because the document's revision moves.
+    pub fn select_plate(&mut self, id: PlateId, cx: &mut Context<Self>) -> bool {
+        let switched = self.document.update(cx, |document, cx| {
+            let switched = document.set_active_plate(id);
+            if switched {
+                cx.notify();
+            }
+            switched
+        });
+        if switched {
+            // A batch that sliced this plate has a toolpath for it: show that instead of
+            // clearing the viewport, which is what an unsliced plate gets (D79).
+            let adopted = self.slice.update(cx, |slice, cx| slice.adopt_plate(id, cx));
+            if !adopted {
+                self.preview.update(cx, |preview, cx| {
+                    preview.clear();
+                    cx.notify();
+                });
+            }
+            cx.notify();
+        }
+        switched
+    }
+
+    /// Adds an empty plate and switches to it, as Qt's `addPlate()` does.
+    pub fn add_plate(&mut self, cx: &mut Context<Self>) -> PlateId {
+        let id = self.document.update(cx, |document, cx| {
+            let id = document.add_plate();
+            cx.notify();
+            id
+        });
+        self.select_plate(id, cx);
+        self.notice = Some(format!(
+            "added plate {}",
+            self.document.read(cx).active_plate_index() + 1
+        ));
+        cx.notify();
+        id
+    }
+
+    /// What the toast is saying: a transient notice, or nothing.
+    fn toast_text(&self) -> Option<String> {
+        self.notice.clone()
+    }
+
+    /// The Qt application's footer: 64 px in every mode, above a hairline, empty until there
+    /// is something to say (D57).
+    ///
+    /// Left is the status or the last slice's cost, right is the layer the preview is showing.
+    /// The slice button is not here: it lives in the strip over the viewport, where this
+    /// application put it when it believed Qt had no footer (D55, corrected by D57).
+    fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let (text, error) = self.slice.read(cx).footer_line(cx);
+        let layer_z = self.preview.read(cx).top_layer_z();
+        div()
+            .flex_none()
+            .w_full()
+            .h(px(Metrics::FOOTER_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .bg(rgb(palette.surface))
+            .border_t_1()
+            .border_color(rgb(palette.edge))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_size(px(TypeScale::CAPTION))
+                    // Qt draws this line bold: it is the one sentence a person reads after a
+                    // slice, at 14 px in a 64 px row.
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(if error {
+                        palette.error
+                    } else {
+                        palette.text_dim
+                    }))
+                    .child(text),
+            )
+            .child(
+                div()
+                    .w(px(92.0))
+                    .whitespace_nowrap()
+                    .text_align(gpui::TextAlign::Right)
+                    .text_size(px(TypeScale::CAPTION))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(palette.text))
+                    // Only when there are layers: an empty cell says "no preview" better than
+                    // `0.00 mm Z` does.
+                    .when_some(layer_z, |cell, z| cell.child(format!("{z:.2} mm Z"))),
+            )
     }
 
     /// The menu under a split button's chevron.
@@ -922,13 +2058,23 @@ impl Shell {
         let Some(anchor) = self.menu_anchor(menu).get() else {
             return popup;
         };
-        let entries = split_entries(
-            menu,
-            PLATE_COUNT,
-            !self.document.read(cx).objects().is_empty(),
-            self.slice.read(cx).is_running(),
-            self.slice.read(cx).result().is_some(),
-        );
+        let (entries, rows) = {
+            let document = self.document.read(cx);
+            (
+                split_entries(
+                    menu,
+                    document.plates().len(),
+                    !document.objects().is_empty(),
+                    self.slice.read(cx).is_running(),
+                    self.slice.read(cx).result().is_some(),
+                ),
+                if menu == SplitMenu::PlateList {
+                    plate_list_rows(document)
+                } else {
+                    Vec::new()
+                },
+            )
+        };
         let mut list = div()
             .flex()
             .flex_col()
@@ -938,104 +2084,123 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge))
             .py(px(4.0));
-        if menu == SplitMenu::Plate {
-            // The list of plates, which is a list of one: the name and what it measures. A
-            // menu that showed a single tickable row and nothing else would be theatre; this
-            // row is what a plate selector is *for*, and the actions under it are real.
-            let (width, depth) = {
-                let bed = self.document.read(cx).bed();
-                (bed.width_mm, bed.depth_mm)
-            };
-            let (plate_name, plate_id) = {
-                let document = self.document.read(cx);
-                (document.plate_name().to_owned(), document.plate_id())
-            };
-            let _ = plate_id;
-            list = list.child(
+        // One row shape for both menus: label left, hint right, dimmed when it cannot be
+        // pressed. Building it twice would let the plate list drift from the other menus
+        // one padding at a time.
+        let menu_row = move |id: String,
+                             label: String,
+                             hint: String,
+                             enabled: bool,
+                             separator: bool|
+              -> gpui::Stateful<gpui::Div> {
+            let mut row = div()
+                .id(id)
+                .h(px(Metrics::ROW_HEIGHT))
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if enabled {
+                    palette.text
+                } else {
+                    palette.text_muted
+                }));
+            if separator {
+                row = row.mt(px(4.0)).border_t_1().border_color(rgb(palette.edge));
+            }
+            if enabled {
+                // The same hover in both menus: a row that lights up only in one of them
+                // reads as two different widgets.
+                row = row
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.surface_container)));
+            }
+            row.child(div().flex_none().child(label)).child(
+                // One line, elided: a hint that wraps turns a row of three words into a
+                // paragraph and pushes the row below it out of the menu.
                 div()
-                    .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .border_b_1()
-                    .border_color(rgb(palette.edge))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.primary))
-                    .child(format!("✓ {plate_name}"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_align(gpui::TextAlign::Right)
-                            .text_size(px(TypeScale::SMALL - 3.0))
-                            .text_color(rgb(palette.text_muted))
-                            .child(format!("{width:.0} × {depth:.0} mm")),
-                    ),
-            );
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_align(gpui::TextAlign::Right)
+                    .text_size(px(TypeScale::SMALL - 3.0))
+                    .text_color(rgb(palette.text_muted))
+                    .child(hint),
+            )
+        };
+        for row in rows {
+            let id = match row.plate {
+                Some(plate) => format!("plate-go-{}", plate.get()),
+                None => "plate-options".to_owned(),
+            };
+            // A tick on the active plate, and the same width of space on the others so the
+            // names stay in one column.
+            let label = if row.active {
+                format!("✓ {}", row.label)
+            } else {
+                format!("   {}", row.label)
+            };
+            let element = menu_row(id, label, row.hint.to_owned(), true, row.separator);
+            list = list.child(match row.plate {
+                Some(plate) => {
+                    element.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.split_menu = None;
+                        this.select_plate(plate, cx);
+                        cx.notify();
+                    }))
+                }
+                None => element.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.split_menu = Some(SplitMenu::Plate);
+                    cx.notify();
+                })),
+            });
         }
         for (id, label, hint, enabled) in entries {
             list = list.child(
-                div()
-                    .id(id)
-                    .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if enabled {
-                        palette.text
-                    } else {
-                        palette.text_muted
-                    }))
-                    .when(enabled, |row| {
-                        row.cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.surface_container)))
-                    })
-                    .child(div().flex_none().child(label))
-                    .child(
-                        // One line, elided: a hint that wraps turns a row of three words into
-                        // a paragraph and pushes the row below it out of the menu.
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_align(gpui::TextAlign::Right)
-                            .text_size(px(TypeScale::SMALL - 3.0))
-                            .text_color(rgb(palette.text_muted))
-                            .child(hint),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        if !enabled {
-                            return;
+                menu_row(
+                    id.to_owned(),
+                    label.to_owned(),
+                    hint.to_owned(),
+                    enabled,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if !enabled {
+                        return;
+                    }
+                    this.split_menu = None;
+                    match id {
+                        "slice-plate" => {
+                            this.slice.update(cx, |slice, cx| slice.start(cx));
                         }
-                        this.split_menu = None;
-                        match id {
-                            "slice-plate" => {
-                                this.slice.update(cx, |slice, cx| slice.start(cx));
-                            }
-                            "plate-drop" => {
-                                this.viewport
-                                    .update(cx, |viewport, cx| viewport.place_on_bed(cx));
-                            }
-                            "plate-arrange" => {
-                                this.document.update(cx, |document, cx| {
-                                    document.arrange_all();
-                                    cx.notify();
-                                });
-                            }
-                            "export-file" => {
-                                this.slice.update(cx, |slice, cx| {
-                                    slice.save_gcode_dialog(window, cx);
-                                });
-                            }
-                            _ => {}
+                        "slice-all" => {
+                            this.slice.update(cx, |slice, cx| slice.start_all(cx));
                         }
-                        cx.notify();
-                    })),
+                        "plate-drop" => {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.place_on_bed(cx));
+                        }
+                        "plate-arrange" => {
+                            this.document.update(cx, |document, cx| {
+                                document.arrange_all();
+                                cx.notify();
+                            });
+                        }
+                        "plate-add" => {
+                            this.add_plate(cx);
+                        }
+                        "export-file" => {
+                            this.slice.update(cx, |slice, cx| {
+                                slice.save_gcode_dialog(window, cx);
+                            });
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                })),
             );
         }
         popup = popup.child(gpui::deferred(
@@ -1207,8 +2372,10 @@ impl Shell {
             .child(
                 div()
                     .id("plate-add")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_file_dialog(window, cx);
+                    // Qt's plus in the plate cluster is "Add a build plate", not "open a
+                    // file": opening a model is File ▸ Open, and it stays there.
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.add_plate(cx);
                     }))
                     .child(icon_button("plate-add", "add", true)),
             )
@@ -1586,15 +2753,14 @@ impl Shell {
     }
 
     /// What the last action did, in the corner the rail lives in.
+    ///
+    /// Transient messages only. The last *result* belongs in the footer, which is where a
+    /// person looks for it after a slice — and showing the same cost line in both places is
+    /// the duplication stage 9b exists to remove.
     fn status_toast(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        // What just happened, or what the last slice cost. The footer that used to carry this
-        // is gone (the Qt application has no footer in Model mode); the object card says what
-        // is on the plate, so this is only the status line.
-        let text = self
-            .notice
-            .clone()
-            .or_else(|| Some(self.slice.read(cx).status_text(cx)));
+        let text = self.toast_text();
+        let _ = cx;
         div()
             .absolute()
             .left(px(12.0))
@@ -1603,7 +2769,10 @@ impl Shell {
                 toast
                     .px(px(Metrics::CONTROL_PADDING_X))
                     .h(px(Metrics::ROW_HEIGHT))
-                    .max_w(px(460.0))
+                    // Wide enough for the batch sentence Qt puts in its footer
+                    // (`Sliced all 2 plates: 322 layers, 108386 moves, 17.7 g`), which came
+                    // out elided at 460 and read as a truncated number.
+                    .max_w(px(560.0))
                     .flex()
                     .items_center()
                     .rounded(px(Metrics::RADIUS_SMALL))
@@ -1666,6 +2835,11 @@ impl Render for Shell {
                             .child(self.object_card(cx))
                             .child(self.view_buttons(cx))
                             .child(self.status_toast(cx))
+                            .when(self.preview.read(cx).show(), |area| {
+                                area.child(self.preview_layer_slider(cx))
+                                    .child(self.preview_moves_slider(cx))
+                                    .child(self.preview_right_column(cx))
+                            })
                             .child(self.preset_dialog(cx))
                             .when(self.preset_card_open, |area| {
                                 // Top-right, so it never covers the move card and never
@@ -1690,6 +2864,7 @@ impl Render for Shell {
                             }),
                     ),
             )
+            .child(self.footer(cx))
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
             .child(self.split_popup(cx))
@@ -2133,17 +3308,49 @@ impl Shell {
                     "error that name is empty or unchanged".to_owned()
                 }
             }
+            Command::PlateAdd => {
+                self.add_plate(cx);
+                let index = self.document.read(cx).active_plate_index() + 1;
+                cx.notify();
+                format!(
+                    "ok added plate {index} ({})",
+                    self.document.read(cx).plate_name()
+                )
+            }
+            Command::PlateSelect(index) => {
+                let plate = if index == 0 {
+                    None
+                } else {
+                    self.document
+                        .read(cx)
+                        .plates()
+                        .get(index - 1)
+                        .map(|plate| plate.id())
+                };
+                match plate {
+                    Some(id) => {
+                        self.select_plate(id, cx);
+                        cx.notify();
+                        format!("ok plate {index} active")
+                    }
+                    None => format!("error there is no plate {index}"),
+                }
+            }
             Command::Menu(name) => {
                 self.file_menu = false;
                 self.split_menu = match name.as_str() {
-                    "plate" => Some(SplitMenu::Plate),
+                    // The selector opens the list of plates; Qt's options menu hangs off its
+                    // bottom row, which is why the list has that row at all.
+                    "plate" => Some(SplitMenu::PlateList),
+                    "plate-options" => Some(SplitMenu::Plate),
                     "slice" => Some(SplitMenu::Slice),
                     "export" => Some(SplitMenu::Export),
                     _ => None,
                 };
                 cx.notify();
                 match self.split_menu {
-                    Some(SplitMenu::Plate) => "ok plate menu".to_owned(),
+                    Some(SplitMenu::PlateList) => "ok plate list".to_owned(),
+                    Some(SplitMenu::Plate) => "ok plate options".to_owned(),
                     Some(SplitMenu::Slice) => "ok slice menu".to_owned(),
                     Some(SplitMenu::Export) => "ok export menu".to_owned(),
                     None => "ok menus closed".to_owned(),
@@ -2182,6 +3389,131 @@ impl Shell {
                     "nothing to orient".to_owned()
                 }
             }
+            Command::Legend(name) => {
+                // The legend's rows are labels a person reads (`Support interface`), so the
+                // verb takes the label rather than an index nothing else in the interface
+                // shows.
+                let wanted = name.trim().to_lowercase();
+                let role = nextlayer_core::ToolpathRole::ALL
+                    .into_iter()
+                    .find(|role| role.label().to_lowercase() == wanted);
+                match role {
+                    Some(role) => {
+                        let hidden = !self.preview.read(cx).role_visible(role);
+                        self.preview.update(cx, |preview, cx| {
+                            preview.set_role_visible(role, hidden);
+                            cx.notify();
+                        });
+                        cx.notify();
+                        format!(
+                            "ok {} {}",
+                            role.label(),
+                            if hidden { "shown" } else { "hidden" }
+                        )
+                    }
+                    None => format!("error there is no line type called {name}"),
+                }
+            }
+            Command::Layers(spec) => {
+                let document = self.preview.read(cx);
+                let top = document
+                    .toolpath()
+                    .map(|toolpath| toolpath.layer_count().saturating_sub(1))
+                    .unwrap_or(0);
+                let spec = spec.trim().to_lowercase();
+                if spec == "all" {
+                    self.preview.update(cx, |preview, cx| {
+                        preview.set_first_layer(0);
+                        preview.set_last_layer(top);
+                        cx.notify();
+                    });
+                    cx.notify();
+                    return format!("ok layers 1-{}", top + 1);
+                }
+                let Some((first, last)) = spec.split_once('-') else {
+                    return "error layers wants A-B or all".to_owned();
+                };
+                let (Ok(first), Ok(last)) =
+                    (first.trim().parse::<usize>(), last.trim().parse::<usize>())
+                else {
+                    return "error layers wants two numbers, A-B, counted from 1".to_owned();
+                };
+                if first == 0 || last < first {
+                    return format!("error layers {first}-{last} is not a range");
+                }
+                let (first, last) = (first - 1, last - 1);
+                if last > top {
+                    return format!("error there are {} layers", top + 1);
+                }
+                self.preview.update(cx, |preview, cx| {
+                    preview.set_last_layer(last);
+                    preview.set_first_layer(first);
+                    cx.notify();
+                });
+                cx.notify();
+                format!("ok layers {}-{}", first + 1, last + 1)
+            }
+            Command::Moves(spec) => {
+                let count = self.preview.read(cx).cut_layer_moves();
+                let spec = spec.trim().to_lowercase();
+                if spec == "all" {
+                    self.preview.update(cx, |preview, cx| {
+                        preview.set_first_move(0);
+                        preview.set_last_move(count.saturating_sub(1));
+                        cx.notify();
+                    });
+                    cx.notify();
+                    return format!("ok moves 1-{count}");
+                }
+                let Some((first, last)) = spec.split_once('-') else {
+                    return "error moves wants A-B or all".to_owned();
+                };
+                let (Ok(first), Ok(last)) =
+                    (first.trim().parse::<usize>(), last.trim().parse::<usize>())
+                else {
+                    return "error moves wants two numbers, A-B, counted from 1".to_owned();
+                };
+                if first == 0 || last < first || last > count {
+                    return format!("error moves {first}-{last} is not a range of {count}");
+                }
+                self.preview.update(cx, |preview, cx| {
+                    preview.set_last_move(last - 1);
+                    preview.set_first_move(first - 1);
+                    cx.notify();
+                });
+                cx.notify();
+                format!("ok moves {first}-{last} of {count}")
+            }
+            Command::Layer(index) => {
+                let total = self
+                    .preview
+                    .read(cx)
+                    .toolpath()
+                    .map(|toolpath| toolpath.layer_count())
+                    .unwrap_or(0);
+                if index == 0 || index > total {
+                    return format!("error there are {total} layers");
+                }
+                self.preview.update(cx, |preview, cx| {
+                    preview.set_last_layer(index - 1);
+                    cx.notify();
+                });
+                let moves = self.preview.read(cx).cut_layer_moves();
+                cx.notify();
+                format!(
+                    "ok layer {index} ({moves} moves, {} mm)",
+                    self.preview.read(cx).top_layer_z().unwrap_or(0.0)
+                )
+            }
+            Command::LayerMode => {
+                self.preview.update(cx, |preview, cx| {
+                    preview.cycle_layer_mode();
+                    cx.notify();
+                });
+                let mode = self.preview.read(cx).layer_mode();
+                cx.notify();
+                format!("ok {}", mode.label())
+            }
             Command::Search(text) => {
                 self.settings_open = true;
                 self.settings.update(cx, |page, cx| {
@@ -2198,6 +3530,13 @@ impl Shell {
             Command::Slice => {
                 self.slice.update(cx, |slice, cx| slice.start(cx));
                 "ok slicing".to_owned()
+            }
+            Command::SliceAll => {
+                self.slice.update(cx, |slice, cx| slice.start_all(cx));
+                format!(
+                    "ok slicing {} plates",
+                    self.document.read(cx).plates().len()
+                )
             }
             Command::Cancel => {
                 self.slice.update(cx, |slice, cx| slice.cancel(cx));
@@ -2248,12 +3587,15 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
             slice.filament_name(),
             slice.profile_label(),
+            document.plates().len(),
+            document.plate_name(),
+            document.active_plate_index() + 1,
             document.objects().len(),
             document
                 .selected()
@@ -2521,10 +3863,13 @@ mod tests {
         let running = split_entries(SplitMenu::Slice, 1, true, true, false);
         assert!(!running[0].3, "no second slice while one is running");
 
-        // The day a second plate exists this test fails, which is the point: the menus have
-        // to grow with the application instead of quietly staying wrong.
+        // Two plates are real, and so is the batch (D79): the row is live and says what it
+        // will do in the three words the hint has room for.
         let two_plates = split_entries(SplitMenu::Slice, 2, true, false, false);
-        assert!(two_plates[1].3);
+        assert!(two_plates[1].3, "two plates can be sliced in one run");
+        assert_eq!(two_plates[1].2, "every plate");
+        let running_batch = split_entries(SplitMenu::Slice, 2, true, true, false);
+        assert!(!running_batch[1].3, "no second batch while one is running");
 
         let no_result = split_entries(SplitMenu::Export, 2, true, false, false);
         assert!(!no_result[0].3, "there is nothing to export before a slice");
@@ -2534,21 +3879,205 @@ mod tests {
         let sliced = split_entries(SplitMenu::Export, 2, true, false, true);
         assert!(sliced[0].3);
 
-        // The plate menu: the plate's own actions are live, and the one this application
-        // cannot do says why rather than disappearing.
-        let plate = split_entries(SplitMenu::Plate, PLATE_COUNT, true, false, false);
+        // The plate options: the plate's own actions are live, and adding a plate is live
+        // because the document has a plate list (D70).
+        let plate = split_entries(SplitMenu::Plate, 1, true, false, false);
         assert_eq!(plate[0].1, "Drop to bed");
         assert!(plate[0].3);
         assert_eq!(plate[1].1, "Arrange");
         assert!(plate[1].3);
         assert_eq!(plate[2].1, "Add plate…");
-        assert!(
-            !plate[2].3,
-            "one bed per document: adding a plate is not built"
-        );
-        assert_eq!(plate[2].2, "multi-plate");
-        let empty = split_entries(SplitMenu::Plate, PLATE_COUNT, false, false, false);
+        assert!(plate[2].3, "adding a plate is built");
+        assert_eq!(plate[2].2, "same bed");
+        let empty = split_entries(SplitMenu::Plate, 2, false, false, false);
         assert!(!empty[0].3, "an empty plate has nothing to drop");
+        assert!(
+            empty[2].3,
+            "an empty document can still take a second plate"
+        );
+    }
+
+    #[test]
+    fn the_layer_slider_s_arms_line_up_with_their_labels() {
+        // Qt's `LayerSlider` geometry: a knob of 19 in a track padded by 16 at each end. The
+        // top handle sits at the padding, the bottom one a knob-and-padding short of the
+        // track's height, and a press reads back as the layer under it.
+        let height = 400.0;
+        let top = Shell::handle_top(height, 1.0);
+        let bottom = Shell::handle_top(height, 0.0);
+        assert!(
+            (top - Shell::SLIDER_PAD).abs() < 1e-3,
+            "top handle at {top}"
+        );
+        assert!(bottom > top, "the bottom handle is below the top one");
+        assert!(
+            (bottom - (height - Shell::SLIDER_PAD - Shell::SLIDER_KNOB)).abs() < 1e-3,
+            "bottom handle at {bottom}"
+        );
+
+        let top_layer = 160;
+        assert_eq!(Shell::layer_at(top, height, top_layer), top_layer);
+        assert_eq!(Shell::layer_at(bottom, height, top_layer), 0);
+        assert_eq!(
+            Shell::layer_at((top + bottom) / 2.0, height, top_layer),
+            80,
+            "halfway down the track is halfway up the print"
+        );
+        // Out of bounds clamps rather than wrapping, because a drag can leave the box.
+        assert_eq!(Shell::layer_at(-50.0, height, top_layer), top_layer);
+        assert_eq!(Shell::layer_at(height + 50.0, height, top_layer), 0);
+
+        // A press near a handle moves that handle.
+        assert_eq!(
+            Shell::handle_at(top + 2.0, height, 0, top_layer),
+            SliderHandle::Upper
+        );
+        assert_eq!(
+            Shell::handle_at(bottom - 2.0, height, 0, top_layer),
+            SliderHandle::Lower
+        );
+
+        assert_eq!(Shell::progress_pair(0, 160, 160), (1.0, 0.0));
+        assert_eq!(
+            Shell::progress_pair(0, 0, 0),
+            (0.0, 0.0),
+            "a one-layer toolpath must not divide by zero"
+        );
+    }
+
+    #[test]
+    fn the_moves_slider_s_arms_line_up_with_the_label() {
+        // Qt's `MovesSlider`: a horizontal track whose handles stop half a knob short at each
+        // end, the label reading the move indices inside the cut layer.
+        let width = 400.0;
+        let left = Shell::moves_x(width, 0.0);
+        let right = Shell::moves_x(width, 1.0);
+        assert!(
+            (left - Shell::SLIDER_KNOB / 2.0).abs() < 1e-3,
+            "left at {left}"
+        );
+        assert!(
+            (right - (width - Shell::SLIDER_KNOB / 2.0)).abs() < 1e-3,
+            "right at {right}"
+        );
+
+        let top_move = 554;
+        assert_eq!(Shell::move_at(left, width, top_move), 0);
+        assert_eq!(Shell::move_at(right, width, top_move), top_move);
+        assert_eq!(
+            Shell::move_at((left + right) / 2.0, width, top_move),
+            277,
+            "halfway across is halfway through the layer"
+        );
+        assert_eq!(
+            Shell::move_at(-20.0, width, top_move),
+            0,
+            "clamped, not wrapped"
+        );
+        assert_eq!(Shell::move_at(width + 20.0, width, top_move), top_move);
+
+        assert_eq!(
+            Shell::moves_handle_at(right - 2.0, width, 0, top_move),
+            SliderHandle::Upper
+        );
+        assert_eq!(
+            Shell::moves_handle_at(left + 2.0, width, 0, top_move),
+            SliderHandle::Lower
+        );
+    }
+
+    #[test]
+    fn a_legend_row_reads_as_qt_prints_it() {
+        // `PreviewLegend.qml`'s own formatting: no spaces in a clock, `273mm` under a metre,
+        // `818mg` under a gram. The columns are narrow and a stray space pushes the
+        // percentage into the usage cell.
+        assert_eq!(Shell::clock(0.0), "0s");
+        assert_eq!(Shell::clock(7.4), "7s");
+        assert_eq!(Shell::clock(44.0 * 60.0 + 12.0), "44m12s");
+        assert_eq!(Shell::clock(3.0 * 3600.0 + 25.0 * 60.0), "3h25m");
+        assert_eq!(Shell::legend_length(273.4), "273mm");
+        assert_eq!(Shell::legend_length(1240.0), "1.24m");
+        assert_eq!(Shell::legend_mass(0.818), "818mg");
+        assert_eq!(Shell::legend_mass(1.24), "1.24g");
+    }
+
+    #[test]
+    fn the_footer_is_present_and_empty_and_the_toast_only_says_what_just_happened() {
+        // Stage 9b: Qt has a 64 px footer in every mode, empty before the first slice. The
+        // toast is for transient messages, and the cost line belongs to the footer — showing
+        // it in both places is the duplication this stage removes.
+        let (_app, mut window) = open_shell();
+        window.read(|shell, cx| {
+            let (line, error) = shell.slice.read(cx).footer_line(cx);
+            assert!(
+                line.is_empty(),
+                "the footer speaks before the first slice: {line}"
+            );
+            assert!(!error);
+            assert!(shell.toast_text().is_none(), "the toast starts empty");
+            assert_eq!(Metrics::FOOTER_HEIGHT, 64.0, "Metrics.footerHeight");
+        });
+
+        window.update(|shell, _window, cx| {
+            shell.notice = Some("added plate 2".to_string());
+            cx.notify();
+        });
+        window.draw();
+        window.read(|shell, _| {
+            assert_eq!(shell.toast_text().as_deref(), Some("added plate 2"));
+        });
+    }
+
+    #[test]
+    fn the_plate_list_lists_every_plate_and_marks_the_active_one() {
+        // The selector opens Qt's plate list: one row per plate, the active one ticked and
+        // saying so, then the options row under a rule. Built from the document, so the list
+        // cannot disagree with what the window is working on.
+        let mut document = Document::new();
+        document.add_plate();
+        document.add_plate();
+        document.set_active_plate(document.plates()[1].id());
+
+        let rows = plate_list_rows(&document);
+        assert_eq!(rows.len(), 4, "three plates and the options row");
+        assert_eq!(rows[0].label, "Plate 1");
+        assert_eq!(rows[0].hint, "", "only the active plate says so");
+        assert!(!rows[0].active);
+        assert_eq!(rows[1].label, "Plate 2");
+        assert_eq!(rows[1].hint, "active");
+        assert!(rows[1].active);
+        assert_eq!(rows[2].label, "Plate 3");
+        assert!(!rows[2].active);
+        assert_eq!(rows[3].label, "Plate options…");
+        assert_eq!(rows[3].plate, None);
+        assert!(rows[3].separator, "the options row sits under a rule");
+        assert_eq!(rows[0].plate, Some(PlateId::FIRST));
+    }
+
+    #[test]
+    fn adding_a_plate_switches_to_it_and_choosing_a_plate_switches_back() {
+        // Qt's `addPlate()` adds and switches, and the list switches on a press. Both go
+        // through the same two document calls, so this is what a click on either does.
+        let (_app, mut window) = open_shell();
+        let (first, second) = window.update(|shell, _window, cx| {
+            let first = shell.document.read(cx).plate_id();
+            let second = shell.add_plate(cx);
+            (first, second)
+        });
+        window.read(|shell, cx| {
+            let document = shell.document.read(cx);
+            assert_eq!(document.plates().len(), 2);
+            assert_eq!(
+                document.plate_id(),
+                second,
+                "adding switches to the new plate"
+            );
+            assert_eq!(document.plate_name(), "Plate 2");
+        });
+
+        let switched = window.update(|shell, _window, cx| shell.select_plate(first, cx));
+        assert!(switched);
+        window.read(|shell, cx| assert_eq!(shell.document.read(cx).plate_id(), first));
     }
 
     #[test]

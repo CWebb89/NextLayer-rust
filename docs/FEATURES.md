@@ -36,7 +36,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Feature | State | Evidence |
 | --- | --- | --- |
 | Repository, workspace layout, docs | implemented | `crates/{nextlayer-core,hfw,render,viewport}`, `apps/nextlayer-desktop`, `docs/*.md` |
-| GPUI-CE shell: header, panels, status | implemented | `tools/nl-cockpit start`, screenshot |
+| GPUI-CE shell: header, panels, footer, status | implemented | `tools/nl-cockpit start`, screenshot. Footer is Qt's 64 px row with the hairline, empty until a slice, then `~44 min · 8.9 g · 161 layers · … · ms` on the left and layer Z on the right (D71) |
 | wgpu viewport on GPUI's own device | implemented | `crates/nextlayer-render`, no second device; `viewport_view::tests` |
 | Orbit / pan / zoom | implemented | middle drag, middle+shift drag, wheel (`viewport_view.rs`) |
 | View presets, `F` frame, `P` projection | implemented | `nextlayer-viewport::camera` tests + toolbar chips |
@@ -68,13 +68,20 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | The artwork image itself (grid, VORON mark, `Plate 1` label) | not started | not ours to ship: the Qt app's `voron24_350_bed.png` is AGPL. The owner copies a picture in; until then the plate is flat |
 | Settings rows as `− value unit +` steppers | implemented | `stepped()` + `SettingsPage::bump` + `step_button` (D59); increment = decimals shown, floored at 2; unit kept through a step; only steppable kinds get buttons |
 | Stepper parity detail: wheel / Up-Down stepping, commit on focus loss | not started | D59 names them; Return already commits |
+| Settings page row: pages, change count, revert, search | implemented | one row as Qt's (`categoryRow`): the strip or the search field, then `N changed` + ⟲ + 🔍 (D74). The `list` glyph waits for the object drawer (stage 11) |
+| Settings pages named after the print | implemented | `nextlayer_hfw::layout` reads `assets/settings-layout.json` (D72): 8 / 8 / 7 pages, 219 / 68 / 65 settings; the strip over the rows is the page row with a change dot per page |
+| Row anatomy `− value unit +`, checkbox, `⟲` | implemented | Qt's 227 × 38 cell (D73): steppers for numbers, `mm or %` for unit-or-percentage, a 20 px square checkbox for booleans, `⟲` on any changed row. Enum rows stay text cells: HFW publishes no vocabulary |
 | Applied / partial / missing marking per setting | implemented | `capability_badge` + `unavailable_text` (D61): `partial` tagged after the label and still editable, `missing`/`n/a` say "not in this engine" / "not applicable here". 309 / 6 / 57 / 11 rows; counts from an ignored test |
 | Tool rail: Qt's full tool set | in progress | 8 buttons: move, drop-to-bed, auto-orient, arrange, duplicate, delete, frame, preview — Qt's rail carries more (scale, supports, cut, colour, …) |
 | Auto-orient (`autorenew`) | implemented | `nextlayer-core::orient` (D62): scores the overhang area then the height; 7 tests, and the Benchy tipped on its side comes back upright through the window |
-| `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` and `Send to printer…` are drawn disabled with their reason |
+| `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` is live (D79); `Send to printer…` is drawn disabled with its reason |
 | Printer host: `Send to printer…` | intentionally excluded for now | brief stage 7 item 7; the menu entry says "no printer host yet" |
 | Plate selector opens a plate menu | implemented | `✓ Plate 1 · size`, `Drop to bed`, `Arrange` live; `Add plate…` disabled with its reason (D64). Photographed with `cmd "menu plate"` |
-| Plate selector lists *plates* | not started | one bed per document: the list would be a list of one. Multi-plate is a core change, not a menu change |
+| Plate selector lists *plates* | implemented | the selector opens Qt's plate list — one row per plate, active marked, `Plate options…` under a rule (D70); `Add plate…` is live and switches to the new plate. `Slice all plates` runs every plate and the panel keeps a result per plate (D79) |
+| Preview legend: line types, shares, usage, totals | implemented | right column card, `min(430, 0.46 w)` (D75): rows per printed line type with `%` and `Usage`, a press hides that role and the beads are rebuilt without it; totals are the footer's numbers |
+| Layer slider: range, mode chip, two handles | implemented | right-edge 132 px column (D76): `RANGE / ALL / 1 LAYER` chip, accent segment between the handles, `Layer N` + cut height beside the upper knob; the renderer draws the band. No marker ticks: there is no layer-marker model yet |
+| Moves slider: the cut layer's moves | implemented | bottom track `Move 40-120 / 371` (D77): two handles over the cut layer's moves, press or drag the nearer one; the renderer draws only that span of that layer. No per-move ticks (a texture at 371 moves) |
+| G-code window | implemented | 330 px card under the legend (D78): numbered lines from the cut layer's `;LAYER_CHANGE`, boxed, footer `layer 60 · line 35683 of 70939`. The box marks the layer's marker, not the current move — HFW's result has no move→line map |
 | Top/bottom view legend | not started | — |
 | Home and Device screens | intentionally excluded for now | they exist in Qt; not scheduled until the Model screen is at parity |
 

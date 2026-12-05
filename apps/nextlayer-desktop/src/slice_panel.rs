@@ -29,7 +29,7 @@ use gpui::{
     App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Task, Window, div, px, rgb,
 };
-use nextlayer_core::{Bed, Document};
+use nextlayer_core::{Bed, Document, PlateId};
 use nextlayer_hfw::project::save_project;
 use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_with_progress};
 
@@ -106,6 +106,9 @@ impl PresetKind {
 pub enum PanelEvent {
     /// Edit the settings behind one preset row: `Printer`, `Print` or `Filament`.
     EditScope(String),
+    /// A `Slice all plates` run finished: the shell puts the sentence in its toast, because
+    /// the footer's one line already carries the summed cost (D79).
+    Sliced(String),
 }
 
 /// A preset list the window draws: what it chooses, what it offers and where.
@@ -178,13 +181,16 @@ pub struct SlicePanel {
 enum State {
     Idle,
     Running(Running),
-    Done(Done),
+    /// Boxed: a result is a file's worth of G-code and the layer map, and an `Idle` panel has
+    /// no business carrying its size around.
+    Done(Box<Done>),
 }
 
 struct Running {
     progress: Arc<Progress>,
     cancel: Arc<AtomicBool>,
-    rx: Receiver<Result<SliceResult, String>>,
+    /// One message per run: every plate the job sliced, in plate order (D79).
+    rx: Receiver<Vec<PlateSlice>>,
     started: Instant,
     started_revision: u64,
     /// Keeps the repaint ticker alive; dropping it stops the ticker.
@@ -202,20 +208,102 @@ impl Running {
             self.progress.total.load(Ordering::Relaxed),
         )
     }
+
+    /// How many plates the run has finished, out of how many it will slice.
+    fn plates(&self) -> (u32, u32) {
+        (
+            self.progress.plates_done.load(Ordering::Relaxed),
+            self.progress.plates.load(Ordering::Relaxed),
+        )
+    }
 }
 
 #[derive(Default)]
 struct Progress {
     planned: AtomicU32,
     total: AtomicU32,
+    /// Finished plates, out of the plates this run will slice.
+    plates_done: AtomicU32,
+    plates: AtomicU32,
+}
+
+/// One plate's slice: what `Slice all plates` collects, and what a single-plate run is a list
+/// of one.
+struct PlateSlice {
+    plate: PlateId,
+    name: String,
+    result: Result<SliceResult, String>,
+    /// The line index of each layer's `;LAYER_CHANGE`, in layer order, for the preview's
+    /// G-code window (D77). Empty for a failed slice.
+    layer_lines: Vec<usize>,
+}
+
+impl PlateSlice {
+    fn new(plate: PlateId, name: String, result: Result<SliceResult, String>) -> Self {
+        let layer_lines = match &result {
+            Ok(slice) => layer_change_lines(&slice.gcode),
+            Err(_) => Vec::new(),
+        };
+        Self {
+            plate,
+            name,
+            result,
+            layer_lines,
+        }
+    }
+
+    fn ok(&self) -> Option<&SliceResult> {
+        self.result.as_ref().ok()
+    }
+}
+
+/// What a run covered, summed the way Qt's batch message sums it: layers, moves, grams and
+/// seconds are totals across the plates that sliced, not the active plate's numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Totals {
+    plates: usize,
+    sliced: usize,
+    layers: usize,
+    moves: usize,
+    grams: Option<f64>,
+    seconds: f64,
+    /// Wall time the plates took, summed: a batch's footer line reports the job, not its last
+    /// plate.
+    elapsed_ms: f64,
 }
 
 struct Done {
-    result: Result<SliceResult, String>,
+    /// Every plate the run produced, in plate order. A single-plate run has one entry.
+    plates: Vec<PlateSlice>,
+    /// Which entry the rest of the window reads: the plate that is active now.
+    current: usize,
+    totals: Totals,
     cancelled: bool,
     /// The document revision the slice was started from. Compared live, so a result
     /// turns stale the moment the plate changes, not only while the job ran.
     started_revision: u64,
+}
+
+impl Done {
+    /// The entry the window is looking at.
+    fn entry(&self) -> Option<&PlateSlice> {
+        self.plates.get(self.current)
+    }
+
+    /// The entry's result: `Some` only when that plate sliced.
+    fn slice(&self) -> Option<&SliceResult> {
+        self.entry().and_then(PlateSlice::ok)
+    }
+
+    /// More than one plate was sliced: the footer's numbers are totals, not one plate's.
+    fn is_batch(&self) -> bool {
+        self.plates.len() > 1
+    }
+
+    /// True when every plate the run produced has a result.
+    fn all_sliced(&self) -> bool {
+        self.totals.sliced == self.plates.len() && !self.plates.is_empty()
+    }
 }
 
 impl SlicePanel {
@@ -680,24 +768,6 @@ impl SlicePanel {
         }
     }
 
-    /// Puts every change in one location back.
-    pub fn reset_location(&mut self, location: &str, cx: &mut Context<Self>) {
-        let mut next = self.overrides.clone();
-        if next.reset_location(location) > 0 {
-            self.apply_overrides(next, cx);
-        }
-    }
-
-    /// Puts every change back.
-    pub fn reset_all_overrides(&mut self, cx: &mut Context<Self>) {
-        if self.overrides.is_empty() {
-            return;
-        }
-        let mut next = self.overrides.clone();
-        next.reset_all();
-        self.apply_overrides(next, cx);
-    }
-
     fn apply_overrides(&mut self, next: Overrides, cx: &mut Context<Self>) {
         // A job already running is a job of the *old* settings: stop it rather than let it
         // finish into a result nobody will keep. It was slicing numbers that are no longer
@@ -737,50 +807,97 @@ impl SlicePanel {
         }
     }
 
-    /// Starts a slice on a snapshot of the document.
-    ///
-    /// Does nothing when a slice is already running; an empty plate or an unloadable
-    /// profile becomes a message in the panel rather than a job.
+    /// Starts a slice of the active plate.
     pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.start_scope(cx, Scope::ActivePlate);
+    }
+
+    /// Starts `Slice all plates` (D79): every plate in the document, in order, on one thread.
+    ///
+    /// Qt's `SliceController::sliceAll` walks the plates in sequence, skips the empty ones and
+    /// sums the results; a plate that cannot be sliced becomes its own row rather than failing
+    /// the batch.
+    pub fn start_all(&mut self, cx: &mut Context<Self>) {
+        self.start_scope(cx, Scope::AllPlates);
+    }
+
+    fn start_scope(&mut self, cx: &mut Context<Self>, scope: Scope) {
         if self.is_running() {
             return;
         }
         let Ok(profile) = self.profile.clone() else {
             return;
         };
-        let (document, revision) = {
+
+        // Everything is snapshotted on the UI thread: the job must describe the document as
+        // it is now, and HFW slices whichever plate is active in the snapshot it is given, so
+        // a batch is one snapshot per plate rather than one shared document.
+        let (jobs, revision) = {
             let document = self.document.read(cx);
-            if document.objects().is_empty() {
-                self.state = State::Done(Done {
-                    result: Err("nothing to slice: the plate is empty".to_string()),
-                    cancelled: false,
-                    started_revision: document.revision(),
-                });
-                cx.notify();
-                return;
-            }
-            // Slicing a part that hangs off the bed costs half a minute and comes back
-            // as a wall of engine text. Say it in one line, before the work, with the
-            // key that fixes it.
-            let off_bed = document.objects_off_bed().len();
-            if off_bed > 0 {
-                let what = if off_bed == 1 {
-                    "1 object stands".to_string()
-                } else {
-                    format!("{off_bed} objects stand")
-                };
-                self.state = State::Done(Done {
-                    result: Err(format!(
-                        "{what} off the plate — press B in the viewport to put them on the bed"
-                    )),
-                    cancelled: false,
-                    started_revision: document.revision(),
-                });
-                cx.notify();
-                return;
-            }
-            (document.clone(), document.revision())
+            let ids: Vec<PlateId> = match scope {
+                Scope::ActivePlate => vec![document.plate_id()],
+                Scope::AllPlates => document.plates().iter().map(|plate| plate.id()).collect(),
+            };
+            let jobs = ids
+                .into_iter()
+                .filter_map(|id| {
+                    let plate = document.plate(id)?;
+                    let mut snapshot = document.clone();
+                    snapshot.set_active_plate(id);
+                    let problem = if plate.objects().is_empty() {
+                        Some("nothing to slice: the plate is empty".to_string())
+                    } else {
+                        // Slicing a part that hangs off the bed costs half a minute and comes
+                        // back as a wall of engine text. Say it in one line, with the key that
+                        // fixes it.
+                        let off_bed = snapshot.objects_off_bed().len();
+                        match off_bed {
+                            0 => None,
+                            1 => Some(
+                                "1 object stands off the plate — press B in the viewport to put \
+                                 them on the bed"
+                                    .to_string(),
+                            ),
+                            count => Some(format!(
+                                "{count} objects stand off the plate — press B in the viewport \
+                                 to put them on the bed"
+                            )),
+                        }
+                    };
+                    Some(PlateJob {
+                        plate: id,
+                        name: plate.name().to_owned(),
+                        snapshot: problem.is_none().then_some(snapshot),
+                        problem,
+                    })
+                })
+                .collect::<Vec<_>>();
+            (jobs, document.revision())
         };
+
+        let slice_count = jobs.iter().filter(|job| job.problem.is_none()).count();
+        let answered = jobs;
+        if slice_count == 0 {
+            // Nothing can be sliced: the panel says why per plate, without a thread and
+            // without pretending to start a job.
+            let slices = answered
+                .into_iter()
+                .map(|job| {
+                    PlateSlice::new(
+                        job.plate,
+                        job.name,
+                        Err(job
+                            .problem
+                            .unwrap_or_else(|| "nothing to slice".to_string())),
+                    )
+                })
+                .collect();
+            let active = self.document.read(cx).plate_id();
+            let done = done_from(slices, false, revision, active, self.filament_density());
+            self.state = State::Done(Box::new(done));
+            cx.notify();
+            return;
+        }
 
         // A new job invalidates the preview on screen: it describes the previous plan.
         self.preview.update(cx, |preview, cx| {
@@ -790,6 +907,7 @@ impl SlicePanel {
 
         let (tx, rx) = mpsc::channel();
         let progress = Arc::new(Progress::default());
+        progress.plates.store(slice_count as u32, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
 
         {
@@ -800,15 +918,34 @@ impl SlicePanel {
             std::thread::Builder::new()
                 .name("nextlayer-slice".to_string())
                 .spawn(move || {
-                    let report =
-                        slice_document_with_progress(&document, &profile, |planned, total| {
-                            progress.planned.store(planned as u32, Ordering::Relaxed);
-                            progress.total.store(total as u32, Ordering::Relaxed);
-                            !cancel.load(Ordering::Relaxed)
-                        })
-                        .map_err(|error| error.to_string());
+                    let mut slices = Vec::new();
+                    // In plate order: a plate that cannot be sliced keeps its place in the
+                    // list, so the panel's rows and the document's plates agree.
+                    for job in answered {
+                        if let Some(problem) = job.problem {
+                            slices.push(PlateSlice::new(job.plate, job.name, Err(problem)));
+                            continue;
+                        }
+                        if cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let Some(snapshot) = job.snapshot else {
+                            continue;
+                        };
+                        progress.planned.store(0, Ordering::Relaxed);
+                        progress.total.store(0, Ordering::Relaxed);
+                        let result =
+                            slice_document_with_progress(&snapshot, &profile, |planned, total| {
+                                progress.planned.store(planned as u32, Ordering::Relaxed);
+                                progress.total.store(total as u32, Ordering::Relaxed);
+                                !cancel.load(Ordering::Relaxed)
+                            })
+                            .map_err(|error| error.to_string());
+                        progress.plates_done.fetch_add(1, Ordering::Relaxed);
+                        slices.push(PlateSlice::new(job.plate, job.name, result));
+                    }
                     // The receiver is gone if the panel was closed; nothing to do then.
-                    let _ = tx.send(report);
+                    let _ = tx.send(slices);
                 })
                 .expect("spawning the slice thread");
         }
@@ -859,22 +996,40 @@ impl SlicePanel {
         let State::Running(running) = &self.state else {
             return true;
         };
-        let outcome = match running.rx.try_recv() {
-            Ok(outcome) => outcome,
+        let slices = match running.rx.try_recv() {
+            Ok(slices) => slices,
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err("the slice thread died".to_string()),
+            Err(TryRecvError::Disconnected) => {
+                let revision = running.started_revision;
+                self.state = State::Done(Box::new(Done {
+                    plates: vec![PlateSlice::new(
+                        PlateId::default(),
+                        String::new(),
+                        Err("the slice thread died".to_string()),
+                    )],
+                    current: 0,
+                    totals: Totals::default(),
+                    cancelled: false,
+                    started_revision: revision,
+                }));
+                return true;
+            }
         };
         let started_revision = running.started_revision;
         let cancelled = running.cancel.load(Ordering::Relaxed);
-        let succeeded = outcome.is_ok();
+        let active = self.document.read(cx).plate_id();
+        let succeeded = slices.first().is_some_and(|slice| slice.result.is_ok());
         // The state has to change before anything that reads the result runs: saves and
         // the preview both ask `result()`, and a result the panel does not hold yet is a
         // result nobody can write.
-        self.state = State::Done(Done {
-            result: outcome,
+        let done = Box::new(done_from(
+            slices,
             cancelled,
             started_revision,
-        });
+            active,
+            self.filament_density(),
+        ));
+        self.state = State::Done(done);
 
         if succeeded && let Some(result) = self.result() {
             // One slice, one truth: the preview and the files come from the same job.
@@ -883,6 +1038,13 @@ impl SlicePanel {
                 preview.set(toolpath);
                 cx.notify();
             });
+        }
+        if let State::Done(done) = &self.state
+            && done.is_batch()
+        {
+            // Qt puts its batch sentence in the footer; the footer's line here is the summed
+            // cost, so the sentence goes to the toast instead of being unreadable nowhere.
+            cx.emit(PanelEvent::Sliced(self.status_text(cx)));
         }
         if succeeded {
             // Command-line saves happen here, on a finished slice, so they cannot write
@@ -905,11 +1067,156 @@ impl SlicePanel {
         true
     }
 
+    /// Points the result at a plate that a batch sliced, so switching plates shows that
+    /// plate's numbers and toolpath instead of an empty preview.
+    ///
+    /// Returns whether the batch had anything for it.
+    pub fn adopt_plate(&mut self, plate: PlateId, cx: &mut Context<Self>) -> bool {
+        let State::Done(done) = &mut self.state else {
+            return false;
+        };
+        let Some(index) = done.plates.iter().position(|slice| slice.plate == plate) else {
+            return false;
+        };
+        if index == done.current {
+            return true;
+        }
+        done.current = index;
+        let toolpath = done.slice().map(|result| result.toolpath.clone());
+        if let Some(toolpath) = toolpath {
+            self.preview.update(cx, |preview, cx| {
+                preview.set(toolpath);
+                cx.notify();
+            });
+        }
+        cx.notify();
+        true
+    }
+
+    /// The footer's left-hand line, and whether it is an error.
+    ///
+    /// Qt's `FooterBar.statusText`, in its order: `Slicing…`, else the last error, else the
+    /// cost line once a slice exists, else nothing at all — the footer is empty before the
+    /// first slice, not absent (D57). Staleness is this application's own fact and is only
+    /// ever a suffix, because a result that is real but no longer describes the plate is not
+    /// a failure.
+    pub fn footer_line(&self, cx: &App) -> (String, bool) {
+        match &self.state {
+            State::Idle => (String::new(), false),
+            State::Running(_) => ("Slicing…".to_string(), false),
+            State::Done(done) => match done.entry().map(|entry| &entry.result) {
+                // A cancelled run that produced nothing at all.
+                None => ("Slice cancelled".to_string(), true),
+                Some(Err(_)) if done.cancelled => ("Slice cancelled".to_string(), true),
+                Some(Err(error)) => {
+                    // A batch that partly failed says so, with the plate's own line first.
+                    let line = format!("Slice failed: {}", first_line(error));
+                    if done.is_batch() {
+                        (
+                            format!(
+                                "{line} ({sliced} of {plates} plates sliced)",
+                                sliced = done.totals.sliced,
+                                plates = done.totals.plates
+                            ),
+                            true,
+                        )
+                    } else {
+                        (line, true)
+                    }
+                }
+                Some(Ok(result)) => {
+                    let line = if done.is_batch() {
+                        // Qt sums a batch: layers, moves, grams and time are totals across the
+                        // plates that sliced, and the active plate's own cost line would report
+                        // a fifth of the job.
+                        cost_line_totals(result, &done.totals)
+                    } else {
+                        cost_line(result, self.filament_grams(result))
+                    };
+                    if self.is_stale(cx) {
+                        (format!("{line} — stale"), false)
+                    } else {
+                        (line, false)
+                    }
+                }
+            },
+        }
+    }
+
+    /// The material's density in grams per cubic centimetre, when the preset says.
+    ///
+    /// The legend turns the preview's volumes into grams with it, so the row it prints and the
+    /// footer's cost line are the same arithmetic on the same number.
+    pub fn filament_density(&self) -> Option<f64> {
+        let density = self
+            .overrides
+            .get("filament_density")
+            .or_else(|| self.values.get("filament_density").map(String::as_str))?
+            .trim()
+            .parse::<f64>()
+            .ok()?;
+        (density > 0.0).then_some(density)
+    }
+
+    /// Grams of filament the job uses, when the material says what it weighs per cubic
+    /// centimetre.
+    ///
+    /// HFW's verifier reports the volume the file deposits; mass is that times the material's
+    /// density, which is a setting the filament preset spells (`filament_density`). No density
+    /// means no grams: guessing PLA's 1.24 would be wrong for every other material, and Qt's
+    /// cost line is read as a fact.
+    pub fn filament_grams(&self, result: &SliceResult) -> Option<f64> {
+        self.filament_density()
+            .map(|density| result.report.volume_mm3 / 1000.0 * density)
+    }
+
     /// The result of the last slice, if it produced one.
     pub fn result(&self) -> Option<&SliceResult> {
         match &self.state {
-            State::Done(done) => done.result.as_ref().ok(),
+            State::Done(done) => done.slice(),
             _ => None,
+        }
+    }
+
+    /// The G-code's 0-based line index where a layer starts, for the preview's window.
+    pub fn layer_line(&self, layer: usize) -> Option<usize> {
+        match &self.state {
+            State::Done(done) => done
+                .entry()
+                .and_then(|entry| entry.layer_lines.get(layer).copied()),
+            _ => None,
+        }
+    }
+
+    /// `count` numbered lines of the G-code from `from`, as `(1-based number, text)`.
+    ///
+    /// The window is a view of the text the verifier checked, not a re-render: what the panel
+    /// shows is what will be written to the file.
+    pub fn gcode_lines(&self, from: usize, count: usize) -> Vec<(usize, &str)> {
+        let State::Done(done) = &self.state else {
+            return Vec::new();
+        };
+        let Some(result) = done.slice() else {
+            return Vec::new();
+        };
+        result
+            .gcode
+            .lines()
+            .enumerate()
+            .skip(from)
+            .take(count)
+            .map(|(index, line)| (index + 1, line))
+            .collect()
+    }
+
+    /// How many lines the G-code has.
+    pub fn gcode_line_count(&self) -> usize {
+        match &self.state {
+            State::Done(done) => done
+                .slice()
+                .map(|result| result.gcode.lines().count())
+                .unwrap_or(0),
+            _ => 0,
         }
     }
 
@@ -1068,27 +1375,181 @@ impl SlicePanel {
             State::Idle => "Ready to slice".to_string(),
             State::Running(running) => {
                 let (planned, total) = running.objects();
+                let (done, plates) = running.plates();
                 let seconds = running.elapsed().as_secs_f32();
-                if total > 1 {
-                    format!("Slicing… object {planned}/{total} · {seconds:.0} s")
+                // A batch names the plate it is on: `Slicing… plate 2/3` is Qt's own wording,
+                // and with three plates the object counter alone says nothing.
+                let where_ = if plates > 1 {
+                    format!("plate {}/{plates} · ", (done + 1).min(plates))
                 } else {
-                    format!("Slicing… {seconds:.0} s")
+                    String::new()
+                };
+                if total > 1 {
+                    format!("Slicing… {where_}object {planned}/{total} · {seconds:.0} s")
+                } else {
+                    format!("Slicing… {where_}{seconds:.0} s")
                 }
             }
-            State::Done(done) => match &done.result {
-                Err(_) if done.cancelled => "Slice cancelled".to_string(),
-                Err(error) => format!("Slice failed: {}", first_line(error)),
-                Ok(_) if self.is_stale(cx) => format!(
+            State::Done(done) => match done.entry().map(|entry| &entry.result) {
+                None => "Slice cancelled".to_string(),
+                Some(Err(_)) if done.cancelled => "Slice cancelled".to_string(),
+                Some(Err(_)) if done.is_batch() && done.totals.sliced == 0 => {
+                    "Slice failed: every plate is empty".to_string()
+                }
+                Some(Err(error)) => format!("Slice failed: {}", first_line(error)),
+                Some(Ok(result)) if done.is_batch() => batch_text(done, result),
+                Some(Ok(result)) if self.is_stale(cx) => format!(
                     "{} — stale: the plate changed since this slice",
-                    match &done.result {
-                        Ok(result) => result.summary(),
-                        Err(_) => String::new(),
-                    }
+                    result.summary()
                 ),
-                Ok(result) => result.summary(),
+                Some(Ok(result)) => result.summary(),
             },
         }
     }
+}
+
+/// What a run covers: the plate in front of the person, or every plate (D79).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    ActivePlate,
+    AllPlates,
+}
+
+/// One plate, snapshotted for the worker thread: a document positioned on that plate, or the
+/// reason it will not be sliced.
+struct PlateJob {
+    plate: PlateId,
+    name: String,
+    snapshot: Option<Document>,
+    problem: Option<String>,
+}
+
+/// Builds the panel's `Done` from one plate's worth of slices.
+///
+/// `active` chooses which entry the window reads: a batch lands on the plate that is in front
+/// of the person, not on the first one in the list.
+fn done_from(
+    slices: Vec<PlateSlice>,
+    cancelled: bool,
+    started_revision: u64,
+    active: PlateId,
+    density: Option<f64>,
+) -> Done {
+    let current = slices
+        .iter()
+        .position(|slice| slice.plate == active)
+        .unwrap_or(0);
+    let mut totals = Totals {
+        plates: slices.len(),
+        ..Totals::default()
+    };
+    let mut volume_mm3 = 0.0;
+    for slice in &slices {
+        let Ok(slice) = &slice.result else {
+            continue;
+        };
+        totals.sliced += 1;
+        totals.layers += slice.layers;
+        totals.moves += slice.report.moves;
+        totals.seconds += slice.est_seconds;
+        totals.elapsed_ms += slice.elapsed_ms;
+        volume_mm3 += slice.report.volume_mm3;
+    }
+    totals.grams = density.map(|density| volume_mm3 / 1000.0 * density);
+    Done {
+        plates: slices,
+        current,
+        totals,
+        cancelled,
+        started_revision,
+    }
+}
+
+/// The line index of each layer's `;LAYER_CHANGE`, in layer order.
+///
+/// The preview's G-code window needs to find "the line that produced this layer", and the
+/// writer's own markers are the only map there is: HFW's result carries no move→line table.
+fn layer_change_lines(gcode: &str) -> Vec<usize> {
+    gcode
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.trim_start().starts_with(";LAYER_CHANGE"))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// A batch's cost line: the totals across the plates that sliced, in the footer's order.
+///
+/// Qt's `sliceAll` sums layers, moves, grams and time and publishes that one figure; the
+/// active plate's own line would describe a fraction of the job.
+fn cost_line_totals(result: &SliceResult, totals: &Totals) -> String {
+    let minutes = totals.seconds / 60.0;
+    let estimate = if minutes >= 60.0 {
+        format!("~{:.1} h", minutes / 60.0)
+    } else {
+        format!("~{minutes:.0} min")
+    };
+    let mut parts = vec![estimate];
+    if let Some(grams) = totals.grams {
+        parts.push(format!("{grams:.1} g"));
+    }
+    parts.push(format!("{} layers", totals.layers));
+    parts.push(format!("{} moves", totals.moves));
+    let _ = result;
+    parts.push(format!("{:.0} ms", totals.elapsed_ms));
+    parts.push(format!(
+        "{sliced} of {plates} plates",
+        sliced = totals.sliced,
+        plates = totals.plates
+    ));
+    parts.join("  ·  ")
+}
+
+/// The status bar's sentence for a batch, in Qt's wording.
+fn batch_text(done: &Done, result: &SliceResult) -> String {
+    let totals = &done.totals;
+    let _ = result;
+    if done.all_sliced() {
+        format!(
+            "Sliced all {plates} plates: {layers} layers, {moves} moves, {grams:.1} g",
+            plates = totals.plates,
+            layers = totals.layers,
+            moves = totals.moves,
+            grams = totals.grams.unwrap_or(0.0)
+        )
+    } else {
+        format!(
+            "Sliced {sliced} of {plates} plates: {layers} layers, {moves} moves, {grams:.1} g",
+            sliced = totals.sliced,
+            plates = totals.plates,
+            layers = totals.layers,
+            moves = totals.moves,
+            grams = totals.grams.unwrap_or(0.0)
+        )
+    }
+}
+
+/// The cost line the footer carries, in Qt's order and with Qt's separator.
+///
+/// "How long, how much plastic, and then the numbers that are only interesting when
+/// something looks wrong" — `FooterBar.qml`'s own words for the sequence. The estimate keeps
+/// the wording the toast has always used (`~44 min`, `~1.2 h`) rather than inventing a second
+/// spelling of the same number.
+fn cost_line(result: &SliceResult, grams: Option<f64>) -> String {
+    let minutes = result.est_seconds / 60.0;
+    let estimate = if minutes >= 60.0 {
+        format!("~{:.1} h", minutes / 60.0)
+    } else {
+        format!("~{minutes:.0} min")
+    };
+    let mut parts = vec![estimate];
+    if let Some(grams) = grams {
+        parts.push(format!("{grams:.1} g"));
+    }
+    parts.push(format!("{} layers", result.layers));
+    parts.push(format!("{} moves", result.report.moves));
+    parts.push(format!("{:.0} ms", result.elapsed_ms));
+    parts.join("  ·  ")
 }
 
 /// The file a plate is saved as: the model's stem with `.3mf`.
@@ -1398,8 +1859,8 @@ impl Render for SlicePanel {
         }
 
         if let State::Done(done) = &self.state {
-            match &done.result {
-                Ok(result) => {
+            match done.entry().map(|entry| &entry.result) {
+                Some(Ok(result)) => {
                     column = column
                         .child(
                             div()
@@ -1423,7 +1884,7 @@ impl Render for SlicePanel {
                                 )),
                         );
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     column = column.child(
                         div()
                             .text_size(px(TypeScale::CAPTION))
@@ -1433,6 +1894,68 @@ impl Render for SlicePanel {
                             } else {
                                 error.clone()
                             }),
+                    );
+                }
+                None => {}
+            }
+            // A batch lists its plates: which ones sliced, and what each one costs. Qt
+            // reports the batch in one status line; a row per plate is the same information
+            // where it can be read instead of truncated.
+            if done.is_batch() {
+                column = column.child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_muted))
+                        .child(format!(
+                            "{} of {} plates · {:.0} min · {:.1} m filament",
+                            done.totals.sliced,
+                            done.totals.plates,
+                            done.totals.seconds / 60.0,
+                            done.plates
+                                .iter()
+                                .filter_map(PlateSlice::ok)
+                                .map(|slice| slice.filament_mm)
+                                .sum::<f64>()
+                                / 1000.0
+                        )),
+                );
+                for (index, entry) in done.plates.iter().enumerate() {
+                    let here = index == done.current;
+                    let (mark, text, colour) = match entry.ok() {
+                        Some(slice) => (
+                            if here { "▸" } else { " " },
+                            format!(
+                                "{name}: {layers} layers · {:.0} min",
+                                slice.est_seconds / 60.0,
+                                name = entry.name,
+                                layers = slice.layers
+                            ),
+                            if here { palette.text } else { palette.text_dim },
+                        ),
+                        None => (
+                            if here { "▸" } else { " " },
+                            format!(
+                                "{name}: {why}",
+                                name = entry.name,
+                                why = entry
+                                    .result
+                                    .as_ref()
+                                    .err()
+                                    .map(|error| first_line(error).to_string())
+                                    .unwrap_or_default()
+                            ),
+                            palette.error,
+                        ),
+                    };
+                    column = column.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(6.0))
+                            .text_size(px(TypeScale::CAPTION - 1.0))
+                            .text_color(rgb(colour))
+                            .child(mark.to_string())
+                            .child(text),
                     );
                 }
             }
@@ -1860,6 +2383,163 @@ mod tests {
         }
     }
 
+    /// A document with two plates, each holding the same short cube.
+    fn document_with_two_plates(app: &mut TestApp) -> Entity<Document> {
+        let document = app.new_entity(|_| Document::new());
+        app.update_entity(&document, |document, _| {
+            let first = document.add("corner_cube.stl", short_cube());
+            document.set_placement(
+                first,
+                Placement::translated(glam::Vec3::new(60.0, 60.0, 0.0)),
+            );
+            // `add_plate` does not switch on its own (D69): the second cube needs the
+            // second plate to be the active one.
+            let plate = document.add_plate();
+            assert!(document.set_active_plate(plate));
+            let second = document.add("corner_cube.stl", short_cube());
+            document.set_placement(
+                second,
+                Placement::translated(glam::Vec3::new(70.0, 70.0, 0.0)),
+            );
+        });
+        document
+    }
+
+    #[test]
+    fn slice_all_plates_slices_every_plate_and_sums_them() {
+        // Qt's `SliceController::sliceAll`: every plate in order, one result, and the numbers
+        // in the message are totals across them (D79).
+        let mut app = TestApp::new();
+        let document = document_with_two_plates(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+        window.update(|panel, _window, cx| panel.start_all(cx));
+        wait_for_result(&mut window, Duration::from_secs(180));
+
+        let (entries, totals, status, footer) = window.read(|panel, cx| {
+            let (entries, totals) = match &panel.state {
+                State::Done(done) => (
+                    done.plates
+                        .iter()
+                        .map(|entry| (entry.name.clone(), entry.ok().map(|slice| slice.layers)))
+                        .collect::<Vec<_>>(),
+                    done.totals,
+                ),
+                _ => panic!("the run did not finish"),
+            };
+            (
+                entries,
+                totals,
+                panel.status_text(cx),
+                panel.footer_line(cx).0,
+            )
+        });
+        assert_eq!(entries.len(), 2, "one entry per plate: {entries:?}");
+        assert!(
+            entries.iter().all(|(_, layers)| layers.is_some()),
+            "a plate did not slice: {entries:?}"
+        );
+        assert_eq!(totals.plates, 2);
+        assert_eq!(totals.sliced, 2);
+        let one = entries[0].1.expect("the first plate sliced");
+        assert_eq!(
+            totals.layers,
+            one + entries[1].1.expect("the second plate sliced"),
+            "the total is the plates added up"
+        );
+        assert!(
+            status.starts_with("Sliced all 2 plates:"),
+            "status was {status}"
+        );
+        assert!(
+            footer.contains("2 of 2 plates"),
+            "the footer names the batch: {footer}"
+        );
+
+        // The window reads the plate that is active, and switching plate moves it.
+        app.update_entity(&document, |document, _| {
+            let second = document.plates()[1].id();
+            document.set_active_plate(second);
+        });
+        let other = app.update_entity(&document, |document, _| document.plates()[1].id());
+        let adopted = window.update(|panel, _window, cx| panel.adopt_plate(other, cx));
+        assert!(adopted, "the batch had no entry for the second plate");
+        let (current, layers) = window.read(|panel, _| {
+            let State::Done(done) = &panel.state else {
+                panic!("the run did not finish");
+            };
+            (
+                done.current,
+                done.slice().map(|slice| slice.layers).unwrap_or(0),
+            )
+        });
+        assert_eq!(current, 1, "the window follows the active plate");
+        assert_eq!(layers, entries[1].1.expect("sliced"));
+    }
+
+    #[test]
+    fn a_batch_skips_an_empty_plate_and_says_which_one() {
+        let mut app = TestApp::new();
+        let document = document_with_two_plates(&mut app);
+        // Empty the second plate: the first still slices, and the result says so per plate
+        // rather than failing the batch.
+        app.update_entity(&document, |document, _| {
+            let second = document.plates()[1].id();
+            document.set_active_plate(second);
+            let ids = document
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>();
+            for id in ids {
+                document.delete(id);
+            }
+            let first = document.plates()[0].id();
+            document.set_active_plate(first);
+        });
+        let (mut window, _preview) = open_panel(&mut app, document);
+        window.update(|panel, _window, cx| panel.start_all(cx));
+        wait_for_result(&mut window, Duration::from_secs(180));
+
+        let (totals, status, reasons) = window.read(|panel, cx| {
+            let State::Done(done) = &panel.state else {
+                panic!("the run did not finish");
+            };
+            let reasons = done
+                .plates
+                .iter()
+                .map(|entry| entry.result.as_ref().err().cloned())
+                .collect::<Vec<_>>();
+            (done.totals, panel.status_text(cx), reasons)
+        });
+        assert_eq!(totals.sliced, 1, "one plate sliced: {totals:?}");
+        assert_eq!(totals.plates, 2);
+        assert!(
+            reasons[1]
+                .as_deref()
+                .is_some_and(|why| why.contains("empty")),
+            "the empty plate needs its reason: {reasons:?}"
+        );
+        assert!(
+            status.starts_with("Sliced 1 of 2 plates:"),
+            "status was {status}"
+        );
+    }
+
+    #[test]
+    fn a_batch_of_empty_plates_never_starts_a_thread() {
+        let mut app = TestApp::new();
+        let document = app.new_entity(|_| Document::new());
+        app.update_entity(&document, |document, _| {
+            document.add_plate();
+        });
+        let (mut window, _preview) = open_panel(&mut app, document);
+        window.update(|panel, _window, cx| panel.start_all(cx));
+        let (status, running) =
+            window.read(|panel, cx| (panel.status_text(cx), panel.is_running()));
+        assert!(!running, "an empty batch must not spawn a job");
+        assert_eq!(status, "Slice failed: every plate is empty");
+    }
+
     #[test]
     fn the_shipped_bundle_loads_a_profile() {
         let mut app = TestApp::new();
@@ -1958,6 +2638,82 @@ mod tests {
         let status = window.read(|panel, cx| panel.status_text(cx));
         assert!(status.contains("nothing to slice"), "status was {status}");
         assert!(window.read(|panel, _| panel.result().is_none()));
+    }
+
+    #[test]
+    fn a_finished_slice_reports_the_cost_line_the_footer_carries() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+
+        let (idle, idle_error) = window.read(|panel, cx| panel.footer_line(cx));
+        assert!(
+            idle.is_empty(),
+            "the footer is empty before a slice, not absent"
+        );
+        assert!(!idle_error);
+
+        window.update(|panel, _window, cx| panel.start(cx));
+        wait_for_result(&mut window, Duration::from_secs(120));
+
+        let (line, error) = window.read(|panel, cx| panel.footer_line(cx));
+        assert!(!error, "a slice that worked is not an error: {line}");
+        // Qt's order: time, then the plastic, then the numbers that only matter when
+        // something looks wrong — five parts, joined with Qt's separator.
+        assert_eq!(
+            line.matches("  ·  ").count(),
+            4,
+            "not Qt's cost line: {line}"
+        );
+        assert!(line.starts_with('~'), "the estimate leads: {line}");
+        assert!(
+            line.contains(" g"),
+            "the demo filament weighs 1.24 g/cm³: {line}"
+        );
+        assert!(line.contains(" layers"), "{line}");
+        assert!(line.contains(" moves"), "{line}");
+        assert!(line.ends_with(" ms"), "{line}");
+    }
+
+    #[test]
+    fn the_g_code_window_finds_each_layer_s_own_line() {
+        // The preview's window needs "the line that produced this layer", and the writer's own
+        // `;LAYER_CHANGE` markers are the only map there is.
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document);
+        window.update(|panel, _window, cx| panel.start(cx));
+        wait_for_result(&mut window, Duration::from_secs(120));
+
+        let (first, second, lines, total) = window.read(|panel, _| {
+            (
+                panel.layer_line(0),
+                panel.layer_line(1),
+                panel
+                    .gcode_lines(0, 2)
+                    .into_iter()
+                    .map(|(number, line)| (number, line.to_owned()))
+                    .collect::<Vec<_>>(),
+                panel.gcode_line_count(),
+            )
+        });
+        let first = first.expect("the first layer has a line");
+        let second = second.expect("a 5 mm cube at 0.2 mm has more than one layer");
+        assert!(second > first, "the layers are not in file order");
+        assert_eq!(
+            (lines[0].0, lines[1].0),
+            (1, 2),
+            "the window numbers its lines from 1"
+        );
+        assert!(total > 10, "the file looks empty: {total} lines");
+
+        // The line at the marker is the marker, whatever else the writer puts around it.
+        let text = window.read(|panel, _| panel.gcode_lines(first, 1)[0].1.to_owned());
+        assert!(
+            text.trim_start().starts_with(";LAYER_CHANGE"),
+            "line {} is not a layer marker: {text}",
+            first + 1
+        );
     }
 
     #[test]

@@ -196,6 +196,18 @@ pub fn rows() -> &'static [SettingRow] {
     ROWS.get_or_init(|| parse_surface(hfw_config::surface::json()))
 }
 
+/// One setting by name.
+///
+/// The panel draws a page from the layout's names, so it looks settings up by name on every
+/// frame; a linear scan of 383 rows per lookup would be 383 × 44 per page.
+pub fn row(name: &str) -> Option<&'static SettingRow> {
+    static BY_NAME: OnceLock<BTreeMap<&'static str, &'static SettingRow>> = OnceLock::new();
+    BY_NAME
+        .get_or_init(|| rows().iter().map(|row| (row.name.as_str(), row)).collect())
+        .get(name)
+        .copied()
+}
+
 /// The locations a panel can show, in the order HFW's surface lists them.
 ///
 /// Only locations that carry at least one setting are returned, so a panel loops over

@@ -19,8 +19,19 @@ small and verifiable, and never report a result you did not run.
 tools/nl-build gate        # fmt --check, clippy -D warnings, then the workspace tests
 ```
 
-`tools/nl-build` wraps every cargo command in a memory-capped scope (16 GB machine, zram-only
-swap). Use it rather than raw `cargo` for anything heavy.
+**Iterating is plain `cargo`.** `tools/nl-build` spawns a `systemd-run` memory-capped scope and
+then runs the whole workspace clippy + test sweep, which is a minute of work — correct once, as
+the thing a change is measured by, and far too slow inside an edit loop. While editing:
+
+```fish
+cargo check -p nextlayer-desktop --all-targets
+cargo test -p nextlayer-desktop settings_page
+cargo fmt -p nextlayer-desktop
+```
+
+and then **once**, before saying the change is done, `tools/nl-build gate`. The memory cap is
+for heavy builds — a release build, a full clean build, `cargo build --workspace` from cold.
+Incremental `check`/`test` of one crate is not heavy and does not need the scope.
 
 Before saying a change is done: the gate, plus a look at the window (below). A test that passes
 proves the model; the screenshot proves the look.

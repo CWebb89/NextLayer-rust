@@ -12,12 +12,65 @@ use std::sync::Arc;
 
 use nextlayer_core::{Toolpath, ToolpathRole};
 
+/// What the layer slider's chip says: which layers of the preview are drawn (D76).
+///
+/// Qt cycles `RANGE → ALL → 1 LAYER`; the chip names the current one and the two handles are
+/// the range either way, so the mode is a shorthand for where the handles are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerMode {
+    /// The part between the handles.
+    Range,
+    /// Everything.
+    All,
+    /// The one layer the handles sit on.
+    One,
+}
+
+impl LayerMode {
+    /// What the chip prints.
+    pub fn label(self) -> &'static str {
+        match self {
+            LayerMode::Range => "RANGE",
+            LayerMode::All => "ALL",
+            LayerMode::One => "1 LAYER",
+        }
+    }
+}
+
 pub struct ToolpathState {
     toolpath: Option<Arc<Toolpath>>,
     /// True when the viewport draws the preview instead of the models.
     show: bool,
-    /// How many layers, counting from the bed, are drawn.
-    visible_layers: usize,
+    /// The lowest layer still drawn, 0-based, and which layer the model is cut at. Qt's two
+    /// handles: `firstLayer` and `currentLayer`.
+    first_layer: usize,
+    last_layer: usize,
+    /// Where the handles are, in the shorthand the chip prints.
+    layer_mode: LayerMode,
+    /// The moves of the cut layer still drawn, 0-based offsets inside that layer (D77).
+    ///
+    /// Qt's `MovesSlider`: the layer slider walks the print one layer at a time, and this walks
+    /// the layer one extrusion at a time.
+    first_move: usize,
+    last_move: usize,
+    /// One flag per [`ToolpathRole`], in `ToolpathRole::ALL` order: the legend's
+    /// per-line-type show/hide. Hiding a role rebuilds the beads without it, as Qt's
+    /// legend does — the model is inside them, so hiding infill is how a person looks at
+    /// what the walls did.
+    visible_roles: [bool; ToolpathRole::ALL.len()],
+}
+
+/// What one line type contributed to the preview: what the legend's row shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoleStats {
+    pub role: ToolpathRole,
+    /// Total bead length in millimetres.
+    pub length_mm: f64,
+    /// Deposited volume in cubic millimetres, from the beads' own widths and heights.
+    pub volume_mm3: f64,
+    /// How many beads.
+    pub moves: usize,
+    pub visible: bool,
 }
 
 impl Default for ToolpathState {
@@ -31,21 +84,78 @@ impl ToolpathState {
         Self {
             toolpath: None,
             show: true,
-            visible_layers: 0,
+            first_layer: 0,
+            last_layer: 0,
+            layer_mode: LayerMode::All,
+            first_move: 0,
+            last_move: 0,
+            visible_roles: [true; ToolpathRole::ALL.len()],
         }
     }
 
-    /// Adopts a fresh preview: shown, with every layer visible.
+    /// Adopts a fresh preview: shown, every layer and every line type visible, the handles
+    /// at the two ends — the state Qt leaves after a slice.
     pub fn set(&mut self, toolpath: Toolpath) {
-        self.visible_layers = toolpath.layer_count();
+        self.first_layer = 0;
+        self.last_layer = toolpath.layer_count().saturating_sub(1);
+        self.layer_mode = LayerMode::All;
         self.toolpath = Some(Arc::new(toolpath));
+        self.reset_move_range();
         self.show = true;
+        self.visible_roles = [true; ToolpathRole::ALL.len()];
     }
 
     /// Drops the preview (a new slice is running, or the plate was cleared).
     pub fn clear(&mut self) {
         self.toolpath = None;
-        self.visible_layers = 0;
+        self.first_layer = 0;
+        self.last_layer = 0;
+        self.layer_mode = LayerMode::All;
+        self.first_move = 0;
+        self.last_move = 0;
+    }
+
+    /// How many moves the cut layer has, or 0 without a preview.
+    pub fn cut_layer_moves(&self) -> usize {
+        self.toolpath
+            .as_ref()
+            .and_then(|toolpath| toolpath.layer(self.last_layer as u32))
+            .map_or(0, |layer| layer.move_count as usize)
+    }
+
+    /// Puts the move range back over the whole cut layer.
+    fn reset_move_range(&mut self) {
+        self.first_move = 0;
+        self.last_move = self.cut_layer_moves().saturating_sub(1);
+    }
+
+    /// The moves of the cut layer that are drawn, 0-based inside the layer.
+    pub fn move_range(&self) -> (usize, usize) {
+        (self.first_move, self.last_move)
+    }
+
+    /// Moves the range's first move, clamped to the last one.
+    pub fn set_first_move(&mut self, index: usize) {
+        let last = self.last_move.min(self.cut_layer_moves().saturating_sub(1));
+        self.last_move = last;
+        self.first_move = index.min(last);
+    }
+
+    /// Moves the range's last move, clamped to the layer's own moves.
+    pub fn set_last_move(&mut self, index: usize) {
+        let top = self.cut_layer_moves().saturating_sub(1);
+        self.last_move = index.min(top).max(self.first_move);
+    }
+
+    /// Which moves of the cut layer the renderer should draw, or `None` when it is all of
+    /// them.
+    pub fn cut_move_range(&self) -> Option<(usize, usize)> {
+        let count = self.cut_layer_moves();
+        if count <= 1 || (self.first_move == 0 && self.last_move + 1 >= count) {
+            None
+        } else {
+            Some((self.first_move, self.last_move))
+        }
     }
 
     /// The preview, if there is one.
@@ -63,45 +173,113 @@ impl ToolpathState {
         self.show = !self.show;
     }
 
-    /// How many layers are drawn, clamped to what exists.
-    pub fn visible_layers(&self) -> usize {
-        self.visible_layers
+    /// How many layers the toolpath has, or `0` without one.
+    fn total_layers(&self) -> usize {
+        self.toolpath
+            .as_ref()
+            .map_or(0, |toolpath| toolpath.layer_count())
     }
 
-    /// One more layer, if there is one.
-    pub fn more_layers(&mut self) {
-        let total = self
-            .toolpath
-            .as_ref()
-            .map_or(0, |toolpath| toolpath.layer_count());
-        if self.visible_layers < total {
-            self.visible_layers += 1;
+    /// The lowest layer still drawn, 0-based.
+    pub fn first_layer(&self) -> usize {
+        self.first_layer
+    }
+
+    /// The layer the model is cut at, 0-based.
+    pub fn last_layer(&self) -> usize {
+        self.last_layer
+    }
+
+    /// What the slider's chip prints.
+    pub fn layer_mode(&self) -> LayerMode {
+        self.layer_mode
+    }
+
+    /// Moves the lower handle, clamped between the bed and the upper one.
+    ///
+    /// Moving a handle is what makes the mode `RANGE`: the shorthand describes where the
+    /// handles are, so it cannot keep saying `ALL` once they have left the ends.
+    pub fn set_first_layer(&mut self, layer: usize) {
+        let last = self.last_layer.min(self.total_layers().saturating_sub(1));
+        self.first_layer = layer.min(last);
+        self.layer_mode = LayerMode::Range;
+    }
+
+    /// Moves the upper handle — the one the model is cut at — clamped to the lower handle
+    /// and to the last layer there is.
+    pub fn set_last_layer(&mut self, layer: usize) {
+        let top = self.total_layers().saturating_sub(1);
+        let next = layer.min(top).max(self.first_layer);
+        if next != self.last_layer {
+            // Another layer has its own moves; keeping the old indices would restrict the
+            // new layer by luck.
+            self.last_layer = next;
+            self.reset_move_range();
+        }
+        self.layer_mode = LayerMode::Range;
+    }
+
+    /// One layer up or down on the upper handle, as `[` and `]` do.
+    pub fn step_last_layer(&mut self, direction: i32) {
+        let next = if direction < 0 {
+            self.last_layer.saturating_sub(1)
+        } else {
+            self.last_layer + 1
+        };
+        self.set_last_layer(next);
+    }
+
+    /// Cycles the chip: `RANGE → ALL → 1 LAYER → RANGE`, as Qt's chip does.
+    pub fn cycle_layer_mode(&mut self) {
+        let top = self.total_layers().saturating_sub(1);
+        self.layer_mode = match self.layer_mode {
+            LayerMode::Range => LayerMode::All,
+            LayerMode::All => LayerMode::One,
+            LayerMode::One => LayerMode::Range,
+        };
+        match self.layer_mode {
+            LayerMode::All => {
+                self.first_layer = 0;
+                self.last_layer = top;
+            }
+            LayerMode::One => {
+                self.last_layer = self.first_layer.min(top);
+            }
+            LayerMode::Range => {}
         }
     }
 
-    /// One fewer layer, never below zero.
-    pub fn fewer_layers(&mut self) {
-        self.visible_layers = self.visible_layers.saturating_sub(1);
-    }
-
-    /// Height of the top visible layer, for the status bar.
+    /// Height of the layer the model is cut at, for the footer and the slider's label.
     pub fn top_layer_z(&self) -> Option<f32> {
         let toolpath = self.toolpath.as_ref()?;
-        let index = self.visible_layers.checked_sub(1)?;
-        toolpath.layers.get(index).map(|layer| layer.print_z)
+        toolpath
+            .layers
+            .get(self.last_layer)
+            .map(|layer| layer.print_z)
     }
 
     /// A line for the status bar, or `None` when there is no preview.
+    ///
+    /// The layer count is a range once the lower handle has left the bed: "20-40 of 161"
+    /// says what the picture is, where "161 of 161" would say what it is not.
     pub fn summary(&self) -> Option<String> {
         let toolpath = self.toolpath.as_ref()?;
         let beads = match toolpath.move_count() {
             count if count >= 10_000 => format!("{:.0}k beads", count as f32 / 1000.0),
             count => format!("{count} beads"),
         };
+        let total = toolpath.layer_count();
+        let layers = if self.first_layer == 0 && self.last_layer + 1 >= total {
+            format!("{total} of {total} layers")
+        } else {
+            format!(
+                "{}-{} of {total} layers",
+                self.first_layer + 1,
+                self.last_layer + 1
+            )
+        };
         Some(format!(
-            "Toolpath: {} of {} layers · {beads} · {} roles · {} · top {z:.2} mm",
-            self.visible_layers,
-            toolpath.layer_count(),
+            "Toolpath: {layers} · {beads} · {} roles · {} · top {z:.2} mm",
             self.roles().len(),
             if self.show { "shown" } else { "hidden" },
             z = self.top_layer_z().unwrap_or(0.0),
@@ -114,6 +292,61 @@ impl ToolpathState {
             .as_ref()
             .map(|toolpath| toolpath.roles_used())
             .unwrap_or_default()
+    }
+
+    /// Which line types the viewport draws, indexed by [`ToolpathRole::index`].
+    pub fn visible_roles(&self) -> &[bool; ToolpathRole::ALL.len()] {
+        &self.visible_roles
+    }
+
+    /// Whether one line type is drawn.
+    pub fn role_visible(&self, role: ToolpathRole) -> bool {
+        self.visible_roles[role.index()]
+    }
+
+    /// Hides or shows one line type. The viewport notices through the entity and rebuilds
+    /// its beads, so this is the whole of the legend's press.
+    pub fn set_role_visible(&mut self, role: ToolpathRole, visible: bool) {
+        self.visible_roles[role.index()] = visible;
+    }
+
+    /// What each line type contributes, in `ToolpathRole::ALL` order, for a legend that
+    /// lists only the roles this slice actually used.
+    ///
+    /// Volume is the beads' own geometry — length × mean width × the layer's height — not
+    /// the G-code's `E` values, so the legend and the preview cannot disagree about what is
+    /// on screen. Mass is the caller's business: it needs the material's density, which is a
+    /// preset value and not a property of the toolpath.
+    pub fn role_stats(&self) -> Vec<RoleStats> {
+        let Some(toolpath) = self.toolpath.as_ref() else {
+            return Vec::new();
+        };
+        let mut stats: Vec<RoleStats> = toolpath
+            .roles_used()
+            .into_iter()
+            .map(|role| RoleStats {
+                role,
+                length_mm: 0.0,
+                volume_mm3: 0.0,
+                moves: 0,
+                visible: self.visible_roles[role.index()],
+            })
+            .collect();
+        for bead in &toolpath.moves {
+            let Some(entry) = stats.iter_mut().find(|entry| entry.role == bead.role) else {
+                continue;
+            };
+            let length = f64::from(bead.length_mm());
+            let width = f64::from(bead.width_start_mm.max(bead.width_end_mm));
+            let height = toolpath
+                .layer(bead.layer)
+                .map(|layer| f64::from(layer.height_mm()))
+                .unwrap_or(0.2);
+            entry.length_mm += length;
+            entry.volume_mm3 += length * width * height;
+            entry.moves += 1;
+        }
+        stats
     }
 }
 
@@ -157,7 +390,8 @@ mod tests {
         assert!(!state.show(), "nothing to show without a preview");
         state.set(toolpath(5));
         assert!(state.show());
-        assert_eq!(state.visible_layers(), 5);
+        assert_eq!((state.first_layer(), state.last_layer()), (0, 4));
+        assert_eq!(state.layer_mode(), LayerMode::All);
         assert_eq!(
             state.summary().unwrap(),
             "Toolpath: 5 of 5 layers · 5 beads · 1 roles · shown · top 1.00 mm"
@@ -169,18 +403,110 @@ mod tests {
         let mut state = ToolpathState::new();
         state.set(toolpath(3));
 
-        state.fewer_layers();
-        state.fewer_layers();
-        assert_eq!(state.visible_layers(), 1);
-        state.fewer_layers();
-        assert_eq!(state.visible_layers(), 0, "it never goes negative");
-        assert_eq!(state.top_layer_z(), None);
+        state.step_last_layer(-1);
+        assert_eq!(state.last_layer(), 1);
+        state.step_last_layer(-1);
+        assert_eq!(state.last_layer(), 0, "down to the bed");
+        state.step_last_layer(-1);
+        assert_eq!(state.last_layer(), 0, "it never goes below the first layer");
+        assert_eq!(state.top_layer_z(), Some(0.2));
+        assert_eq!(state.layer_mode(), LayerMode::Range, "a handle moved");
 
         for _ in 0..10 {
-            state.more_layers();
+            state.step_last_layer(1);
         }
-        assert_eq!(state.visible_layers(), 3, "it never goes past the end");
+        assert_eq!(state.last_layer(), 2, "it never goes past the last layer");
         assert!((state.top_layer_z().unwrap() - 0.6).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_lower_handle_cannot_pass_the_upper_one() {
+        let mut state = ToolpathState::new();
+        state.set(toolpath(10));
+        state.set_last_layer(4);
+        state.set_first_layer(3);
+        assert_eq!((state.first_layer(), state.last_layer()), (3, 4));
+        state.set_first_layer(9);
+        assert_eq!(
+            (state.first_layer(), state.last_layer()),
+            (4, 4),
+            "the lower handle stops at the upper one"
+        );
+        state.set_last_layer(0);
+        assert_eq!(
+            state.last_layer(),
+            4,
+            "the upper handle stops at the lower one"
+        );
+        state.set_last_layer(99);
+        assert_eq!(state.last_layer(), 9, "and at the last layer there is");
+        assert_eq!(
+            state.summary().unwrap(),
+            "Toolpath: 5-10 of 10 layers · 10 beads · 1 roles · shown · top 2.00 mm"
+        );
+    }
+
+    #[test]
+    fn the_move_range_bounds_the_cut_layer() {
+        // A layer of two moves: the label's `Move 1-2 / 2`, and no restriction at all while it
+        // covers the whole layer.
+        let mut state = ToolpathState::new();
+        let mut toolpath = toolpath(2);
+        toolpath.moves.push(ToolpathMove {
+            start: Vec3::new(10.0, 12.0, 0.4),
+            end: Vec3::new(20.0, 12.0, 0.4),
+            width_start_mm: 0.45,
+            width_end_mm: 0.45,
+            role: ToolpathRole::OuterWall,
+            layer: 1,
+        });
+        if let Some(layer) = toolpath.layers.get_mut(1) {
+            layer.move_count = 2;
+        }
+        state.set(toolpath);
+        state.set_last_layer(1);
+        assert_eq!(state.cut_layer_moves(), 2);
+        assert_eq!(state.move_range(), (0, 1));
+        assert_eq!(
+            state.cut_move_range(),
+            None,
+            "the whole layer is not a range"
+        );
+
+        state.set_first_move(1);
+        assert_eq!(state.move_range(), (1, 1));
+        assert_eq!(state.cut_move_range(), Some((1, 1)));
+
+        state.set_last_move(9);
+        assert_eq!(
+            state.move_range(),
+            (1, 1),
+            "clamped to the layer's own moves"
+        );
+
+        // Another layer has its own moves: the range goes back to covering it.
+        state.set_last_layer(0);
+        assert_eq!(state.cut_layer_moves(), 1);
+        assert_eq!(state.move_range(), (0, 0));
+        assert_eq!(state.cut_move_range(), None);
+    }
+
+    #[test]
+    fn the_mode_chip_cycles_the_way_qt_s_chip_does() {
+        let mut state = ToolpathState::new();
+        state.set(toolpath(8));
+        assert_eq!(state.layer_mode().label(), "ALL");
+
+        state.cycle_layer_mode();
+        assert_eq!(state.layer_mode(), LayerMode::One);
+        assert_eq!((state.first_layer(), state.last_layer()), (0, 0));
+
+        state.cycle_layer_mode();
+        assert_eq!(state.layer_mode(), LayerMode::Range);
+
+        state.cycle_layer_mode();
+        assert_eq!(state.layer_mode(), LayerMode::All);
+        assert_eq!((state.first_layer(), state.last_layer()), (0, 7));
     }
 
     #[test]
@@ -203,12 +529,61 @@ mod tests {
     fn clearing_drops_the_preview_and_the_range() {
         let mut state = ToolpathState::new();
         state.set(toolpath(4));
-        state.fewer_layers();
+        state.set_last_layer(1);
         state.clear();
         assert!(state.toolpath().is_none());
-        assert_eq!(state.visible_layers(), 0);
+        assert_eq!((state.first_layer(), state.last_layer()), (0, 0));
         assert!(state.summary().is_none());
         assert!(state.roles().is_empty());
+    }
+
+    #[test]
+    fn the_legend_lists_what_each_line_type_lays_down() {
+        // Two bead lengths of two hundredths of a millimetre of width: the volume is the
+        // beads' own geometry, so the legend's row and the picture on screen are one thing.
+        let mut state = ToolpathState::new();
+        let mut toolpath = toolpath(1);
+        toolpath.moves.push(ToolpathMove {
+            start: Vec3::new(10.0, 20.0, 0.2),
+            end: Vec3::new(10.0, 30.0, 0.2),
+            width_start_mm: 0.45,
+            width_end_mm: 0.45,
+            role: ToolpathRole::Sparse,
+            layer: 0,
+        });
+        state.set(toolpath);
+
+        let stats = state.role_stats();
+        assert_eq!(
+            stats.iter().map(|entry| entry.role).collect::<Vec<_>>(),
+            vec![ToolpathRole::OuterWall, ToolpathRole::Sparse],
+            "the rows keep the role order the rest of the application uses"
+        );
+        let wall = stats[0];
+        assert!((wall.length_mm - 10.0).abs() < 1e-4, "{wall:?}");
+        assert!(
+            (wall.volume_mm3 - 10.0 * 0.45 * 0.2).abs() < 1e-3,
+            "{wall:?}"
+        );
+        assert_eq!(wall.moves, 1);
+        assert!(wall.visible);
+    }
+
+    #[test]
+    fn hiding_a_line_type_keeps_its_numbers_and_marks_the_row() {
+        let mut state = ToolpathState::new();
+        state.set(toolpath(2));
+        assert!(state.role_visible(ToolpathRole::OuterWall));
+        state.set_role_visible(ToolpathRole::OuterWall, false);
+        assert!(!state.role_visible(ToolpathRole::OuterWall));
+        assert!(!state.visible_roles()[ToolpathRole::OuterWall.index()]);
+        let stats = state.role_stats();
+        assert_eq!(stats[0].moves, 2, "the numbers do not change when hidden");
+        assert!(!stats[0].visible, "the row is drawn dimmed");
+
+        // A fresh preview shows everything again: a new slice is a new picture.
+        state.set(toolpath(2));
+        assert!(state.role_visible(ToolpathRole::OuterWall));
     }
 
     #[test]

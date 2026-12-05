@@ -6,7 +6,7 @@
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
-use nextlayer_core::{Toolpath, ToolpathRole};
+use nextlayer_core::{Toolpath, ToolpathMove, ToolpathRole};
 
 /// Grid spacing in millimetres. Every fifth line is drawn brighter.
 pub const GRID_MM: f32 = 10.0;
@@ -157,6 +157,31 @@ pub struct Scene {
 /// The Qt application derives all four from its palette — `viewportPlate` steps the canvas
 /// toward black, `viewportGrid` mixes the plate with `surfaceVariantText` — because a grid
 /// tuned for a black canvas disappears on a warm grey one. `DARK` is the fixed blue-grey set
+/// The part of a toolpath a preview draws: a layer band, the line types that are on, and
+/// the moves of the cut layer to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolpathView<'a> {
+    pub first_layer: usize,
+    pub last_layer: usize,
+    /// One flag per role, indexed by [`ToolpathRole::index`]. A short slice reads as visible.
+    pub roles: &'a [bool],
+    /// The moves of the cut layer to draw, as 0-based inclusive offsets inside that layer;
+    /// `None` draws the layer whole.
+    pub cut_layer_moves: Option<(usize, usize)>,
+}
+
+impl Default for ToolpathView<'_> {
+    /// Everything: every layer, every line type, no move range.
+    fn default() -> Self {
+        Self {
+            first_layer: 0,
+            last_layer: usize::MAX,
+            roles: &[],
+            cut_layer_moves: None,
+        }
+    }
+}
+
 /// this renderer started with, kept for tests and for a caller that has no palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StageColors {
@@ -320,66 +345,128 @@ impl Scene {
     /// print as solids is an opaque block, and the layer range is how a slicer lets you
     /// see inside. Selection is by height, so a plate sliced object by object still
     /// shows every object's layers up to that Z.
-    pub fn push_toolpath(&mut self, toolpath: &Toolpath, visible_layers: usize) {
-        for bead in toolpath.visible_moves(visible_layers) {
-            let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
-            if flat.length_squared() <= 1e-12 {
+    /// What part of a toolpath a preview draws (D76, D77).
+    ///
+    /// One value rather than four parameters: the layer band, which line types are on, and
+    /// which moves of the cut layer to draw. `Default` is "all of it", so a caller that only
+    /// cares about one axis cannot silently get an empty picture.
+    pub fn push_toolpath_view(&mut self, toolpath: &Toolpath, view: &ToolpathView) {
+        let first = view.first_layer.min(view.last_layer);
+        let last = view.last_layer;
+        let cut = view.cut_layer_moves;
+        for (index, bead) in toolpath.moves.iter().enumerate() {
+            let layer = bead.layer as usize;
+            if layer < first || layer > last {
                 continue;
             }
-            let along = flat.normalize();
-            // The bead's width is measured across the path, in the plate plane.
-            let across = Vec3::new(-along.y, along.x, 0.0);
-            let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
-            let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
-            // A square cap: reach half a width past each end, so a bend has no notch.
-            let cap = (bead.max_width_mm() * BEAD_CAP_FRACTION).max(BEAD_CAP_MIN_MM);
-            let reach = along * cap;
-            let height = toolpath
-                .layer(bead.layer)
-                .map(|layer| layer.height_mm())
-                .unwrap_or(0.2)
-                .max(1e-3)
-                // A hair of vertical overlap so consecutive layers cannot show a seam
-                // either; the same-colour argument as the caps applies.
-                + BEAD_CAP_MIN_MM;
-            let color = role_color(bead.role);
-
-            let start = bead.start - reach;
-            let end = bead.end + reach;
-            let left_start = start - half_start;
-            let right_start = start + half_start;
-            let right_end = end + half_end;
-            let left_end = end - half_end;
-            let drop = |point: Vec3| Vec3::new(point.x, point.y, point.z - height);
-
-            // Top face: what a slicer shows when you look straight down.
-            self.push_quad(
-                left_start,
-                right_start,
-                right_end,
-                left_end,
-                [0.0, 0.0, 1.0],
-                color,
-            );
-            // The two long sides. Their normals point away from the bead, so one side is
-            // lit and the other is in shade — that difference is what reads as a wall.
-            self.push_quad(
-                left_end,
-                left_start,
-                drop(left_start),
-                drop(left_end),
-                (-across).to_array(),
-                color,
-            );
-            self.push_quad(
-                right_start,
-                right_end,
-                drop(right_end),
-                drop(right_start),
-                across.to_array(),
-                color,
-            );
+            if !view.roles.get(bead.role.index()).copied().unwrap_or(true) {
+                continue;
+            }
+            // The move slider narrows the cut layer only: the layers below it are the print
+            // so far and are drawn whole.
+            if layer == last
+                && let Some((from, to)) = cut
+                && let Some(source) = toolpath.layer(bead.layer)
+            {
+                let offset = index.saturating_sub(source.first_move as usize);
+                if offset < from || offset > to {
+                    continue;
+                }
+            }
+            self.push_bead(toolpath, bead);
         }
+    }
+
+    /// Beads of the toolpath, up to `visible_layers`, skipping the line types the legend
+    /// has switched off.
+    ///
+    /// `visible_roles` is indexed by [`ToolpathRole::index`], so a caller can pass the
+    /// preview's own flags; a shorter slice is read as "visible", which keeps the empty case
+    /// from hiding everything.
+    pub fn push_toolpath_roles(
+        &mut self,
+        toolpath: &Toolpath,
+        first_layer: usize,
+        last_layer: usize,
+        visible_roles: &[bool],
+    ) {
+        self.push_toolpath_view(
+            toolpath,
+            &ToolpathView {
+                first_layer,
+                last_layer,
+                roles: visible_roles,
+                cut_layer_moves: None,
+            },
+        );
+    }
+
+    pub fn push_toolpath(&mut self, toolpath: &Toolpath, visible_layers: usize) {
+        for bead in toolpath.visible_moves(visible_layers) {
+            self.push_bead(toolpath, bead);
+        }
+    }
+
+    /// One bead: its top face and its two sides, sized by its own widths and by the layer's
+    /// height. Split out so the role filter and the plain draw path cannot drift apart.
+    fn push_bead(&mut self, toolpath: &Toolpath, bead: &ToolpathMove) {
+        let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
+        if flat.length_squared() <= 1e-12 {
+            return;
+        }
+        let along = flat.normalize();
+        // The bead's width is measured across the path, in the plate plane.
+        let across = Vec3::new(-along.y, along.x, 0.0);
+        let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
+        let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
+        // A square cap: reach half a width past each end, so a bend has no notch.
+        let cap = (bead.max_width_mm() * BEAD_CAP_FRACTION).max(BEAD_CAP_MIN_MM);
+        let reach = along * cap;
+        let height = toolpath
+            .layer(bead.layer)
+            .map(|layer| layer.height_mm())
+            .unwrap_or(0.2)
+            .max(1e-3)
+            // A hair of vertical overlap so consecutive layers cannot show a seam
+            // either; the same-colour argument as the caps applies.
+            + BEAD_CAP_MIN_MM;
+        let color = role_color(bead.role);
+
+        let start = bead.start - reach;
+        let end = bead.end + reach;
+        let left_start = start - half_start;
+        let right_start = start + half_start;
+        let right_end = end + half_end;
+        let left_end = end - half_end;
+        let drop = |point: Vec3| Vec3::new(point.x, point.y, point.z - height);
+
+        // Top face: what a slicer shows when you look straight down.
+        self.push_quad(
+            left_start,
+            right_start,
+            right_end,
+            left_end,
+            [0.0, 0.0, 1.0],
+            color,
+        );
+        // The two long sides. Their normals point away from the bead, so one side is
+        // lit and the other is in shade — that difference is what reads as a wall.
+        self.push_quad(
+            left_end,
+            left_start,
+            drop(left_start),
+            drop(left_end),
+            (-across).to_array(),
+            color,
+        );
+        self.push_quad(
+            right_start,
+            right_end,
+            drop(right_end),
+            drop(right_start),
+            across.to_array(),
+            color,
+        );
     }
 
     /// Appends two triangles for a quad, with one normal for the whole face.
@@ -1066,6 +1153,59 @@ mod tests {
         assert!(
             normals.iter().any(|normal| normal[1] > 0.9),
             "no side facing +Y"
+        );
+    }
+
+    #[test]
+    fn a_hidden_line_type_is_not_drawn() {
+        // The legend's show/hide is only honest if it reaches the geometry: hiding the walls
+        // has to leave the infill on screen and nothing else.
+        let toolpath = {
+            let mut moves = Vec::new();
+            for (index, role) in [ToolpathRole::OuterWall, ToolpathRole::Sparse]
+                .into_iter()
+                .enumerate()
+            {
+                moves.push(ToolpathMove {
+                    start: Vec3::new(index as f32, 0.0, 0.2),
+                    end: Vec3::new(index as f32, 10.0, 0.2),
+                    width_start_mm: 0.45,
+                    width_end_mm: 0.45,
+                    role,
+                    layer: 0,
+                });
+            }
+            Toolpath {
+                layers: vec![nextlayer_core::ToolpathLayer {
+                    print_z: 0.2,
+                    bottom_z: 0.0,
+                    first_move: 0,
+                    move_count: 2,
+                }],
+                moves,
+            }
+        };
+        let mut visible = [true; ToolpathRole::ALL.len()];
+        visible[ToolpathRole::OuterWall.index()] = false;
+
+        let mut scene = Scene::stage(220.0, 220.0);
+        let bed = scene.mesh.len();
+        scene.push_toolpath_roles(&toolpath, 0, 0, &visible);
+        let drawn: Vec<[f32; 3]> = scene.mesh[bed..]
+            .iter()
+            .map(|vertex| vertex.color)
+            .collect();
+        assert!(!drawn.is_empty(), "hiding one role hid everything");
+        assert!(
+            drawn
+                .iter()
+                .all(|color| *color == role_color(ToolpathRole::Sparse)),
+            "a hidden role is still drawn"
+        );
+        assert_eq!(
+            drawn.len(),
+            3 * 6,
+            "one bead is three quads of two triangles of three vertices"
         );
     }
 

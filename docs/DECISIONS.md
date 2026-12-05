@@ -1831,3 +1831,484 @@ changed setting.
 
 Verified by photograph with `brim_width` changed: `Bed Adhesion •` first and in the accent
 colour, the rest in dim text. Gate: 298 tests.
+
+## D68 — Multi-plate, step two (a): the document holds a plate and delegates to it
+
+D65 wrote the rest of the work down: move `objects`, `selection` and `bed` into
+`struct Plate`, keep `plates` plus an active index, so the forty-nine call sites in
+`document.rs` read the plate instead of the document. This is stage (a) of that: the shape
+changes and nothing visible does.
+
+**What changed.**
+
+- `struct Plate { id, name, bed, objects, selection }` with its own `id()`, `name()`,
+  `set_name()`, `bed()`, `objects()`, `object()` and `selection()`. A plate is now
+  something a document can have several of, not a set of loose fields.
+- `Document { plates: Vec<Plate>, active: usize, … }`. Every existing accessor
+  (`objects`, `object`, `selected`, `selection`, `select`, `bed`, `set_bed`, `plate_id`,
+  `plate_name`, `set_plate_name`) delegates to the active plate; the command apply/revert
+  path writes to `plates[active]` directly, and every public signature is unchanged.
+- New reads, unused today and needed by the next two stages: `Document::plates()` and
+  `Document::active_plate()`.
+- `Default` for `Document` is written out rather than derived, because a document with an
+  empty `plates` vec would panic on its first read. `Plate::default()` is `FIRST`, named,
+  empty — and `PlateId`'s derived `Default` (id 0, which no plate ever has) is replaced with
+  `FIRST` for the same reason.
+- The invariant is stated where it can be read: `plates` is never empty and `active` always
+  indexes it. No `PlateId` in `Command` yet, and no way to add a plate, so nothing can
+  actually break it.
+
+**What is deliberately not here.** Stage (b) — `Command` carrying a `PlateId` so undo is
+correct across plates — and stage (c) — `PLATE_COUNT` becoming `document.plates().len()`,
+`Add plate…` and `Slice all plates` going live. Both are separate stages because each breaks
+tests on purpose, and mixing them with a shape change hides which one a failure belongs to.
+
+**Verified.** Every pre-existing test passes untouched; two added:
+`the_default_plate_id_is_a_real_plate` and
+`the_document_reads_and_writes_through_its_active_plate` (the second asserts each accessor
+reads the same plate the mutators write). Gate: 301 passed, 6 ignored — note the count
+recorded under D66/D67 (298) was one short of the tree it described; 305 `#[test]` functions
+minus 6 ignored is 299 at D67's commit.
+
+## D69 — Multi-plate, step two (b): a command names the plate it edits
+
+D68 made the document hold plates and delegate. This stage is the half that makes undo
+correct once there is more than one: **every `Command` now carries the `PlateId` it edits**,
+and undo/redo resolve that id instead of using the active plate.
+
+- `Command::SetPlacement/Add/Delete` each gain `plate: PlateId`; `Command::plate()` returns
+  it. `index` in `Add`/`Delete` counts positions **within that plate**.
+- `reapply`/`revert` look the plate up by id and write to it. Undo is the document's history,
+  not a plate's, so the press that takes back a move made on plate 1 usually happens while
+  plate 2 is on screen — resolving the id is what makes that land on plate 1 rather than
+  quietly doing nothing. Dangling selections are now cleared per plate, by the plate that
+  owns them.
+- Stage (b) needed something to test against, so the document grew the two operations a
+  second plate needs, with no UI attached yet:
+  - `Document::add_plate()` — appends an empty plate, hands it a never-reused `PlateId`, names
+    it `Plate N`, and **inherits the active plate's bed** (a second plate on the same printer
+    is the same size; a plate that fell back to the default bed would slice differently from
+    the one on screen). It does not switch the active plate: the caller decides.
+  - `Document::set_active_plate(id)` — refuses an unknown id (per-document ids, so a stale
+    selector entry cannot point at a plate that is not here) and reports `false` when nothing
+    changed.
+  - `Document::plate(id)`, `Document::active_plate_index()`.
+- **Both bump the revision**, and both are outside undo. The revision is what
+  `SlicePanel::is_stale` compares: a result computed for plate 1 shown while plate 2 is open
+  is exactly the trap that check exists to catch, so switching plates has to make it stale;
+  adding a plate changes what `Slice all plates` would produce. Undo reverses edits *to* a
+  plate, and neither a plate's existence nor which one is on screen is one. This is why no
+  plate removal exists yet: dropping a plate would have to drop its commands with it, and
+  that is a separate decision.
+
+**Verified.** Six added tests: a new plate gets its own objects and the same bed; a switch is
+refused when it changes nothing or names an unknown plate; each plate keeps its own
+selection; undo of a move made on plate 1 lands on plate 1 while plate 2 is active (and redo
+returns it); undoing a delete restores into its own plate rather than the active one; ids are
+unique and names numbered. Every pre-existing test passes unchanged. Gate: 307 passed, 6
+ignored. Driven live on the fixture (`tools/nl-cockpit`, Benchy): open, move, drop to bed,
+slice → `161 layers · 3.32 m filament`, arrange, duplicate, and the panel reports the slice
+stale after the duplicate. Two *plates* is still model-level only — no menu can add one until
+stage (c).
+
+## D70 — Multi-plate, step two (c): the plate list, and `PLATE_COUNT` is gone
+
+D65's step two ended with the menus. The constant existed so that this stage would break its
+tests rather than pass quietly, and it did its job; it is now deleted and both menus read
+`document.plates().len()`.
+
+**The selector opens a list, not a menu.** Qt's `plateSelector` opens `plateList`: one row per
+plate (`name`, hint `active`/`locked`, the active one marked), then a rule and
+`Plate options…`. That is what keeps fourteen plates down to one control on the bar. Ours
+matched the shape but not the content — the old menu drew a single header row for a list of one
+— so:
+
+- `PlateListRow` / `plate_list_rows(document)` build the list **from the document**, the way
+  the process category strip is built from the visible rows (D67): the list cannot disagree
+  with what the window is working on. There are no object counts in it: Qt's list is for
+  choosing a plate, not a table.
+- Pressing a plate calls `Document::set_active_plate`, which refuses an unknown id and bumps
+  the revision (D69). The window also clears the preview, because a toolpath belongs to the
+  plate it was sliced for. Qt clears its selection, measure and paint modes on a switch for the
+  same reason; ours keeps a per-plate selection instead (D68) and does not need to.
+- `Plate options…` opens the plate's own actions, anchored where the list was, as Qt does.
+- `Add plate…` is **live**: `Document::add_plate` + switch, which is Qt's `addPlate()` —
+  "added plate N". Adding an empty plate to an empty document is allowed; the row is not
+  gated on there being objects.
+- The toolbar's `+` in the plate cluster now adds a plate, which is what Qt's `add` button
+  means ("Add a build plate"). It used to open the file dialog; opening a model is File ▸
+  Open, and it stays there.
+- The options menu's old header row (`✓ name · W × D mm`) is deleted: the list above it says
+  the name better, and Qt's options menu has no header.
+
+**`Slice all plates` is still disabled, and now says so honestly.** The count is real, so its
+reason changed from "only one plate" to **"not built yet"** when there are two or more. Qt
+slices every plate in one run and keeps a G-code path per plate (`SliceController::m_plateGcodes`),
+reporting a combined total; this panel holds one result, one preview and one save path. That is
+the next stage, not a row to switch on.
+
+**Verified by photograph** (`tools/nl-cockpit`, full size, empty workspace, Benchy on plate 1):
+`plate add` ×2 → the selector reads `Plate 3 ▾`, the list shows `Plate 1`, `Plate 2`,
+`✓ Plate 3  active`, `Plate options…`; the options menu shows `Drop to bed`, `Arrange`,
+`Add plate…` with `+` live. Switching back with `plate 1` puts the Benchy, its title and the
+tool rail back and the status line reads `3DBenchy.stl · 60 × 31 × 48 mm`; the empty plate
+shows the long-standing placeholder cube and "No objects on the plate". Control channel gained
+`plate add`, `plate N` and `menu plate-options`, and `state` gained `plates`, `plate` and
+`active`. Two UI fixes from the captures: hints elided mid-sentence at 300 px ("every object
+on the…", "batch slicing…"), so they are three words each now.
+
+**Verified by test.** Two added: the list is every plate, the active one marked, then the
+options row under a rule; adding switches and choosing back switches again. The menu test now
+pins the new reasons, and the control tests pin the two new verbs. Gate: 309 passed, 6 ignored.
+
+**What is still not Qt's, in the order it should be fixed.** (1) `Slice all plates` needs
+per-plate results and files — its own stage. (2) The options menu is still ours (drop to bed,
+arrange, add) rather than Qt's (rename, duplicate plate, lock, clear, delete); rename needs a
+text prompt, delete needs the plate removal D69 postponed, and lock touches every edit path.
+(3) The toolbar cluster's copy/delete icons act on the selected object while Qt's act on the
+plate (clone, lock, delete); until (2) lands they stay as they are, and this note says so.
+
+## D71 — The footer comes back, and it carries the result rather than the toast
+
+D57 corrected D55's reading of the reference frame: the Qt application has a 64 px footer in
+every mode, above a hairline, empty until there is something to say. This is stage 9b putting
+ours back, in `FooterBar.qml`'s shape.
+
+**What is there.** A 64 px row under the sidebar and the viewport, full width, with a hairline
+above it, `Metrics::FOOTER_HEIGHT = 64` (the token file had the number but no constant — its doc
+comment had drifted onto the sidebar width). Left, in Qt's order: `Slicing…`, else the last
+error in the error colour, else the cost line, else nothing. Right: `48.00 mm Z`, only when the
+preview has layers, right-aligned in Qt's 92 px cell.
+
+- The cost line is `~44 min  ·  8.9 g  ·  161 layers  ·  54193 moves  ·  6152 ms` — Qt's parts
+  and Qt's separator. The estimate keeps the wording the panel already used (`~44 min`,
+  `~1.2 h`) instead of inventing a second spelling of the same number.
+- **Grams are computed, not guessed.** HFW's verifier reports the deposited volume; mass is
+  volume × the material's density, which the filament preset spells as `filament_density`
+  (the overrides win over the preset). No density, no grams part: assuming PLA's 1.24 would be
+  wrong for every other material, and this is a number a person reads as a fact.
+- **The toast is transient messages only.** It used to fall back to the slice panel's status
+  line, which meant the cost appeared in the toast *and* the panel — stage 9b's own "once, not
+  twice" test. `status_toast` now shows `notice` and nothing else; the panel's own row keeps
+  its summary, which is a different surface.
+- Qt draws this line bold at caption size; so does this, and the layer Z is bold in the text
+  colour while the status is dim (Qt: `textSecondary`).
+- Staleness is ours, not Qt's, and it is a suffix (`… — stale`) in the normal colour: a result
+  that is real but no longer describes the plate is not a failure. An error and a cancellation
+  are, and they take the error colour.
+
+**Verified by photograph.** Full size, empty workspace: the 64 px row with its hairline, empty
+before the first slice; after slicing the Benchy, `~44 min · 8.9 g · 161 layers · 54193 moves ·
+6152 ms` on the left and `48.00 mm Z` on the right, the cost line appearing once. **Verified by
+test.** Two added: the footer is empty and the toast has nothing to say before a slice (and the
+toast says exactly the notice after one), and a real slice produces Qt's five-part cost line
+with the demo filament's density. Gate: 311 passed, 6 ignored.
+
+**One thing the frame cannot settle, stated rather than guessed.** Qt's `estimatedTime` string
+comes from its own controller; this application's estimate is HFW's report, so the two numbers
+will not be identical for the same model. Same shape, same units, different estimator — that is
+a property of the engine, not of the footer.
+
+## D72 — Stage 9c, part one: the pages are Qt's, from `settings-layout.json`
+
+The panel used to sort 383 rows by HFW's location, then HFW's category, then name — the
+engine's own data model (`Print_Infill`, `Filament_Cooling`). Qt shows 352 of them in 8 / 8 / 7
+pages named after the part being printed (`Surface`, `Structure`, `Motion`, …) with sections
+inside them. That mapping is a data file, so it is copied, not re-derived (`docs/HARVEST.md`):
+`~/dev/NextLayer/src/qt/assets/settings-layout.json` → `crates/nextlayer-hfw/assets/settings-layout.json`.
+
+- **`nextlayer_hfw::layout`** parses it once, leaks the result, and hands out `&'static`
+  `Page`/`Section` with the layout's own order. `layout::pages("process")` is the strip;
+  `layout::place_of(name)` is the page and section a setting is drawn in;
+  `layout::tab_for_location("Print")` is `process`.
+- **The layout decides, not the location.** Ten settings HFW files under `Engine` and one
+  under `Printer` are drawn on process pages — `elefant_foot_compensation` is
+  `Surface › Precision` — so the panel asks the layout, never the row's own location.
+- **The strip over the rows is the page row now.** D67 drew HFW's categories there and made a
+  press scroll the page, because there were no pages to switch to. The layout is what changed
+  that: the entries are the eight pages, a press switches page and starts it at the top, and a
+  page holding a changed setting carries the accent dot. That is Qt's `TabStrip` +
+  `categoryEntries()`.
+- **Sections are the layout's**, drawn caption-bold over a hairline, and the page builds its
+  lines from the page's sections, so the order on screen is the order in the file.
+- **Search still reaches everything**, including the thirty-one settings the layout places on
+  no page (`Engine only`, per-object and per-volume rows, `nozzle_diameter`): a search result's
+  heading is the path (`Surface › Layer height`), and a setting with no page names its surface
+  location instead. Qt's own filter searches the whole tab; this keeps a setting from becoming
+  unreachable when the layout files it nowhere.
+- **The gate is the file's own check**, in Rust: every name the layout publishes exists in the
+  engine's surface (352), no setting is drawn on two pages, and the settings the layout places
+  nowhere are **named one by one** in a test — so a setting added to the engine fails the gate
+  instead of vanishing from every page. Counts are pinned: 8 / 219, 8 / 68, 7 / 65.
+
+Verified by photograph: the strip reads `Surface Structure Motion Support Adhesion Multi-tool /
+Output Advanced`, the scroll opens on `Layer height` with `First layer height 0.24 mm or %`, and
+after `set brim_width=7` the Adhesion chip is drawn in the accent colour with its dot. Gate: 319.
+
+## D73 — Stage 9c, part two: the row is Qt's 227 × 38 cell
+
+- The control is one bordered **227 × 38** cell (measured in the reference frame; it was a
+  216-wide, 30-tall field before), `− value unit +` inside it, value right-aligned, unit in the
+  muted tone, border `edgeStrong` while the row is being typed into.
+- **A boolean is a checkbox**, 20 px square, accent-filled with a tick when set, and a press is
+  the whole edit — a `bool` row no longer opens a text editor at all. Qt draws that with
+  `Toggle`; the square is the shape the spec measures.
+- **A `FloatOrPercentage` row names both units**: the suffix reads `mm or %` (Qt's `unitPair`),
+  because the number itself says which one it is — `120%` is a share, `0.42` a quantity.
+- **The label is bold caption with `line_clamp(2)`**, as Qt's `SettingsTree` draws it: some names
+  are a sentence and cutting them at the ellipsis makes two settings look alike. Rows keep the
+  fixed 40 px pitch, so two lines fit inside one line of the list — that is what lets the page
+  build only the rows on screen.
+- **A value is the text colour, or the accent once it differs from the preset.** It used to be
+  dimmed when the preset did not spell the setting out; that signal is this application's own,
+  and it made an ordinary row look disabled beside its neighbour.
+- **Known gap, recorded rather than faked:** Qt draws an enum as a combo with `▾`. HFW's
+  surface publishes no vocabulary for one, so a combo would open an empty list; those rows stay
+  a text cell until the engine can enumerate the choices.
+
+Verified by photograph at full size (the rows above, and the accent dot on the Adhesion chip
+after a change), and the chain to the G-code measured in two halves: `a_press_writes_the_new_
+value_as_an_override` proves the stepper and the checkbox write an override, and a headless run
+`--set layer_height=0.3 --slice --save-gcode` writes a file whose Z values step 0.240, 0.540,
+0.840 … (161 layer changes, 162 distinct Z heights — the first layer is the profile's own).
+Gate: 319 passed, 6 ignored.
+
+## D74 — Stage 9c, part three: the page row is one row, as Qt's is
+
+The last difference inside the settings panel's chrome. Qt's `categoryRow` is **one** row: the
+page strip, or the search field while searching, and a tail at the right end holding `N changed`
+and the glyph buttons (revert, search, list). This panel had the search field permanently above
+the strip and a "Reset" chip beside it, plus a bar under the scroll saying
+`every value is the preset's · applies to the next slice` with a second reset chip.
+
+- **One row now.** `SettingsPage::top_row`: the strip (`flex_1`, still wrapping to two lines for
+  the eight process pages) or the search field in its place, then the tail.
+- **The magnifier swaps the field in and out** instead of the panel paying a line for it all the
+  time. Escape puts the strip back and clears the query, which is Qt's
+  `Keys.onEscapePressed`. `search TEXT` on the control channel opens it too — that channel is
+  how this panel is photographed, so it must reach the same visible state as a press.
+- **`N changed` and the revert glyph describe the same set**: the settings the layout draws on
+  this scope's pages (`changed_in_tab`), which is Qt's `modifiedCount(tab)` / `resetTab(tab)`.
+  Resetting by *location* would be a different set — ten engine-located settings are drawn on
+  process pages — and resetting *everything* would silently undo a filament change made in a
+  gear window. There is a test for exactly that.
+- **The panel's bottom bar is deleted.** Qt has no such line and no second reset; the count in
+  the row is what tells you something changed. `SettingsPage::revert_all`,
+  `revert_location` and `SlicePanel::{reset_all_overrides, reset_location}` went with it rather
+  than sit unused.
+- **The tail's third button is left out.** Qt's `list` glyph opens the object drawer, which is
+  stage 11 and does not exist here; a glyph that opens nothing is the sort of control this
+  project keeps refusing to draw.
+
+**Verified by photograph** at full size: the strip on one row with the tail at its right; after
+`set brim_width=7`, `1 changed` in the accent colour with the revert glyph enabled beside it and
+`Adhesion` carrying its dot; after `search brim`, the field in the row's place and the results
+headed `Adhesion › Brim` with the changed row in the accent colour. **Verified by test**: the
+magnifier opens and closes the field (query cleared, focus back on the rows), and the count plus
+the revert glyph cover the same set — a change on an unplaced setting survives a revert. Gate:
+321 passed, 6 ignored.
+
+**Process note, recorded because it costs real time.** This stage was iterated with plain
+`cargo check/test -p nextlayer-desktop` and measured once with `tools/nl-build gate`; the project
+rules now say that is how to work. The memory-capped scope is for heavy builds, not for the edit
+loop, and the gate is a once-per-change measurement rather than a compile step.
+
+## D75 — Stage 9d, part one: the preview legend, and hiding a line type reaches the beads
+
+9d is four pieces of chrome (legend, layer slider, moves slider, G-code window). This is the
+legend, because it is the one that changes what the picture *means*: Qt's card is how a person
+asks "what is this colour, and what did it cost".
+
+- **Placement and width** follow the spec's `rightStack`: `min(430, 0.46 × viewport)`. A fixed
+  430 px covered a half-tiled window completely — caught by the first capture, where the card
+  was as wide as the viewport it sits over.
+- **Rows are the line types the slice actually printed** (`ToolpathState::role_stats`), in the
+  role order the rest of the application uses: swatch, name, `%`, `Usage` (`21.29m 2.80g`),
+  and a filled/hollow dot for shown/hidden. Volume is the **beads' own geometry** — length ×
+  width × layer height — so the row and the geometry cannot disagree about what is on screen;
+  mass is that volume × the filament preset's density, the same arithmetic as the footer.
+- **Hiding a row changes the picture.** The legend sets a flag per role; the viewport passes
+  those flags down and `Scene::push_toolpath_roles` skips the beads of a hidden role. The two
+  draw paths share one `push_bead`, so the filter cannot drift from the plain path. Verified in
+  the window, not only in the model: hiding `Outer wall` and `Inner wall` turned the Benchy
+  from orange to the blue of its top surface and the green of its sparse infill.
+- **Totals** are Qt's rows: Total filament (`3.35 m   8.85 g`, the panel's own grams — the
+  legend printed `3.68 g` until the missing `/1000` between mm³ and cm³ was caught in a capture),
+  Cost (`—`: this application has no price for a material), Prepare time (the slice's own
+  `elapsed_ms`, where Qt prints a constant `<1s`), Model printing time and Total time from the
+  verifier's estimate.
+- **A control verb was added to photograph the press**: `legend "Sparse infill"` toggles a role
+  by its label, because nothing here can inject a pointer and a legend whose press cannot be
+  seen working is a claim, not a result.
+
+**What is deliberately not here, and why it is a stage of its own.**
+
+- **No colour-mode combo.** Qt's combo offers `Feature type` and further modes whose rows are
+  numeric bands (speed, flow, layer time). The toolpath carries no per-move speed, flow or time,
+  so every other mode would be an empty list. The header prints `Feature type` as a label rather
+  than drawing a control that opens a list of one.
+- **No `Time` column.** Qt's legend has one; HFW's toolpath has no per-move time, and the total
+  comes from the verifier's estimate. A time column would have to invent a distribution. `%` is
+  the share of filament (mass, or length when the material has no density), stated here so the
+  number is not read as a time share.
+- **The layer slider (range, markers), the moves slider and the G-code window** need state the
+  preview does not have yet: a layer *range* with two handles and the G-code's markers, a
+  current move index with a "show from here" rule, and the numbered G-code text. Each is its own
+  piece of the same stage.
+
+**Verified.** Legend photographed at full size (`Bridge 1.2% 874mm 121mg` … `Total filament
+3.35 m 8.85 g`, `Prepare time 6372 ms`), and the hide-in-the-window capture above. Tests:
+`role_stats` reports each role's length, volume and bead count in role order; hiding keeps the
+numbers and marks the row; `a_hidden_line_type_is_not_drawn` proves the geometry filter; the
+legend's `clock`/`length`/`mass` formatting is pinned to `PreviewLegend.qml`'s own rules
+(`3h25m`, `273mm`, `818mg`). Gate: 325 passed, 6 ignored (core 60, desktop 134, hfw 55,
+render 31, viewport 45).
+
+## D76 — Stage 9d, part two: the layer slider, and a range the renderer honours
+
+Qt's `LayerSlider` is a vertical track with two handles on the viewport's right edge, a
+`RANGE / ALL / 1 LAYER` chip above it, and each handle carrying its layer. This is that, with
+the range reaching the geometry.
+
+- **State** — `ToolpathState` holds `first_layer`, `last_layer` (0-based) and a `LayerMode`.
+  `set_first_layer` stops at the upper handle, `set_last_layer` stops at the lower one and at
+  the last layer there is, and either move makes the mode `RANGE`, because the chip is a
+  shorthand for where the handles are and cannot keep saying `ALL` once they have left the
+  ends. `cycle_layer_mode` walks `RANGE → ALL → 1 LAYER → RANGE` as Qt's chip does, and `ALL`
+  puts the handles back at the ends while `1 LAYER` collapses them.
+- **The renderer draws a band, not a prefix.** `Scene::push_toolpath_roles(toolpath, first,
+  last, roles)` skips beads below the lower handle as well as hidden line types, so the picture
+  is the part between the handles — the 20–40 capture shows that slab of the Benchy alone.
+- **The status line follows**: `Toolpath: 20-40 of 161 layers · 44k beads · … · top 11.94 mm`,
+  and the footer's `mm Z` is the cut, so the two cannot disagree.
+- **The control** is a 132 px column at the right edge, `top: 10%`, `height: 80%` capped at 560:
+  the 74 × 24 chip (accent for `ALL`/`1 LAYER`, plain for `RANGE`, as Qt colours it), a 5 px
+  track with the accent segment between the handles, two 19 px knobs, `Layer N` beside each —
+  the upper one with `29.94 mm` under it. The legend moved left by the slider's width, which is
+  what Qt's `rightInset` does.
+- **A press on the track moves the nearer handle, and a drag keeps moving it** (the mouse-move
+  handler only acts while a button is held). This is the one path in the stage the gate cannot
+  exercise — nothing on this machine can inject a pointer — so it is stated as untested rather
+  than photographed, and everything it calls (`set_first_layer`/`set_last_layer`) is tested.
+- **Verbs, because a press cannot be simulated**: `layers 20-40`, `layers all`, `layer-mode`
+  (cycles the chip). The slots between them and the UI are the same setters.
+- **Two fixes the captures found, recorded because both were invisible in the model**: the two
+  label lines were drawn on top of each other (text-only boxes inside an absolutely positioned
+  parent measured to nothing — they need explicit heights), and the `29.94 mm` detail was drawn
+  at 12 px in `text_muted`, which is unreadable over the viewport; it is 14 px `text_dim` now.
+
+**What is still missing from 9d, and why.** No marker ticks on the track: this project has no
+layer-marker model (Qt's come from `PlateDocument.layerGcodeMarkers`, the custom G-code, pause
+and tool-change markers), so there is nothing to draw. The **moves slider** (`Move 1-555 / 555`)
+needs a current-move index and a "show moves up to N" rule in `push_bead`. The **G-code window**
+(330 px, numbered lines, current line boxed) needs the slice's G-code text in the panel and the
+move→line map. Both are separate pieces of the same stage.
+
+**Verified.** Slider photographed at full size in `ALL` (Layer 161 · 48.00 mm) and after
+`layers 60-100` / `layers 20-40` (RANGE chip, accent segment between the handles, the band alone
+in the viewport, `top 11.94 mm` in the status line). Tests: the range clamps at both handles and
+at both ends; the chip cycles as Qt's does; `handle_top`/`layer_at`/`handle_at`/`progress_pair`
+pin the geometry (a press at the midpoint of a 400 px track is layer 80 of 160, out-of-bounds
+presses clamp, a one-layer toolpath does not divide by zero). Gate: 328 passed, 6 ignored
+(core 60, desktop 137, hfw 55, render 31, viewport 45).
+
+## D77 — Stage 9d, part three: the moves slider, scrubbing a layer one extrusion at a time
+
+Qt's `MovesSlider` sits along the bottom of the viewport and walks the moves *inside the cut
+layer*, which is what the layer slider cannot do: one layer of a Benchy is 371 moves, and "which
+extrusion went where" is a question about one of them.
+
+- **State** — `ToolpathState` gains `first_move`/`last_move`, 0-based offsets inside the cut
+  layer. A layer change resets them: another layer has its own moves, and keeping the old
+  indices would restrict the new layer by luck. `cut_move_range()` returns `None` while the range
+  covers the whole layer, so "all of it" is the absence of a restriction rather than a range that
+  happens to span it.
+- **The renderer draws it** through the same `ToolpathView` as the layer band: a bead is skipped
+  when it is on the cut layer and outside the move range. Layers below the cut are drawn whole —
+  they are the print so far.
+- **The control** is a horizontal track along the bottom, from the viewport's left margin to the
+  layer slider's edge: 5 px track, accent segment, two 15 px knobs, and `Move 40-120 / 371` above
+  its right end. A press moves the nearer handle, a drag keeps moving it — the same code path as
+  the layer slider, and the same caveat: a pointer cannot be injected here, so the drag is
+  untested and the setters it calls are.
+- **Verbs**: `moves 40-120`, `moves all`, and `layer 60` (cut at a layer directly — dragging the
+  upper handle's equivalent, and what the G-code window needed to be photographable).
+- **No ticks per move.** Qt draws one hairline per move on the track; with 371 moves across
+  ~1200 px that is a texture rather than information, and the accent segment already says which
+  span is drawn. Recorded as a deliberate difference, not an omission.
+
+## D78 — Stage 9d, part four: the G-code window
+
+330 px, header `</> G-code` with a chevron, numbered monospace lines, and the line that starts
+the cut layer boxed — Qt's `GcodeWindow`, over the file the verifier accepted.
+
+- **The text is the result's own G-code**, so what the card shows is what a save writes; it is
+  not re-rendered from the toolpath.
+- **The map is the writer's `;LAYER_CHANGE` markers**: `SlicePanel` records their line indices
+  once, when a result arrives (`layer_change_lines`), and `layer_line(n)` answers "where does
+  this layer start". HFW's result carries no move→line table, so **the box marks the layer's
+  marker, not the current move** — Qt's window can box the move because its controller keeps
+  that map. Saying "this is the line for this move" without one would be a highlight with no
+  source, which is the sort of thing this project keeps refusing.
+- **Six lines from the marker**, with a footer reading `layer 60 · line 35683 of 70939`. The
+  first draft showed fourteen and pushed the card into the camera cluster below, clipped — a
+  capture, not a review.
+- **One column with the legend**, as Qt's `rightStack` is: the card used to be placed against the
+  window's bottom on its own and disappeared behind the legend. The column is `min(430, 0.46 w)`
+  wide and stops 130 px above the bottom, which is where the camera cluster lives.
+
+**Verified.** Photographs at full size: the moves slider at `Move 40-120 / 371` with the cut at
+layer 60 (`17.94 mm`) drawing only that span of that layer; the G-code window with `35683
+;LAYER_CHANGE` boxed and its footer naming the line. Tests: the move range clamps to the cut
+layer and resets when the layer changes; the slider's geometry (`moves_x`, `move_at`,
+`moves_handle_at`) is pinned like the layer slider's; after a real slice the first and second
+layer markers are in file order and the line at a marker reads `;LAYER_CHANGE`. Gate: 331
+passed, 6 ignored (core 60, desktop 140, hfw 55, render 31, viewport 45).
+
+**What is left of 9d**: the per-move box in the G-code window (needs a move→line map that HFW
+does not produce), and the marker ticks on the layer track (needs a layer-marker model that this
+project does not have). Both are recorded here and in `docs/FEATURES.md` rather than drawn
+disabled.
+
+## D79 — Stage 10, part one: `Slice all plates`
+
+The row has been in the `Slice plate ▾` menu since D55, disabled with the reason "not built
+yet". It is live now, and the panel is no longer one result wide.
+
+- **The panel holds a list.** `Done { plates: Vec<PlateSlice>, current, totals, .. }`: one entry
+  per plate of the run, in plate order, each with its own result and its own `;LAYER_CHANGE`
+  map. `current` indexes the plate the window reads, and `result()`/`layer_line()`/`gcode_lines()`
+  go through it — so everything that read "the result" kept working while gaining a plate axis.
+- **A batch is one snapshot per plate, sliced in sequence on one thread.** HFW slices whichever
+  plate is active in the document it is handed, so `start_all` clones the document, sets each
+  plate active in its own copy, and the worker walks them in order. Sequential on purpose: two
+  Benchys at once on this machine is two planners competing for the same cores, and the second
+  one's progress would make the first one's look stuck.
+- **Empty and off-bed plates keep their row.** Qt skips an empty plate silently inside `sliceAll`
+  and counts it out; a row that says "nothing to slice: the plate is empty" is a better answer to
+  "why is plate 2 missing from my file". A batch where *nothing* can be sliced never starts a
+  thread and reports `Slice failed: every plate is empty`, which is Qt's wording.
+- **The numbers are totals.** `Totals` sums layers, moves, grams and seconds across the plates
+  that sliced, and the footer's cost line switches to the totals form for a batch, ending
+  `· 4875 ms · 2 of 2 plates`. The single-plate footer line is unchanged.
+- **The sentence goes to the toast.** Qt prints `Sliced all 2 plates: 322 layers, 108386 moves,
+  17.7 g` in its footer; this application's footer line is the cost, so the sentence is emitted as
+  `PanelEvent::Sliced` and the window puts it in the toast — where "opened 3DBenchy.stl" already
+  lives. The toast's 460 px cap elided it at `17…`, which is a number nobody can read, so it is
+  560 px now.
+- **Switching plates adopts a batch's entry** (`SlicePanel::adopt_plate`): the preview shows that
+  plate's toolpath and the footer its numbers, instead of the cleared viewport an unsliced plate
+  gets. `select_plate` only clears when the batch has nothing for the plate you switched to.
+- **Control verbs**: `slice-all`; `state` reports the batch's summed sentence.
+
+**Verified.** Two plates, a Benchy on each, full size on workspace 3: the menu offers
+`Slice all plates — every plate`, the run reports `Sliced all 2 plates: 322 layers, 108386 moves,
+17.7 g` in the toast, the footer reads `~1.5 h · 17.7 g · 322 layers · 108386 moves · 4875 ms ·
+2 of 2 plates`, and switching to plate 1 keeps a 161-layer preview instead of emptying it.
+Tests: two plates both slice and the totals are their sum; an empty second plate is skipped with
+its reason while the first slices (`Sliced 1 of 2 plates`); two empty plates start no thread; the
+window follows `adopt_plate`. Gate: 334 passed, 6 ignored.
+
+**Still open in stage 10**: the plate options menu (rename, duplicate, lock, clear, delete — Qt's
+four, of which this menu has drop/arrange/add), and the unsaved-changes guard plus the shortcut
+map.

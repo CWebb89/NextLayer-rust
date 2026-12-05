@@ -38,7 +38,7 @@ The JSON is already the translation: page title, section title, and the settings
 each, in display order, keyed by HFW names. Consuming it is:
 
 1. copy the file to `crates/nextlayer-hfw/assets/settings-layout.json` (it is data, not
-   QML — no licence problem, and it is the owner's own file);
+   QML — no licence problem, and it is the owner's own file) — **done, D72**;
 2. a loader that returns `Vec<Page { key, title, sections: Vec<Section { title,
    settings }> }>` per scope;
 3. a gate: every HFW setting the layout names must exist in the surface, and every

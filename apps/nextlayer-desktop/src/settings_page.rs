@@ -22,26 +22,24 @@
 //!    the next G-code is written with. There is no second copy to drift.
 
 use gpui::{
-    ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window,
     div, prelude::FluentBuilder, px, rgb,
 };
+use nextlayer_hfw::layout;
 use nextlayer_hfw::settings::{self, Kind, SettingRow};
 
 use crate::slice_panel::SlicePanel;
 use crate::text_field::{self, TextField, Typed};
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
-/// The editor width as a fraction of the page: the Qt application uses 46 %.
-const EDITOR_FRACTION: f32 = 0.46;
-/// The page is the Qt application's settings width.
-const PAGE_WIDTH: f32 = 514.0;
-/// Height of one setting row.
-/// Height of an editor inside a row: less than the control height so the rows stay tight.
+/// Width of the row's control cell, measured in the reference frame: 227 × 38.
+const EDITOR_WIDTH: f32 = 227.0;
 /// One line of the row list: rows and section headings share it, which is what lets the
 /// page build only the lines that fit on screen.
 const LINE_HEIGHT: f32 = 40.0;
-const FIELD_HEIGHT: f32 = 30.0;
+/// Height of the control inside a row, from the same measurement.
+const FIELD_HEIGHT: f32 = 38.0;
 /// Material Design's magnifier, from the Nerd Font glyph set the UI font carries.
 /// Checked with `fc-list ":charset=f0349"`: the plain `U+26B2` a first draft used is not
 /// in JetBrainsMono Nerd Font Mono and drew as an empty box.
@@ -69,11 +67,20 @@ pub struct SettingsPage {
     slice: Entity<SlicePanel>,
     focus_handle: FocusHandle,
     location: String,
+    /// Which page of the layout is on screen: `surface`, `structure`, … (D72).
+    ///
+    /// The paper the rows are printed on is Qt's `settings-layout.json`, not HFW's
+    /// location + category grouping, so this is state of its own and the location only
+    /// decides which tab of that file applies.
+    page: &'static str,
     search: TextField,
     focus: Focus,
     editing: Option<Editing>,
     /// Why the last edit was refused, and the row it belongs to.
     error: Option<(String, String)>,
+    /// Whether the search field is showing in the page row. Qt's magnifier swaps it in and out
+    /// of that row rather than giving the panel a permanent extra line (D74).
+    searching: bool,
     /// Scrolling state of the row list; a scroll of 383 rows is the page's main surface.
     scroll: ScrollHandle,
     /// How tall the row list was last frame, so this frame can build only the lines that fit.
@@ -83,6 +90,26 @@ pub struct SettingsPage {
     /// says which scope it is showing.
     compact: bool,
     _profile_subscription: Subscription,
+}
+
+/// One line of the settings scroll: a section heading, or a setting.
+enum Line {
+    Heading(String),
+    Row(&'static SettingRow),
+}
+
+/// The page a scope opens on: the layout's first, which is `Surface` for the process.
+fn first_page(location: &str) -> &'static str {
+    let tab = layout::tab_for_location(location).unwrap_or("process");
+    layout::pages(tab)
+        .first()
+        .map(|page| page.key)
+        .unwrap_or("")
+}
+
+/// A scroll offset of zero, written once so the reset reads as a reset.
+fn zero_offset() -> gpui::Point<gpui::Pixels> {
+    gpui::point(px(0.0), px(0.0))
 }
 
 impl SettingsPage {
@@ -96,11 +123,13 @@ impl SettingsPage {
         Self {
             slice,
             focus_handle: cx.focus_handle(),
+            page: first_page(&location),
             location,
             search: TextField::starting_from(""),
             focus: Focus::Rows,
             editing: None,
             error: None,
+            searching: false,
             scroll: ScrollHandle::new(),
             list_height: Default::default(),
             compact: false,
@@ -128,6 +157,8 @@ impl SettingsPage {
         let location = if self.compact { location } else { "Print" };
         if settings::locations().iter().any(|entry| entry == location) {
             self.location = location.to_owned();
+            self.page = first_page(location);
+            self.scroll.set_offset(zero_offset());
             self.editing = None;
             self.focus = Focus::Rows;
             cx.notify();
@@ -137,25 +168,43 @@ impl SettingsPage {
     /// Puts text in the search box, as typing it would: the page filters to matching rows.
     pub fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
         self.search.set(text);
+        // The control channel can type into this field from outside, so it is the same
+        // visible state as pressing the magnifier and typing.
+        self.searching = true;
         self.focus = Focus::Search;
         self.editing = None;
         self.error = None;
         cx.notify();
     }
 
-    /// Puts the search field in focus.
+    /// Puts the search field in focus, showing it in the page row if it was not.
     pub fn focus_search(&mut self, cx: &mut Context<Self>) {
+        self.searching = true;
         self.focus = Focus::Search;
         self.editing = None;
         cx.notify();
     }
 
+    /// Shows or hides the search field, as the magnifier in the page row does.
+    pub fn toggle_search(&mut self, cx: &mut Context<Self>) {
+        self.searching = !self.searching;
+        if self.searching {
+            self.focus = Focus::Search;
+            self.editing = None;
+        } else {
+            self.search.set("");
+            self.focus = Focus::Rows;
+        }
+        cx.notify();
+    }
+
     /// Starts editing one setting, from the value in force.
     pub fn begin_edit(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(row) = settings::rows().iter().find(|row| row.name == name) else {
+        let Some(row) = settings::row(name) else {
             return;
         };
-        if !row.is_applied() {
+        // A boolean row's whole editor is its checkbox: there is nothing to type into.
+        if !row.is_applied() || row.kind == Kind::Boolean {
             return;
         }
         let current = {
@@ -259,6 +308,40 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// Flips a boolean setting, writing the `1`/`0` a preset file wants.
+    ///
+    /// The checkbox is the whole editor for a `bool` row: there is no field to type into, so
+    /// a press is the edit.
+    pub fn toggle(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(row) = settings::row(name) else {
+            return;
+        };
+        if !row.is_applied() {
+            return;
+        }
+        let current = self
+            .slice
+            .read(cx)
+            .effective_value(name, &row.default)
+            .to_owned();
+        let next = if matches!(
+            current.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on"
+        ) {
+            "0"
+        } else {
+            "1"
+        };
+        match self
+            .slice
+            .update(cx, |panel, cx| panel.set_override(name, next, cx))
+        {
+            Ok(()) => self.error = None,
+            Err(reason) => self.error = Some((name.to_owned(), reason)),
+        }
+        cx.notify();
+    }
+
     /// Puts one setting back to its preset value.
     pub fn revert(&mut self, name: &str, cx: &mut Context<Self>) {
         self.slice
@@ -271,21 +354,37 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Puts every change back.
-    pub fn revert_all(&mut self, cx: &mut Context<Self>) {
-        self.slice
-            .update(cx, |panel, cx| panel.reset_all_overrides(cx));
-        self.editing = None;
-        self.focus = Focus::Rows;
-        self.error = None;
-        cx.notify();
+    /// The settings on this scope's pages that differ from their preset, in page order.
+    fn changed_in_tab(&self, cx: &App) -> Vec<&'static str> {
+        let slice = self.slice.read(cx);
+        layout::pages(self.tab())
+            .iter()
+            .flat_map(|page| page.settings())
+            .filter(|name| slice.overrides().is_set(name))
+            .collect()
     }
 
-    /// Puts every change in the active location back.
-    pub fn revert_location(&mut self, cx: &mut Context<Self>) {
-        let location = self.location.clone();
+    /// How many of them there are: Qt's `modifiedCount(tab)`, which is the number the page
+    /// row prints.
+    pub fn changed_count(&self, cx: &App) -> usize {
+        self.changed_in_tab(cx).len()
+    }
+
+    /// Puts every change on this scope's pages back, as Qt's `resetTab` does.
+    ///
+    /// The count and this button describe the same set: the settings the layout draws here.
+    /// Resetting by location would be a different set — ten engine-located settings are drawn
+    /// on process pages — and resetting *everything* would silently undo a filament change
+    /// made in the gear window.
+    pub fn revert_tab(&mut self, cx: &mut Context<Self>) {
+        let names = self.changed_in_tab(cx);
+        if names.is_empty() {
+            return;
+        }
         self.slice.update(cx, |panel, cx| {
-            panel.reset_location(&location, cx);
+            for name in &names {
+                panel.reset_override(name, cx);
+            }
         });
         self.editing = None;
         self.focus = Focus::Rows;
@@ -298,7 +397,10 @@ impl SettingsPage {
         match self.focus {
             Focus::Search => match key {
                 Typed::Cancel => {
+                    // Escape puts the page strip back, which is how Qt's filter field
+                    // leaves: the field is the strip's stand-in, not a third row.
                     self.search.set("");
+                    self.searching = false;
                     self.focus = Focus::Rows;
                     cx.notify();
                     true
@@ -352,100 +454,124 @@ impl SettingsPage {
         }
     }
 
-    /// The rows the location and the search leave visible, in surface order.
-    fn visible(&self) -> Vec<&'static SettingRow> {
-        let query = self.search.text().trim().to_lowercase();
-        settings::rows()
+    /// The layout tab this page is drawing: `process` for the docked sidebar, the scope
+    /// itself for a gear window.
+    fn tab(&self) -> &'static str {
+        layout::tab_for_location(&self.location).unwrap_or("process")
+    }
+
+    /// The page on screen, or the tab's first page when the remembered one is not in this
+    /// tab's layout.
+    fn page(&self) -> Option<&'static layout::Page> {
+        let pages = layout::pages(self.tab());
+        pages
             .iter()
-            .filter(|row| {
-                if !query.is_empty() {
-                    return row.name.to_lowercase().contains(&query)
-                        || row.label().to_lowercase().contains(&query);
+            .find(|page| page.key == self.page)
+            .or_else(|| pages.first())
+    }
+
+    /// Switches page, ending any edit and starting the new page at its top.
+    fn select_page(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.page = key;
+        self.editing = None;
+        self.error = None;
+        self.focus = Focus::Rows;
+        self.scroll.set_offset(zero_offset());
+        cx.notify();
+    }
+
+    /// The lines the scroll draws, in order: a heading per section, then its rows.
+    ///
+    /// Without a search this is the active page's sections, exactly as the layout file
+    /// orders them — that ordering is the layout's whole point. With a search it is every
+    /// setting the engine has, because a setting the panel cannot otherwise reach would be
+    /// unreachable; the heading then names where it lives, as Qt's search results do.
+    fn lines(&self) -> Vec<Line> {
+        let mut lines: Vec<Line> = Vec::new();
+        let query = self.search.text().trim().to_lowercase();
+        if query.is_empty() {
+            let Some(page) = self.page() else {
+                return lines;
+            };
+            for section in page.sections {
+                let rows: Vec<&'static SettingRow> = section
+                    .settings
+                    .iter()
+                    .filter_map(|name| settings::row(name))
+                    .collect();
+                // A section whose settings this engine does not carry would be a heading
+                // over nothing.
+                if rows.is_empty() {
+                    continue;
                 }
-                row.location == self.location
+                lines.push(Line::Heading(section.title.to_owned()));
+                lines.extend(rows.into_iter().map(Line::Row));
+            }
+            return lines;
+        }
+        let mut heading = String::new();
+        for row in settings::rows() {
+            if !(row.name.to_lowercase().contains(&query)
+                || row.label().to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            let path = match layout::place_of(&row.name) {
+                Some((page, section)) => format!("{} › {}", page.title, section.title),
+                None => format!("{} › {}", row.location, row.group()),
+            };
+            if path != heading {
+                heading = path;
+                lines.push(Line::Heading(heading.clone()));
+            }
+            lines.push(Line::Row(row));
+        }
+        lines
+    }
+
+    /// The rows the page and the search leave visible.
+    fn visible(&self) -> Vec<&'static SettingRow> {
+        self.lines()
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Row(row) => Some(row),
+                Line::Heading(_) => None,
             })
             .collect()
     }
 
-    fn chip(
-        &self,
-        label: &str,
-        active: bool,
-        cx: &Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> impl IntoElement {
-        let palette = Theme::current(cx).palette;
-        div()
-            .id(format!("settings-chip-{label}"))
-            .px(px(10.0))
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .bg(rgb(if active {
-                palette.primary
-            } else {
-                palette.surface_container
-            }))
-            .text_color(rgb(if active {
-                palette.on_primary
-            } else {
-                palette.text_dim
-            }))
-            .text_size(px(TypeScale::CAPTION))
-            .cursor_pointer()
-            .child(label.to_string())
-            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                on_click(this, cx);
-            }))
-    }
-
-    /// The location tabs, drawn the way the Qt application draws its tab strip: plain labels
-    /// with the active one underlined, and a hairline under the whole row.
+    /// The pages of this scope, as the strip over the rows: Qt's page row.
     ///
-    /// Pills were the wrong shape here. A pill says "a button you may press"; this strip says
-    /// "which page you are on", and the Qt application has said it with an underline since the
-    /// first mockup.
-    /// The process categories, as a strip over the rows: the Qt application's category row.
+    /// The entries are the layout's pages — `Surface`, `Structure`, `Motion`, … — and a
+    /// press switches page, which is what Qt's `TabStrip` does. D67 drew HFW's categories
+    /// here and made a press scroll instead, because there were no pages to switch to yet;
+    /// the layout file is what changed that.
     ///
-    /// A category holding a changed setting carries a dot, so the one place that lists them
-    /// all also says which of them is not at its preset value. A press scrolls to that
-    /// section rather than filtering the list: filtering would change what the page means,
-    /// and the sections are already in the scroll.
-    fn category_strip(
-        &self,
-        rows: &[&'static SettingRow],
-        cx: &Context<Self>,
-        palette: crate::theme::Palette,
-    ) -> impl IntoElement {
+    /// A page holding a changed setting carries a dot, so the one place that lists them all
+    /// also says which of them is not at its preset value.
+    fn page_strip(&self, cx: &Context<Self>, palette: crate::theme::Palette) -> impl IntoElement {
         let slice = self.slice.read(cx);
-        let mut categories: Vec<(String, bool)> = Vec::new();
-        for row in rows {
-            let changed = slice.overrides().is_set(&row.name);
-            match categories.last_mut() {
-                Some((name, any)) if *name == row.group() => *any = *any || changed,
-                _ => categories.push((row.group().to_string(), changed)),
-            }
-        }
-        let height = self.list_height.get();
-        let offset = f32::from(self.scroll.offset().y).max(0.0);
+        let current = self.page().map(|page| page.key);
+        let entries: Vec<(&'static str, &'static str, bool)> = layout::pages(self.tab())
+            .iter()
+            .map(|page| {
+                let changed = page.settings().any(|name| slice.overrides().is_set(name));
+                (page.key, page.title, changed)
+            })
+            .collect();
         let mut strip = div()
-            .id("settings-categories")
+            .id("settings-pages")
             .flex()
             .flex_row()
             .flex_wrap()
+            .items_center()
             .gap(px(4.0))
-            .px(px(Metrics::PANEL_PADDING))
-            .pt(px(Metrics::SPACING))
-            .flex_none();
-        for (index, (name, changed)) in categories.iter().enumerate() {
-            // The strip scrolls the page to the section by index, so the click does not need
-            // the row's measured position — only the line height the page already uses.
-            let line = self.line_of_group(rows, name).unwrap_or(0) as f32;
-            let _ = (height, offset);
-            let is_current = (line * LINE_HEIGHT - offset).abs() < LINE_HEIGHT * 1.5;
+            .flex_1()
+            .min_w(px(0.0));
+        for (index, (key, title, changed)) in entries.into_iter().enumerate() {
+            let is_current = current == Some(key);
             let style = div()
-                .id(format!("category-{index}"))
+                .id(format!("page-{index}"))
                 .flex_none()
                 .h(px(22.0))
                 .px(px(6.0))
@@ -459,14 +585,14 @@ impl SettingsPage {
                     palette.surface_container
                 }))
                 .text_size(px(TypeScale::CAPTION - 2.0))
-                .text_color(rgb(if *changed {
+                .text_color(rgb(if changed {
                     palette.primary
                 } else {
                     palette.text_dim
                 }))
                 .cursor_pointer()
-                .child(short_group(name))
-                .when(*changed, |chip| {
+                .child(title)
+                .when(changed, |chip| {
                     chip.child(
                         div()
                             .w(px(4.0))
@@ -475,40 +601,156 @@ impl SettingsPage {
                             .bg(rgb(palette.primary)),
                     )
                 });
-            let offset_to = self.scroll.clone();
             strip = strip.child(style.on_click(cx.listener(
                 move |this, _: &ClickEvent, _window, cx| {
-                    let _ = offset_to;
-                    let target = (line * LINE_HEIGHT).max(0.0);
-                    this.scroll.set_offset(gpui::point(px(0.0), px(-target)));
-                    cx.notify();
+                    this.select_page(key, cx);
                 },
             )));
         }
         strip
     }
 
-    /// Which line of the built list a category starts on, counted the way `render` builds it.
-    fn line_of_group(&self, rows: &[&'static SettingRow], group: &str) -> Option<usize> {
-        let searching = !self.search.text().is_empty();
-        let mut line = 0;
-        let mut current = String::new();
-        for row in rows {
-            let heading = if searching {
-                format!("{} › {}", row.location, row.group())
+    /// The page row: Qt's `categoryRow`, one row above the settings (D74).
+    ///
+    /// The strip occupies the row; the magnifier swaps the search field into the same space
+    /// instead of giving the panel a permanent extra line, and the tail carries the change
+    /// count and the revert glyph. Qt's third tail button opens the object drawer, which this
+    /// application has not built, so it is left out rather than drawn doing nothing.
+    fn top_row(&self, cx: &Context<Self>, palette: crate::theme::Palette) -> impl IntoElement {
+        let changed = self.changed_count(cx);
+        let glyph = |id: &'static str,
+                     text: &'static str,
+                     enabled: bool,
+                     palette: crate::theme::Palette| {
+            div()
+                .id(id)
+                .w(px(22.0))
+                .h(px(22.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if enabled {
+                    palette.text_dim
+                } else {
+                    palette.text_muted
+                }))
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_container)))
+                })
+                .child(text)
+        };
+        let tail = div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .when(changed > 0, |tail| {
+                // The count is Qt's `"N changed"`: the same set the revert glyph puts back.
+                tail.child(
+                    div()
+                        .pr(px(4.0))
+                        .text_size(px(TypeScale::CAPTION))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(palette.primary))
+                        .child(format!("{changed} changed")),
+                )
+            })
+            .child(
+                glyph("settings-revert", ICON_REVERT, changed > 0, palette).on_click(cx.listener(
+                    |this, _: &ClickEvent, _window, cx| {
+                        this.revert_tab(cx);
+                    },
+                )),
+            )
+            .child(
+                glyph("settings-search-toggle", ICON_SEARCH, true, palette).on_click(cx.listener(
+                    |this, _: &ClickEvent, _window, cx| {
+                        this.toggle_search(cx);
+                    },
+                )),
+            );
+        div()
+            .id("settings-top-row")
+            .flex_none()
+            .w_full()
+            .min_h(px(Metrics::ROW_HEIGHT))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .pt(px(Metrics::SPACING))
+            .child(if self.searching {
+                self.search_field(cx, palette).into_any_element()
             } else {
-                row.group().to_string()
-            };
-            if heading != current {
-                if row.group() == group {
-                    return Some(line);
-                }
-                current = heading;
-                line += 1;
-            }
-            line += 1;
-        }
-        None
+                self.page_strip(cx, palette).into_any_element()
+            })
+            .child(tail)
+    }
+
+    /// The search field, in the page row while searching.
+    fn search_field(&self, cx: &Context<Self>, palette: crate::theme::Palette) -> impl IntoElement {
+        let active = self.focus == Focus::Search;
+        let display = if self.search.text().is_empty() {
+            "search settings".to_string()
+        } else {
+            self.search.text().to_owned()
+        };
+        div()
+            .id("settings-search")
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .px(px(10.0))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(if active {
+                palette.primary
+            } else {
+                palette.edge
+            }))
+            .text_size(px(TypeScale::SMALL))
+            .cursor_pointer()
+            .child(
+                div()
+                    .text_color(rgb(if active {
+                        palette.text_dim
+                    } else {
+                        palette.text_muted
+                    }))
+                    .child(ICON_SEARCH),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_color(rgb(if self.search.text().is_empty() {
+                        palette.text_muted
+                    } else {
+                        palette.text
+                    }))
+                    .child(if active {
+                        format!("{display}▏")
+                    } else {
+                        display
+                    }),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.focus_search(cx);
+            }))
     }
 
     fn row(&self, row: &'static SettingRow, cx: &Context<Self>) -> impl IntoElement {
@@ -524,31 +766,28 @@ impl SettingsPage {
         let _ = slash;
 
         let field = {
-            let mut field = div()
+            // Qt's row control sits in a 227 × 38 cell at the right of the label
+            // (`QT-PARITY-SPEC.md`, "Row anatomy"): one bordered box, the steppers or the
+            // checkbox inside it, the unit beside the value in the muted tone.
+            let mut cell = div()
+                .w(px(EDITOR_WIDTH))
+                .h(px(FIELD_HEIGHT))
                 .flex()
                 .flex_row()
                 .items_center()
-                .justify_end()
                 .gap(px(4.0))
-                .h(px(FIELD_HEIGHT))
-                .flex_1()
-                .min_w(px(0.0))
                 .px(px(8.0))
                 .rounded(px(Metrics::RADIUS_SMALL))
                 .text_size(px(TypeScale::SMALL))
-                .bg(rgb(if editing.is_some() {
-                    palette.surface_high
-                } else {
-                    palette.surface_container
-                }))
+                .bg(rgb(palette.surface_high))
                 .border_1()
                 .border_color(rgb(if editing.is_some() {
-                    palette.primary
+                    palette.edge_strong
                 } else {
                     palette.edge
                 }));
             if !row.is_applied() {
-                field = field.child(
+                cell = cell.child(
                     div()
                         .text_color(rgb(palette.text_muted))
                         .child(unavailable_text(&row.status)),
@@ -556,7 +795,7 @@ impl SettingsPage {
                 return row_frame(
                     row,
                     overrides_changed,
-                    field.into_any_element(),
+                    cell.into_any_element(),
                     None,
                     error,
                     capability_badge(&row.status),
@@ -576,25 +815,85 @@ impl SettingsPage {
                     }
                 }
             };
-            let from_preset = self.slice.read(cx).preset_value(&row.name).is_some();
-            let colour = if editing.is_some() {
-                palette.text
-            } else if overrides_changed {
+            // Qt's tone for a value: the accent once it differs from the preset, otherwise
+            // the text colour. Dimming a number because the preset does not spell it out was
+            // this page's own signal, and it made the same row look disabled next to a row
+            // that is merely spelled out (D73).
+            let colour = if overrides_changed && editing.is_none() {
                 palette.primary
-            } else if from_preset {
-                palette.text
             } else {
-                palette.text_muted
+                palette.text
             };
+
+            // A boolean is a square checkbox at the right edge, not a field holding `1`: a
+            // person toggling "staggered inner seams" is not typing a number (D73).
+            if row.kind == Kind::Boolean {
+                let value = self
+                    .slice
+                    .read(cx)
+                    .effective_value(&row.name, &row.default)
+                    .to_owned();
+                let checked = matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "on"
+                );
+                let name = row.name.clone();
+                let checkbox = div()
+                    .id(format!("toggle-{}", row.name))
+                    .w(px(20.0))
+                    .h(px(20.0))
+                    .rounded(px(2.0))
+                    .border_1()
+                    .border_color(rgb(if checked {
+                        palette.primary
+                    } else {
+                        palette.edge_strong
+                    }))
+                    .bg(rgb(if checked {
+                        palette.primary
+                    } else {
+                        palette.surface_high
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(checked, |box_| {
+                        box_.child(crate::icons::icon("check", 14.0, palette.on_primary))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        // The press belongs to the checkbox, not to the row's text editor.
+                        cx.stop_propagation();
+                        window.focus(&this.focus_handle, cx);
+                        this.toggle(&name, cx);
+                    }));
+                return row_frame(
+                    row,
+                    overrides_changed,
+                    div()
+                        .w(px(EDITOR_WIDTH))
+                        .h(px(FIELD_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(checkbox)
+                        .into_any_element(),
+                    None,
+                    error,
+                    capability_badge(&row.status),
+                    cx,
+                );
+            }
+
             // The Qt application's numeric editor is `− value unit +`: two steppers in the
-            // field's own box, the value right-aligned between them and the unit beside it.
-            // A stepper is drawn only for a kind that can be stepped, and only while the
-            // field is not being typed into — a click there belongs to the text, not to a
-            // nudge that would overwrite what was just typed.
+            // cell, the value right-aligned between them and the unit beside it. A stepper is
+            // drawn only for a kind that can be stepped, and only while the cell is not being
+            // typed into — a click there belongs to the text, not to a nudge that would
+            // overwrite what was just typed.
             let steppable = editing.is_none() && stepped(&text, row.kind, 1).is_some();
             if steppable {
                 let name = row.name.clone();
-                field = field.child(step_button(
+                cell = cell.child(step_button(
                     format!("step-down-{}", row.name),
                     "−",
                     name.clone(),
@@ -611,18 +910,20 @@ impl SettingsPage {
             if steppable {
                 value = value.text_align(gpui::TextAlign::Right);
             }
-            let mut field = field.child(value.child(text));
-            if !row.unit.is_empty() {
-                field = field.child(
+            let mut cell = cell.child(value.child(text));
+            let unit = unit_suffix(row);
+            if !unit.is_empty() {
+                cell = cell.child(
                     div()
                         .flex_none()
                         .pl(px(4.0))
+                        .text_size(px(TypeScale::CAPTION))
                         .text_color(rgb(palette.text_muted))
-                        .child(row.unit.clone()),
+                        .child(unit),
                 );
             }
             if steppable {
-                field = field.child(step_button(
+                cell = cell.child(step_button(
                     format!("step-up-{}", row.name),
                     "+",
                     row.name.clone(),
@@ -630,7 +931,7 @@ impl SettingsPage {
                     cx,
                 ));
             }
-            field.into_any_element()
+            cell.into_any_element()
         };
 
         let revert = overrides_changed.then_some(row.name.clone());
@@ -769,13 +1070,31 @@ fn step_button(
         .into_any_element()
 }
 
-/// A category name as a chip reads it: `Print_Infill` → `Infill`, `Bed Adhesion` → `Bed
-/// Adhesion`. Qt's strip shows the bare category, and the location is already the page.
-fn short_group(group: &str) -> String {
-    group
-        .rsplit_once('_')
-        .map(|(_, rest)| rest.to_string())
-        .unwrap_or_else(|| group.to_string())
+/// The measurements `QT-PARITY-SPEC.md` gives for a settings row: the control cell is
+/// 227 × 38 inside a 40 px row.
+///
+/// Compiled rather than asserted at run time: `clippy` is right that a test on two constants
+/// is a constant, so the check that matters is that these are the numbers the file uses.
+const _: () = assert!(EDITOR_WIDTH == 227.0);
+const _: () = assert!(FIELD_HEIGHT == 38.0);
+const _: () = assert!(FIELD_HEIGHT < LINE_HEIGHT);
+
+/// The word beside a row's number.
+///
+/// A setting the engine holds either as a quantity or as a share says both — `mm or %`, the
+/// way `NumberField.qml` prints its `unitPair` — because typing `120%` is how the reference
+/// slicers switch units. Everything else names its one unit, and a row with none says nothing.
+fn unit_suffix(row: &SettingRow) -> String {
+    match row.kind {
+        Kind::NumberOrPercent => {
+            if row.unit.is_empty() {
+                "mm or %".to_string()
+            } else {
+                format!("{} or %", row.unit)
+            }
+        }
+        _ => row.unit.clone(),
+    }
 }
 
 /// What one press of a stepper does to a value, as the text to write.
@@ -864,12 +1183,16 @@ fn row_frame(
                 .opacity(if overridden { 1.0 } else { 0.0 }),
         )
         .child(
+            // Qt's label: caption, bold, and `line_clamp(2)` — some names are a sentence
+            // (`mmu_segmented_region_interlocking_depth`) and cutting them at the ellipsis
+            // makes two settings look alike.
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(TypeScale::CAPTION))
-                .whitespace_nowrap()
-                .text_ellipsis()
+                .font_weight(gpui::FontWeight::BOLD)
+                .whitespace_normal()
+                .line_clamp(2)
                 .text_color(rgb(if overridden {
                     palette.primary
                 } else if row.is_applied() {
@@ -913,14 +1236,7 @@ fn row_frame(
                 })),
         );
     }
-    line = line.child(
-        div()
-            .w(px(
-                (PAGE_WIDTH - Metrics::PANEL_PADDING * 2.0) * EDITOR_FRACTION
-            ))
-            .flex()
-            .child(field),
-    );
+    line = line.child(div().w(px(EDITOR_WIDTH)).flex().child(field));
     if let Some(reason) = error {
         line = line.child(
             div()
@@ -936,8 +1252,6 @@ impl Render for SettingsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
-        let slice = self.slice.read(cx);
-        let changed = slice.overrides().len();
         let visible = self.visible();
         // Every entry in the list is one line of the same height — headings included — so the
         // page can build the lines the viewport shows and nothing else.
@@ -948,25 +1262,7 @@ impl Render for SettingsPage {
         // its visible delegates, which is why it stays smooth. Windowing here is the same
         // idea, done by hand because GPUI's lazy list wants a fixed height per row and the
         // rows interleave with section headings.
-        let searching = !self.search.text().is_empty();
-        enum Line {
-            Heading(String),
-            Row(&'static SettingRow),
-        }
-        let mut lines: Vec<Line> = Vec::new();
-        let mut group = String::new();
-        for row in &visible {
-            let heading = if searching {
-                format!("{} › {}", row.location, row.group())
-            } else {
-                row.group()
-            };
-            if heading != group {
-                group = heading.clone();
-                lines.push(Line::Heading(heading));
-            }
-            lines.push(Line::Row(row));
-        }
+        let lines = self.lines();
 
         let height = self.list_height.get().max(600.0);
         let line_height = LINE_HEIGHT;
@@ -1001,6 +1297,7 @@ impl Render for SettingsPage {
                     .border_b_1()
                     .border_color(rgb(palette.edge))
                     .text_size(px(TypeScale::CAPTION))
+                    .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(palette.text_dim))
                     .child(heading.clone())
                     .into_any_element(),
@@ -1035,26 +1332,6 @@ impl Render for SettingsPage {
             );
         }
 
-        let search_display = if self.search.text().is_empty() {
-            "search settings".to_string()
-        } else {
-            self.search.text().to_owned()
-        };
-        let search_active = self.focus == Focus::Search;
-        let search_colour = if self.search.text().is_empty() {
-            palette.text_muted
-        } else {
-            palette.text
-        };
-
-        let changed_label = if changed == 0 {
-            "no changes".to_string()
-        } else if changed == 1 {
-            "1 changed".to_string()
-        } else {
-            format!("{changed} changed")
-        };
-
         div()
             .relative()
             .tab_index(0)
@@ -1077,108 +1354,13 @@ impl Render for SettingsPage {
             // and three sets of tabs in a 490 px column made each of them a cramped
             // half-page (`SettingsPanel.qml` says so at the top). The gears beside the
             // Filament and Printer rows open those windows.
-            .when(!self.compact, |_page| _page)
-            .when(!self.compact, |page| {
-                page.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(Metrics::PANEL_PADDING))
-                        .pt(px(Metrics::SPACING))
-                        .child(
-                            div()
-                                .id("settings-search")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .flex_1()
-                                .h(px(Metrics::CONTROL_HEIGHT))
-                                .px(px(10.0))
-                                .rounded(px(Metrics::RADIUS_SMALL))
-                                .bg(rgb(palette.surface_container))
-                                .border_1()
-                                .border_color(rgb(if search_active {
-                                    palette.primary
-                                } else {
-                                    palette.edge
-                                }))
-                                .text_size(px(TypeScale::SMALL))
-                                .cursor_pointer()
-                                .child(
-                                    div()
-                                        .text_color(rgb(if search_active {
-                                            palette.text_dim
-                                        } else {
-                                            palette.text_muted
-                                        }))
-                                        .child(ICON_SEARCH),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .text_ellipsis()
-                                        .whitespace_nowrap()
-                                        .text_color(rgb(search_colour))
-                                        .child(if search_active {
-                                            format!("{search_display}▏")
-                                        } else {
-                                            search_display
-                                        }),
-                                )
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.focus_search(cx);
-                                })),
-                        )
-                        .child(self.chip("Reset", changed > 0, cx, |this, cx| {
-                            this.revert_all(cx);
-                        })),
-                )
-            })
-            .when(!self.compact, |page| {
-                page.child(self.category_strip(&visible, cx, palette))
-            })
+            // The page row (Qt's `categoryRow`): the strip, or the search field while
+            // searching, with the change count and the revert glyph at its right end. There is
+            // no permanent search line above it and no strip at the bottom of the panel: Qt
+            // has neither, and the count it prints is the one the glyph resets (D74).
+            .when(!self.compact, |page| page.child(self.top_row(cx, palette)))
             .child(div().h(px(Metrics::SPACING)).flex_none())
             .child(list)
-            // What the numbers mean while they are changed, and the one click that puts every
-            // one of them back. The Qt application keeps this at the foot of the sidebar.
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(Metrics::SPACING))
-                    .px(px(Metrics::PANEL_PADDING))
-                    .py(px(10.0))
-                    .border_t_1()
-                    .border_color(rgb(palette.edge))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(if changed > 0 {
-                                palette.primary
-                            } else {
-                                palette.text_muted
-                            }))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(if changed > 0 {
-                                format!("{changed_label} · applies to the next slice")
-                            } else {
-                                "every value is the preset's".to_string()
-                            }),
-                    )
-                    .when(changed > 0, |line| {
-                        line.child(self.chip("Reset tab", true, cx, |this, cx| {
-                            this.revert_location(cx);
-                        }))
-                    }),
-            )
     }
 }
 
@@ -1227,12 +1409,102 @@ mod tests {
     }
 
     #[test]
-    fn a_category_chip_drops_the_location_prefix() {
-        // Qt's strip shows the category, not `Print_Infill`: the location is the page.
-        assert_eq!(short_group("Print_Infill"), "Infill");
-        assert_eq!(short_group("Filament_Cooling"), "Cooling");
-        assert_eq!(short_group("Bed Adhesion"), "Bed Adhesion");
-        assert_eq!(short_group(""), "");
+    fn the_magnifier_swaps_the_search_field_into_the_page_row() {
+        // Qt keeps one row: the page strip, or the search field, and the tail beside them.
+        // The field used to be a permanent line above the strip, which cost the panel a row.
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        app.update(|cx| assert!(!page.read(cx).searching, "the strip is up first"));
+
+        page.update(&mut app, |page, cx| {
+            page.focus_search(cx);
+            assert!(page.searching, "the magnifier did not show the field");
+            page.search.set("layer");
+            page.toggle_search(cx);
+            assert!(!page.searching, "the magnifier did not put the strip back");
+            assert_eq!(page.search.text(), "", "closing the field kept its query");
+            assert_eq!(page.focus, Focus::Rows);
+        });
+    }
+
+    #[test]
+    fn the_change_count_and_the_revert_glyph_describe_the_same_set() {
+        // Qt prints `N changed` for the tab and the revert glyph resets that tab. Here the
+        // set is the settings the layout draws on this scope's pages: a setting the engine
+        // files elsewhere but the layout draws here counts, and one it draws nowhere does not.
+        let mut app = TestAppContext::single();
+        let (page, slice) = page(&mut app);
+        let on_a_page = "brim_width";
+        let on_no_page = "line_width";
+        assert!(
+            layout::places(on_a_page) && !layout::places(on_no_page),
+            "the fixture rows moved: pick one placed and one unplaced setting"
+        );
+        app.update(|cx| {
+            slice.update(cx, |panel, cx| {
+                panel
+                    .set_override(on_a_page, "7", cx)
+                    .expect("brim_width is a number");
+                panel
+                    .set_override(on_no_page, "0.5", cx)
+                    .expect("line_width is text");
+            });
+        });
+
+        let count = app.update(|cx| page.read(cx).changed_count(cx));
+        assert_eq!(count, 1, "the count is the tab's, not the whole surface's");
+
+        page.update(&mut app, |page, cx| page.revert_tab(cx));
+        let (still_set, gone) = app.update(|cx| {
+            let overrides = slice.read(cx).overrides();
+            (
+                overrides.get(on_no_page).map(str::to_owned),
+                overrides.is_set(on_a_page),
+            )
+        });
+        assert!(
+            !gone,
+            "the revert glyph left a change on the page it counts"
+        );
+        assert_eq!(
+            still_set.as_deref(),
+            Some("0.5"),
+            "the revert glyph touched a setting this scope does not draw"
+        );
+        assert_eq!(app.update(|cx| page.read(cx).changed_count(cx)), 0);
+    }
+
+    #[test]
+    fn the_strip_is_the_layout_s_pages_and_the_page_opens_on_the_first() {
+        // Qt's strip lists pages named after the print, not HFW's categories: eight of them
+        // for the process, `Surface` first (D72).
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        app.update(|cx| {
+            let page = page.read(cx);
+            assert_eq!(page.location(), "Print", "the sidebar is the process page");
+            assert_eq!(page.tab(), "process");
+            let current = page.page().expect("a page");
+            assert_eq!((current.key, current.title), ("surface", "Surface"));
+
+            let titles: Vec<&str> = layout::pages("process")
+                .iter()
+                .map(|page| page.title)
+                .collect();
+            assert_eq!(
+                titles,
+                vec![
+                    "Surface",
+                    "Structure",
+                    "Motion",
+                    "Support",
+                    "Adhesion",
+                    "Multi-tool",
+                    "Output",
+                    "Advanced"
+                ]
+            );
+        });
     }
 
     #[test]
@@ -1292,6 +1564,46 @@ mod tests {
         {
             println!("  missing: {} ({})", row.name, row.label());
         }
+    }
+
+    #[test]
+    fn a_unit_or_percentage_row_names_both_units() {
+        // Qt's field suffix: `0.42 mm or %`, because the number can be either.
+        let suffix = |name: &str| unit_suffix(settings::row(name).expect("a setting"));
+        assert_eq!(suffix("first_layer_extrusion_width"), "mm or %");
+        assert_eq!(suffix("brim_width"), "mm");
+        assert_eq!(suffix("fill_density"), "%");
+        assert_eq!(suffix("skirts"), "");
+    }
+
+    #[test]
+    fn a_boolean_row_is_a_checkbox_that_flips_the_value() {
+        let mut app = TestAppContext::single();
+        let (page, slice) = page(&mut app);
+        let name = "staggered_inner_seams";
+        assert_eq!(
+            settings::row(name).map(|row| row.kind),
+            Some(Kind::Boolean),
+            "the fixture row is not a boolean any more"
+        );
+        page.update(&mut app, |page, cx| {
+            // A checkbox has nothing to type into: the row press must not open an editor.
+            page.begin_edit(name, cx);
+            assert!(page.editing.is_none());
+
+            page.toggle(name, cx);
+            assert_eq!(
+                slice.read(cx).overrides().get(name),
+                Some("1"),
+                "a press did not set the boolean"
+            );
+            page.toggle(name, cx);
+            assert_eq!(
+                slice.read(cx).overrides().get(name),
+                Some("0"),
+                "a second press did not clear it"
+            );
+        });
     }
 
     #[test]
@@ -1370,19 +1682,55 @@ G1 X0",
     }
 
     #[test]
-    fn the_page_opens_on_the_first_location_with_every_row_of_it() {
+    fn a_page_draws_its_sections_in_the_layout_s_order() {
         let mut app = TestAppContext::single();
         let (page, _slice) = page(&mut app);
         app.update(|cx| {
             let page = page.read(cx);
-            assert_eq!(page.location(), "Print");
-            let visible = page.visible();
-            assert!(
-                visible.len() > 100,
-                "the Print tab shows only {} rows",
-                visible.len()
+            let lines = page.lines();
+            let headings: Vec<String> = lines
+                .iter()
+                .filter_map(|line| match line {
+                    Line::Heading(heading) => Some(heading.clone()),
+                    Line::Row(_) => None,
+                })
+                .collect();
+            assert_eq!(
+                headings.first().map(String::as_str),
+                Some("Layer height"),
+                "the Surface page opens on the layer-height section"
             );
-            assert!(visible.iter().all(|row| row.location == "Print"));
+            let rows = page.visible();
+            assert_eq!(
+                rows.len(),
+                layout::pages("process")[0].len(),
+                "the page drew {} rows, the layout places {}",
+                rows.len(),
+                layout::pages("process")[0].len()
+            );
+            // The layout orders the section's settings itself; the page follows it.
+            assert_eq!(rows[0].name, "first_layer_height");
+        });
+    }
+
+    #[test]
+    fn switching_page_changes_the_rows_and_starts_at_the_top() {
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        page.update(&mut app, |page, cx| {
+            page.scroll.set_offset(gpui::point(px(0.0), px(-400.0)));
+            page.select_page("structure", cx);
+            assert_eq!(page.page().map(|page| page.title), Some("Structure"));
+            assert_eq!(
+                page.visible()[0].name,
+                "only_one_perimeter_first_layer",
+                "Structure opens on its Walls section"
+            );
+            assert_eq!(
+                f32::from(page.scroll.offset().y),
+                0.0,
+                "a new page starts at its top"
+            );
         });
     }
 
@@ -1401,8 +1749,8 @@ G1 X0",
             );
             page.search.set("");
             assert!(
-                page.visible().iter().all(|row| row.location == "Print"),
-                "clearing the search did not go back to the location's rows"
+                page.visible().iter().all(|row| layout::places(&row.name)),
+                "clearing the search did not go back to the page's rows"
             );
         });
     }

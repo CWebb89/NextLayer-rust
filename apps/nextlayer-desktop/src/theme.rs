@@ -40,8 +40,10 @@ impl Metrics {
     pub const ROW_HEIGHT: f32 = 40.0;
     pub const CONTROL_PADDING_X: f32 = 16.0;
     pub const HEADER_HEIGHT: f32 = 56.0;
-    /// The Qt application's footer: the slice button and what the plate will cost. 64 px,
-    /// because it carries the action rather than a line of text.
+    /// The Qt application's footer: 64 px in every mode, empty until there is something to
+    /// say (D57). It carries the status and the last slice's cost, not the slice button — the
+    /// button lives in the strip over the viewport.
+    pub const FOOTER_HEIGHT: f32 = 64.0;
     /// The settings sidebar's width, from the Qt application's `Metrics.settingsWidth`.
     ///
     /// A narrower one cuts labels (`Default extrusion width`) that the Qt application shows

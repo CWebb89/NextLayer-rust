@@ -49,6 +49,8 @@ pub enum Command {
     SaveProject(String),
     /// Start a slice.
     Slice,
+    /// Start a slice of every plate (D79).
+    SliceAll,
     /// Stop a running slice.
     Cancel,
     /// Wait for the running slice, up to a number of seconds.
@@ -87,6 +89,10 @@ pub enum Command {
     Duplicate,
     /// Renames the plate.
     RenamePlate(String),
+    /// Adds an empty plate and switches to it, as the plate cluster's `+` does.
+    PlateAdd,
+    /// Switches to plate N (1-based, the number the list draws).
+    PlateSelect(usize),
     /// Opens one of the strip's menus (`plate`, `slice`, `export`) or closes them (`none`).
     ///
     /// Menus are the one part of the interface a screenshot cannot otherwise reach here: no
@@ -103,6 +109,16 @@ pub enum Command {
     Frame,
     /// Put every object back on the plate.
     PlaceOnBed,
+    /// Shows or hides one line type in the preview legend, by its label.
+    Legend(String),
+    /// The layer range the preview draws: `layers 20-40`, or `layers all`.
+    Layers(String),
+    /// Cycles the layer slider's chip: `RANGE`, `ALL`, `1 LAYER`.
+    LayerMode,
+    /// The moves of the cut layer the preview draws: `moves 40-120`, or `moves all`.
+    Moves(String),
+    /// Cuts the model at layer N (1-based), as dragging the upper handle does.
+    Layer(usize),
     /// The plate the profile prints on.
     Bed,
     /// The colour scheme's name.
@@ -143,6 +159,7 @@ impl Command {
             "save" => Command::Save(need("save")?),
             "save-project" => Command::SaveProject(need("save-project")?),
             "slice" => Command::Slice,
+            "slice-all" => Command::SliceAll,
             "cancel" => Command::Cancel,
             "wait" => {
                 let seconds = if rest.is_empty() {
@@ -223,6 +240,16 @@ impl Command {
             "duplicate" => Command::Duplicate,
             "menu" => Command::Menu(need("menu")?),
             "rename-plate" => Command::RenamePlate(need("rename-plate")?),
+            "plate" => {
+                if rest == "add" {
+                    Command::PlateAdd
+                } else {
+                    let index = rest.parse::<usize>().map_err(|_| {
+                        format!("plate wants 'add' or a plate number, not '{rest}'")
+                    })?;
+                    Command::PlateSelect(index)
+                }
+            }
             "rotate" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
                 if parts.len() != 3 {
@@ -241,6 +268,16 @@ impl Command {
             "preview" => Command::Preview,
             "frame" => Command::Frame,
             "place-on-bed" => Command::PlaceOnBed,
+            "legend" => Command::Legend(need("legend")?),
+            "layers" => Command::Layers(need("layers")?),
+            "layer-mode" => Command::LayerMode,
+            "moves" => Command::Moves(need("moves")?),
+            "layer" => {
+                let index = rest
+                    .parse::<usize>()
+                    .map_err(|_| format!("layer wants a number, not '{rest}'"))?;
+                Command::Layer(index)
+            }
             "bed" => Command::Bed,
             "theme" => Command::Theme,
             "tools" => Command::Tools,
@@ -268,6 +305,7 @@ impl Command {
             "reset NAME                put one setting back",
             "overrides                 every changed setting",
             "slice                     start slicing",
+            "slice-all                 slice every plate in one run",
             "wait [SECONDS]            wait for the running slice",
             "cancel                    stop the running slice",
             "save PATH                 write the G-code there",
@@ -279,10 +317,18 @@ impl Command {
             "arrange                   lay the plate out so nothing overlaps",
             "duplicate                 copy the selection",
             "menu plate|slice|export|none   open a menu of the strip over the viewport",
+            "menu plate-options        the plate's own actions",
             "rename-plate NAME         rename the plate",
+            "plate add                 add an empty plate and switch to it",
+            "plate N                   switch to plate N (1-based)",
             "preview                   back to the model",
             "frame                     frame the plate",
             "place-on-bed              put every object on the plate",
+            "legend ROLE               show or hide one line type in the preview legend",
+            "layers A-B|all            the layer range the preview draws",
+            "layer-mode                cycle RANGE / ALL / 1 LAYER",
+            "layer N                   cut the model at layer N (1-based)",
+            "moves A-B|all             the moves of the cut layer the preview draws",
             "bed                       the plate's size",
             "theme                     the colour scheme",
             "quit                      close the window",
@@ -446,6 +492,17 @@ mod tests {
             Ok(Command::Settings(Some("Filament".to_owned())))
         );
         assert_eq!(Command::parse("settings"), Ok(Command::Settings(None)));
+        // The plate list cannot be clicked here, so adding and choosing plates are verbs.
+        assert_eq!(Command::parse("plate add"), Ok(Command::PlateAdd));
+        assert_eq!(Command::parse("plate 2"), Ok(Command::PlateSelect(2)));
+        assert_eq!(
+            Command::parse("legend Support interface"),
+            Ok(Command::Legend("Support interface".to_owned()))
+        );
+        assert_eq!(
+            Command::parse("menu plate"),
+            Ok(Command::Menu("plate".to_owned()))
+        );
     }
 
     #[test]
@@ -481,13 +538,29 @@ mod tests {
                 .unwrap_err()
                 .contains("preset-save wants")
         );
+        assert!(Command::parse("plate").unwrap_err().contains("plate wants"));
+        assert!(
+            Command::parse("plate second")
+                .unwrap_err()
+                .contains("plate wants")
+        );
     }
 
     #[test]
     fn help_lists_every_verb_a_person_would_reach_for() {
         let help = Command::help();
         for verb in [
-            "state", "open", "slice", "wait", "save", "preset", "set", "settings", "search", "shot",
+            "state",
+            "open",
+            "slice",
+            "slice-all",
+            "wait",
+            "save",
+            "preset",
+            "set",
+            "settings",
+            "search",
+            "shot",
         ] {
             if verb == "shot" {
                 // `shot` is the client's job: the window cannot capture a screen it is not

@@ -426,7 +426,15 @@ impl ViewportView {
         if preview.show()
             && let Some(toolpath) = preview.toolpath()
         {
-            scene.push_toolpath(toolpath, preview.visible_layers());
+            scene.push_toolpath_view(
+                toolpath,
+                &nextlayer_render::scene::ToolpathView {
+                    first_layer: preview.first_layer(),
+                    last_layer: preview.last_layer(),
+                    roles: preview.visible_roles(),
+                    cut_layer_moves: preview.cut_move_range(),
+                },
+            );
             let active = self
                 .object_drag
                 .as_ref()
@@ -1001,9 +1009,9 @@ impl ViewportView {
         }
         self.preview.update(cx, |preview, cx| {
             if direction < 0 {
-                preview.fewer_layers();
+                preview.step_last_layer(-1);
             } else {
-                preview.more_layers();
+                preview.step_last_layer(1);
             }
             cx.notify();
         });
@@ -2393,7 +2401,7 @@ mod tests {
 
         window.simulate_keystroke("[");
         window.simulate_keystroke("[");
-        window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 2));
+        window.read(|_, cx| assert_eq!(preview.read(cx).last_layer(), 1));
 
         let (width, height) = window
             .read(|view, _| view.canvas_size())
@@ -2406,7 +2414,7 @@ mod tests {
         );
 
         window.simulate_keystroke("]");
-        window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 3));
+        window.read(|_, cx| assert_eq!(preview.read(cx).last_layer(), 2));
     }
 
     // ---- Stage 7B: projects ----
