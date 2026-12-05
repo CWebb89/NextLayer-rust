@@ -126,6 +126,7 @@ tools/nl-cockpit state                       # every fact, one per line
 tools/nl-cockpit cmd presets machine
 tools/nl-cockpit cmd "preset machine Voron 2.4 350"
 tools/nl-cockpit cmd "set layer_height=0.24"
+tools/nl-cockpit cmd "preset-save process Benchy 0.24"   # save the edits as a new preset
 tools/nl-cockpit cmd slice
 tools/nl-cockpit cmd "wait 300"              # holds the connection until the slice ends
 tools/nl-cockpit cmd "save /tmp/t.gcode"
@@ -182,6 +183,32 @@ cargo test -p nextlayer-hfw probe_store -- --ignored --nocapture
 
 The gear beside each preset row opens the settings page on that scope (Printer, Print,
 Filament).
+
+### Saving your own preset
+
+While the settings page is showing, **Save as…** in the header opens a card listing exactly
+what will be written: that scope's settings, with the changes you have made folded in. Give it
+a name and press Save (or Enter); Escape closes the card.
+
+The file goes to this application's own directory, never the Qt store's:
+
+```fish
+~/.local/share/next-layer/presets/local/nextlayer-rust/preset-<kind>-<slug>.yaml
+```
+
+It is read back on the next launch, merged over the store it was copied from, and selected —
+so `machine`/`process`/`filament` in `~/.config/nextlayer-rust/ui.conf` can name it. A name
+that already exists is refused rather than overwritten. `NEXTLAYER_PRESET_WRITE_DIR` points
+the writer somewhere else, which is how the tests and a scratch run keep their files out of
+your store.
+
+The same two steps without a pointer:
+
+```fish
+tools/nl-cockpit cmd "set layer_height=0.24"
+tools/nl-cockpit cmd "preset-save process Benchy 0.24"   # writes and selects it
+tools/nl-cockpit cmd "preset-card process"               # the card, for a screenshot
+```
 
 ## Moving a model
 

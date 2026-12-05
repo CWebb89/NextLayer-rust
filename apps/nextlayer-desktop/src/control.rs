@@ -57,6 +57,10 @@ pub enum Command {
     Presets(String),
     /// Choose a preset: `preset machine NAME`.
     Preset { kind: String, name: String },
+    /// Save one scope's settings as a new preset and select it.
+    PresetSave { kind: String, name: String },
+    /// Show the save-as card for one scope, for a screenshot without a pointer.
+    PresetCard(String),
     /// Change one setting, as the settings page does.
     Set { name: String, value: String },
     /// Put one setting back to its preset value.
@@ -139,6 +143,19 @@ impl Command {
                     name: name.trim().to_owned(),
                 }
             }
+            "preset-save" => {
+                let (kind, name) = rest.split_once(char::is_whitespace).ok_or_else(|| {
+                    "preset-save wants <machine|process|filament> <name>".to_owned()
+                })?;
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    return Err("preset-save needs a name after the scope".to_owned());
+                }
+                Command::PresetSave {
+                    kind: kind.to_owned(),
+                    name,
+                }
+            }
             "set" => {
                 let (name, value) = rest.split_once('=').ok_or_else(|| {
                     "set wants NAME=VALUE, as the settings page's rows do".to_owned()
@@ -149,6 +166,7 @@ impl Command {
                 }
             }
             "reset" => Command::Reset(need("reset")?),
+            "preset-card" => Command::PresetCard(need("preset-card")?),
             "overrides" => Command::Overrides,
             "objects" => Command::Objects,
             "select" => {
@@ -201,6 +219,8 @@ impl Command {
             "tool move|none            arm or disarm the move tool",
             "presets machine|process|filament   the names the library offers",
             "preset machine|process|filament NAME   choose one",
+            "preset-save machine|process|filament NAME   save these settings as a new preset",
+            "preset-card machine|process|filament   show the save-as card",
             "set NAME=VALUE            change a setting, as the page does",
             "reset NAME                put one setting back",
             "overrides                 every changed setting",
@@ -362,6 +382,13 @@ mod tests {
                 z: 0.2
             })
         );
+        assert_eq!(
+            Command::parse("preset-save process 2.4 0.24"),
+            Ok(Command::PresetSave {
+                kind: "process".to_owned(),
+                name: "2.4 0.24".to_owned()
+            })
+        );
         assert_eq!(Command::parse("wait"), Ok(Command::Wait(120.0)));
         assert_eq!(Command::parse("wait 5"), Ok(Command::Wait(5.0)));
         assert_eq!(
@@ -398,6 +425,11 @@ mod tests {
             Command::parse("select")
                 .unwrap_err()
                 .contains("object number")
+        );
+        assert!(
+            Command::parse("preset-save process")
+                .unwrap_err()
+                .contains("preset-save wants")
         );
     }
 

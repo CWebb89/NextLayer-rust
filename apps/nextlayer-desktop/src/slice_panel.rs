@@ -36,7 +36,7 @@ use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_w
 use crate::picker::{download_dir, ensure_extension, suggested_name};
 use crate::preview::ToolpathState;
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
-use nextlayer_hfw::settings::Overrides;
+use nextlayer_hfw::settings::{self, Overrides};
 
 /// How often the running panel looks for a result, in milliseconds.
 const TICK_MS: u64 = 120;
@@ -61,6 +61,40 @@ impl PresetKind {
             PresetKind::Machine => "Machine",
             PresetKind::Process => "Process",
             PresetKind::Filament => "Filament",
+        }
+    }
+
+    /// The library's own word for this kind of preset.
+    pub fn library_kind(self) -> nextlayer_hfw::library::Kind {
+        match self {
+            PresetKind::Machine => nextlayer_hfw::library::Kind::Machine,
+            PresetKind::Process => nextlayer_hfw::library::Kind::Process,
+            PresetKind::Filament => nextlayer_hfw::library::Kind::Filament,
+        }
+    }
+
+    /// The location HFW's settings surface files this kind's settings under.
+    ///
+    /// Printer, not Machine: the surface's four locations are `Print`, `Filament`, `Printer`
+    /// and `Engine`, and a preset editor has to filter by the same word the rows carry.
+    pub fn location(self) -> &'static str {
+        match self {
+            PresetKind::Machine => "Printer",
+            PresetKind::Process => "Print",
+            PresetKind::Filament => "Filament",
+        }
+    }
+
+    /// The kind a settings location's rows belong to, when it is one a preset holds.
+    ///
+    /// `Engine` and the object-level locations are not preset scopes: no preset file holds
+    /// them, and pretending one did would write a file that overwrites itself.
+    pub fn from_location(location: &str) -> Option<PresetKind> {
+        match location {
+            "Printer" => Some(PresetKind::Machine),
+            "Print" => Some(PresetKind::Process),
+            "Filament" => Some(PresetKind::Filament),
+            _ => None,
         }
     }
 }
@@ -93,6 +127,9 @@ pub struct SlicePanel {
     document: Entity<Document>,
     /// Where a finished preview goes: the viewport draws it.
     preview: Entity<ToolpathState>,
+    /// The directory the library was pinned to, when it was (tests, `NEXTLAYER_BUNDLE`);
+    /// `None` means "discover this machine's own", which is what a reload repeats.
+    library_root: Option<PathBuf>,
     /// The bundle the interface offers. Until a settings UI exists (Stage 7B) its
     /// three name lists are cycled with `‹ ›` next to the Slice button.
     library: Result<PresetLibrary, String>,
@@ -197,6 +234,7 @@ impl SlicePanel {
         // An explicit library is a test's library: it neither reads nor writes the remembered
         // preset choice, so a test cannot pick up (or leave behind) the machine's own.
         let remember = root.is_none();
+        let library_root = root.clone();
         let library = match root {
             Some(root) => PresetLibrary::discover(root).map_err(|error| error.to_string()),
             None => PresetLibrary::discover_default().map_err(|error| error.to_string()),
@@ -243,6 +281,7 @@ impl SlicePanel {
         let mut panel = Self {
             document,
             preview,
+            library_root,
             library,
             machine,
             process,
@@ -493,6 +532,91 @@ impl SlicePanel {
     /// The value the three presets spell out for one setting, if they spell one.
     pub fn preset_value(&self, name: &str) -> Option<&str> {
         self.values.get(name).map(String::as_str)
+    }
+
+    /// The settings one scope spells out right now: the presets' values with the person's
+    /// changes on top, and nothing else.
+    ///
+    /// A row nobody has set is left out on purpose. It resolves to the engine's default
+    /// either way, and writing 383 defaults into somebody's preset file would freeze today's
+    /// defaults into a profile that is meant to inherit them.
+    pub fn scope_values(&self, kind: PresetKind) -> BTreeMap<String, String> {
+        let location = kind.location();
+        let mut out = BTreeMap::new();
+        for row in settings::rows() {
+            if row.location != location {
+                continue;
+            }
+            if let Some(value) = self.overrides.get(&row.name) {
+                out.insert(row.name.clone(), value.to_owned());
+                continue;
+            }
+            // The presets spell a setting in whichever dialect wrote them; the file this
+            // writes is in the surface's own spelling, the one the settings page shows.
+            let from_preset = self.values.get(&row.name).cloned().or_else(|| {
+                self.values
+                    .iter()
+                    .find(|(key, _)| settings::surface_name(key) == Some(row.name.as_str()))
+                    .map(|(_, value)| value.clone())
+            });
+            if let Some(value) = from_preset {
+                out.insert(row.name.clone(), value);
+            }
+        }
+        out
+    }
+
+    /// Saves one scope's settings as a new preset and makes it the one in force.
+    ///
+    /// The file is this application's own (see `nextlayer_hfw::library::own_root`), never the
+    /// Qt application's store. The changes that were folded into the file stop being changes:
+    /// they are the preset's own numbers now.
+    pub fn save_preset_as(
+        &mut self,
+        kind: PresetKind,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, String> {
+        let path = {
+            let library = self.library.as_ref().map_err(|reason| reason.clone())?;
+            let values = self.scope_values(kind);
+            if values.is_empty() {
+                return Err(format!(
+                    "nothing to save: no {} settings are set",
+                    kind.location().to_lowercase()
+                ));
+            }
+            let based_on = self.preset_name(kind).to_owned();
+            library
+                .save_preset(kind.library_kind(), name, Some(&based_on), &values)
+                .map_err(|error| error.to_string())?
+        };
+        // The index was built before the file existed: read the library again, or the new
+        // preset is a file on disk that the panel cannot select.
+        self.reload_library();
+        self.choose_preset(kind, name, cx);
+        if self.overrides.count_in(kind.location()) > 0 {
+            let mut next = self.overrides.clone();
+            next.reset_location(kind.location());
+            self.apply_overrides(next, cx);
+        }
+        Ok(path)
+    }
+
+    /// Where a saved preset will be written, for the editor card to say.
+    pub fn preset_save_dir(&self) -> Option<String> {
+        self.library
+            .as_ref()
+            .ok()
+            .and_then(|library| library.write_dir())
+            .map(|dir| dir.display().to_string())
+    }
+
+    fn reload_library(&mut self) {
+        self.library = match &self.library_root {
+            Some(root) => PresetLibrary::discover(root).map_err(|error| error.to_string()),
+            None => PresetLibrary::discover_default().map_err(|error| error.to_string()),
+        };
     }
 
     /// What will actually be used for one setting: the person's value when there is
@@ -945,6 +1069,55 @@ pub fn project_path(dir: &Path, name: &str) -> PathBuf {
     gcode_path(dir, name).with_extension("3mf")
 }
 
+/// A scratch preset store for the tests: three presets, written by this application's own
+/// writer, so a test of preset handling does not read (or depend on) the machine's store.
+#[cfg(test)]
+pub fn scratch_store(name: &str) -> PathBuf {
+    use nextlayer_hfw::library::{Kind, write_preset};
+    let dir = std::env::temp_dir().join(format!("nextlayer-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let values = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    };
+    write_preset(
+        &dir,
+        Kind::Machine,
+        "Test 150",
+        None,
+        &values(&[
+            ("bed_shape", "0x0,150x0,150x150,0x150"),
+            ("nozzle_diameter", "0.4"),
+            ("gcode_flavor", "klipper"),
+        ]),
+    )
+    .expect("machine preset");
+    write_preset(
+        &dir,
+        Kind::Process,
+        "Test 0.2",
+        None,
+        &values(&[("layer_height", "0.2"), ("perimeters", "2")]),
+    )
+    .expect("process preset");
+    write_preset(
+        &dir,
+        Kind::Filament,
+        "Test PLA",
+        None,
+        &values(&[
+            ("nozzle_temperature", "210"),
+            ("bed_temperature", "60"),
+            ("filament_type", "PLA"),
+            ("filament_density", "1.24"),
+        ]),
+    )
+    .expect("filament preset");
+    dir
+}
+
 /// The file a design is saved as: the model's stem with `.gcode`.
 #[cfg(test)]
 pub fn gcode_path(dir: &Path, name: &str) -> PathBuf {
@@ -1366,6 +1539,230 @@ mod chooser_tests {
         });
         let after = app.update(|cx| panel.read(cx).preset_name(PresetKind::Machine).to_owned());
         assert_eq!(before, after, "an unknown name changed the selection");
+    }
+}
+
+/// Saving a scope as a preset of its own: the file it writes and the panel state after.
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+    use crate::preview::ToolpathState;
+    use gpui::{AppContext, TestAppContext};
+    use nextlayer_core::Document;
+    use nextlayer_hfw::library::{Kind, Store};
+
+    /// A small but real YAML store, written by the same writer the panel saves with, so a
+    /// test does not depend on this machine's presets.
+    fn store_root(name: &str) -> PathBuf {
+        super::scratch_store(name)
+    }
+
+    fn panel(cx: &mut TestAppContext, root: PathBuf) -> Entity<SlicePanel> {
+        cx.update(|cx| {
+            let document = cx.new(|_| Document::new());
+            let preview = cx.new(|_| ToolpathState::new());
+            cx.new(|cx| SlicePanel::open(Some(root), cx, document, preview))
+        })
+    }
+
+    /// The layer height the profile in force will slice at.
+    fn layer_height(panel: &SlicePanel) -> f64 {
+        panel
+            .profile
+            .as_ref()
+            .map(|profile| profile.layer_height_mm())
+            .unwrap_or(-1.0)
+    }
+
+    #[test]
+    fn the_three_presets_of_a_store_resolve() {
+        // The fixture the other tests in this module stand on: a store this application
+        // wrote itself must slice, or a "saved preset does not work" report is really a
+        // broken fixture.
+        let mut app = TestAppContext::single();
+        let dir = store_root("save-resolve");
+        let panel = panel(&mut app, dir.clone());
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            assert_eq!(
+                panel.preset_names(),
+                (
+                    "Test 150".to_owned(),
+                    "Test 0.2".to_owned(),
+                    "Test PLA".to_owned()
+                )
+            );
+            assert!(
+                !panel.profile_label().starts_with("no profile"),
+                "the store did not resolve: {}",
+                panel.profile_label()
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_a_scope_writes_a_preset_and_makes_it_the_one_in_force() {
+        let mut app = TestAppContext::single();
+        let dir = store_root("save-as");
+        let panel = panel(&mut app, dir.clone());
+
+        // A change to a Print setting, and one to a Printer setting, so the test can see the
+        // file keep to its own scope.
+        panel.update(&mut app, |panel, cx| {
+            panel
+                .set_override("layer_height", "0.24", cx)
+                .expect("layer height");
+            panel
+                .set_override("bed_shape", "0x0,180x0,180x180,0x180", cx)
+                .expect("bed shape");
+        });
+
+        let path = panel
+            .update(&mut app, |panel, cx| {
+                panel.save_preset_as(PresetKind::Process, "Test 0.24", cx)
+            })
+            .expect("saving a Print preset should work");
+        assert_eq!(
+            path.parent()
+                .and_then(|parent| parent.file_name())
+                .and_then(|name| name.to_str()),
+            Some(nextlayer_hfw::library::OWN_DIR),
+            "the file did not go into this application's own directory: {}",
+            path.display()
+        );
+
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            assert!(
+                panel
+                    .preset_names_for(PresetKind::Process)
+                    .iter()
+                    .any(|name| name == "Test 0.24"),
+                "the new preset is not on the list: {:?}",
+                panel.preset_names_for(PresetKind::Process)
+            );
+            assert_eq!(
+                panel.preset_name(PresetKind::Process),
+                "Test 0.24",
+                "saving should select the preset it just wrote"
+            );
+            assert!(
+                !panel.overrides().is_set("layer_height"),
+                "the saved change is still listed as a change"
+            );
+            assert!(
+                panel.overrides().is_set("bed_shape"),
+                "saving a Print preset dropped a Printer change"
+            );
+        });
+
+        // The file itself: the scope's values with the change folded in, and the preset it
+        // came from recorded.
+        let saved = Store::discover(&dir).expect("the store reads its new preset");
+        let preset = saved
+            .find(Kind::Process, "Test 0.24")
+            .expect("the new preset is not in the store");
+        let values = nextlayer_hfw::library::preset_pairs(preset);
+        assert_eq!(values.get("layer_height").map(String::as_str), Some("0.24"));
+        assert_eq!(values.get("perimeters").map(String::as_str), Some("2"));
+        assert!(
+            !values.contains_key("bed_shape"),
+            "a Print preset was written with a Printer setting in it"
+        );
+        let text = std::fs::read_to_string(path).expect("read the preset");
+        assert!(
+            text.contains("from: 'Test 0.2'"),
+            "no parent recorded:\n{text}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_preset_slices_with_the_number_that_was_saved() {
+        let mut app = TestAppContext::single();
+        let dir = store_root("save-slices");
+        let panel = panel(&mut app, dir.clone());
+        let before = app.update(|cx| layer_height(panel.read(cx)));
+        panel.update(&mut app, |panel, cx| {
+            panel
+                .set_override("layer_height", "0.3", cx)
+                .expect("layer height");
+        });
+        assert_eq!(
+            app.update(|cx| layer_height(panel.read(cx))),
+            0.3,
+            "the change did not reach the profile"
+        );
+        assert_ne!(before, 0.3, "the fixture already slices at 0.3 mm");
+        panel
+            .update(&mut app, |panel, cx| {
+                panel.save_preset_as(PresetKind::Process, "Test 0.3", cx)
+            })
+            .expect("save");
+        // With the change no longer an override, the number can only come from the file.
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            assert!(panel.overrides().is_empty() || !panel.overrides().is_set("layer_height"));
+            assert_eq!(layer_height(panel), 0.3);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_over_an_existing_name_is_refused() {
+        let mut app = TestAppContext::single();
+        let dir = store_root("save-clash");
+        let panel = panel(&mut app, dir.clone());
+        let reason = panel
+            .update(&mut app, |panel, cx| {
+                panel.save_preset_as(PresetKind::Process, "Test 0.2", cx)
+            })
+            .expect_err("a name the store already has must be refused");
+        assert!(reason.contains("already exists"), "unhelpful: {reason}");
+        // The store's own preset is untouched: one file, not two versions of one name.
+        let files = std::fs::read_dir(&dir)
+            .expect("read the store")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains("test-0-2"))
+            .count();
+        assert_eq!(files, 1, "the refused save wrote a second file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_scope_holds_only_its_own_settings() {
+        let mut app = TestAppContext::single();
+        let dir = store_root("save-scope");
+        let panel = panel(&mut app, dir.clone());
+        panel.update(&mut app, |panel, cx| {
+            panel
+                .set_override("layer_height", "0.28", cx)
+                .expect("print setting");
+            panel
+                .set_override("bed_shape", "0x0,200x0,200x200,0x200", cx)
+                .expect("printer setting");
+        });
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            let print = panel.scope_values(PresetKind::Process);
+            assert_eq!(print.get("layer_height").map(String::as_str), Some("0.28"));
+            assert_eq!(print.get("perimeters").map(String::as_str), Some("2"));
+            assert!(
+                !print.contains_key("bed_shape"),
+                "Print took a Printer setting"
+            );
+            let printer = panel.scope_values(PresetKind::Machine);
+            assert!(printer.contains_key("bed_shape"));
+            // The file the printer scope would write is small and only printer data.
+            assert!(
+                printer.keys().all(|key| !key.starts_with("layer_")),
+                "Printer took a Print setting: {:?}",
+                printer.keys().collect::<Vec<_>>()
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

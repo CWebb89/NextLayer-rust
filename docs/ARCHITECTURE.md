@@ -26,6 +26,7 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── picker.rs                 file dialogs through the platform, and path helpers
 ├── icons.rs                  Material Symbols glyphs, the font the Qt app draws with
 ├── settings_page.rs          the settings page, 383 rows over HFW's surface
+├── preset_card.rs            the "save these settings as a preset" card (entity)
 ├── text_field.rs             the one text field every panel types into
 ├── theme.rs                  palette (matugen + 5 schemes), metrics, type scale
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread

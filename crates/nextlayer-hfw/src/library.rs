@@ -164,6 +164,65 @@ impl Store {
     pub fn problems(&self) -> &[String] {
         &self.problems
     }
+
+    /// Adds another store's presets in front of this one's, so a name that is in both
+    /// resolves to `other`'s copy.
+    ///
+    /// This is how the application reads a variant it saved together with the store the
+    /// variant was copied from: one index of presets, with this application's own version
+    /// winning where both spell the same name. The root this store was read from stays,
+    /// because that is still where the bulk of the presets live and what a message about a
+    /// missing name should point at.
+    pub fn prepend(&mut self, other: Store) {
+        self.absorb(other, true);
+    }
+
+    /// Adds another store's presets behind this one's: a name already here keeps this
+    /// store's copy.
+    pub fn append(&mut self, other: Store) {
+        self.absorb(other, false);
+    }
+
+    fn absorb(&mut self, other: Store, in_front: bool) {
+        let Store {
+            machines,
+            processes,
+            filaments,
+            problems,
+            ..
+        } = other;
+        for (list, extra) in [
+            (&mut self.machines, machines),
+            (&mut self.processes, processes),
+            (&mut self.filaments, filaments),
+        ] {
+            let mut merged = std::mem::take(list);
+            if in_front {
+                // `other` wins where the names collide, so ours is dropped there first.
+                let theirs: Vec<String> = extra.iter().map(|preset| preset.name.clone()).collect();
+                merged.retain(|preset| !theirs.contains(&preset.name));
+                let mut ahead = extra;
+                ahead.append(&mut merged);
+                merged = ahead;
+            } else {
+                let ours: Vec<String> = merged.iter().map(|preset| preset.name.clone()).collect();
+                merged.extend(
+                    extra
+                        .into_iter()
+                        .filter(|preset| !ours.contains(&preset.name)),
+                );
+            }
+            // A name in both stores is one preset, not two rows.
+            merged.sort_by(|left, right| left.name.cmp(&right.name));
+            *list = merged;
+        }
+        self.problems.extend(problems);
+    }
+
+    /// Records files that could not be read, for a caller that saw them elsewhere.
+    pub fn note_problems(&mut self, reasons: impl IntoIterator<Item = String>) {
+        self.problems.extend(reasons);
+    }
 }
 
 fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -334,22 +393,211 @@ pub fn default_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Reads the first root that yields any preset.
-pub fn discover_default() -> Result<(PathBuf, Store), String> {
-    let roots = default_roots();
-    if roots.is_empty() {
-        return Err(
-            "no preset store found (looked in ~/.local/share/next-layer/presets)".to_owned(),
-        );
+/// The directory name this application owns inside a preset store.
+pub const OWN_DIR: &str = "nextlayer-rust";
+
+/// Where this application writes the presets a person saves.
+///
+/// Deliberately **not** the Qt application's own store (`next-layer-custom`): that store
+/// keeps its own `vendor.yaml`/`printers.json` indexes and the Qt application reads them, so
+/// two writers over one directory drift. This is a sibling directory of that store, and the
+/// only one this application writes.
+///
+/// `NEXTLAYER_PRESET_WRITE_DIR` overrides it, so a run can be pointed at a scratch directory
+/// the way `NEXTLAYER_PRESET_DIR` points the reader elsewhere.
+pub fn own_root() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("NEXTLAYER_PRESET_WRITE_DIR") {
+        return Some(PathBuf::from(dir));
     }
+    let home = std::env::var_os("HOME")?;
+    Some(
+        Path::new(&home)
+            .join(".local/share/next-layer/presets/local")
+            .join(OWN_DIR),
+    )
+}
+
+/// Writes one preset into `dir` as a file this store reads back.
+///
+/// The file is the smallest one the reader understands: `kind`, `name`, an optional `from`
+/// naming the preset it was copied from, and the flat `values` map. Deliberately no `id`
+/// (`condition`), no vendor catalogue sections: those belong to indexes this application does
+/// not keep and must not pretend to.
+///
+/// Returns the path written. Refuses to overwrite: a save that silently replaced somebody's
+/// preset under the same name would be the one failure here that costs work.
+pub fn write_preset(
+    dir: &Path,
+    kind: Kind,
+    name: &str,
+    based_on: Option<&str>,
+    values: &BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("a preset needs a name".to_owned());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("a preset name cannot hold control characters".to_owned());
+    }
+    if values.is_empty() {
+        return Err(format!("'{name}' would be written with no settings"));
+    }
+    let path = dir.join(preset_file_name(kind, name));
+    if path.exists() {
+        return Err(format!("{} already exists", path.display()));
+    }
+    std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let text = render_preset(kind, name, based_on, values);
+    std::fs::write(&path, text)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    Ok(path)
+}
+
+/// The file a preset of this kind and name is written to.
+///
+/// The name is slugged rather than used verbatim: a preset called `Voron 2.4 350 (0.6 nozzle)`
+/// must not become a path with spaces and parentheses in it.
+pub fn preset_file_name(kind: Kind, name: &str) -> String {
+    format!("preset-{}-{}.yaml", kind.store_word(), slug(name))
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            out.push(character.to_ascii_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        return "preset".to_owned();
+    }
+    trimmed
+        .chars()
+        .take(60)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_owned()
+}
+
+/// One preset file, in the format [`parse_preset`] reads.
+///
+/// Values are quoted, always: an unquoted `0x350` or `8%` or `klipper` is whatever a YAML
+/// parser makes of it, and this file is meant to survive being opened in an editor. Lists
+/// that HFW's surface calls lists are written one item per line, the way the Qt store writes
+/// them; everything else is one scalar.
+fn render_preset(
+    kind: Kind,
+    name: &str,
+    based_on: Option<&str>,
+    values: &BTreeMap<String, String>,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("kind: {}\n", kind.store_word()));
+    out.push_str(&format!("name: {}\n", quote(name)));
+    if let Some(parent) = based_on.map(str::trim).filter(|text| !text.is_empty()) {
+        out.push_str(&format!("from: {}\n", quote(parent)));
+    }
+    out.push_str("values:\n");
+    for (key, value) in values {
+        if is_list_setting(key) {
+            out.push_str(&format!("  {key}:\n"));
+            for item in value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+            {
+                out.push_str(&format!("  - {}\n", quote(item)));
+            }
+            continue;
+        }
+        out.push_str(&format!("  {key}: {}\n", quote(value)));
+    }
+    out
+}
+
+/// Whether HFW's surface calls this setting a list, so the file writes it as one.
+fn is_list_setting(key: &str) -> bool {
+    crate::settings::rows()
+        .iter()
+        .any(|row| row.name == key && row.kind == crate::settings::Kind::List)
+}
+
+/// A value as one line of YAML, quoted so the reader gets it back unchanged.
+///
+/// Single quotes for the ordinary case (they take everything literally and `''` is a quote);
+/// double quotes when the value holds a line break or a tab, because a preset file has one
+/// setting per line and a G-code block must stay on its own line.
+fn quote(text: &str) -> String {
+    if text.contains(['\n', '\r', '\t']) {
+        let escaped = text
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace('\t', "\\t");
+        return format!("\"{escaped}\"");
+    }
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// Reads the first root that yields any preset, plus this application's own presets.
+///
+/// The store's own presets come first and this application's variants are laid over them, so
+/// a saved copy of a preset shows up under its own name and wins where the names collide.
+/// Only *one* store root is read — the first that works — because the vendor catalogue holds
+/// thousands of presets and indexing all of it to offer a machine list would cost more than it
+/// returns.
+pub fn discover_default() -> Result<(PathBuf, Store), String> {
     let mut problems = Vec::new();
-    for root in &roots {
-        match Store::discover(root) {
-            Ok(store) => return Ok((root.clone(), store)),
+    let mut base: Option<Store> = None;
+    for root in default_roots() {
+        match Store::discover(&root) {
+            Ok(store) => {
+                base = Some(store);
+                break;
+            }
             Err(reason) => problems.push(reason),
         }
     }
-    Err(problems.join("; "))
+    let own = own_root().filter(|dir| dir.is_dir());
+    let own_store = own.as_ref().map(|dir| Store::discover(dir));
+    match base {
+        Some(mut base) => {
+            match own_store {
+                Some(Ok(own)) => base.prepend(own),
+                Some(Err(reason)) => problems.push(reason),
+                None => {}
+            }
+            base.note_problems(problems);
+            Ok((base.root().to_path_buf(), base))
+        }
+        // Nothing installed: this application's own presets are all there is to offer.
+        None => match own_store {
+            Some(Ok(mut own)) => {
+                own.note_problems(problems);
+                Ok((own.root().to_path_buf(), own))
+            }
+            Some(Err(reason)) => {
+                problems.push(reason);
+                Err(problems.join("; "))
+            }
+            None => Err(missing_store_message(&problems)),
+        },
+    }
+}
+
+fn missing_store_message(problems: &[String]) -> String {
+    if problems.is_empty() {
+        return "no preset store found (looked in ~/.local/share/next-layer/presets)".to_owned();
+    }
+    problems.join("; ")
 }
 
 /// The settings of one preset, ready to layer over another.
@@ -533,5 +781,159 @@ printer_families:
             "an empty store should say so rather than offer nothing"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory of this test's own, removed by the caller.
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nextlayer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn settings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn a_written_preset_reads_back_with_the_same_settings() {
+        let dir = temp("preset-write");
+        let values = settings(&[
+            ("layer_height", "0.24"),
+            ("top_fill_pattern", "monotonic"),
+            ("bed_shape", "0x0,350x0,350x350,0x350"),
+            // A quote and a line break: the two things a flat file can lose.
+            (
+                "start_gcode",
+                "M190 S[first_layer_bed_temperature]\nG28 ; it's homing",
+            ),
+        ]);
+        let path = write_preset(
+            &dir,
+            Kind::Process,
+            "2.4 0.6 (mine)",
+            Some("2.4 0.6"),
+            &values,
+        )
+        .expect("writing a preset should work");
+        assert!(path.is_file(), "the file is missing: {}", path.display());
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("preset-print-2-4-0-6-mine.yaml"),
+            "a preset name becomes a file name that needs no quoting"
+        );
+
+        let store = Store::discover(&dir).expect("the store reads what it wrote");
+        let preset = store
+            .find(Kind::Process, "2.4 0.6 (mine)")
+            .expect("the written preset is not in the store");
+        let read_back = preset_pairs(preset);
+        assert_eq!(read_back, values, "a round trip must not change a value");
+
+        // A list setting is written one item per line, the way the Qt store writes it.
+        let text = std::fs::read_to_string(&path).expect("read the file back");
+        assert!(
+            text.contains("  bed_shape:\n  - '0x0'\n  - '350x0'"),
+            "bed_shape is not written as a list:\n{text}"
+        );
+        assert!(
+            text.contains("from: '2.4 0.6'"),
+            "the preset it was copied from is not recorded:\n{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writing_never_replaces_a_preset_that_is_already_there() {
+        let dir = temp("preset-clash");
+        let values = settings(&[("layer_height", "0.2")]);
+        let first = write_preset(&dir, Kind::Process, "2.4", None, &values)
+            .expect("the first write should work");
+        let reason = write_preset(&dir, Kind::Process, "2.4", None, &values)
+            .expect_err("a second write over a real preset must be refused");
+        assert!(
+            reason.contains("already exists"),
+            "unhelpful message: {reason}"
+        );
+        // The refusal is not a half-write: the first file is untouched.
+        assert!(first.is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // And a name with nothing in it is refused before a path is built from it.
+        assert!(write_preset(&dir, Kind::Process, "   ", None, &values).is_err());
+        assert!(
+            write_preset(&dir, Kind::Process, "empty", None, &BTreeMap::new()).is_err(),
+            "a preset with no settings is not a preset"
+        );
+    }
+
+    #[test]
+    fn this_applications_own_presets_win_over_the_store_they_came_from() {
+        let base = temp("preset-base");
+        let own = temp("preset-own");
+        write_preset(
+            &base,
+            Kind::Process,
+            "2.4 0.6",
+            None,
+            &settings(&[("layer_height", "0.2")]),
+        )
+        .expect("base preset");
+        write_preset(
+            &own,
+            Kind::Process,
+            "2.4 0.6",
+            Some("2.4 0.6"),
+            &settings(&[("layer_height", "0.24")]),
+        )
+        .expect("own variant");
+        write_preset(
+            &own,
+            Kind::Process,
+            "2.4 0.6 fast",
+            Some("2.4 0.6"),
+            &settings(&[("layer_height", "0.3")]),
+        )
+        .expect("own extra");
+
+        let mut merged = Store::discover(&base).expect("base store");
+        merged.prepend(Store::discover(&own).expect("own store"));
+        assert_eq!(
+            merged.names(Kind::Process),
+            vec!["2.4 0.6".to_owned(), "2.4 0.6 fast".to_owned()],
+            "a variant must not add a second row for a name the store already had"
+        );
+        let winning = merged
+            .find(Kind::Process, "2.4 0.6")
+            .expect("the preset is there");
+        assert_eq!(
+            preset_pairs(winning)
+                .get("layer_height")
+                .map(String::as_str),
+            Some("0.24"),
+            "the store's copy won over this application's own"
+        );
+        assert_eq!(
+            merged.root(),
+            base.as_path(),
+            "the merged store should still name the store it was read from"
+        );
+
+        // The same two stores the other way round: the store's copy wins.
+        let mut behind = Store::discover(&base).expect("base store");
+        behind.append(Store::discover(&own).expect("own store"));
+        let kept = behind
+            .find(Kind::Process, "2.4 0.6")
+            .expect("the preset is there");
+        assert_eq!(
+            preset_pairs(kept).get("layer_height").map(String::as_str),
+            Some("0.2")
+        );
+        assert_eq!(behind.names(Kind::Process).len(), 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::remove_dir_all(&own);
     }
 }

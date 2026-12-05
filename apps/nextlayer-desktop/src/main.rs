@@ -16,6 +16,7 @@ mod control;
 mod icons;
 mod model;
 mod picker;
+mod preset_card;
 mod preview;
 mod settings_page;
 mod shell;

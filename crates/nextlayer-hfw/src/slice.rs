@@ -35,6 +35,9 @@ use nextlayer_core::{Document, ModelMesh, Object, Toolpath};
 /// selection is HFW's own layering.
 pub struct PresetLibrary {
     root: std::path::PathBuf,
+    /// The directory this application writes saved presets into. `None` for a library with
+    /// nowhere to write (a bundle directory that is not a store).
+    write_dir: Option<std::path::PathBuf>,
     backend: Backend,
     /// Files the store could not read, for the panel to report rather than hide.
     problems: Vec<String>,
@@ -64,6 +67,10 @@ impl PresetLibrary {
             Ok(store) => {
                 problems.extend(store.problems().iter().cloned());
                 return Ok(Self {
+                    // A saved preset goes into this application's own directory inside the
+                    // store it was pointed at, which is where a later read of that store
+                    // finds it again.
+                    write_dir: Some(root.join(crate::library::OWN_DIR)),
                     root,
                     backend: Backend::Store(store),
                     problems,
@@ -81,6 +88,9 @@ impl PresetLibrary {
         problems.extend(bundle.warnings().iter().cloned());
         Ok(Self {
             root,
+            // A bundle is somebody's installed preset set, not a directory this application
+            // owns; saving into it would write a second format beside the first.
+            write_dir: None,
             backend: Backend::Bundle(bundle),
             problems,
         })
@@ -95,23 +105,66 @@ impl PresetLibrary {
         if let Some(dir) = std::env::var_os("NEXTLAYER_BUNDLE") {
             return Self::discover(dir);
         }
-        let mut tried = Vec::new();
-        for root in crate::library::default_roots() {
-            match Self::discover(&root) {
-                Ok(library) => return Ok(library),
-                Err(reason) => tried.push(reason.to_string()),
+        match crate::library::discover_default() {
+            Ok((root, store)) => {
+                let problems = store.problems().to_vec();
+                Ok(Self {
+                    root,
+                    // Where a person's saved variants go: a directory of this application's
+                    // own beside the store they were copied from, never inside it.
+                    write_dir: crate::library::own_root(),
+                    backend: Backend::Store(store),
+                    problems,
+                })
             }
-        }
-        match Self::discover(default_demo_bundle()) {
-            Ok(library) => Ok(library),
             Err(reason) => {
-                tried.push(reason.to_string());
-                Err(SliceError::Profile(format!(
-                    "no presets found: {}",
-                    tried.join("; ")
-                )))
+                let root = default_demo_bundle();
+                match Self::discover(&root) {
+                    Ok(library) => Ok(library),
+                    Err(demo) => Err(SliceError::Profile(format!(
+                        "no presets found: {reason}; {:?}: {demo}",
+                        root
+                    ))),
+                }
             }
         }
+    }
+
+    /// Writes one scope's settings into this application's own preset directory.
+    ///
+    /// `based_on` is the preset the settings were copied from, recorded in the file so the
+    /// next person to open it can see where the numbers came from. The values are the ones the
+    /// caller wants written down — the panel passes the scope's settings with the person's
+    /// changes folded in, so a saved preset slices exactly as the panel showed.
+    ///
+    /// A name the library already offers is refused rather than overwritten: a save that
+    /// replaced somebody's preset is the one failure here that costs work.
+    pub fn save_preset(
+        &self,
+        kind: crate::library::Kind,
+        name: &str,
+        based_on: Option<&str>,
+        values: &std::collections::BTreeMap<String, String>,
+    ) -> Result<std::path::PathBuf, SliceError> {
+        let Some(dir) = &self.write_dir else {
+            return Err(SliceError::Profile(format!(
+                "{} is a preset bundle, not a store, so it has nowhere to save a preset",
+                self.root.display()
+            )));
+        };
+        let name = name.trim();
+        if self.names(kind).iter().any(|existing| existing == name) {
+            return Err(SliceError::Profile(format!(
+                "a {} preset called '{name}' already exists",
+                kind.store_word()
+            )));
+        }
+        crate::library::write_preset(dir, kind, name, based_on, values).map_err(SliceError::Profile)
+    }
+
+    /// The directory a saved preset would be written to, for a panel that asks first.
+    pub fn write_dir(&self) -> Option<&Path> {
+        self.write_dir.as_deref()
     }
 
     /// The directory the presets came from, for the panel.

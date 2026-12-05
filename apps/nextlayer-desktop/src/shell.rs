@@ -18,6 +18,7 @@ use nextlayer_core::{Document, ObjectId};
 
 use crate::control::{Command, ControlServer};
 use crate::icons;
+use crate::preset_card::{PresetCard, PresetCardEvent};
 use crate::preview::ToolpathState;
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
@@ -43,6 +44,10 @@ pub struct Shell {
     pending_saves: (Option<PathBuf>, Option<PathBuf>),
     /// The panel asks to edit the settings behind a preset row; this keeps that alive.
     _panel_events: Subscription,
+    /// The "save these settings as a preset" card, and whether it is showing.
+    preset_card: Entity<PresetCard>,
+    preset_card_open: bool,
+    _preset_card_events: Subscription,
     /// The text control channel, when one was asked for.
     control: Option<ControlServer>,
     /// Whether the polling loop for the control channel has been started.
@@ -88,6 +93,20 @@ impl Shell {
             shell.settings_open = true;
             cx.notify();
         });
+        // Saving a preset is a card over the viewport; the window is what knows where it goes
+        // and what to say about the file.
+        let preset_card = cx.new(|cx| PresetCard::new(cx, slice.clone()));
+        let preset_card_events =
+            cx.subscribe(&preset_card, |shell, _card, event: &PresetCardEvent, cx| {
+                match event {
+                    PresetCardEvent::Saved(path) => {
+                        shell.preset_card_open = false;
+                        shell.notice = Some(format!("saved {}", path.display()));
+                    }
+                    PresetCardEvent::Closed => shell.preset_card_open = false,
+                }
+                cx.notify();
+            });
 
         // The file is opened after the preset library has set the plate, so a model is
         // placed on the bed it will actually be printed on: a Voron 0.2 is 120 mm and the
@@ -110,6 +129,9 @@ impl Shell {
             panel,
             slice,
             settings,
+            preset_card,
+            preset_card_open: false,
+            _preset_card_events: preset_card_events,
             settings_open: false,
             _panel_events: panel_events,
             control: None,
@@ -841,6 +863,18 @@ impl Render for Shell {
                             // the status toast in the bottom-left corner.
                             .child(self.tool_rail(cx))
                             .child(self.status_toast(cx))
+                            .when(self.preset_card_open, |area| {
+                                // Top-right, so it never covers the move card and never
+                                // grows the workspace: a card over the viewport, not a
+                                // fourth column.
+                                area.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(12.0))
+                                        .top(px(56.0))
+                                        .child(self.preset_card.clone()),
+                                )
+                            })
                             .when(self.tool_move, |area| {
                                 area.child(
                                     div()
@@ -962,6 +996,18 @@ impl Shell {
                             }))
                             .child(chip("theme", theme.scheme.label().to_string(), false)),
                     )
+                    .when(self.settings_open, |row| {
+                        // The settings page is where numbers are changed; keeping them is a
+                        // decision made right there, so the button lives in the same header.
+                        row.child(
+                            div()
+                                .id("save-preset")
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.save_preset_here(window, cx);
+                                }))
+                                .child(chip("save-preset", "Save as…".to_string(), false)),
+                        )
+                    })
                     .child(
                         div()
                             .text_size(px(TypeScale::CAPTION))
@@ -1093,6 +1139,29 @@ impl Shell {
                 }
                 None => "error preset wants machine, process or filament".to_owned(),
             },
+            Command::PresetSave { kind, name } => match preset_kind(&kind) {
+                Some(kind) => match self
+                    .slice
+                    .update(cx, |slice, cx| slice.save_preset_as(kind, &name, cx))
+                {
+                    Ok(path) => {
+                        // The card is a view of the settings that were just written down; it
+                        // has nothing left to say once the file exists.
+                        self.preset_card_open = false;
+                        cx.notify();
+                        format!("ok saved {}", path.display())
+                    }
+                    Err(reason) => format!("error {reason}"),
+                },
+                None => "error preset-save wants machine, process or filament".to_owned(),
+            },
+            Command::PresetCard(kind) => match preset_kind(&kind) {
+                Some(kind) => {
+                    self.open_preset_card(kind, cx);
+                    format!("ok card open for {}", kind.label().to_lowercase())
+                }
+                None => "error preset-card wants machine, process or filament".to_owned(),
+            },
             Command::Set { name, value } => {
                 match self
                     .slice
@@ -1209,7 +1278,7 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\nslice {}\noverrides {}\npreview {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
@@ -1225,6 +1294,11 @@ impl Shell {
             if self.settings_open { "open" } else { "closed" },
             self.settings.read(cx).location(),
             self.tool_move_name(),
+            if self.preset_card_open {
+                "open"
+            } else {
+                "closed"
+            },
             slice.status_text(cx),
             slice.overrides().len(),
             self.preview
@@ -1258,6 +1332,37 @@ impl Shell {
     pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = !self.settings_open;
         cx.notify();
+    }
+
+    /// Opens the save-as card for one scope.
+    pub fn open_preset_card(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
+        self.preset_card.update(cx, |card, cx| card.open(kind, cx));
+        self.preset_card_open = true;
+        cx.notify();
+    }
+
+    /// Opens the save-as card for the scope the settings page is showing, which is where a
+    /// person is when they decide to keep the numbers they just edited. Focus goes to the
+    /// card, or the name field would take no keystroke until the window was clicked.
+    pub fn save_preset_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let location = self.settings.read(cx).location().to_owned();
+        match PresetKind::from_location(&location) {
+            Some(kind) => {
+                self.open_preset_card(kind, cx);
+                self.preset_card
+                    .update(cx, |card, cx| card.focus(window, cx));
+            }
+            None => {
+                self.notice = Some(format!("'{location}' is not a preset scope"));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whether the save-as card is showing, for the tests that drive it.
+    #[cfg(test)]
+    pub fn preset_card_open(&self) -> bool {
+        self.preset_card_open
     }
 
     /// Cycles the colour scheme and remembers it for the next run.
@@ -1472,6 +1577,118 @@ mod tests {
             );
             assert!(shell.execute(Command::Help, cx).contains("slice"));
         });
+    }
+
+    #[test]
+    fn saving_a_preset_through_the_control_channel() {
+        // The cockpit is how this is verified without a pointer: a setting, a save, and the
+        // answer naming the file, with the panel now slicing from the preset it wrote.
+        let dir = crate::slice_panel::scratch_store("shell-preset-save");
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(
+                    Command::Set {
+                        name: "layer_height".to_owned(),
+                        value: "0.26".to_owned()
+                    },
+                    cx
+                ),
+                "ok layer_height=0.26"
+            );
+            let answer = shell.execute(
+                Command::PresetSave {
+                    kind: "process".to_owned(),
+                    name: "Test 0.26".to_owned(),
+                },
+                cx,
+            );
+            assert!(answer.starts_with("ok saved "), "answer was: {answer}");
+            assert!(
+                answer.contains(nextlayer_hfw::library::OWN_DIR),
+                "the answer should name this application's own directory: {answer}"
+            );
+            assert_eq!(
+                shell
+                    .slice
+                    .read(cx)
+                    .preset_name(crate::slice_panel::PresetKind::Process),
+                "Test 0.26"
+            );
+            // A scope name that means nothing is refused before anything is written.
+            let refused = shell.execute(
+                Command::PresetSave {
+                    kind: "nonsense".to_owned(),
+                    name: "X".to_owned(),
+                },
+                cx,
+            );
+            assert!(refused.starts_with("error "), "{refused}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_save_as_card_opens_on_a_scope_and_closes_when_it_saves() {
+        let dir = crate::slice_panel::scratch_store("shell-card");
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert!(!shell.preset_card_open());
+            assert_eq!(
+                shell.execute(Command::PresetCard("process".to_owned()), cx),
+                "ok card open for process"
+            );
+            assert!(shell.preset_card_open());
+            // A scope that is not a preset is refused rather than opening an empty card.
+            assert!(
+                shell
+                    .execute(Command::PresetCard("engine".to_owned()), cx)
+                    .starts_with("error ")
+            );
+            // `state` reports the card, so a script can wait for it.
+            assert!(
+                shell.execute(Command::State, cx).contains("card open"),
+                "state should say the card is open"
+            );
+        });
+        // Saving *through the card* closes it and reports the file: the event, not the
+        // command, is what a click on Save produces. `emit` is queued, so the window's
+        // reaction lands after this update, which is why the assertions are in the next one.
+        window.update(|shell, _window, cx| {
+            shell
+                .preset_card
+                .update(cx, |card, cx| card.save(cx))
+                .expect("the card should save the scope it was opened on");
+        });
+        window.update(|shell, _window, _cx| {
+            assert!(
+                !shell.preset_card_open(),
+                "the card stayed open after saving"
+            );
+            let notice = shell.notice.clone().unwrap_or_default();
+            assert!(notice.contains("saved"), "the window said: {notice}");
+        });
+        // The card's own close is driven by its event; what is checked here is the panel side:
+        // the preset it wrote is the one in force.
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell
+                    .slice
+                    .read(cx)
+                    .preset_name(crate::slice_panel::PresetKind::Process),
+                "Test 0.2 (mine)",
+                "the panel should be slicing from the preset the card wrote"
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

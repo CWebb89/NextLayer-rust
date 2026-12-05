@@ -1196,3 +1196,42 @@ on that scope: `Printer`, `Print` or `Filament` — the numbers behind *that* pr
 mixed list of everything the engine has. A panel cannot open a page, so it emits
 `PanelEvent::EditScope` and the window does it. What is still missing from full Qt parity is
 the *separate* window per scope, with its own save-as into the store.
+
+## D51 — A saved preset is this application's own file, never the Qt store's
+
+The gear edits a scope; until now those edits lived for the session and were lost on exit.
+Keeping them is one step — write a preset file — but *where* is the decision, because two
+writers over one directory drift.
+
+The Qt application's store (`next-layer-custom`) keeps its own indexes (`vendor.yaml`,
+`printers.json`) and reads them. Writing a preset into it from here would add a file the Qt
+app's indexes do not know about, and the first time those indexes are regenerated the two
+applications would disagree about what exists. So saved presets go to a **sibling directory
+this application owns** —
+`~/.local/share/next-layer/presets/local/nextlayer-rust/` (`NEXTLAYER_PRESET_WRITE_DIR`
+overrides it for a scratch run) — with the same layout the store reader already understands:
+`kind`, `name`, an optional `from:` naming the preset it was copied from, and the flat
+`values:` map. No `id`, no `condition`: this application has no indexes to keep in step.
+
+**Reading merges the two.** The first store that yields presets is read as before (the
+person's own store; the vendor catalogue holds thousands of presets and is deliberately not
+merged in), and the application's own directory is laid *over* it by name
+(`Store::prepend`): a saved variant of `2.4` appears under its own name and wins where the
+names collide. `Store::append` is the other order, for tests of the rule.
+
+**What a file holds** is the scope's settings — the ones the preset spells out or the person
+changed, never the engine's defaults — with the changes folded in, written in HFW's surface
+spelling (`perimeters`, not `wall_loops`). A row nobody set resolves to the engine default
+either way; writing 383 defaults into somebody's profile would freeze today's defaults into
+it. After a save the changes in that scope stop being changes: they are the preset's own
+numbers, and the settings page says "every value is the preset's".
+
+**A name that exists is refused, not overwritten.** A save that replaced somebody's preset
+would be the one failure here that costs work.
+
+The card that names the file (`PresetCard`) floats over the viewport like the move card, and
+is opened from the *Save as…* button in the header while the settings page is showing. It
+lists exactly what will be written, so the file is never a surprise, and it is driven
+headlessly too: `preset-card <scope>` shows it, `preset-save <scope> <name>` does what its
+Save button does, and `state` reports `card open|closed`.
+
