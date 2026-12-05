@@ -1,2 +1,5 @@
 /target
 **/*.rs.bk
+
+# Python bytecode from tools/*.py helpers (nl-cockpit is a script, not a package).
+__pycache__/
