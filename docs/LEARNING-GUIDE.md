@@ -202,6 +202,14 @@ The gizmo's handles are sized from the camera so they look the same at any zoom,
 and picking compares screen pixels (9 px from a line), which is why a handle is
 equally easy to grab when you are zoomed out.
 
+## How a file gets in and out
+
+The Open and Save buttons ask the *desktop* for a file through the XDG desktop portal —
+a D-Bus service every modern desktop runs. That is how this app gets a native file
+dialog without linking GTK or Qt: the dialog belongs to the desktop, the answer comes
+back as a path. The request is asynchronous, so the window keeps drawing while it is up,
+and cancelling simply returns "nothing chosen".
+
 ## Where a print's settings come from
 
 A slicer does not invent numbers: a **preset bundle** is a directory of machine,

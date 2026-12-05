@@ -32,6 +32,7 @@ use nextlayer_core::{Bed, Document};
 use nextlayer_hfw::project::save_project;
 use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_with_progress};
 
+use crate::picker::{download_dir, ensure_extension, suggested_name};
 use crate::preview::ToolpathState;
 
 /// How often the running panel looks for a result, in milliseconds.
@@ -439,59 +440,130 @@ impl SlicePanel {
         }
     }
 
-    /// Writes the verified G-code for the design on the plate and returns the path.
+    /// Writes the verified G-code to an exact path.
     ///
     /// The text written is exactly the text HFW's verifier accepted: no
     /// post-processing here, so the file on disk is the file that was checked.
-    pub fn save_gcode(&mut self, cx: &App) -> Result<PathBuf, String> {
-        let dir = download_dir();
-        self.save_to(&dir, cx)
-    }
-
-    /// Saves into an explicit directory, which is what the tests use.
-    pub fn save_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+    pub fn save_gcode_path(&mut self, path: &Path, _cx: &App) -> Result<PathBuf, String> {
         let Some(result) = self.result() else {
             return Err("nothing to save: slice the plate first".to_string());
         };
-        let stem = self
-            .document
+        std::fs::write(path, &result.gcode)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        self.saved_path = Some(path.to_path_buf());
+        self.save_error = None;
+        Ok(path.to_path_buf())
+    }
+
+    /// Saves into a directory under the model's name, for the tests.
+    #[cfg(test)]
+    pub fn save_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+        let stem = self.first_object_name(cx);
+        let path = gcode_path(dir, &stem);
+        self.save_gcode_path(&path, cx)
+    }
+
+    /// Asks the desktop where to save the plate, then writes it there.
+    ///
+    /// The dialog is the portal's: this application links no toolkit to get one. A
+    /// cancelled dialog changes nothing, and a portal that is not there is reported
+    /// instead of silently writing somewhere the user did not choose.
+    pub fn save_project_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let directory = download_dir();
+        let suggested = suggested_name(&self.first_object_name(cx), "3mf");
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = receiver.await;
+            this.update_in(cx, |panel, _window, cx| {
+                match answer {
+                    Ok(Ok(Some(path))) => {
+                        let path = ensure_extension(path, "3mf");
+                        if let Err(message) = panel.save_project_path(&path, cx) {
+                            panel.save_error = Some(message);
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        panel.save_error =
+                            Some(format!("the file dialog is not available: {error}"));
+                    }
+                    Err(_) => {
+                        panel.save_error = Some("the file dialog closed unexpectedly".to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks the desktop where to save the G-code, then writes it there.
+    pub fn save_gcode_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.result().is_none() {
+            self.save_error = Some("nothing to save: slice the plate first".to_string());
+            cx.notify();
+            return;
+        }
+        let directory = download_dir();
+        let suggested = suggested_name(&self.first_object_name(cx), "gcode");
+        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = receiver.await;
+            this.update_in(cx, |panel, _window, cx| {
+                match answer {
+                    Ok(Ok(Some(path))) => {
+                        let path = ensure_extension(path, "gcode");
+                        if let Err(message) = panel.save_gcode_path(&path, cx) {
+                            panel.save_error = Some(message);
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        panel.save_error =
+                            Some(format!("the file dialog is not available: {error}"));
+                    }
+                    Err(_) => {
+                        panel.save_error = Some("the file dialog closed unexpectedly".to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The name a save dialog suggests: the first object's, or "design".
+    pub fn first_object_name(&self, cx: &App) -> String {
+        self.document
             .read(cx)
             .objects()
             .first()
             .map(|object| object.name.clone())
-            .unwrap_or_else(|| "design".to_string());
-        let path = gcode_path(dir, &stem);
-        std::fs::write(&path, &result.gcode)
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
-        self.saved_path = Some(path.clone());
-        self.save_error = None;
-        Ok(path)
+            .unwrap_or_else(|| "design".to_string())
     }
 
-    /// Saves the plate as a project file, so the session can be reopened.
-    pub fn save_project(&mut self, cx: &App) -> Result<PathBuf, String> {
-        let dir = download_dir();
-        self.save_project_to(&dir, cx)
-    }
-
-    /// Saves into an explicit directory, which is what the tests use.
-    pub fn save_project_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+    /// Saves the plate to an exact path, which is what the dialog and the tests share.
+    pub fn save_project_path(&mut self, path: &Path, cx: &App) -> Result<PathBuf, String> {
         let Ok(profile) = self.profile.clone() else {
             return Err("no profile: cannot write a project yet".to_string());
         };
-        let stem = self
-            .document
-            .read(cx)
-            .objects()
-            .first()
-            .map(|object| object.name.clone())
-            .unwrap_or_else(|| "plate".to_string());
-        let path = project_path(dir, &stem);
         let document = self.document.read(cx).clone();
-        save_project(&document, profile.settings(), &path).map_err(|error| error.to_string())?;
-        self.saved_project = Some(path.clone());
+        save_project(&document, profile.settings(), path).map_err(|error| error.to_string())?;
+        self.saved_project = Some(path.to_path_buf());
         self.save_error = None;
-        Ok(path)
+        Ok(path.to_path_buf())
+    }
+
+    /// Saves the plate into a directory under its model's name. The dialog supplies an
+    /// exact path; this is the seam the tests use and the fallback when a caller has a
+    /// directory rather than a file name.
+    #[cfg(test)]
+    pub fn save_project_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+        let stem = self.first_object_name(cx);
+        let path = project_path(dir, &stem);
+        self.save_project_path(&path, cx)
     }
 
     /// One line for the shell's status bar.
@@ -523,24 +595,14 @@ impl SlicePanel {
     }
 }
 
-/// Where saved G-code goes: `$XDG_DOWNLOAD_DIR`, else `~/Downloads`, else the
-/// working directory.
-pub fn download_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR") {
-        return PathBuf::from(dir);
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home).join("Downloads");
-    }
-    PathBuf::from(".")
-}
-
 /// The file a plate is saved as: the model's stem with `.3mf`.
+#[cfg(test)]
 pub fn project_path(dir: &Path, name: &str) -> PathBuf {
     gcode_path(dir, name).with_extension("3mf")
 }
 
 /// The file a design is saved as: the model's stem with `.gcode`.
+#[cfg(test)]
 pub fn gcode_path(dir: &Path, name: &str) -> PathBuf {
     let stem = Path::new(name)
         .file_stem()
@@ -690,22 +752,16 @@ impl Render for SlicePanel {
                     .child(
                         div()
                             .id("slice-save")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                if let Err(message) = this.save_gcode(cx) {
-                                    this.save_error = Some(message);
-                                }
-                                cx.notify();
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.save_gcode_dialog(window, cx);
                             }))
                             .child(chip("Save G-code", can_save)),
                     )
                     .child(
                         div()
                             .id("slice-save-project")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                if let Err(message) = this.save_project(cx) {
-                                    this.save_error = Some(message);
-                                }
-                                cx.notify();
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.save_project_dialog(window, cx);
                             }))
                             .child(chip("Save project", true)),
                     ),
@@ -1170,6 +1226,79 @@ mod tests {
         });
         assert!(layers.is_some(), "the slice still refused: {status}");
         assert!(layers.unwrap() > 0);
+    }
+
+    #[test]
+    fn the_save_project_button_writes_where_the_dialog_says() {
+        // The dialog is the platform's; the harness answers it. What is under test is the
+        // wiring: prompt, chosen path, file on disk, no path guessed behind the user's
+        // back.
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document);
+
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-dialog-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chosen = dir.join("chosen-name.3mf");
+
+        window.update(|panel, window, cx| {
+            panel.save_project_dialog(window, cx);
+        });
+        let chosen_for_dialog = chosen.clone();
+        app.simulate_new_path_selection(move |_directory| Some(chosen_for_dialog.clone()));
+        app.update(|_| {});
+
+        assert!(chosen.exists(), "no file at {}", chosen.display());
+        let objects = nextlayer_hfw::project::open_project_default(&chosen).expect("reopen");
+        assert_eq!(objects.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancelling_the_save_dialog_writes_nothing() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document);
+
+        window.update(|panel, window, cx| panel.save_project_dialog(window, cx));
+        app.simulate_new_path_selection(|_directory| None);
+        app.update(|_| {});
+
+        assert!(
+            window.read(|panel, _| panel.saved_project.is_none()),
+            "a cancelled dialog recorded a path"
+        );
+        assert!(
+            window.read(|panel, _| panel.save_error.is_none()),
+            "cancelling is not an error"
+        );
+    }
+
+    #[test]
+    fn saving_gcode_without_a_slice_says_so_and_opens_no_dialog() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document);
+
+        window.update(|panel, window, cx| panel.save_gcode_dialog(window, cx));
+        assert!(
+            !app.did_prompt_for_new_path(),
+            "a dialog was opened for a file that cannot exist yet"
+        );
+        assert!(
+            window
+                .read(|panel, _| panel.save_error.clone())
+                .unwrap_or_default()
+                .contains("slice"),
+            "the panel did not explain why nothing was saved"
+        );
     }
 
     #[test]

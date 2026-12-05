@@ -11,6 +11,7 @@
 
 mod app;
 mod model;
+mod picker;
 mod preview;
 mod shell;
 mod slice_panel;

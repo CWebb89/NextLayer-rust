@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use gpui::{
     AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
+    PathPromptOptions, Render, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px, rgb,
 };
 
 use nextlayer_core::{Document, ObjectId};
@@ -36,6 +37,8 @@ pub struct Shell {
     panel: Entity<TransformPanel>,
     slice: Entity<SlicePanel>,
     preview: Entity<ToolpathState>,
+    /// The last thing a dialog had to say: an open failure, or where a file came from.
+    notice: Option<String>,
 }
 
 impl Shell {
@@ -69,6 +72,68 @@ impl Shell {
             panel,
             slice,
             preview,
+            notice: None,
+        }
+    }
+
+    /// Asks the desktop for a file and opens it.
+    ///
+    /// The dialog belongs to the portal: this application links no toolkit to get one.
+    /// A cancelled dialog changes nothing, and a portal that is missing is reported in
+    /// the status bar instead of failing silently.
+    pub fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open a model (STL, 3MF, OBJ) or a saved project".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = receiver.await;
+            this.update_in(cx, |shell, _window, cx| {
+                match answer {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            // The notice already carries any failure; the dialog closes
+                            // either way.
+                            let _ = shell.open_path(path.clone(), cx);
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    Ok(Err(error)) => {
+                        shell.notice = Some(format!("the file dialog is not available: {error}"));
+                    }
+                    Err(_) => {
+                        shell.notice = Some("the file dialog closed unexpectedly".to_string());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Opens one path as a model or a project. Returns the engine's message on failure
+    /// and keeps it for the status bar.
+    pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<(), String> {
+        let result = self
+            .viewport
+            .update(cx, |viewport, cx| viewport.load_model(&path, cx));
+        match result {
+            Ok(_) => {
+                self.notice = Some(format!(
+                    "opened {}",
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string())
+                ));
+                Ok(())
+            }
+            Err(message) => {
+                self.notice = Some(message.clone());
+                Err(message)
+            }
         }
     }
 
@@ -168,6 +233,7 @@ impl Shell {
         let status = self.viewport.read(cx).status_text(cx);
         let slicing = self.slice.read(cx).status_text(cx);
         let preview = self.preview.read(cx).summary();
+        let notice = self.notice.clone();
         div()
             .h(px(STATUS_H))
             .flex()
@@ -185,6 +251,7 @@ impl Shell {
                     .gap_4()
                     .child(status)
                     .child(slicing)
+                    .when_some(notice, |row, notice| row.child(notice))
                     .when_some(preview, |row, preview| row.child(preview))
                     .child(format!("Plate: {objects}"))
                     .child(format!("Undo: {undo} · Redo: {redo} ({next_undo})")),
@@ -202,7 +269,7 @@ impl Render for Shell {
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
             .text_sm()
-            .child(header())
+            .child(self.header(cx))
             .child(
                 div()
                     .flex_1()
@@ -238,28 +305,97 @@ impl Render for Shell {
     }
 }
 
-fn header() -> impl IntoElement {
-    div()
-        .h(px(HEADER_H))
-        .flex()
-        .items_center()
-        .justify_between()
-        .px_4()
-        .bg(rgb(PANEL_BG))
-        .border_b_1()
-        .border_color(rgb(BORDER))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().text_xl().text_color(rgb(ACCENT)).child("NextLayer"))
-                .child(div().text_sm().text_color(rgb(TEXT_DIM)).child("Rust")),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(TEXT_DIM))
-                .child("Stage 7 — slice · preview · projects"),
-        )
+impl Shell {
+    fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(HEADER_H))
+            .flex()
+            .items_center()
+            .justify_between()
+            .px_4()
+            .bg(rgb(PANEL_BG))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().text_xl().text_color(rgb(ACCENT)).child("NextLayer"))
+                    .child(div().text_sm().text_color(rgb(TEXT_DIM)).child("Rust"))
+                    .child(
+                        div()
+                            .id("open-file")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x35507a))
+                            .text_xs()
+                            .text_color(rgb(TEXT))
+                            .cursor_pointer()
+                            .child("Open…")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_file_dialog(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_DIM))
+                    .child("Stage 7 — slice · preview · projects"),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestApp;
+    use std::path::Path;
+
+    fn open_shell() -> (TestApp, gpui::TestAppWindow<Shell>) {
+        let mut app = TestApp::new();
+        let mut window = app.open_window(|_, cx| Shell::new(cx, None, false));
+        window.draw();
+        (app, window)
+    }
+
+    fn project_fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/projects/plate-overrides.3mf")
+    }
+
+    #[test]
+    fn opening_a_path_loads_it_and_says_where_it_came_from() {
+        let (_app, mut window) = open_shell();
+        let result = window.update(|shell, _window, cx| shell.open_path(project_fixture(), cx));
+        result.expect("the project should open");
+
+        let (objects, notice) = window.read(|shell, cx| {
+            (
+                shell.document.read(cx).objects().len(),
+                shell.notice.clone(),
+            )
+        });
+        assert!(objects > 1, "only {objects} object(s) opened");
+        assert!(
+            notice.unwrap_or_default().contains("plate-overrides.3mf"),
+            "the status line does not name the file"
+        );
+    }
+
+    #[test]
+    fn opening_something_broken_reports_it_and_keeps_the_plate() {
+        let (_app, mut window) = open_shell();
+        let error = window
+            .update(|shell, _window, cx| shell.open_path(PathBuf::from("/nope/missing.stl"), cx))
+            .expect_err("a missing file must fail");
+        window.read(|shell, cx| {
+            assert!(
+                shell.document.read(cx).objects().is_empty(),
+                "the plate changed"
+            );
+            assert_eq!(shell.notice.as_deref(), Some(error.as_str()));
+        });
+    }
 }

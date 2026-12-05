@@ -37,7 +37,7 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **199** — `nextlayer-core` (bed and its usable strip,
+Expected test count today: **207** — `nextlayer-core` (bed and its usable strip,
 document, placement, undo, revision, toolpath data) 37, `nextlayer-viewport` (camera,
 projection, picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU
 layout, multisampling, solid-bead geometry) 26, `nextlayer-hfw` (import, units, slicing, preview
@@ -82,12 +82,22 @@ and the plate grows to 350 x 350 mm in the viewport — the plate comes from the
 profile, not from a constant. Changing a preset drops the preview and marks a
 finished slice stale.
 
+## Opening and saving from the window
+
+- **Open…** in the header opens the desktop's file dialog (the XDG portal: no toolkit
+  is linked for it). Pick an STL, 3MF or a saved project.
+- **Save project** / **Save G-code** in the right panel open the desktop's *save*
+  dialog, pre-filled with the model's name. Cancelling writes nothing.
+- The dialogs need `xdg-desktop-portal` plus a backend; this machine has
+  `xdg-desktop-portal-gtk` and `xdg-desktop-portal-hyprland`. Without a portal the app
+  reports "the file dialog is not available" and the command line keeps working.
+
 ## Saving and reopening a plate
 
 1. Import something and move it: `./run.sh ~/dev/HFW/fixtures/cone.stl`, drag it, rotate
    it in the panel.
-2. Right panel → **Save project**: the panel prints
-   `project saved to /home/<you>/Downloads/cone.3mf`.
+2. Right panel → **Save project**: choose where, and the panel prints
+   `project saved to /path/you/chose/cone.3mf`.
 3. Quit, then open that file: `./run.sh ~/Downloads/cone.3mf`. The objects come back
    with the placements they were saved with, and the first is selected.
 4. A file written by the Qt NextLayer also opens:

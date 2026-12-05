@@ -786,3 +786,37 @@ remaining judgement is visual, and the person with eyes on it is the owner.
 soon as the file is open. It is not test scaffolding: a command-line slice is useful on
 its own, and it is the only way to see a preview without clicking a button, which is
 what a headless capture needs.
+
+## D40 — File dialogs come from the platform, not from a toolkit we link
+
+`Open…` in the header, and both Save buttons in the panel, now use GPUI-CE's
+`App::prompt_for_paths` / `prompt_for_new_path`. On Linux that backend speaks to
+`org.freedesktop.portal.FileChooser` over D-Bus, so the dialog is the desktop's own
+(GTK or Hyprland backend here) and this application adds **no toolkit dependency** to
+get one — no GTK, no Qt, no rfd-with-tokio.
+
+The mechanics matter as much as the widget:
+
+- **Asynchronous by construction.** `prompt_for_*` returns a oneshot receiver and the
+  answer is awaited in a `cx.spawn_in` foreground task, so the frame loop keeps running
+  while the dialog is up. A modal `wait()` on the UI thread would freeze the window.
+- **Cancel changes nothing.** `Ok(None)` is not an error and writes no file; a test
+  asserts that a cancelled save leaves no path and no message.
+- **A missing portal is reported, not hidden.** `Ok(Err(..))` becomes
+  "the file dialog is not available: …" in the panel or status bar. The command line
+  (`./run.sh model.stl`, `--slice`) keeps working on a machine with no portal, which is
+  also how the gate runs headlessly.
+- **Paths are the user's.** A save dialog's path is used as given; `ensure_extension`
+  appends `.3mf`/`.gcode` only when the chosen name has no extension, and never
+  overwrites a different one.
+
+What is tested and what is not, stated plainly: the *wiring* is tested — the panel's
+save dialog is answered through GPUI's harness (`simulate_new_path_selection`) and the
+file on disk is then reopened, and a cancelled dialog is asserted to write nothing. The
+**dialog itself** (its window, its buttons) is the portal's, and verifying it needs a
+human and a desktop session; the assistant cannot click on this machine.
+
+Deliberately not done yet: `Ctrl+O` / `Ctrl+S` shortcuts (the viewport owns the keyboard
+and routing an app-level action to the shell needs a keymap action rather than a key
+handler), and a "you have unsaved work" prompt. Both belong with the workspace/titlebar
+work, not smuggled into the dialog change.

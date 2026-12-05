@@ -23,6 +23,7 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── main.rs                   entry point, quit-on-last-window
 ├── app.rs                    window options (title, app id, 1280x800 centred)
 ├── model.rs                  opens a model or a project (.3mf tried both ways)
+├── picker.rs                 file dialogs through the platform, and path helpers
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── preview.rs                the toolpath the panel produced, and which layers show
 ├── shell.rs                  header / Objects | viewport | Transform / status bar
@@ -167,9 +168,11 @@ nextlayer-desktop project.3mf
   └─ Document::add_placed(..) per object      one command each, first one selected
 ```
 
-`Save project` writes `~/Downloads/<stem>.3mf` (no file dialog yet) and prints the
-path; opening is the command-line argument. The profile is not carried in the file —
-it belongs to the panel, and opening layers the current settings onto the plate.
+`Save project` and `Save G-code` ask the desktop where to write (the platform's file
+dialog, via the portal — see `DECISIONS.md` D40) and `Open…` in the header asks for a
+file to open. A command-line path still works, which is also how the gate runs. The
+profile is not carried in the file — it belongs to the panel, and opening layers the
+current settings onto the plate.
 
 ### Slicing from the panel (Stage 5B)
 
@@ -349,13 +352,14 @@ is safe Rust.
 
 ## Verification today
 
-- **199 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
+- **207 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
   undo and toolpath data (37), camera/presets/projection/picking/gizmo and bed-drag
   maths (45), scene, GPU layout, multisampling and solid-bead geometry (26), HFW import
   + slicing + preview conversion + preset library + project save/open +
   progress/cancellation + G-code verification (30), GPUI input, shortcuts, selection,
   gizmo drag, body drag, edit keys, import placement, numeric fields, off-plate
-  handling, slice panel, preset selection, project opening and preview state (61).
+  handling, slice panel, dialogs, preset selection, project opening and preview
+  state (69).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a
