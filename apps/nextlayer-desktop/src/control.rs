@@ -1,0 +1,418 @@
+//! A text control channel, so this application can be driven without a pointer.
+//!
+//! Nothing on this machine can inject pointer input, and a screenshot of a window tells you
+//! what it looks like but not what it did. So the window listens on a Unix socket and takes
+//! commands as text: open a file, pick a preset, change a setting, slice, wait, save, report
+//! its state. `tools/nl-cockpit` is the client, and the same channel is what a script or a
+//! test uses to prove that a change reached the thing it was supposed to reach.
+//!
+//! Shape, chosen for scriptability over cleverness: **one command per connection**, the
+//! answer written back, then the socket closed. `nc -U` can talk to it; nothing has to be
+//! framed; a client that dies mid-command cannot desynchronise it.
+//!
+//! The socket is served on its own thread because accepting a connection blocks, and command
+//! *execution* happens on the UI thread because it touches entities. The two meet at a
+//! channel: the thread reads a line, parses it, sends the request with a reply slot, and
+//! blocks on that slot while the window does the work. `wait` is the one command that holds
+//! its connection open on purpose, because "slice, then tell me when it is done" is the whole
+//! point of a control channel.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+/// One thing a client asked for, with the slot its answer goes back through.
+pub struct Request {
+    pub command: Command,
+    reply: Sender<String>,
+}
+
+impl Request {
+    /// Answers the client. A client that hung up is not an error worth reporting: the
+    /// command still ran.
+    pub fn reply(self, text: String) {
+        let _ = self.reply.send(text);
+    }
+}
+
+/// What a client can ask for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// One line describing everything that matters.
+    State,
+    /// Open a model or a project.
+    Open(String),
+    /// Write the last slice's G-code.
+    Save(String),
+    /// Write the plate as a project.
+    SaveProject(String),
+    /// Start a slice.
+    Slice,
+    /// Stop a running slice.
+    Cancel,
+    /// Wait for the running slice, up to a number of seconds.
+    Wait(f64),
+    /// The names one preset list offers.
+    Presets(String),
+    /// Choose a preset: `preset machine NAME`.
+    Preset { kind: String, name: String },
+    /// Change one setting, as the settings page does.
+    Set { name: String, value: String },
+    /// Put one setting back to its preset value.
+    Reset(String),
+    /// Every setting that has been changed.
+    Overrides,
+    /// The objects on the plate.
+    Objects,
+    /// Select one object by index (1-based, as the object list numbers them).
+    Select(usize),
+    /// Move the selection, in the printer's millimetres.
+    Placement { x: f32, y: f32, z: f32 },
+    /// Arm a tool: `move`, or `none`.
+    Tool(String),
+    /// Show the settings page, optionally on one location.
+    Settings(Option<String>),
+    /// Back to the model.
+    Preview,
+    /// Frame everything on the plate.
+    Frame,
+    /// Put every object back on the plate.
+    PlaceOnBed,
+    /// The plate the profile prints on.
+    Bed,
+    /// The colour scheme's name.
+    Theme,
+    /// The gizmo/handle state, which is what a screenshot of a selection depends on.
+    Tools,
+    /// Help, in one line per command.
+    Help,
+    /// Close the window.
+    Quit,
+}
+
+impl Command {
+    /// Reads one line.
+    ///
+    /// Arguments are taken from the rest of the line verbatim, so a path with a space needs no
+    /// quoting and a G-code setting keeps its spaces.
+    pub fn parse(line: &str) -> Result<Command, String> {
+        let line = line.trim();
+        if line.is_empty() {
+            return Err("empty command".to_owned());
+        }
+        let (verb, rest) = match line.split_once(char::is_whitespace) {
+            Some((verb, rest)) => (verb, rest.trim()),
+            None => (line, ""),
+        };
+        let need = |what: &str| -> Result<String, String> {
+            if rest.is_empty() {
+                Err(format!("{what} needs an argument"))
+            } else {
+                Ok(rest.to_owned())
+            }
+        };
+        let command = match verb {
+            "help" => Command::Help,
+            "state" => Command::State,
+            "open" => Command::Open(need("open")?),
+            "save" => Command::Save(need("save")?),
+            "save-project" => Command::SaveProject(need("save-project")?),
+            "slice" => Command::Slice,
+            "cancel" => Command::Cancel,
+            "wait" => {
+                let seconds = if rest.is_empty() {
+                    120.0
+                } else {
+                    rest.parse::<f64>()
+                        .map_err(|_| format!("wait wants seconds, not '{rest}'"))?
+                };
+                Command::Wait(seconds)
+            }
+            "presets" => Command::Presets(need("presets")?),
+            "preset" => {
+                let (kind, name) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "preset wants <machine|process|filament> <name>".to_owned())?;
+                Command::Preset {
+                    kind: kind.to_owned(),
+                    name: name.trim().to_owned(),
+                }
+            }
+            "set" => {
+                let (name, value) = rest.split_once('=').ok_or_else(|| {
+                    "set wants NAME=VALUE, as the settings page's rows do".to_owned()
+                })?;
+                Command::Set {
+                    name: name.trim().to_owned(),
+                    value: value.to_owned(),
+                }
+            }
+            "reset" => Command::Reset(need("reset")?),
+            "overrides" => Command::Overrides,
+            "objects" => Command::Objects,
+            "select" => {
+                let index = rest
+                    .parse::<usize>()
+                    .map_err(|_| format!("select wants an object number, not '{rest}'"))?;
+                Command::Select(index)
+            }
+            "placement" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 3 {
+                    return Err("placement wants X Y Z in millimetres".to_owned());
+                }
+                let number = |text: &str| {
+                    text.parse::<f32>()
+                        .map_err(|_| format!("'{text}' is not a number"))
+                };
+                Command::Placement {
+                    x: number(parts[0])?,
+                    y: number(parts[1])?,
+                    z: number(parts[2])?,
+                }
+            }
+            "tool" => Command::Tool(need("tool")?),
+            "settings" => Command::Settings(if rest.is_empty() {
+                None
+            } else {
+                Some(rest.to_owned())
+            }),
+            "preview" => Command::Preview,
+            "frame" => Command::Frame,
+            "place-on-bed" => Command::PlaceOnBed,
+            "bed" => Command::Bed,
+            "theme" => Command::Theme,
+            "tools" => Command::Tools,
+            "quit" => Command::Quit,
+            other => return Err(format!("unknown command '{other}' (try help)")),
+        };
+        Ok(command)
+    }
+
+    /// The one-line usage list, for `help`.
+    pub fn help() -> String {
+        [
+            "state                     one line per fact about the window",
+            "open PATH                 open a model or a project",
+            "objects                   the objects on the plate, one per line",
+            "select N                  select object N (1-based)",
+            "placement X Y Z           move the selection",
+            "tool move|none            arm or disarm the move tool",
+            "presets machine|process|filament   the names the library offers",
+            "preset machine|process|filament NAME   choose one",
+            "set NAME=VALUE            change a setting, as the page does",
+            "reset NAME                put one setting back",
+            "overrides                 every changed setting",
+            "slice                     start slicing",
+            "wait [SECONDS]            wait for the running slice",
+            "cancel                    stop the running slice",
+            "save PATH                 write the G-code there",
+            "save-project PATH         write the plate there",
+            "settings [LOCATION]       show the settings page",
+            "preview                   back to the model",
+            "frame                     frame the plate",
+            "place-on-bed              put every object on the plate",
+            "bed                       the plate's size",
+            "theme                     the colour scheme",
+            "quit                      close the window",
+        ]
+        .join("\n")
+    }
+}
+
+/// The listening end of the channel.
+pub struct ControlServer {
+    path: PathBuf,
+    requests: Receiver<Request>,
+}
+
+impl ControlServer {
+    /// Binds `path` and starts reading.
+    ///
+    /// An existing socket file is removed first: a crashed run leaves one behind, and a
+    /// stale file that cannot be bound is the kind of failure that looks like "the app is not
+    /// listening" when it is.
+    pub fn start(path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)
+            .map_err(|error| format!("cannot listen on {}: {error}", path.display()))?;
+        let (sender, requests) = channel();
+        std::thread::Builder::new()
+            .name("nextlayer-control".to_owned())
+            .spawn(move || serve(listener, sender))
+            .map_err(|error| format!("cannot start the control thread: {error}"))?;
+        Ok(Self { path, requests })
+    }
+
+    /// The socket a client connects to.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The next request, if a client is waiting.
+    pub fn try_recv(&self) -> Option<Request> {
+        self.requests.try_recv().ok()
+    }
+}
+
+impl Drop for ControlServer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn serve(listener: UnixListener, sender: Sender<Request>) {
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let sender = sender.clone();
+        // One thread per connection: a client may hold its connection open waiting for a
+        // slice, and the next client must not queue behind it.
+        let _ = std::thread::Builder::new()
+            .name("nextlayer-control-client".to_owned())
+            .spawn(move || answer(stream, sender));
+    }
+}
+
+fn answer(stream: UnixStream, sender: Sender<Request>) {
+    let mut writer = match stream.try_clone() {
+        Ok(clone) => clone,
+        Err(_) => return,
+    };
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let text = match Command::parse(&line) {
+        Ok(command) => command,
+        Err(reason) => {
+            let _ = writeln!(writer, "error {reason}");
+            return;
+        }
+    };
+    let (reply, answer) = channel();
+    if sender
+        .send(Request {
+            command: text,
+            reply,
+        })
+        .is_err()
+    {
+        let _ = writeln!(writer, "error the window is gone");
+        return;
+    }
+    match answer.recv() {
+        Ok(text) => {
+            let _ = writer.write_all(text.as_bytes());
+            if !text.ends_with('\n') {
+                let _ = writer.write_all(b"\n");
+            }
+        }
+        Err(_) => {
+            let _ = writeln!(writer, "error the window did not answer");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_verbs_parse_with_their_arguments() {
+        assert_eq!(Command::parse("slice"), Ok(Command::Slice));
+        assert_eq!(
+            Command::parse("open /home/cwebb/downloads/3DBenchy.stl"),
+            Ok(Command::Open(
+                "/home/cwebb/downloads/3DBenchy.stl".to_owned()
+            ))
+        );
+        // The rest of the line is the argument, so spaces need no quoting.
+        assert_eq!(
+            Command::parse("save /tmp/my parts/benchy.gcode"),
+            Ok(Command::Save("/tmp/my parts/benchy.gcode".to_owned()))
+        );
+        assert_eq!(
+            Command::parse("set start_gcode=M104 S200 ; warm up"),
+            Ok(Command::Set {
+                name: "start_gcode".to_owned(),
+                value: "M104 S200 ; warm up".to_owned()
+            })
+        );
+        assert_eq!(
+            Command::parse("preset machine Voron 2.4 350"),
+            Ok(Command::Preset {
+                kind: "machine".to_owned(),
+                name: "Voron 2.4 350".to_owned()
+            })
+        );
+        assert_eq!(
+            Command::parse("placement 100 100 0.2"),
+            Ok(Command::Placement {
+                x: 100.0,
+                y: 100.0,
+                z: 0.2
+            })
+        );
+        assert_eq!(Command::parse("wait"), Ok(Command::Wait(120.0)));
+        assert_eq!(Command::parse("wait 5"), Ok(Command::Wait(5.0)));
+        assert_eq!(
+            Command::parse("settings Filament"),
+            Ok(Command::Settings(Some("Filament".to_owned())))
+        );
+        assert_eq!(Command::parse("settings"), Ok(Command::Settings(None)));
+    }
+
+    #[test]
+    fn a_command_that_makes_no_sense_says_why() {
+        assert!(Command::parse("").is_err());
+        assert!(
+            Command::parse("fly away")
+                .unwrap_err()
+                .contains("unknown command")
+        );
+        assert!(
+            Command::parse("open")
+                .unwrap_err()
+                .contains("needs an argument")
+        );
+        assert!(
+            Command::parse("set layer_height")
+                .unwrap_err()
+                .contains("NAME=VALUE")
+        );
+        assert!(
+            Command::parse("placement 1 2")
+                .unwrap_err()
+                .contains("X Y Z")
+        );
+        assert!(
+            Command::parse("select")
+                .unwrap_err()
+                .contains("object number")
+        );
+    }
+
+    #[test]
+    fn help_lists_every_verb_a_person_would_reach_for() {
+        let help = Command::help();
+        for verb in [
+            "state", "open", "slice", "wait", "save", "preset", "set", "settings", "shot",
+        ] {
+            if verb == "shot" {
+                // `shot` is the client's job: the window cannot capture a screen it is not
+                // allowed to look at. The help is the window's own verbs.
+                continue;
+            }
+            assert!(help.contains(verb), "help does not mention {verb}");
+        }
+    }
+}

@@ -4,10 +4,10 @@
 //! transform panel. Both observe it, so a command from either one updates the
 //! other without the shell passing messages around.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
-    AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, rgb,
 };
@@ -16,10 +16,11 @@ use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 use nextlayer_core::{Document, ObjectId};
 
+use crate::control::{Command, ControlServer};
 use crate::icons;
 use crate::preview::ToolpathState;
 use crate::settings_page::SettingsPage;
-use crate::slice_panel::{PanelEvent, SlicePanel};
+use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
 
@@ -42,6 +43,10 @@ pub struct Shell {
     pending_saves: (Option<PathBuf>, Option<PathBuf>),
     /// The panel asks to edit the settings behind a preset row; this keeps that alive.
     _panel_events: Subscription,
+    /// The text control channel, when one was asked for.
+    control: Option<ControlServer>,
+    /// Whether the polling loop for the control channel has been started.
+    control_polling: bool,
     /// `--set name=value`, applied on the first frame: the settings page's changes,
     /// without a pointer.
     pending_overrides: Vec<(String, String)>,
@@ -107,6 +112,8 @@ impl Shell {
             settings,
             settings_open: false,
             _panel_events: panel_events,
+            control: None,
+            control_polling: false,
             tool_move: false,
             preview,
             notice: None,
@@ -128,6 +135,75 @@ impl Shell {
         // with, so the paths are stashed and handed over on the first frame.
         self.pending_saves = (gcode, project);
         self
+    }
+
+    /// Listens for text commands on the control channel this server holds.
+    pub fn with_control(mut self, control: Option<ControlServer>) -> Self {
+        self.control = control;
+        self
+    }
+
+    /// Starts the control loop, once, on the first frame.
+    ///
+    /// The loop is an ordinary GPUI task: it polls the channel, does the work on this thread
+    /// (it touches entities), and answers the client. Polling rather than blocking because a
+    /// `recv()` would park the UI thread.
+    fn start_control(&mut self, cx: &mut Context<Self>) {
+        if self.control_polling || self.control.is_none() {
+            return;
+        }
+        self.control_polling = true;
+        let server = self.control.take().expect("checked above");
+        let path = server.path().to_path_buf();
+        let requests = server;
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+                let Some(request) = requests.try_recv() else {
+                    continue;
+                };
+                let command = request.command.clone();
+                if let Command::Wait(seconds) = command {
+                    // Hold this reply and answer when the job is done. A task, not a sleep:
+                    // the window keeps rendering, which is how the slice panel finds out it
+                    // has a result.
+                    let deadline = std::time::Instant::now()
+                        + std::time::Duration::from_secs_f64(seconds.max(0.0));
+                    let shell_weak = shell.clone();
+                    cx.spawn(async move |cx| {
+                        loop {
+                            let running = shell_weak
+                                .update(cx, |shell, cx| shell.slice.read(cx).is_running())
+                                .unwrap_or(false);
+                            if !running || std::time::Instant::now() >= deadline {
+                                break;
+                            }
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(100))
+                                .await;
+                        }
+                        let answer = shell_weak
+                            .update(cx, |shell, cx| shell.slice.read(cx).status_text(cx))
+                            .unwrap_or_else(|_| "error the window is gone".to_owned());
+                        request.reply(answer);
+                    })
+                    .detach();
+                    continue;
+                }
+                let quit = command == Command::Quit;
+                let answer = shell
+                    .update(cx, |shell, cx| shell.execute(command, cx))
+                    .unwrap_or_else(|_| "error the window is gone".to_owned());
+                request.reply(answer);
+                if quit {
+                    return;
+                }
+            }
+        })
+        .detach();
+        eprintln!("nextlayer: control on {}", path.display());
     }
 
     /// Records settings changes to apply on the first frame, for `--set name=value`.
@@ -727,6 +803,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending(cx);
+        self.start_control(cx);
         let theme = Theme::current(cx);
         div()
             .size_full()
@@ -894,6 +971,269 @@ impl Shell {
             )
     }
 
+    /// Runs one control command and answers it.
+    ///
+    /// Every answer is plain text, one fact or one result per line, because a client may be a
+    /// person with `nc`. An action that fails says `error …` and why — a control channel that
+    /// answers "ok" to everything is a control channel nobody can script against.
+    pub fn execute(&mut self, command: Command, cx: &mut Context<Self>) -> String {
+        match command {
+            Command::Help => Command::help(),
+            Command::State => self.state_text(cx),
+            Command::Open(path) => match self.open_path(PathBuf::from(&path), cx) {
+                Ok(()) => format!(
+                    "ok {} objects on the plate",
+                    self.document.read(cx).objects().len()
+                ),
+                Err(reason) => format!("error {reason}"),
+            },
+            Command::Objects => {
+                let document = self.document.read(cx);
+                if document.objects().is_empty() {
+                    return "no objects".to_owned();
+                }
+                let selected = document.selection();
+                let mut out = String::new();
+                for (index, object) in document.objects().iter().enumerate() {
+                    out.push_str(&format!(
+                        "{}{} {} {:.1}x{:.1}x{:.1} mm at {:.1},{:.1},{:.1}\n",
+                        index + 1,
+                        if Some(object.id) == selected { "*" } else { "" },
+                        object.name,
+                        object.mesh.max_mm[0] - object.mesh.min_mm[0],
+                        object.mesh.max_mm[1] - object.mesh.min_mm[1],
+                        object.mesh.max_mm[2] - object.mesh.min_mm[2],
+                        object.placement.translation_mm.x,
+                        object.placement.translation_mm.y,
+                        object.placement.translation_mm.z,
+                    ));
+                }
+                out.trim_end().to_owned()
+            }
+            Command::Select(index) => {
+                let id = {
+                    let document = self.document.read(cx);
+                    document
+                        .objects()
+                        .get(index.saturating_sub(1))
+                        .map(|object| object.id)
+                };
+                match id {
+                    Some(id) => {
+                        self.document.update(cx, |document, cx| {
+                            document.select(Some(id));
+                            cx.notify();
+                        });
+                        format!("ok selected {index}")
+                    }
+                    None => format!("error there is no object {index}"),
+                }
+            }
+            Command::Placement { x, y, z } => {
+                let id = self.document.read(cx).selection();
+                match id {
+                    Some(id) => {
+                        self.document.update(cx, |document, cx| {
+                            let mut placement = document
+                                .selected()
+                                .map(|object| object.placement)
+                                .unwrap_or_default();
+                            placement.translation_mm = glam::Vec3::new(x, y, z);
+                            document.set_placement(id, placement);
+                            cx.notify();
+                        });
+                        format!("ok moved to {x:.1},{y:.1},{z:.1}")
+                    }
+                    None => "error nothing is selected".to_owned(),
+                }
+            }
+            Command::Tool(tool) => {
+                if tool != self.tool_move_name() {
+                    self.toggle_move_tool(cx);
+                }
+                format!("ok {}", self.tool_move_name())
+            }
+            Command::Tools => format!(
+                "tool {}\nhandles {}",
+                self.tool_move_name(),
+                if self.viewport.read(cx).move_tool() {
+                    "drawn"
+                } else {
+                    "hidden"
+                }
+            ),
+            Command::Presets(kind) => match preset_kind(&kind) {
+                Some(kind) => {
+                    let names = self.slice.read(cx).preset_names_for(kind);
+                    if names.is_empty() {
+                        "error the library offers none".to_owned()
+                    } else {
+                        names.join("\n")
+                    }
+                }
+                None => "error presets wants machine, process or filament".to_owned(),
+            },
+            Command::Preset { kind, name } => match preset_kind(&kind) {
+                Some(kind) => {
+                    if !self
+                        .slice
+                        .read(cx)
+                        .preset_names_for(kind)
+                        .iter()
+                        .any(|entry| entry == &name)
+                    {
+                        return format!(
+                            "error '{name}' is not one of the {} presets",
+                            kind.label().to_lowercase()
+                        );
+                    }
+                    self.slice
+                        .update(cx, |slice, cx| slice.choose_preset(kind, &name, cx));
+                    format!("ok {} {name}", kind.label().to_lowercase())
+                }
+                None => "error preset wants machine, process or filament".to_owned(),
+            },
+            Command::Set { name, value } => {
+                match self
+                    .slice
+                    .update(cx, |slice, cx| slice.set_override(&name, &value, cx))
+                {
+                    Ok(()) => format!("ok {name}={value}"),
+                    Err(reason) => format!("error {reason}"),
+                }
+            }
+            Command::Reset(name) => {
+                self.slice
+                    .update(cx, |slice, cx| slice.reset_override(&name, cx));
+                format!("ok reset {name}")
+            }
+            Command::Overrides => {
+                let slice = self.slice.read(cx);
+                if slice.overrides().is_empty() {
+                    return "none".to_owned();
+                }
+                slice
+                    .overrides()
+                    .entries()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            Command::Bed => {
+                let bed = self.document.read(cx).bed();
+                let (low, high) = bed.usable();
+                format!(
+                    "bed {:.0}x{:.0} mm usable {:.1}x{:.1} mm",
+                    bed.width_mm,
+                    bed.depth_mm,
+                    high.x - low.x,
+                    high.y - low.y
+                )
+            }
+            Command::Frame => {
+                self.viewport
+                    .update(cx, |viewport, cx| viewport.frame_all(cx));
+                "ok framed".to_owned()
+            }
+            Command::PlaceOnBed => {
+                let moved = self
+                    .viewport
+                    .update(cx, |viewport, cx| viewport.place_on_bed(cx));
+                format!("ok {} objects moved", if moved { 1 } else { 0 })
+            }
+            Command::Theme => format!("theme {}", Theme::current(cx).scheme.label()),
+            Command::Settings(location) => {
+                self.settings_open = true;
+                if let Some(location) = location {
+                    self.settings
+                        .update(cx, |page, cx| page.show_location(&location, cx));
+                }
+                cx.notify();
+                "ok settings open".to_owned()
+            }
+            Command::Preview => {
+                self.settings_open = false;
+                cx.notify();
+                "ok preview".to_owned()
+            }
+            Command::Slice => {
+                self.slice.update(cx, |slice, cx| slice.start(cx));
+                "ok slicing".to_owned()
+            }
+            Command::Cancel => {
+                self.slice.update(cx, |slice, cx| slice.cancel(cx));
+                "ok cancelled".to_owned()
+            }
+            Command::Wait(_) => {
+                // Handled by the control loop, which can hold the answer without stopping the
+                // window: polling here would freeze the very rendering the panel needs to
+                // notice that its slice ended.
+                "error wait is answered by the control loop".to_owned()
+            }
+            Command::Save(path) => {
+                // The panel needs the app (it reads the plate for the plate's own name), and
+                // an `update` closure has it; the shell's own borrows are what conflict.
+                let slice = self.slice.downgrade();
+                let written = slice
+                    .update(cx, |slice, cx| slice.save_gcode_path(Path::new(&path), cx))
+                    .map_err(|_| "the window is gone".to_owned())
+                    .and_then(|result| result);
+                match written {
+                    Ok(path) => format!("ok wrote {}", path.display()),
+                    Err(reason) => format!("error {reason}"),
+                }
+            }
+            Command::SaveProject(path) => {
+                match self.slice.update(cx, |slice, cx| {
+                    slice.save_project_path(Path::new(&path), cx)
+                }) {
+                    Ok(path) => format!("ok wrote {}", path.display()),
+                    Err(reason) => format!("error {reason}"),
+                }
+            }
+            Command::Quit => {
+                cx.quit();
+                "ok quitting".to_owned()
+            }
+        }
+    }
+
+    /// The move tool's name, for the control channel.
+    fn tool_move_name(&self) -> &'static str {
+        if self.tool_move { "move" } else { "none" }
+    }
+
+    /// One line per fact about the window, for `state`.
+    fn state_text(&self, cx: &App) -> String {
+        let document = self.document.read(cx);
+        let slice = self.slice.read(cx);
+        let bed = document.bed();
+        format!(
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\nslice {}\noverrides {}\npreview {}",
+            Theme::current(cx).scheme.label(),
+            slice.machine_name(),
+            slice.process_name(),
+            slice.filament_name(),
+            slice.profile_label(),
+            document.objects().len(),
+            document
+                .selected()
+                .map(|object| object.name.clone())
+                .unwrap_or_else(|| "none".to_owned()),
+            bed.width_mm,
+            bed.depth_mm,
+            if self.settings_open { "open" } else { "closed" },
+            self.settings.read(cx).location(),
+            self.tool_move_name(),
+            slice.status_text(cx),
+            slice.overrides().len(),
+            self.preview
+                .read(cx)
+                .summary()
+                .unwrap_or_else(|| "none".to_owned()),
+        )
+    }
+
     /// Arms or disarms the move tool: axis handles, the numeric card, and the accent.
     pub fn toggle_move_tool(&mut self, cx: &mut Context<Self>) {
         self.tool_move = !self.tool_move;
@@ -931,6 +1271,16 @@ impl Shell {
         cx.set_global(next);
         cx.refresh_windows();
         cx.notify();
+    }
+}
+
+/// A control channel's word for a preset list.
+fn preset_kind(text: &str) -> Option<PresetKind> {
+    match text {
+        "machine" | "printer" => Some(PresetKind::Machine),
+        "process" | "print" => Some(PresetKind::Process),
+        "filament" | "material" => Some(PresetKind::Filament),
+        _ => None,
     }
 }
 
@@ -1062,6 +1412,65 @@ mod tests {
                 "the slice never started: {}",
                 slice.status_text(cx)
             );
+        });
+    }
+
+    #[test]
+    fn the_control_channel_answers_what_it_was_asked() {
+        // The commands are the interface a script uses, so they are tested as one: state
+        // names the library's own preset, a setting is set and reported, and a name the
+        // library does not have is refused with a reason rather than an "ok".
+        let (_app, mut window) = open_shell();
+        let state = window.update(|shell, _window, cx| shell.execute(Command::State, cx));
+        assert!(
+            state.contains("machine Demo Klipper 220"),
+            "state was:\n{state}"
+        );
+        assert!(state.contains("objects 0"));
+        assert!(state.contains("tool none"));
+
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(
+                    Command::Preset {
+                        kind: "machine".to_owned(),
+                        name: "No Such Printer".to_owned()
+                    },
+                    cx
+                ),
+                "error 'No Such Printer' is not one of the machine presets"
+            );
+            assert_eq!(
+                shell.execute(
+                    Command::Set {
+                        name: "layer_height".to_owned(),
+                        value: "0.3".to_owned()
+                    },
+                    cx
+                ),
+                "ok layer_height=0.3"
+            );
+            assert_eq!(shell.execute(Command::Overrides, cx), "layer_height=0.3");
+            assert!(
+                shell
+                    .execute(
+                        Command::Set {
+                            name: "layer_height".to_owned(),
+                            value: "thick".to_owned()
+                        },
+                        cx
+                    )
+                    .starts_with("error ")
+            );
+            assert!(
+                shell.slice.read(cx).profile_label().contains("0.30 mm"),
+                "the profile did not follow the setting"
+            );
+            assert_eq!(
+                shell.execute(Command::Theme, cx).split_whitespace().count(),
+                2
+            );
+            assert!(shell.execute(Command::Help, cx).contains("slice"));
         });
     }
 

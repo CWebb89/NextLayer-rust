@@ -22,6 +22,11 @@ Every setting the engine understands is editable in a settings page built from H
 settings surface (383 rows, grouped, searchable, with the engine's defaults and a mark on
 anything it does not implement), and what the page shows is what slices.
 
+Two tools live in `tools/`: `nl-build` (every build command, memory-capped) and `nl-cockpit`
+which drives the running window over a text socket and photographs it — `state`, `open`,
+`preset`, `set`, `slice`, `wait`, `save`, `shot`. Nothing on this machine can inject pointer
+input, so that socket is how a change is checked.
+
 The look follows the desktop: **matugen** palettes are read from
 `~/.cache/matugen/nextlayer-colors.json` (template in `assets/matugen/`), and five schemes
 ship in the binary — Catppuccin, Nord, Gruvbox, Dracula and Tokyo Night — chosen from the

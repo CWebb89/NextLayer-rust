@@ -9,16 +9,30 @@ use crate::shell::Shell;
 /// Wayland app id and X11 WM_CLASS. Hyprland window rules match on this.
 pub const APP_ID: &str = "nextlayer-rust";
 
+/// What a launch asks for, as one value: the window takes six of these and positional
+/// arguments at that count are read wrong sooner or later.
+#[derive(Default)]
+pub struct Launch {
+    pub model: Option<PathBuf>,
+    pub slice_on_start: bool,
+    pub settings_on_start: bool,
+    pub control: Option<crate::control::ControlServer>,
+    pub overrides: Vec<(String, String)>,
+    pub save_gcode: Option<PathBuf>,
+    pub save_project: Option<PathBuf>,
+}
+
 /// Centred 1280x800 window holding the application shell.
-pub fn open_main_window(
-    cx: &mut App,
-    model: Option<PathBuf>,
-    slice_on_start: bool,
-    settings_on_start: bool,
-    overrides: Vec<(String, String)>,
-    save_gcode: Option<PathBuf>,
-    save_project: Option<PathBuf>,
-) -> gpui::WindowHandle<Shell> {
+pub fn open_main_window(cx: &mut App, launch: Launch) -> gpui::WindowHandle<Shell> {
+    let Launch {
+        model,
+        slice_on_start,
+        settings_on_start,
+        control,
+        overrides,
+        save_gcode,
+        save_project,
+    } = launch;
     let options = WindowOptions::new()
         // The Wayland app id / X11 WM_CLASS: what compositor rules match on.
         .app_id(Some(APP_ID.to_owned()))
@@ -36,6 +50,7 @@ pub fn open_main_window(
         cx.new(|cx| {
             Shell::new(cx, model, slice_on_start)
                 .with_settings_open(settings_on_start)
+                .with_control(control)
                 .with_overrides(overrides)
                 .with_auto_saves(save_gcode, save_project)
         })

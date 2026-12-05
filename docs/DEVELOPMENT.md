@@ -105,6 +105,52 @@ output_path = '~/.cache/matugen/nextlayer-colors.json'
 Then re-run matugen and start the application: with no saved choice it picks `System
 (matugen)` by itself. Check it with the first line on stderr (`nextlayer: theme …`).
 
+## Driving the window, and photographing it
+
+Two tools, and they are how a change gets checked rather than assumed.
+
+`tools/nl-build` is every build command, memory-capped (16 GB machine, zram-only swap):
+
+```fish
+tools/nl-build check            # cargo check, workspace, all targets
+tools/nl-build gate             # fmt --check, clippy -D warnings, the tests
+tools/nl-build bench-slice ~/downloads/3DBenchy.stl   # time a real slice
+```
+
+`tools/nl-cockpit` drives the running window through the control socket (`--control SOCKET`)
+and captures it:
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit state                       # every fact, one per line
+tools/nl-cockpit cmd presets machine
+tools/nl-cockpit cmd "preset machine Voron 2.4 350"
+tools/nl-cockpit cmd "set layer_height=0.24"
+tools/nl-cockpit cmd slice
+tools/nl-cockpit cmd "wait 300"              # holds the connection until the slice ends
+tools/nl-cockpit cmd "save /tmp/t.gcode"
+tools/nl-cockpit shot /tmp/look.png          # just this window, by geometry
+tools/nl-cockpit shot /tmp/rows.png --crop 610,600,347,400   # a region of it
+tools/nl-cockpit run tools/cockpit-demo.conf # a whole session
+tools/nl-cockpit stop
+```
+
+Why it exists: nothing on this machine can inject pointer input, so a click cannot be tested
+by clicking. The socket is the pointer, and the screenshot is the eyes. `cmd state` is what
+turns "it looks right" into an assertion.
+
+The protocol: **one command per connection**, plain text, one fact or result per line; a
+failure starts with `error` and says why. `nc -U /run/user/$UID/nextlayer-rust/control.sock`
+talks to it too. `wait` is the one command that keeps its connection open, because "slice,
+then tell me when it is done" is the point of the channel; it answers with the panel's status
+line.
+
+Capture policy: `shot` takes one known window by its geometry from `hyprctl clients`, with
+`grim -g`, and crops with `ffmpeg`. It does not switch workspaces, raise windows or touch the
+desktop — the loop needs a repeatable picture of *this* window, and taking it must not disturb
+anything else on screen. (The machine's own `shot` is for a person's captures; this is for the
+agent loop, and both are geometry-based.)
+
 ## Timing a slice
 
 Where a slice's time actually goes, phase by phase, on a real model:

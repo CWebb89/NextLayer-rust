@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""nl-cockpit — drive NextLayer-Rust by text, and photograph what it is doing.
+
+The window listens on a Unix socket (`--control`), takes one command per connection and
+answers in plain text. This is the client: it starts the application with a socket, sends
+commands, prints the answers, and captures the window so a change can be *looked at* rather
+than assumed.
+
+    nl-cockpit start [--file PATH] [--release] [--theme NAME]
+    nl-cockpit cmd <command…>            one command, its answer printed
+    nl-cockpit state                     everything the window knows
+    nl-cockpit run <script|->            one command per line, answers echoed
+    nl-cockpit shot [out.png] [--crop x,y,w,h] [--scale N]
+    nl-cockpit stop
+    nl-cockpit status
+
+Examples:
+
+    nl-cockpit start --file ~/downloads/3DBenchy.stl
+    nl-cockpit cmd presets machine
+    nl-cockpit cmd "preset machine Voron 2.4 350"
+    nl-cockpit cmd slice
+    nl-cockpit cmd wait 120
+    nl-cockpit shot /tmp/benchy.png
+    nl-cockpit stop
+
+Capture policy: this takes one known window by its geometry, from `hyprctl clients`, with
+`grim -g`. It does not move workspaces, raise windows, or touch the desktop — the loop needs
+a repeatable picture of *this* window, and taking it must not disturb what else is on screen.
+Cropping uses `ffmpeg`, which is installed; nothing else is assumed.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+APP_CLASS = "nextlayer-rust"
+REPO = Path(__file__).resolve().parent.parent
+RUN_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "nextlayer-rust"
+SOCKET = RUN_DIR / "control.sock"
+PID_FILE = RUN_DIR / "app.pid"
+LOG_FILE = RUN_DIR / "app.log"
+
+
+def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(command, capture_output=True, text=True, **kwargs)
+
+
+def hypr_clients() -> list[dict]:
+    result = run(["hyprctl", "clients", "-j"])
+    if result.returncode != 0:
+        return []
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return []
+
+
+def app_windows() -> list[dict]:
+    return [client for client in hypr_clients() if APP_CLASS in client.get("class", "").lower()]
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def read_pid() -> int | None:
+    try:
+        pid = int(PID_FILE.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return pid if alive(pid) else None
+
+
+def send(command: str, timeout: float = 300.0) -> str:
+    """Sends one line and returns the answer."""
+    if not SOCKET.exists():
+        return "error the window is not listening (nl-cockpit start)"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(timeout)
+        client.connect(str(SOCKET))
+        client.sendall((command.strip() + "\n").encode())
+        chunks = []
+        while True:
+            try:
+                data = client.recv(65536)
+            except socket.timeout:
+                return "error the window did not answer in time"
+            if not data:
+                break
+            chunks.append(data)
+    return b"".join(chunks).decode(errors="replace").rstrip("\n")
+
+
+def start(args: list[str]) -> int:
+    file_path = None
+    release = False
+    extra: list[str] = []
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--file":
+            file_path = args[index + 1]
+            index += 2
+            continue
+        if argument == "--release":
+            release = True
+            index += 1
+            continue
+        if argument == "--theme":
+            extra += ["--set", ""]  # placeholder; themes are switched in the window
+            extra.pop()
+            extra.append("--theme")
+            index += 1
+            continue
+        extra.append(argument)
+        index += 1
+
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    existing = read_pid()
+    if existing:
+        print(f"already running as {existing}")
+        return 0
+
+    for stale in (SOCKET,):
+        if stale.exists():
+            stale.unlink()
+
+    binary = REPO / ("target/release/nextlayer-desktop" if release else "target/debug/nextlayer-desktop")
+    if not binary.is_file():
+        print(f"error {binary} is not built (tools/nl-build build{' --release' if release else ''})")
+        return 1
+    command = [str(binary), "--control", str(SOCKET), *extra]
+    if file_path:
+        command.append(str(Path(file_path).expanduser()))
+    log = LOG_FILE.open("w")
+    process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True)
+    PID_FILE.write_text(str(process.pid))
+
+    # Ready means the socket answers, not that a process exists: the window binds it on its
+    # first frame, and everything after that is a real command.
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if not alive(process.pid):
+            print("error the window exited; log follows")
+            print(LOG_FILE.read_text())
+            return 1
+        answer = send("theme", timeout=2.0) if SOCKET.exists() else ""
+        if answer.startswith("theme "):
+            print(f"started pid {process.pid} on {SOCKET}")
+            print(f"log {LOG_FILE}")
+            return 0
+        time.sleep(0.25)
+    print("error the window never answered on the socket")
+    return 1
+
+
+def stop() -> int:
+    pid = read_pid()
+    if not pid:
+        print("not running")
+        SOCKET.unlink(missing_ok=True)
+        PID_FILE.unlink(missing_ok=True)
+        return 0
+    # Through the window, so it closes the way a person closing it would.
+    send("quit", timeout=5.0)
+    for _ in range(40):
+        if not alive(pid):
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(pid, 15)
+        time.sleep(0.5)
+    SOCKET.unlink(missing_ok=True)
+    PID_FILE.unlink(missing_ok=True)
+    print("stopped")
+    return 0
+
+
+def window_geometry() -> tuple[int, int, int, int] | None:
+    windows = app_windows()
+    if not windows:
+        return None
+    window = sorted(windows, key=lambda client: client.get("focusHistoryID", 999))[0]
+    x, y = window["at"]
+    width, height = window["size"]
+    return x, y, width, height
+
+
+def shot(args: list[str]) -> int:
+    out = "/tmp/nextlayer-shot.png"
+    crop = None
+    index = 0
+    while index < len(args):
+        argument = args[index]
+        if argument == "--crop":
+            crop = args[index + 1]
+            index += 2
+            continue
+        out = argument
+        index += 1
+
+    geometry = window_geometry()
+    if geometry is None:
+        print("error the window is not on screen (nl-cockpit start)")
+        return 1
+    x, y, width, height = geometry
+    region = f"{x},{y} {width}x{height}"
+    result = run(["grim", "-g", region, out])
+    if result.returncode != 0:
+        print(f"error grim: {result.stderr.strip()}")
+        return 1
+    if crop:
+        cx, cy, cw, ch = (int(part) for part in crop.split(","))
+        cropped = str(Path(out).with_suffix(".crop.png"))
+        # ffmpeg's crop filter, because ImageMagick is not installed on this machine.
+        result = run([
+            "ffmpeg", "-y", "-loglevel", "error", "-i", out,
+            "-vf", f"crop={cw}:{ch}:{cx}:{cy}", cropped,
+        ])
+        if result.returncode != 0:
+            print(f"error ffmpeg: {result.stderr.strip()}")
+            return 1
+        out = cropped
+    print(out)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in {"-h", "--help", "help"}:
+        print(__doc__)
+        return 0
+    verb, args = argv[0], argv[1:]
+    match verb:
+        case "start":
+            return start(args)
+        case "stop":
+            return stop()
+        case "status":
+            pid = read_pid()
+            if pid:
+                print(f"running pid {pid} on {SOCKET}")
+            else:
+                print("not running")
+            return 0
+        case "cmd":
+            if not args:
+                print("error cmd needs a command (try: nl-cockpit cmd state)")
+                return 1
+            answer = send(" ".join(args))
+            print(answer)
+            return 0 if not answer.startswith("error ") else 1
+        case "state":
+            print(send("state"))
+            return 0
+        case "run":
+            if not args:
+                print("error run needs a script file, or - for stdin")
+                return 1
+            lines = sys.stdin.read().splitlines() if args[0] == "-" else Path(args[0]).read_text().splitlines()
+            for line in lines:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                print(f"> {line}")
+                answer = send(line)
+                print(answer)
+            return 0
+        case "shot":
+            return shot(args)
+        case other:
+            print(f"error unknown verb '{other}' (try --help)")
+            return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

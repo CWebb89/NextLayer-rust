@@ -5,12 +5,14 @@
 //! undo. No slicing yet.
 //!
 //! Usage:
-//! `nextlayer-desktop [--slice] [--settings] [--save-gcode FILE] [--save-project FILE] [file]`
+//! `nextlayer-desktop [--slice] [--settings] [--control SOCKET] [--save-gcode FILE]
+//! [--save-project FILE] [file]`
 //!
 //! A `.3mf` is read as a project first and as a mesh if that fails, so one command
 //! line opens either.
 
 mod app;
+mod control;
 mod icons;
 mod model;
 mod picker;
@@ -34,12 +36,13 @@ fn main() {
         .any(|argument| argument == "--help" || argument == "-h")
     {
         println!(
-            "usage: nextlayer-desktop [--slice] [--settings] [--set NAME=VALUE] \
-             [--save-gcode FILE] [--save-project FILE] [file]"
+            "usage: nextlayer-desktop [--slice] [--settings] [--control SOCKET] \
+             [--set NAME=VALUE] [--save-gcode FILE] [--save-project FILE] [file]"
         );
         println!("  --slice              slice as soon as the file is open");
         println!("  --settings           open with the settings page showing");
         println!("  --set NAME=VALUE     change one setting, as the settings page does");
+        println!("  --control SOCKET     listen for text commands on a Unix socket");
         println!("  --save-gcode FILE    write the G-code there when the slice finishes");
         println!("  --save-project FILE  write the plate as a project when the slice finishes");
         return;
@@ -68,6 +71,17 @@ fn main() {
         }
         index += 1;
     }
+    let control =
+        value_of("--control").and_then(|path| match control::ControlServer::start(&path) {
+            Ok(server) => {
+                eprintln!("nextlayer: control on {}", server.path().display());
+                Some(server)
+            }
+            Err(reason) => {
+                eprintln!("nextlayer: {reason}");
+                None
+            }
+        });
     let save_gcode = value_of("--save-gcode");
     let save_project = value_of("--save-project");
     let mut model = arguments
@@ -79,6 +93,7 @@ fn main() {
                     previous != "--save-gcode"
                         && previous != "--save-project"
                         && previous != "--set"
+                        && previous != "--control"
                 })
         })
         .map(|(_, argument)| argument.clone())
@@ -100,12 +115,15 @@ fn main() {
             cx.set_global(theme);
             app::open_main_window(
                 cx,
-                model.take(),
-                slice_on_start,
-                settings_on_start,
-                overrides,
-                save_gcode,
-                save_project,
+                app::Launch {
+                    model: model.take(),
+                    slice_on_start,
+                    settings_on_start,
+                    control,
+                    overrides,
+                    save_gcode,
+                    save_project,
+                },
             );
             cx.activate(true);
         });

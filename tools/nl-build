@@ -1,0 +1,80 @@
+#!/usr/bin/env sh
+# nl-build — this project's build commands, memory-capped.
+#
+# The machine has 16 GB and zram-only swap; a full next-layer configure/build once froze the
+# desktop, which is why every heavy command here runs inside a systemd scope with a ceiling.
+# The previous machine had the same tool under the same name, for the same reason.
+#
+#   tools/nl-build check            cargo check (workspace, all targets)
+#   tools/nl-build build            cargo build, debug
+#   tools/nl-build release          cargo build --release (what a slice wants)
+#   tools/nl-build test [args…]     cargo test --workspace, plus args
+#   tools/nl-build clippy           clippy with -D warnings
+#   tools/nl-build gate             fmt --check, clippy, then the tests: the whole gate
+#   tools/nl-build run [args…]      launch the app with args
+#   tools/nl-build bench-slice FILE time a real slice, headless
+#
+# Everything after the verb is passed through, so `tools/nl-build test -p nextlayer-hfw`
+# works the way it reads.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+scoped() {
+    systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- "$@"
+}
+
+car() { scoped cargo "$@"; }
+
+verb="${1:-}"
+[ -n "$verb" ] || { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+shift || true
+
+case "$verb" in
+    check)   car check --workspace --all-targets "$@" ;;
+    build)   car build --workspace "$@" ;;
+    release) car build --workspace --release "$@" ;;
+    test)    car test --workspace "$@" ;;
+    clippy)  car clippy --workspace --all-targets -- -D warnings "$@" ;;
+    fmt)     cargo fmt "$@" ;;
+    gate)
+        cargo fmt --check
+        echo "fmt ok"
+        car clippy --workspace --all-targets -- -D warnings
+        echo "clippy ok"
+        car test --workspace
+        ;;
+    run)
+        # Through cargo so the launch matches `cargo run`, and scoped so a slice cannot eat
+        # the desktop while it plans.
+        scoped cargo run -p nextlayer-desktop "$@"
+        ;;
+    bench-slice)
+        file="${1:?bench-slice needs a model file}"
+        shift
+        out="${1:-/tmp/nl-bench.gcode}"
+        rm -f "$out"
+        start=$(date +%s%3N)
+        scoped cargo run --release -p nextlayer-desktop -- \
+            --slice --save-gcode "$out" "$file"
+        # The window stays open after writing; wait for the file rather than for the process.
+        for _ in $(seq 1 600); do
+            [ -f "$out" ] && break
+            sleep 0.2
+        done
+        end=$(date +%s%3N)
+        pkill -x nextlayer-deskt 2>/dev/null || true
+        if [ -f "$out" ]; then
+            echo "wrote $(wc -c <"$out") bytes to $out in $((end - start)) ms"
+            head -12 "$out"
+        else
+            echo "no G-code was written" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "unknown verb '$verb'" >&2
+        sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' >&2
+        exit 1
+        ;;
+esac
