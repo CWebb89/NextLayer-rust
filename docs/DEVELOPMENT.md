@@ -195,4 +195,6 @@ EOF
 - Translate is the only gizmo mode; rotation and scale are numeric fields.
 - Still missing: slicing, toolpaths, project files, multiple plates, settings UI.
 - `Cargo.lock` is kept (binary workspace): versions are deliberate.
-- Repository has no commits and no remote yet.
+- The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is
+  pinned by git revision, so a clone needs no neighbouring checkout; the slicing
+  fixtures are checked in.

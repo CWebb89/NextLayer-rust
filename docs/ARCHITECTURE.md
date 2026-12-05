@@ -11,8 +11,10 @@ metadata, or observed in a running build on this machine. Anything else is a pla
 | NextLayer (Qt/QML) | `~/dev/NextLayer` | the application being replaced; untouched |
 | HFW (slicing engine) | `~/dev/HFW` | dependency; untouched |
 
-This directory is a git repository (`git init` on 2026-12-05, branch `main`) with
-**no commits and no remote** yet, at the owner's request.
+This directory is a git repository (branch `main`) whose history starts at
+`Initial commit` and continues with the Stage 1–5A work, pushed to
+<https://github.com/CWebb89/NextLayer-rust>. HFW is consumed as a **pinned git
+dependency**, so a clone builds on any machine (`DECISIONS.md` D31).
 
 ## What is built (Stages 1–4B)
 
@@ -214,7 +216,7 @@ nextlayer-desktop (GPUI-CE)
        |
        +----> nextlayer-core        (document/workspace state, commands, undo)
        |          |
-       |          +----> nextlayer-hfw ----> HFW Rust crates (path dependency)
+       |          +----> nextlayer-hfw ----> HFW Rust crates (pinned git rev)
        |          |
        |          +----> nextlayer-project
        |

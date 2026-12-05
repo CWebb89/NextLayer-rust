@@ -136,12 +136,13 @@ is now `nextlayer-rust` (verified: `hyprctl clients` reports `class=
 exists for that class; adding one is a `dotfiles`/Hyprland change, not an
 application change, so it is left to the owner.
 
-## D6 — HFW stays a path dependency, never a copied fork
+## D6 — HFW is a dependency, never a copied fork
 
-`~/dev/HFW` (version 0.8.0, `unsafe_code = "forbid"`) is consumed with a Cargo
-path dependency during development. No HFW source is copied here, and no HFW
-change is made until an existing public API is proven insufficient — in which
-case the smallest addition is proposed in the HFW repo, not patched around here.
+`~/dev/HFW` (version 0.8.0, `unsafe_code = "forbid"`) is consumed as a Cargo
+dependency — a path while developing, a pinned git revision since the first commit
+(D31). No HFW source is copied here (only test *data*, D31), and no HFW change is
+made until an existing public API is proven insufficient — in which case the
+smallest addition is proposed in the HFW repo, not patched around here.
 
 ## D7 — Ownership split for the document model
 
@@ -257,16 +258,18 @@ sense:
 - NextLayer is a behaviour reference for Stage 7/8. It already slices with HFW,
   which is useful evidence that HFW's API is honest.
 
-What this costs: a path dependency is **not portable**. `~/dev/HFW` must exist on
-any machine that builds this repository, so `Cargo.lock` alone does not pin the
-engine. Before the first commit or any CI, pin HFW by revision:
+What this cost: a path dependency is **not portable** — `~/dev/HFW` had to exist on
+any machine that built the repository, and `Cargo.lock` alone did not pin the
+engine. **Resolved before the first commit** (D31) by pinning HFW by revision.
+The form that was planned:
 
 ```toml
 hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "<commit>" }
 ```
 
-That is a one-line change in `crates/nextlayer-hfw/Cargo.toml`, deliberately
-deferred until the owner commits.
+That change was made in `crates/nextlayer-hfw/Cargo.toml` (five crates, one rev)
+and verified by cloning the public repository into an empty directory and running
+the full suite there.
 
 ## D16 — Models are flat-shaded at load time
 
