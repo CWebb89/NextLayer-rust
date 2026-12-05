@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use hfw_mesh::Mesh;
 pub mod project;
+pub mod settings;
 pub mod slice;
 pub mod toolpath;
 

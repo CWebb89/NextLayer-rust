@@ -14,6 +14,8 @@ pub fn open_main_window(
     cx: &mut App,
     model: Option<PathBuf>,
     slice_on_start: bool,
+    settings_on_start: bool,
+    overrides: Vec<(String, String)>,
     save_gcode: Option<PathBuf>,
     save_project: Option<PathBuf>,
 ) -> gpui::WindowHandle<Shell> {
@@ -31,7 +33,12 @@ pub fn open_main_window(
         ))));
 
     cx.open_window(options, |_window, cx| {
-        cx.new(|cx| Shell::new(cx, model, slice_on_start).with_auto_saves(save_gcode, save_project))
+        cx.new(|cx| {
+            Shell::new(cx, model, slice_on_start)
+                .with_settings_open(settings_on_start)
+                .with_overrides(overrides)
+                .with_auto_saves(save_gcode, save_project)
+        })
     })
     .expect("failed to open the main window")
 }

@@ -3776,6 +3776,7 @@ dependencies = [
  "hfw-mesh",
  "hfw-plate",
  "nextlayer-core",
+ "serde_json",
 ]
 
 [[package]]

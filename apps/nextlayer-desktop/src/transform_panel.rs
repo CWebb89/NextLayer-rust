@@ -16,6 +16,7 @@ use gpui::{
 
 use nextlayer_core::{Axis, Document, Placement};
 
+use crate::text_field::{self, TextField};
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 const TEXT: u32 = 0xe6e8ec;
@@ -113,7 +114,7 @@ impl Field {
 /// A field being typed into.
 struct Editing {
     field: Field,
-    buffer: String,
+    buffer: TextField,
 }
 
 pub struct TransformPanel {
@@ -147,7 +148,7 @@ impl TransformPanel {
             field,
             // The raw number, not the rounded display: typing "12.5" after "12.4"
             // means 12.5, not 12.45.
-            buffer: format_edit(value),
+            buffer: TextField::starting_from(format_edit(value)),
         });
         self.error = None;
         cx.notify();
@@ -167,7 +168,7 @@ impl TransformPanel {
         let Some(editing) = self.editing.take() else {
             return;
         };
-        let text = editing.buffer.trim();
+        let text = editing.buffer.text().trim().to_owned();
         match text.parse::<f32>() {
             Ok(value) if value.is_finite() => {
                 // `apply` sets its own message when the value cannot be used (a zero
@@ -234,65 +235,46 @@ impl TransformPanel {
         if self.editing.is_none() {
             return false;
         }
-        let keystroke = &event.keystroke;
-        match keystroke.key.as_str() {
-            "escape" => {
+        match text_field::typed(event) {
+            text_field::Typed::Cancel => {
                 self.cancel_edit(cx);
                 true
             }
-            "enter" => {
+            text_field::Typed::Accept => {
                 self.commit_edit(cx);
                 true
             }
-            "backspace" | "delete" => {
+            text_field::Typed::Backspace => {
                 if let Some(editing) = self.editing.as_mut() {
-                    editing.buffer.pop();
+                    editing.buffer.backspace();
                     cx.notify();
                 }
                 true
             }
-            _ => {
-                // Platforms report the typed character in `key_char`. GPUI's test
-                // harness (and any layout without text) leaves it empty, so a single
-                // printable key name is used as the character.
-                let typed = keystroke
-                    .key_char
-                    .clone()
-                    .filter(|text| text.chars().count() == 1)
-                    .or_else(|| {
-                        let mut characters = keystroke.key.chars();
-                        match (characters.next(), characters.next()) {
-                            (Some(character), None)
-                                if character.is_ascii_digit()
-                                    || character == '.'
-                                    || character == '-' =>
-                            {
-                                Some(character.to_string())
-                            }
-                            _ => None,
-                        }
-                    });
-                let Some(text) = typed else {
-                    return false;
-                };
-                if !text.chars().all(|character| {
-                    character.is_ascii_digit() || character == '.' || character == '-'
-                }) {
+            text_field::Typed::Character(character) => {
+                if !text_field::numeric(character) {
                     return false;
                 }
                 if let Some(editing) = self.editing.as_mut() {
-                    // A field is one number: a second dot or minus is a typo, not text.
-                    if text == "." && editing.buffer.contains('.') {
+                    // A field is one number: a second dot or a minus after a digit is a
+                    // typo, not text.
+                    if character == '.' && editing.buffer.text().contains('.') {
                         return true;
                     }
-                    if text == "-" && !editing.buffer.is_empty() {
+                    if character == '-'
+                        && !editing.buffer.is_empty()
+                        && !editing.buffer.text().starts_with('-')
+                    {
                         return true;
                     }
-                    editing.buffer.push_str(&text);
+                    if !editing.buffer.push(character, text_field::numeric) {
+                        return true;
+                    }
                     cx.notify();
                 }
                 true
             }
+            text_field::Typed::Other => false,
         }
     }
 
@@ -304,7 +286,7 @@ impl TransformPanel {
             .as_ref()
             .filter(|editing| editing.field == field);
         let display = match editing {
-            Some(editing) => format!("{}▏", editing.buffer),
+            Some(editing) => format!("{}▏", editing.buffer.text()),
             None => self
                 .selected_placement(cx)
                 .map(|placement| field.format(field.value(&placement)))
@@ -540,7 +522,7 @@ mod tests {
         window.update(|panel, window, cx| {
             panel.begin_edit(field, cx);
             if let Some(editing) = panel.editing.as_mut() {
-                editing.buffer.clear();
+                editing.buffer.set("");
             }
             window.focus(&panel.focus_handle, cx);
             cx.notify();
@@ -591,7 +573,7 @@ mod tests {
         window.update(|panel, window, cx| {
             panel.begin_edit(Field::Position(Axis::Z), cx);
             if let Some(editing) = panel.editing.as_mut() {
-                editing.buffer = "-".to_string();
+                editing.buffer.set("-");
             }
             window.focus(&panel.focus_handle, cx);
         });
@@ -666,7 +648,12 @@ mod tests {
         window.update(|panel, _window, cx| panel.begin_edit(Field::Rotation(Axis::Z), cx));
 
         assert_eq!(
-            window.read(|panel, _| panel.editing.as_ref().map(|editing| editing.buffer.clone())),
+            window.read(|panel, _| {
+                panel
+                    .editing
+                    .as_ref()
+                    .map(|editing| editing.buffer.text().to_owned())
+            }),
             Some("45".to_string())
         );
     }

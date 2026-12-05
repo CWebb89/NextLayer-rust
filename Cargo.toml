@@ -19,6 +19,10 @@ publish = false
 # to find and glam is the de facto standard in the wgpu ecosystem.
 glam = "0.34"
 
+# Reads HFW's generated settings-surface document (383 settings, nested objects).
+# Already in the dependency graph through HFW, so naming it costs no new build.
+serde_json = "1"
+
 # GPU structs -> bytes. Only derives `Pod`/`Zeroable`, no unsafe written by us.
 bytemuck = { version = "1", features = ["derive"] }
 

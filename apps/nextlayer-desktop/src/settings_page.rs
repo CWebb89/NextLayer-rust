@@ -1,0 +1,1033 @@
+//! The settings page: what will slice the plate, 383 rows of it.
+//!
+//! The shape is the Qt application's, because it is the shape the reference slicers
+//! settled on and a settings page is not where to be original:
+//!
+//! * the three presets in force at the top, so the page always answers "what will this
+//!   slice with" before it shows a number;
+//! * the locations as a strip (`Print 216 · Filament 63 · Printer 66 · Engine 31`), each
+//!   with a dot when something in it has been changed;
+//! * `N changed` and a reset, next to the search that filters every location at once;
+//! * one scroll of rows — label left, typed editor right, a revert arrow on the rows that
+//!   have been changed, and sections for HFW's own sub-categories.
+//!
+//! Two things are deliberate and worth stating:
+//!
+//! 1. **Rows HFW reports as unimplemented are shown, dimmed, and cannot be edited.** This
+//!    engine's surface says `applied`, `partial`, `missing` or `n/a` for every setting;
+//!    hiding the unimplemented ones would make the page look complete, and showing them
+//!    editable would make it lie. `missing` rows say so.
+//! 2. **The page does not own the values.** `SlicePanel` does, because that is what
+//!    slices: this page reads and writes through it, so a number typed here is the number
+//!    the next G-code is written with. There is no second copy to drift.
+
+use gpui::{
+    ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, px, rgb,
+};
+use nextlayer_hfw::settings::{self, SettingRow};
+
+use crate::slice_panel::SlicePanel;
+use crate::text_field::{self, TextField, Typed};
+use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
+
+/// The editor width as a fraction of the page: the Qt application uses 46 %.
+const EDITOR_FRACTION: f32 = 0.46;
+/// The page is the Qt application's settings width.
+const PAGE_WIDTH: f32 = 514.0;
+/// Height of one setting row.
+const ROW_HEIGHT: f32 = 40.0;
+/// Height of an editor inside a row: less than the control height so the rows stay tight.
+const FIELD_HEIGHT: f32 = 30.0;
+/// Material Design's magnifier, from the Nerd Font glyph set the UI font carries.
+/// Checked with `fc-list ":charset=f0349"`: the plain `U+26B2` a first draft used is not
+/// in JetBrainsMono Nerd Font Mono and drew as an empty box.
+const ICON_SEARCH: &str = "\u{f0349}";
+/// Material Design's restore arrow, for putting a setting back.
+const ICON_REVERT: &str = "\u{f006f}";
+
+/// What the keyboard is talking to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Focus {
+    /// Nothing: the page is a list to scroll.
+    Rows,
+    /// The search field.
+    Search,
+    /// One row's editor.
+    Row,
+}
+
+struct Editing {
+    name: String,
+    field: TextField,
+}
+
+pub struct SettingsPage {
+    slice: Entity<SlicePanel>,
+    focus_handle: FocusHandle,
+    location: String,
+    search: TextField,
+    focus: Focus,
+    editing: Option<Editing>,
+    /// Why the last edit was refused, and the row it belongs to.
+    error: Option<(String, String)>,
+    /// Scrolling state of the row list; a scroll of 383 rows is the page's main surface.
+    scroll: ScrollHandle,
+    _profile_subscription: Subscription,
+}
+
+impl SettingsPage {
+    pub fn new(cx: &mut Context<Self>, slice: Entity<SlicePanel>) -> Self {
+        // A profile change is a change to every row's value, so the page redraws.
+        let subscription = cx.observe(&slice, |_, _, cx| cx.notify());
+        let location = settings::locations()
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Print".to_owned());
+        Self {
+            slice,
+            focus_handle: cx.focus_handle(),
+            location,
+            search: TextField::starting_from(""),
+            focus: Focus::Rows,
+            editing: None,
+            error: None,
+            scroll: ScrollHandle::new(),
+            _profile_subscription: subscription,
+        }
+    }
+
+    /// The location strip's active entry.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn location(&self) -> &str {
+        &self.location
+    }
+
+    /// Selects a location, ending any edit: a row can disappear under an editor.
+    pub fn show_location(&mut self, location: &str, cx: &mut Context<Self>) {
+        if settings::locations().iter().any(|entry| entry == location) {
+            self.location = location.to_owned();
+            self.editing = None;
+            self.focus = Focus::Rows;
+            cx.notify();
+        }
+    }
+
+    /// Puts the search field in focus.
+    pub fn focus_search(&mut self, cx: &mut Context<Self>) {
+        self.focus = Focus::Search;
+        self.editing = None;
+        cx.notify();
+    }
+
+    /// Starts editing one setting, from the value in force.
+    pub fn begin_edit(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(row) = settings::rows().iter().find(|row| row.name == name) else {
+            return;
+        };
+        if !row.is_applied() {
+            return;
+        }
+        let current = {
+            let slice = self.slice.read(cx);
+            slice.effective_value(name, &row.default).to_owned()
+        };
+        self.editing = Some(Editing {
+            name: name.to_owned(),
+            field: TextField::starting_from(current),
+        });
+        self.focus = Focus::Row;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Takes the keyboard, so a field this page draws can be typed into.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// What the open editor holds, for a test that simulates the keyboard.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn editing_text(&self) -> Option<&str> {
+        self.editing.as_ref().map(|editing| editing.field.text())
+    }
+
+    /// Replaces what the open editor holds.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn set_editing_text(&mut self, text: &str) {
+        if let Some(editing) = self.editing.as_mut() {
+            editing.field.set(text);
+        }
+    }
+
+    /// Commits what is in the editor.
+    ///
+    /// A refused value keeps the editor open with the reason beside it: the person is
+    /// looking at the field, so that is where the message belongs.
+    pub fn commit(&mut self, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        let name = editing.name.clone();
+        let text = editing.field.text().to_owned();
+        if text.trim().is_empty() {
+            self.editing = None;
+            self.focus = Focus::Rows;
+            self.error = None;
+            cx.notify();
+            return;
+        }
+        let result = self
+            .slice
+            .update(cx, |panel, cx| panel.set_override(&name, &text, cx));
+        match result {
+            Ok(()) => {
+                self.editing = None;
+                self.focus = Focus::Rows;
+                self.error = None;
+            }
+            Err(reason) => self.error = Some((name, reason)),
+        }
+        cx.notify();
+    }
+
+    /// Leaves the editor as it was.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.editing.take().is_some() {
+            self.focus = Focus::Rows;
+            self.error = None;
+            cx.notify();
+        }
+    }
+
+    /// Puts one setting back to its preset value.
+    pub fn revert(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.slice
+            .update(cx, |panel, cx| panel.reset_override(name, cx));
+        if self.editing.as_ref().is_some_and(|edit| edit.name == name) {
+            self.editing = None;
+            self.focus = Focus::Rows;
+        }
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Puts every change back.
+    pub fn revert_all(&mut self, cx: &mut Context<Self>) {
+        self.slice
+            .update(cx, |panel, cx| panel.reset_all_overrides(cx));
+        self.editing = None;
+        self.focus = Focus::Rows;
+        self.error = None;
+        cx.notify();
+    }
+
+    /// Puts every change in the active location back.
+    pub fn revert_location(&mut self, cx: &mut Context<Self>) {
+        let location = self.location.clone();
+        self.slice.update(cx, |panel, cx| {
+            panel.reset_location(&location, cx);
+        });
+        self.editing = None;
+        self.focus = Focus::Rows;
+        self.error = None;
+        cx.notify();
+    }
+
+    fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let key = text_field::typed(event);
+        match self.focus {
+            Focus::Search => match key {
+                Typed::Cancel => {
+                    self.search.set("");
+                    self.focus = Focus::Rows;
+                    cx.notify();
+                    true
+                }
+                Typed::Accept => {
+                    self.focus = Focus::Rows;
+                    cx.notify();
+                    true
+                }
+                Typed::Backspace => {
+                    self.search.backspace();
+                    cx.notify();
+                    true
+                }
+                Typed::Character(character) => {
+                    self.search
+                        .push(character, |character| !character.is_control());
+                    cx.notify();
+                    true
+                }
+                Typed::Other => false,
+            },
+            Focus::Row => match key {
+                Typed::Cancel => {
+                    self.cancel(cx);
+                    true
+                }
+                Typed::Accept => {
+                    self.commit(cx);
+                    true
+                }
+                Typed::Backspace => {
+                    if let Some(editing) = self.editing.as_mut() {
+                        editing.field.backspace();
+                        cx.notify();
+                    }
+                    true
+                }
+                Typed::Character(character) => {
+                    if let Some(editing) = self.editing.as_mut() {
+                        editing
+                            .field
+                            .push(character, |character| !character.is_control());
+                        cx.notify();
+                    }
+                    true
+                }
+                Typed::Other => false,
+            },
+            Focus::Rows => false,
+        }
+    }
+
+    /// The rows the location and the search leave visible, in surface order.
+    fn visible(&self) -> Vec<&'static SettingRow> {
+        let query = self.search.text().trim().to_lowercase();
+        settings::rows()
+            .iter()
+            .filter(|row| {
+                if !query.is_empty() {
+                    return row.name.to_lowercase().contains(&query)
+                        || row.label().to_lowercase().contains(&query);
+                }
+                row.location == self.location
+            })
+            .collect()
+    }
+
+    fn chip(
+        &self,
+        label: &str,
+        active: bool,
+        cx: &Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        div()
+            .id(format!("settings-chip-{label}"))
+            .px(px(10.0))
+            .h(px(28.0))
+            .flex()
+            .items_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(if active {
+                palette.primary
+            } else {
+                palette.surface_container
+            }))
+            .text_color(rgb(if active {
+                palette.on_primary
+            } else {
+                palette.text_dim
+            }))
+            .text_size(px(TypeScale::CAPTION))
+            .cursor_pointer()
+            .child(label.to_string())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                on_click(this, cx);
+            }))
+    }
+
+    fn location_strip(
+        &self,
+        cx: &Context<Self>,
+        palette: crate::theme::Palette,
+    ) -> impl IntoElement {
+        let mut strip = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(6.0))
+            .px(px(Metrics::PANEL_PADDING));
+        for location in settings::locations() {
+            let count = settings::rows()
+                .iter()
+                .filter(|row| &row.location == location)
+                .count();
+            let changed = self.slice.read(cx).overrides().count_in(location);
+            let active = &self.location == location && self.search.text().is_empty();
+            let label = if changed > 0 {
+                format!("{location} {count} · {changed}")
+            } else {
+                format!("{location} {count}")
+            };
+            let target = location.clone();
+            strip = strip.child(self.chip(&label, active, cx, move |this, cx| {
+                this.show_location(&target, cx);
+            }));
+        }
+        strip.child(
+            div()
+                .flex_1()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
+                .child(if self.search.text().is_empty() {
+                    String::new()
+                } else {
+                    format!("all locations · {}", self.search.text())
+                }),
+        )
+    }
+
+    fn row(&self, row: &'static SettingRow, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let overrides_changed = self.slice.read(cx).overrides().is_set(&row.name);
+        let editing = self.editing.as_ref().filter(|edit| edit.name == row.name);
+        let error = self
+            .error
+            .as_ref()
+            .filter(|(name, _)| name == &row.name)
+            .map(|(_, reason)| reason.clone());
+        let slash = 1.0;
+        let _ = slash;
+
+        let field = {
+            let mut field = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(px(4.0))
+                .h(px(FIELD_HEIGHT))
+                .flex_1()
+                .min_w(px(0.0))
+                .px(px(8.0))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .text_size(px(TypeScale::SMALL))
+                .bg(rgb(if editing.is_some() {
+                    palette.surface_high
+                } else {
+                    palette.surface_container
+                }))
+                .border_1()
+                .border_color(rgb(if editing.is_some() {
+                    palette.primary
+                } else {
+                    palette.edge
+                }));
+            if !row.is_applied() {
+                field = field.child(
+                    div()
+                        .text_color(rgb(palette.text_muted))
+                        .child("not implemented"),
+                );
+                return row_frame(
+                    row,
+                    overrides_changed,
+                    field.into_any_element(),
+                    None,
+                    error,
+                    cx,
+                );
+            }
+            let text = match editing {
+                Some(edit) => format!("{}▏", edit.field.text()),
+                None => {
+                    let slice = self.slice.read(cx);
+                    match slice.preset_value(&row.name) {
+                        Some(value) => value.to_owned(),
+                        None => match slice.overrides().get(&row.name) {
+                            Some(value) => value.to_owned(),
+                            None => default_text(&row.default),
+                        },
+                    }
+                }
+            };
+            let from_preset = self.slice.read(cx).preset_value(&row.name).is_some();
+            let colour = if editing.is_some() {
+                palette.text
+            } else if overrides_changed {
+                palette.primary
+            } else if from_preset {
+                palette.text
+            } else {
+                palette.text_muted
+            };
+            let mut field = field.child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_color(rgb(colour))
+                    .child(text),
+            );
+            if !row.unit.is_empty() {
+                field = field.child(
+                    div()
+                        .flex_none()
+                        .pl(px(4.0))
+                        .text_color(rgb(palette.text_muted))
+                        .child(row.unit.clone()),
+                );
+            }
+            field.into_any_element()
+        };
+
+        let revert = overrides_changed.then_some(row.name.clone());
+        let row_click = row.name.clone();
+        let body = row_frame(row, overrides_changed, field, revert, error, cx);
+        // The click target is the whole row, so the label starts the edit too: a 40 px
+        // row with a 30 px field is otherwise a small target for a small pointer.
+        div()
+            .id(format!("setting-{}", row.name))
+            .flex_none()
+            .cursor_pointer()
+            .child(body)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                window.focus(&this.focus_handle, cx);
+                this.begin_edit(&row_click, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn page_width(&self) -> f32 {
+        PAGE_WIDTH
+    }
+}
+
+/// What to show as a row's value when nothing has set it.
+///
+/// HFW's surface publishes the engine's default as a debug spelling: `45` for a number,
+/// `Disabled` for an enum, but also `ArcFittingType::Disabled` and — for the types with no
+/// single default — the type's own name (`FloatOrPercentage`). Printing a type name in a
+/// value field is noise a person will try to edit, so it is left out and the field shows
+/// nothing until somebody types a value.
+fn default_text(default: &str) -> String {
+    let text = default.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    // `Type::Variant` names a value: keep the variant.
+    if let Some((_, variant)) = text.rsplit_once("::") {
+        return variant.to_owned();
+    }
+    // A debug print of a typed value: `FloatOrPercentage(Percentage{100.})` means 100 %.
+    if let Some(inner) = text
+        .split_once("Percentage{")
+        .and_then(|(_, rest)| rest.split_once('}'))
+    {
+        let number = inner.0.trim().trim_end_matches('.');
+        if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            return format!("{number}%");
+        }
+    }
+    // Any other debug form (`Foo::Bar(..)`, `Baz{..}`) is not a value a person types.
+    if text.contains('{') || text.contains('(') {
+        return String::new();
+    }
+    let is_type_name = matches!(
+        text,
+        "FloatOrPercentage"
+            | "Percentage"
+            | "EnumWrapper"
+            | "Optional"
+            | "Vec"
+            | "String"
+            | "bool"
+            | "double"
+            | "int"
+            | "str"
+    );
+    if is_type_name {
+        return String::new();
+    }
+    // `5.` is how Rust prints a whole `f64`; a person writes `5`.
+    text.strip_suffix('.').unwrap_or(text).to_owned()
+}
+
+/// One row's frame: dot, label, editor and the revert arrow, laid out the way the Qt
+/// application lays it out.
+fn row_frame(
+    row: &'static SettingRow,
+    overridden: bool,
+    field: gpui::AnyElement,
+    revert: Option<String>,
+    error: Option<String>,
+    cx: &Context<SettingsPage>,
+) -> gpui::AnyElement {
+    let palette = Theme::current(cx).palette;
+    let mut line = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .min_h(px(ROW_HEIGHT))
+        .py(px(4.0))
+        .px(px(6.0))
+        .rounded(px(Metrics::RADIUS_SMALL))
+        .hover(|style| style.bg(rgb(palette.surface_container)))
+        .child(
+            div()
+                .w(px(6.0))
+                .h(px(6.0))
+                .rounded(px(3.0))
+                .bg(rgb(palette.primary))
+                .opacity(if overridden { 1.0 } else { 0.0 }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(px(TypeScale::CAPTION))
+                .line_clamp(2)
+                .text_ellipsis()
+                .text_color(rgb(if overridden {
+                    palette.primary
+                } else if row.is_applied() {
+                    palette.text
+                } else {
+                    palette.text_dim
+                }))
+                .child(row.label()),
+        );
+    if let Some(name) = revert {
+        line = line.child(
+            div()
+                .id(format!("revert-{name}"))
+                .w(px(20.0))
+                .h(px(FIELD_HEIGHT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .text_size(px(TypeScale::SMALL))
+                .text_color(rgb(palette.primary))
+                .cursor_pointer()
+                .child(ICON_REVERT)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.revert(&name, cx);
+                })),
+        );
+    }
+    line = line.child(
+        div()
+            .w(px(
+                (PAGE_WIDTH - Metrics::PANEL_PADDING * 2.0) * EDITOR_FRACTION
+            ))
+            .flex()
+            .child(field),
+    );
+    if let Some(reason) = error {
+        line = line.child(
+            div()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.error))
+                .child(reason),
+        );
+    }
+    line.into_any_element()
+}
+
+impl Render for SettingsPage {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::current(cx);
+        let palette = theme.palette;
+        let slice = self.slice.read(cx);
+        let changed = slice.overrides().len();
+        let profile = slice.profile_label();
+        let preset_line = format!(
+            "{} · {} · {}",
+            slice.machine_name(),
+            slice.process_name(),
+            slice.filament_name()
+        );
+        let visible = self.visible();
+        let mut list = div()
+            .id("settings-rows")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(Metrics::PANEL_PADDING))
+            .pb(px(Metrics::PANEL_PADDING));
+        let mut group = String::new();
+        let searching = !self.search.text().is_empty();
+        for row in &visible {
+            let heading = if searching {
+                format!("{} › {}", row.location, row.group())
+            } else {
+                row.group()
+            };
+            if heading != group {
+                group = heading.clone();
+                list = list.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .pt(px(12.0))
+                        .pb(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_dim))
+                                .child(heading),
+                        )
+                        .child(div().h(px(1.0)).bg(rgb(palette.edge))),
+                );
+            }
+            list = list.child(self.row(row, cx));
+        }
+        if visible.is_empty() {
+            list = list.child(
+                div()
+                    .pt(px(16.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child(format!("no setting matches \"{}\"", self.search.text())),
+            );
+        }
+
+        let search_display = if self.search.text().is_empty() {
+            "search settings".to_string()
+        } else {
+            self.search.text().to_owned()
+        };
+        let search_active = self.focus == Focus::Search;
+        let search_colour = if self.search.text().is_empty() {
+            palette.text_muted
+        } else {
+            palette.text
+        };
+
+        let changed_label = if changed == 0 {
+            "no changes".to_string()
+        } else if changed == 1 {
+            "1 changed".to_string()
+        } else {
+            format!("{changed} changed")
+        };
+
+        div()
+            .relative()
+            .tab_index(0)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                this.handle_key(event, cx);
+            }))
+            .flex()
+            .flex_col()
+            .w(px(self.page_width()))
+            .h_full()
+            .font_family(FONT_FAMILY)
+            .bg(rgb(palette.surface_low))
+            .border_l_1()
+            .border_color(rgb(palette.edge))
+            // Title, the presets in force and the change count.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::PANEL_PADDING))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(Metrics::SPACING))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(TypeScale::HEADING))
+                                    .text_color(rgb(palette.text))
+                                    .child("Settings"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if changed > 0 {
+                                        palette.primary
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(changed_label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_muted))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(preset_line),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(profile),
+                    ),
+            )
+            .child(div().h(px(Metrics::SPACING)).flex_none())
+            .child(self.location_strip(cx, palette))
+            // Search, and the way back to the presets.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::SPACING))
+                    .child(
+                        div()
+                            .id("settings-search")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_1()
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .px(px(10.0))
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .bg(rgb(palette.surface_container))
+                            .border_1()
+                            .border_color(rgb(if search_active {
+                                palette.primary
+                            } else {
+                                palette.edge
+                            }))
+                            .text_size(px(TypeScale::SMALL))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .text_color(rgb(if search_active {
+                                        palette.text_dim
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(ICON_SEARCH),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(search_colour))
+                                    .child(if search_active {
+                                        format!("{search_display}▏")
+                                    } else {
+                                        search_display
+                                    }),
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.focus_search(cx);
+                            })),
+                    )
+                    .child(self.chip("Reset", changed > 0, cx, |this, cx| {
+                        this.revert_all(cx);
+                    })),
+            )
+            .child(div().h(px(Metrics::SPACING)).flex_none())
+            .child(list)
+            // The one line that says what the number does.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .py(px(10.0))
+                    .border_t_1()
+                    .border_color(rgb(palette.edge))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_muted))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(if changed > 0 {
+                                "changes apply to the next slice".to_string()
+                            } else {
+                                "every value is the preset's".to_string()
+                            }),
+                    )
+                    .child(self.chip("Reset this tab", changed > 0, cx, |this, cx| {
+                        this.revert_location(cx);
+                    })),
+            )
+    }
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::default_text;
+
+    #[test]
+    fn a_default_is_shown_as_a_value_or_not_at_all() {
+        // Numbers and words are values.
+        assert_eq!(default_text("45"), "45");
+        assert_eq!(default_text("0.2"), "0.2");
+        // A whole number is not printed with a trailing dot.
+        assert_eq!(default_text("5."), "5");
+        assert_eq!(default_text("0."), "0");
+        assert_eq!(default_text("false"), "false");
+        // A variant name is a value; its type is not.
+        assert_eq!(default_text("ArcFittingType::Disabled"), "Disabled");
+        assert_eq!(default_text("FloatOrPercentage"), "");
+        assert_eq!(default_text("EnumWrapper"), "");
+        // Debug prints of typed values become what they mean, or nothing.
+        assert_eq!(default_text("FloatOrPercentage(Percentage{100.})"), "100%");
+        assert_eq!(default_text("Points{vec![]}"), "");
+        assert_eq!(default_text(""), "");
+    }
+}
+
+/// A settings page is a view over the slice panel, so most tests are about that link:
+/// what the page shows, what a change does to the profile, and what a refusal says.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preview::ToolpathState;
+    use gpui::{AppContext, TestAppContext};
+    use nextlayer_core::Document;
+
+    fn page(cx: &mut TestAppContext) -> (Entity<SettingsPage>, Entity<SlicePanel>) {
+        cx.update(|cx| {
+            let document = cx.new(|_| Document::new());
+            let preview = cx.new(|_| ToolpathState::new());
+            let slice = cx.new(|cx| SlicePanel::new(cx, document, preview));
+            let page = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
+            (page, slice)
+        })
+    }
+
+    #[test]
+    fn the_page_opens_on_the_first_location_with_every_row_of_it() {
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        app.update(|cx| {
+            let page = page.read(cx);
+            assert_eq!(page.location(), "Print");
+            let visible = page.visible();
+            assert!(
+                visible.len() > 100,
+                "the Print tab shows only {} rows",
+                visible.len()
+            );
+            assert!(visible.iter().all(|row| row.location == "Print"));
+        });
+    }
+
+    #[test]
+    fn the_search_filters_every_location_at_once() {
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        page.update(&mut app, |page, cx| {
+            page.focus_search(cx);
+            page.search.set("layer_height");
+            let visible = page.visible();
+            assert!(!visible.is_empty(), "layer_height does not match itself");
+            assert!(
+                visible.iter().all(|row| row.name.contains("layer_height")),
+                "the search matched a setting it should not have"
+            );
+            page.search.set("");
+            assert!(
+                page.visible().iter().all(|row| row.location == "Print"),
+                "clearing the search did not go back to the location's rows"
+            );
+        });
+    }
+
+    #[test]
+    fn a_changed_value_reaches_the_profile_and_can_be_undone() {
+        let mut app = TestAppContext::single();
+        let (page, slice) = page(&mut app);
+        // The checked-in demo bundle has to resolve, or this test would pass without
+        // testing anything.
+        let resolved = app.update(|cx| !slice.read(cx).profile_label().starts_with("no profile"));
+        assert!(
+            resolved,
+            "the demo bundle did not resolve, so nothing could be changed: {}",
+            app.update(|cx| slice.read(cx).profile_label())
+        );
+        let before = app.update(|cx| slice.read(cx).profile_label());
+        page.update(&mut app, |page, cx| {
+            page.begin_edit("layer_height", cx);
+            assert!(page.editing.is_some(), "the row did not open an editor");
+            if let Some(editing) = page.editing.as_mut() {
+                editing.field.set("0.31");
+            }
+            page.commit(cx);
+            assert!(
+                page.editing.is_none(),
+                "the editor stayed open after a commit"
+            );
+        });
+        let after = app.update(|cx| slice.read(cx).profile_label());
+        assert_ne!(before, after, "the profile did not follow the change");
+        assert!(
+            after.contains("0.31"),
+            "the profile label should say 0.31 mm: {after}"
+        );
+
+        page.update(&mut app, |page, cx| page.revert("layer_height", cx));
+        let reverted = app.update(|cx| slice.read(cx).profile_label());
+        assert_eq!(reverted, before, "reverting did not restore the profile");
+    }
+
+    #[test]
+    fn a_refused_value_keeps_the_editor_and_says_why() {
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        page.update(&mut app, |page, cx| {
+            page.begin_edit("layer_height", cx);
+            if let Some(editing) = page.editing.as_mut() {
+                editing.field.set("thick");
+            }
+            page.commit(cx);
+            assert!(page.editing.is_some(), "a refused value closed the editor");
+            let (name, reason) = page.error.clone().expect("no reason was given");
+            assert_eq!(name, "layer_height");
+            assert!(reason.contains("not a number"), "{reason}");
+        });
+    }
+
+    #[test]
+    fn a_setting_the_engine_does_not_implement_cannot_be_edited() {
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        let missing = settings::rows()
+            .iter()
+            .find(|row| row.status == "missing")
+            .expect("the surface reports no unimplemented setting")
+            .name
+            .clone();
+        page.update(&mut app, |page, cx| {
+            page.begin_edit(&missing, cx);
+            assert!(
+                page.editing.is_none(),
+                "'{missing}' is reported missing but opened an editor"
+            );
+        });
+    }
+}

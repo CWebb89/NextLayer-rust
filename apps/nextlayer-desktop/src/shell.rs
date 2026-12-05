@@ -17,6 +17,7 @@ use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 use nextlayer_core::{Document, ObjectId};
 
 use crate::preview::ToolpathState;
+use crate::settings_page::SettingsPage;
 use crate::slice_panel::SlicePanel;
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
@@ -26,11 +27,22 @@ pub struct Shell {
     viewport: Entity<ViewportView>,
     panel: Entity<TransformPanel>,
     slice: Entity<SlicePanel>,
+    settings: Entity<SettingsPage>,
+    /// Whether the right-hand column is the settings page rather than the transform and
+    /// slice panels. The Qt application offers both from the same workspace.
+    settings_open: bool,
     preview: Entity<ToolpathState>,
     /// The last thing a dialog had to say: an open failure, or where a file came from.
     notice: Option<String>,
     /// `--save-gcode` / `--save-project`, applied on the first frame.
     pending_saves: (Option<PathBuf>, Option<PathBuf>),
+    /// `--set name=value`, applied on the first frame: the settings page's changes,
+    /// without a pointer.
+    pending_overrides: Vec<(String, String)>,
+    /// `--slice`, started on the first frame *after* the overrides above. Starting it in
+    /// `new` meant `--set` arrived after the job did, and applying a change cancels the
+    /// job in flight — so `--slice --set …` sliced nothing at all.
+    pending_slice: bool,
 }
 
 impl Shell {
@@ -54,19 +66,27 @@ impl Shell {
 
         let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
         let slice = cx.new(|cx| SlicePanel::new(cx, document.clone(), preview.clone()));
-        if slice_on_start {
-            slice.update(cx, |slice, cx| slice.start(cx));
-        }
+        let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
 
         Self {
             document,
             viewport,
             panel,
             slice,
+            settings,
+            settings_open: false,
             preview,
             notice: None,
             pending_saves: (None, None),
+            pending_overrides: Vec::new(),
+            pending_slice: slice_on_start,
         }
+    }
+
+    /// Opens with the settings page showing, for `--settings` and for screenshots.
+    pub fn with_settings_open(mut self, open: bool) -> Self {
+        self.settings_open = open;
+        self
     }
 
     /// Records paths to write when the slice finishes, for the command line.
@@ -77,8 +97,41 @@ impl Shell {
         self
     }
 
-    /// Applies [`Self::with_auto_saves`] once the shell has a context.
-    fn apply_pending_saves(&mut self, cx: &mut Context<Self>) {
+    /// Records settings changes to apply on the first frame, for `--set name=value`.
+    ///
+    /// The same path the page's editors take, so a scripted run and a typed run cannot
+    /// set a setting differently.
+    pub fn with_overrides(mut self, overrides: Vec<(String, String)>) -> Self {
+        self.pending_overrides = overrides;
+        self
+    }
+
+    /// Starts the job a `--slice` launch asked for, after `--set` has landed.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn start_pending_slice(&mut self, cx: &mut Context<Self>) {
+        self.pending_slice = true;
+        self.apply_pending(cx);
+    }
+
+    /// Applies [`Self::with_auto_saves`] and [`Self::with_overrides`] once the shell has a
+    /// context.
+    fn apply_pending(&mut self, cx: &mut Context<Self>) {
+        if !self.pending_overrides.is_empty() {
+            for (name, value) in std::mem::take(&mut self.pending_overrides) {
+                let result = self
+                    .slice
+                    .update(cx, |slice, cx| slice.set_override(&name, &value, cx));
+                if let Err(reason) = result {
+                    // A launch argument that silently does nothing is the worst kind of
+                    // quiet: say it in the status line as well as the terminal.
+                    eprintln!("nextlayer: --set {name}={value}: {reason}");
+                    self.notice = Some(format!("--set {name}={value}: {reason}"));
+                }
+            }
+        }
+        if std::mem::take(&mut self.pending_slice) {
+            self.slice.update(cx, |slice, cx| slice.start(cx));
+        }
         if self.pending_saves == (None, None) {
             return;
         }
@@ -291,7 +344,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.apply_pending_saves(cx);
+        self.apply_pending(cx);
         let theme = Theme::current(cx);
         div()
             .size_full()
@@ -307,7 +360,11 @@ impl Render for Shell {
                     .flex_1()
                     .flex()
                     .overflow_hidden()
-                    .child(self.objects_panel(cx))
+                    // The object list and the settings page are both 300–514 px of a
+                    // tiled window: showing them at once leaves the viewport too narrow
+                    // to be useful, so the settings page takes the list's place as well
+                    // as the properties column's.
+                    .when(!self.settings_open, |row| row.child(self.objects_panel(cx)))
                     // The viewport fills the space the two fixed panels leave. It needs
                     // an explicit `flex_1` wrapper: the viewport's own root is
                     // `size_full()`, which against a flex row means "100% of the row",
@@ -320,18 +377,21 @@ impl Render for Shell {
                             .overflow_hidden()
                             .child(self.viewport.clone()),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .h_full()
-                            .w(px(Metrics::SIDE_PANEL_WIDTH))
-                            .bg(rgb(theme.palette.surface_low))
-                            .border_l_1()
-                            .border_color(rgb(theme.palette.edge))
-                            .child(self.panel.clone())
-                            .child(self.slice.clone()),
-                    ),
+                    .when(self.settings_open, |row| row.child(self.settings.clone()))
+                    .when(!self.settings_open, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .h_full()
+                                .w(px(Metrics::SIDE_PANEL_WIDTH))
+                                .bg(rgb(theme.palette.surface_low))
+                                .border_l_1()
+                                .border_color(rgb(theme.palette.edge))
+                                .child(self.panel.clone())
+                                .child(self.slice.clone()),
+                        )
+                    }),
             )
             .child(self.status_bar(cx))
     }
@@ -405,6 +465,23 @@ impl Shell {
                     .gap(px(Metrics::SPACING * 2.0))
                     .child(
                         div()
+                            .id("settings-toggle")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.toggle_settings(cx);
+                            }))
+                            .child(chip(
+                                "settings-toggle",
+                                if self.settings_open {
+                                    "Preview"
+                                } else {
+                                    "Settings"
+                                }
+                                .to_string(),
+                                self.settings_open,
+                            )),
+                    )
+                    .child(
+                        div()
                             .id("theme")
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.cycle_theme(cx);
@@ -415,9 +492,15 @@ impl Shell {
                         div()
                             .text_size(px(TypeScale::CAPTION))
                             .text_color(rgb(palette.text_dim))
-                            .child("Stage 8 — theme"),
+                            .child("Stage 8 — settings"),
                     ),
             )
+    }
+
+    /// Shows or hides the settings page.
+    pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = !self.settings_open;
+        cx.notify();
     }
 
     /// Cycles the colour scheme and remembers it for the next run.
@@ -468,6 +551,97 @@ mod tests {
             notice.unwrap_or_default().contains("plate-overrides.3mf"),
             "the status line does not name the file"
         );
+    }
+
+    #[test]
+    fn the_settings_page_types_into_the_profile_that_slices() {
+        // The whole chain, in one test: a click on a row, characters on the keyboard, and
+        // the profile the slice panel will use. If focus or the key routing is wrong this
+        // fails, and no other test would notice.
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| shell.toggle_settings(cx));
+        let before = window.read(|shell, cx| shell.slice.read(cx).profile_label());
+        assert!(
+            !before.starts_with("no profile"),
+            "the demo bundle did not resolve: {before}"
+        );
+
+        window.update(|shell, window, cx| {
+            shell.settings.update(cx, |page, cx| {
+                page.focus(window, cx);
+                page.begin_edit("layer_height", cx);
+                page.set_editing_text("");
+            });
+        });
+        window.simulate_input("0.31");
+        window.read(|shell, cx| {
+            let page = shell.settings.read(cx);
+            assert_eq!(
+                page.editing_text(),
+                Some("0.31"),
+                "the characters did not reach the field"
+            );
+        });
+        window.simulate_keystroke("enter");
+
+        let after = window.read(|shell, cx| shell.slice.read(cx).profile_label());
+        assert_ne!(before, after, "typing did not reach the profile");
+        assert!(after.contains("0.31"), "the profile says: {after}");
+    }
+
+    #[test]
+    fn command_line_settings_reach_the_profile_before_the_first_frame() {
+        // `--set` must take the same path the page's editors take, and it must have
+        // happened by the time the window is drawn, or a scripted run slices with values
+        // nobody asked for.
+        let mut app = TestApp::new();
+        let mut window = app.open_window(|_, cx| {
+            Shell::new(cx, None, false).with_overrides(vec![
+                ("layer_height".to_owned(), "0.3".to_owned()),
+                // The OrcaSlicer spelling of a setting the surface calls `perimeters`.
+                ("wall_loops".to_owned(), "4".to_owned()),
+            ])
+        });
+        window.draw();
+        window.read(|shell, cx| {
+            let slice = shell.slice.read(cx);
+            assert_eq!(
+                slice.overrides().len(),
+                2,
+                "both settings should have been applied: {:?}",
+                slice.overrides().entries().collect::<Vec<_>>()
+            );
+            assert!(slice.profile_label().contains("0.30 mm"));
+        });
+    }
+
+    #[test]
+    fn slice_on_start_runs_after_the_command_line_settings() {
+        // Found by running it: `--slice --set …` applied the setting *after* the job had
+        // started, and applying a setting cancels a running job, so the run sliced nothing
+        // and waited two and a half minutes for a result it had thrown away.
+        let mut app = TestApp::new();
+        let mut window = app.open_window(|_, cx| {
+            Shell::new(cx, None, false)
+                .with_overrides(vec![("layer_height".to_owned(), "0.3".to_owned())])
+        });
+        // The model first, then the slice, the way the flags ask for it: a launch with
+        // `--slice --set … file` has to have both by the time the window is drawn.
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/models/cone.stl");
+        window
+            .update(|shell, _window, cx| shell.open_path(model, cx))
+            .expect("the cone fixture should open");
+        window.update(|shell, _window, cx| shell.start_pending_slice(cx));
+        window.draw();
+        window.read(|shell, cx| {
+            let slice = shell.slice.read(cx);
+            assert_eq!(slice.overrides().len(), 1, "the setting was not applied");
+            assert!(
+                slice.is_running(),
+                "the slice never started: {}",
+                slice.status_text(cx)
+            );
+        });
     }
 
     #[test]

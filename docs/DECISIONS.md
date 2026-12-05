@@ -959,3 +959,57 @@ background. Worth revisiting when the toolpath colours get a legend.
 
 Parsing matugen's JSON needed no dependency: the file is a flat object of
 `"key": "#rrggbb"`, and a twenty-line reader plus a test is cheaper to keep than serde.
+
+## D45 — The settings surface is HFW's document, and the values live in the slice panel
+
+A settings page is where an application is most tempted to grow a second copy of the
+engine's configuration. This one does not, on three counts.
+
+**One row per setting, from HFW itself.** `hfw_config::surface::json()` publishes 383
+settings with the value type, the engine's default, the unit, where a panel files them,
+the sub-category each belongs to and — the part that matters most — whether this engine
+honours the setting (`applied`, `partial`, `missing`, `n/a`). `nextlayer-hfw::settings`
+reads that document rather than `surface_table::ROWS`, because the constants carry no
+default and no sub-category, and a page of 383 rows without sections is unusable. Rows
+HFW reports as `missing` or `n/a` are shown, dimmed, marked *not implemented* and refuse
+to open an editor: hiding them would make the page look complete, and offering them would
+make it lie.
+
+**One name for one setting.** The surface calls it `perimeters`, OrcaSlicer presets write
+`wall_loops`, and this engine's own key is `walls`. `settings::surface_name` translates all
+three to the surface's name, so the panel shows one row, reads a preset written in any
+spelling, and hands the engine a name it resolves. Without it, `--set wall_loops=4` was
+refused as unknown while the preset it came from was loaded happily — found by running it,
+not by reading the code.
+
+**One owner of the value.** `SlicePanel` holds the `Overrides` and re-resolves the profile
+on every change, so a number typed in the page is the number that slices. A test drives the
+whole chain: a click (focus), characters, Enter, and the profile label. `--set NAME=VALUE`
+takes the same path, so a scripted run and a typed run cannot disagree.
+
+Values are the *preset's own spelling*, not a filled-in table: the demo bundle sets 27
+keys, so most rows show the engine's default in a dimmer colour and an editor that starts
+from it. That is honest — a row that has no preset value has none — and it is why
+`default_text` exists: HFW prints defaults as debug spellings (`5.`,
+`ArcFittingType::Disabled`, `FloatOrPercentage(Percentage{100.})`), which it turns into
+`5`, `Disabled` and `100%`, or nothing at all when the default is only a type name.
+
+**The flags compose.** `--slice` starts on the first frame *after* `--set` has been
+applied, because applying a setting cancels a running job — a job of the old numbers is not
+a job of the new ones. Starting the slice in `new` meant `--slice --set …` sliced nothing
+and left a two-and-a-half-minute job running into a result it had already thrown away.
+Found by running it; the test that pins it opens a model, starts the job and asserts it is
+running with the setting applied.
+
+Two smaller decisions, both from looking at the page:
+
+* Sections sort by location, then sub-category, then name. Sorted by name alone,
+  `arc_fitting` (Precision slicing) is followed by `automatic_extrusion_widths` (Extrusion
+  retraction) and the next Precision-slicing row sits a hundred rows down: one section
+  scattered across the page.
+* The surface's two dustbins, `Hidden` and `Uncategorised`, sort last in their location
+  instead of heading it: nine Print settings nobody browses for, above *Bed adhesion*.
+
+The page is 514 px wide — the Qt application's settings width, finally used for the panel
+it was measured for — and it takes the objects list's space as well as the properties
+column's, because 280 + 514 in a tiled 948 px window leaves no viewport.

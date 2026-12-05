@@ -105,6 +105,34 @@ output_path = '~/.cache/matugen/nextlayer-colors.json'
 Then re-run matugen and start the application: with no saved choice it picks `System
 (matugen)` by itself. Check it with the first line on stderr (`nextlayer: theme …`).
 
+## Changing a setting
+
+The **Settings** button in the header opens the settings page (`--settings` opens with it
+showing). Pick a location, or type in the search box to filter all of them; click a row's
+value, type, Enter. `⟲` on a changed row puts it back, `Reset this tab` and `Reset` clear
+more. Row counts in the location strip say how many settings in each have been changed.
+
+The same thing from the terminal, which is also how a headless run is verified:
+
+```fish
+./run.sh --settings --set layer_height=0.3 --set wall_loops=4 ~/downloads/3DBenchy.stl
+```
+
+`--set` takes either spelling (`wall_loops` is the OrcaSlicer name, `perimeters` the
+surface's) and refuses a value the engine would reject, saying why. Settings that HFW
+reports as `missing` or `n/a` can be neither typed nor set: the page marks them *not
+implemented*.
+
+A headless run proves the whole chain, because the G-code carries the number:
+
+```fish
+./run.sh --slice --set layer_height=0.3 \
+    --save-gcode /tmp/benchy-03.gcode ~/downloads/3DBenchy.stl
+```
+
+Z steps of 0.3 mm in the file (first layer 0.2, the profile's own first-layer height),
+162 layers instead of 240, 63 140 lines instead of 90 452.
+
 ## Opening and saving from the window
 
 - **Open…** in the header opens the desktop's file dialog (the XDG portal: no toolkit

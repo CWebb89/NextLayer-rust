@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 glam.workspace = true
+# The settings surface is a generated JSON document; a hand-rolled reader of 383 nested
+# objects would be the machine-specific fragile code this crate exists to avoid.
+serde_json.workspace = true
 # The document's mesh and toolpath types: this adapter produces both.
 nextlayer-core = { path = "../nextlayer-core" }
 # HFW is pinned by revision, not by a path: a path dependency is not portable and

@@ -18,6 +18,7 @@
 //! plate there is nothing between "started" and "done" to report, so the panel shows
 //! elapsed time instead of pretending to know how far along the planner is.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -35,6 +36,7 @@ use nextlayer_hfw::slice::{PresetLibrary, Profile, SliceResult, slice_document_w
 use crate::picker::{download_dir, ensure_extension, suggested_name};
 use crate::preview::ToolpathState;
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
+use nextlayer_hfw::settings::Overrides;
 
 /// How often the running panel looks for a result, in milliseconds.
 const TICK_MS: u64 = 120;
@@ -88,6 +90,13 @@ pub struct SlicePanel {
     filament: String,
     /// The profile to slice with, or why it could not be loaded.
     profile: Result<Profile, String>,
+    /// What the three presets spell out, by dialect name: the settings panel shows these
+    /// as the value of a row that has not been changed.
+    values: BTreeMap<String, String>,
+    /// The settings the person changed. Owned here because this is the one thing that
+    /// slices: the panel edits these, and nothing else can disagree about what will be
+    /// printed.
+    overrides: Overrides,
     state: State,
     /// Where the last result was written, if it was saved.
     saved_path: Option<PathBuf>,
@@ -166,11 +175,17 @@ impl SlicePanel {
                 DEFAULT_FILAMENT.to_string(),
             ),
         };
+        let overrides = Overrides::new();
         let profile = library.as_ref().map_err(Clone::clone).and_then(|library| {
             library
-                .resolve(&machine, &process, &filament)
+                .resolve_with(&machine, &process, &filament, &overrides)
                 .map_err(|error| error.to_string())
         });
+        let values = library
+            .as_ref()
+            .ok()
+            .and_then(|library| library.values(&machine, &process, &filament).ok())
+            .unwrap_or_default();
         let mut panel = Self {
             document,
             preview,
@@ -179,6 +194,8 @@ impl SlicePanel {
             process,
             filament,
             profile,
+            values,
+            overrides,
             state: State::Idle,
             saved_path: None,
             saved_project: None,
@@ -236,8 +253,16 @@ impl SlicePanel {
         *current = names[next].clone();
 
         self.profile = library
-            .resolve(&self.machine, &self.process, &self.filament)
+            .resolve_with(
+                &self.machine,
+                &self.process,
+                &self.filament,
+                &self.overrides,
+            )
             .map_err(|error| error.to_string());
+        self.values = library
+            .values(&self.machine, &self.process, &self.filament)
+            .unwrap_or_default();
         self.saved_path = None;
         self.save_error = None;
         self.state = State::Idle;
@@ -258,6 +283,113 @@ impl SlicePanel {
             self.process.clone(),
             self.filament.clone(),
         )
+    }
+
+    /// The machine in force, for the settings page's own summary.
+    pub fn machine_name(&self) -> &str {
+        &self.machine
+    }
+
+    /// The process in force.
+    pub fn process_name(&self) -> &str {
+        &self.process
+    }
+
+    /// The material in force.
+    pub fn filament_name(&self) -> &str {
+        &self.filament
+    }
+
+    /// The settings the person has changed.
+    pub fn overrides(&self) -> &Overrides {
+        &self.overrides
+    }
+
+    /// The value the three presets spell out for one setting, if they spell one.
+    pub fn preset_value(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
+    /// What will actually be used for one setting: the person's value when there is
+    /// one, otherwise the presets'.
+    pub fn effective_value<'a>(&'a self, name: &'a str, default: &'a str) -> &'a str {
+        self.overrides
+            .get(name)
+            .or_else(|| self.preset_value(name))
+            .unwrap_or(default)
+    }
+
+    /// Changes one setting, and re-resolves so the profile that slices carries it.
+    ///
+    /// The re-resolve is the point: a value kept for display would let the panel say one
+    /// thing and the G-code another.
+    pub fn set_override(
+        &mut self,
+        name: &str,
+        value: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let mut next = self.overrides.clone();
+        next.set(name, value)?;
+        self.apply_overrides(next, cx);
+        Ok(())
+    }
+
+    /// Puts one setting back to its preset value.
+    pub fn reset_override(&mut self, name: &str, cx: &mut Context<Self>) {
+        let mut next = self.overrides.clone();
+        if next.reset(name) {
+            self.apply_overrides(next, cx);
+        }
+    }
+
+    /// Puts every change in one location back.
+    pub fn reset_location(&mut self, location: &str, cx: &mut Context<Self>) {
+        let mut next = self.overrides.clone();
+        if next.reset_location(location) > 0 {
+            self.apply_overrides(next, cx);
+        }
+    }
+
+    /// Puts every change back.
+    pub fn reset_all_overrides(&mut self, cx: &mut Context<Self>) {
+        if self.overrides.is_empty() {
+            return;
+        }
+        let mut next = self.overrides.clone();
+        next.reset_all();
+        self.apply_overrides(next, cx);
+    }
+
+    fn apply_overrides(&mut self, next: Overrides, cx: &mut Context<Self>) {
+        // A job already running is a job of the *old* settings: stop it rather than let it
+        // finish into a result nobody will keep. It was slicing numbers that are no longer
+        // on screen.
+        if let State::Running(running) = &self.state {
+            running.cancel.store(true, Ordering::Relaxed);
+        }
+        self.overrides = next;
+        if let Ok(library) = &self.library {
+            self.profile = library
+                .resolve_with(
+                    &self.machine,
+                    &self.process,
+                    &self.filament,
+                    &self.overrides,
+                )
+                .map_err(|error| error.to_string());
+        }
+        // The plate can move when a change touches the skirt or the bed, and a preview
+        // describes a plan that no longer exists.
+        self.adopt_bed(cx);
+        self.saved_path = None;
+        self.save_error = None;
+        self.state = State::Idle;
+        self.preview.update(cx, |preview, cx| {
+            preview.clear();
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// The profile the panel will slice with, for the panel and the status bar.

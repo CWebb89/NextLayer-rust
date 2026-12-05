@@ -24,6 +24,8 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── app.rs                    window options (title, app id, 1280x800 centred)
 ├── model.rs                  opens a model or a project (.3mf tried both ways)
 ├── picker.rs                 file dialogs through the platform, and path helpers
+├── settings_page.rs          the settings page, 383 rows over HFW's surface
+├── text_field.rs             the one text field every panel types into
 ├── theme.rs                  palette (matugen + 5 schemes), metrics, type scale
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── preview.rs                the toolpath the panel produced, and which layers show

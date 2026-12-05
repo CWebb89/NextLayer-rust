@@ -78,6 +78,31 @@ impl PresetLibrary {
             .collect()
     }
 
+    /// The values the three presets spell out, for a settings panel to show.
+    ///
+    /// A setting absent from the map has no value in the presets and is shown at the
+    /// engine's default instead.
+    pub fn values(
+        &self,
+        machine: &str,
+        process: &str,
+        filament: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, SliceError> {
+        crate::settings::bundle_values(&self.bundle, machine, process, filament)
+    }
+
+    /// Layers one machine, process and material into a profile, with a panel's own
+    /// numbers on top.
+    pub fn resolve_with(
+        &self,
+        machine: &str,
+        process: &str,
+        filament: &str,
+        overrides: &crate::settings::Overrides,
+    ) -> Result<Profile, SliceError> {
+        crate::settings::bundle_profile(&self.bundle, machine, process, filament, overrides)
+    }
+
     /// Layers one machine, process and material into a profile.
     pub fn resolve(
         &self,

@@ -18,6 +18,10 @@ between toolpath and model and `[` / `]` moving the visible layer range. The pro
 `NEXTLAYER_BUNDLE`): cycle the machine, process and filament rows and the plate
 resizes to the printer you chose.
 
+Every setting the engine understands is editable in a settings page built from HFW's own
+settings surface (383 rows, grouped, searchable, with the engine's defaults and a mark on
+anything it does not implement), and what the page shows is what slices.
+
 The look follows the desktop: **matugen** palettes are read from
 `~/.cache/matugen/nextlayer-colors.json` (template in `assets/matugen/`), and five schemes
 ship in the binary — Catppuccin, Nord, Gruvbox, Dracula and Tokyo Night — chosen from the

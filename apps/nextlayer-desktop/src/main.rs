@@ -5,7 +5,7 @@
 //! undo. No slicing yet.
 //!
 //! Usage:
-//! `nextlayer-desktop [--slice] [--save-gcode FILE] [--save-project FILE] [file]`
+//! `nextlayer-desktop [--slice] [--settings] [--save-gcode FILE] [--save-project FILE] [file]`
 //!
 //! A `.3mf` is read as a project first and as a mesh if that fails, so one command
 //! line opens either.
@@ -14,8 +14,10 @@ mod app;
 mod model;
 mod picker;
 mod preview;
+mod settings_page;
 mod shell;
 mod slice_panel;
+mod text_field;
 mod theme;
 mod transform_panel;
 mod viewport_view;
@@ -31,19 +33,40 @@ fn main() {
         .any(|argument| argument == "--help" || argument == "-h")
     {
         println!(
-            "usage: nextlayer-desktop [--slice] [--save-gcode FILE] [--save-project FILE] [file]"
+            "usage: nextlayer-desktop [--slice] [--settings] [--set NAME=VALUE] \
+             [--save-gcode FILE] [--save-project FILE] [file]"
         );
         println!("  --slice              slice as soon as the file is open");
+        println!("  --settings           open with the settings page showing");
+        println!("  --set NAME=VALUE     change one setting, as the settings page does");
         println!("  --save-gcode FILE    write the G-code there when the slice finishes");
         println!("  --save-project FILE  write the plate as a project when the slice finishes");
         return;
     }
     let slice_on_start = arguments.iter().any(|argument| argument == "--slice");
+    let settings_on_start = arguments.iter().any(|argument| argument == "--settings");
     // `--flag VALUE` pairs, then whatever is left is the file to open.
     let value_of = |flag: &str| -> Option<PathBuf> {
         let index = arguments.iter().position(|argument| argument == flag)?;
         arguments.get(index + 1).cloned()
     };
+    // `--set name=value`, repeatable: the settings page's own path, from the terminal.
+    let mut overrides: Vec<(String, String)> = Vec::new();
+    let mut index = 0;
+    while index < arguments.len() {
+        if arguments[index].to_string_lossy() == "--set"
+            && let Some(pair) = arguments.get(index + 1)
+        {
+            let text = pair.to_string_lossy().to_string();
+            match text.split_once('=') {
+                Some((name, value)) if !name.is_empty() => {
+                    overrides.push((name.to_owned(), value.to_owned()));
+                }
+                _ => eprintln!("nextlayer: --set wants name=value, not '{text}'"),
+            }
+        }
+        index += 1;
+    }
     let save_gcode = value_of("--save-gcode");
     let save_project = value_of("--save-project");
     let mut model = arguments
@@ -52,7 +75,9 @@ fn main() {
         .filter(|(index, argument)| {
             !argument.to_string_lossy().starts_with('-')
                 && arguments.get(index.wrapping_sub(1)).is_none_or(|previous| {
-                    previous != "--save-gcode" && previous != "--save-project"
+                    previous != "--save-gcode"
+                        && previous != "--save-project"
+                        && previous != "--set"
                 })
                 && *index != 0
         })
@@ -67,7 +92,15 @@ fn main() {
             let theme = theme::Theme::load();
             eprintln!("nextlayer: theme {}", theme.scheme.label());
             cx.set_global(theme);
-            app::open_main_window(cx, model.take(), slice_on_start, save_gcode, save_project);
+            app::open_main_window(
+                cx,
+                model.take(),
+                slice_on_start,
+                settings_on_start,
+                overrides,
+                save_gcode,
+                save_project,
+            );
             cx.activate(true);
         });
 }
