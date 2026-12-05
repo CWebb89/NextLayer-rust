@@ -4624,7 +4624,7 @@ mod tests {
             assert_eq!(
                 document.plate_id(),
                 second,
-                "locking does not switch palates"
+                "locking does not switch plates"
             );
         });
 
