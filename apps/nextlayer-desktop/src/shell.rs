@@ -568,6 +568,85 @@ impl Shell {
             })
     }
 
+    /// The preset list a click opened, drawn at window level under the row it belongs to.
+    ///
+    /// `deferred` + `anchored` is GPUI's popover machinery: the list escapes its panel's
+    /// bounds and lands under the row, and `snap_to_window` keeps it inside the window when
+    /// the row is near the bottom.
+    fn preset_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let open = self.slice.read(cx).open_menu();
+        let mut popup = div();
+        let Some(menu) = open else {
+            return popup;
+        };
+        let Some(anchor) = menu.anchor else {
+            return popup;
+        };
+        let kind = menu.kind;
+        let current = menu.current.clone();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        for name in menu.names {
+            let selected = name == current;
+            let target = name.clone();
+            list = list.child(
+                div()
+                    .id(format!("preset-option-{}-{target}", kind as usize))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(10.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if selected {
+                        palette.primary
+                    } else {
+                        palette.text
+                    }))
+                    .bg(rgb(if selected {
+                        palette.surface_container
+                    } else {
+                        palette.surface_high
+                    }))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(name.clone()),
+                    )
+                    .child(if selected {
+                        icons::icon("check", 16.0, palette.primary).into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.slice
+                            .update(cx, |slice, cx| slice.choose_preset(kind, &target, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
+    }
+
     /// What the last action did, in the corner the rail lives in.
     fn status_toast(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
@@ -662,6 +741,7 @@ impl Render for Shell {
                     }),
             )
             .child(self.footer(cx))
+            .child(self.preset_popup(cx))
     }
 }
 

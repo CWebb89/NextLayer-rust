@@ -77,6 +77,21 @@ impl PresetKind {
     }
 }
 
+/// A preset list the window draws: what it chooses, what it offers and where.
+pub struct OpenMenu {
+    pub kind: PresetKind,
+    pub names: Vec<String>,
+    pub current: String,
+    pub anchor: Option<gpui::Bounds<gpui::Pixels>>,
+}
+
+/// One open preset list: which of the three it chooses, and where the row that opened it
+/// sits, so the list lands under the row rather than in a corner of the window.
+struct PresetMenu {
+    kind: PresetKind,
+    anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+}
+
 pub struct SlicePanel {
     document: Entity<Document>,
     /// Where a finished preview goes: the viewport draws it.
@@ -107,6 +122,12 @@ pub struct SlicePanel {
     auto_project: Option<PathBuf>,
     /// Why the last save failed, until the next attempt.
     save_error: Option<String>,
+    /// The preset list a click opened, if any.
+    menu: Option<PresetMenu>,
+    /// Where each row was last drawn, so its list opens under it.
+    machine_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    process_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    filament_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 enum State {
@@ -202,6 +223,10 @@ impl SlicePanel {
             auto_gcode: None,
             auto_project: None,
             save_error: None,
+            menu: None,
+            machine_anchor: Default::default(),
+            process_anchor: Default::default(),
+            filament_anchor: Default::default(),
         };
         panel.adopt_bed(cx);
         panel
@@ -236,33 +261,83 @@ impl SlicePanel {
     ///
     /// Re-resolving resizes the plate and drops the preview: a slice of the previous
     /// profile is not a slice of this one.
+    /// Moves one selection by `step` places, wrapping.
+    ///
+    /// The rows open a list now; this stays for the keyboard (and for the tests that check
+    /// wrapping), which is why it is not dead even when nothing draws it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn cycle_preset(&mut self, kind: PresetKind, step: i32, cx: &mut Context<Self>) {
         let Ok(library) = &self.library else {
             return;
         };
         let (names, current) = match kind {
-            PresetKind::Machine => (library.machines(), &mut self.machine),
-            PresetKind::Process => (library.processes(), &mut self.process),
-            PresetKind::Filament => (library.filaments(), &mut self.filament),
+            PresetKind::Machine => (library.machines(), self.machine.clone()),
+            PresetKind::Process => (library.processes(), self.process.clone()),
+            PresetKind::Filament => (library.filaments(), self.filament.clone()),
         };
         if names.is_empty() {
             return;
         }
-        let index = names.iter().position(|name| name == current).unwrap_or(0) as i32;
+        let index = names.iter().position(|name| *name == current).unwrap_or(0) as i32;
         let next = (index + step).rem_euclid(names.len() as i32) as usize;
-        *current = names[next].clone();
+        self.choose_preset(kind, &names[next].clone(), cx);
+    }
 
-        self.profile = library
-            .resolve_with(
-                &self.machine,
-                &self.process,
-                &self.filament,
-                &self.overrides,
-            )
-            .map_err(|error| error.to_string());
-        self.values = library
-            .values(&self.machine, &self.process, &self.filament)
-            .unwrap_or_default();
+    /// The names one selector row offers, in the bundle's order.
+    pub fn preset_names_for(&self, kind: PresetKind) -> Vec<String> {
+        match &self.library {
+            Ok(library) => match kind {
+                PresetKind::Machine => library.machines(),
+                PresetKind::Process => library.processes(),
+                PresetKind::Filament => library.filaments(),
+            },
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The name in force for one row.
+    pub fn preset_name(&self, kind: PresetKind) -> &str {
+        match kind {
+            PresetKind::Machine => &self.machine,
+            PresetKind::Process => &self.process,
+            PresetKind::Filament => &self.filament,
+        }
+    }
+
+    /// Picks one preset by name and re-resolves everything that depends on it.
+    ///
+    /// The name is checked against the bundle: a list built from the bundle cannot offer a
+    /// name the bundle does not have, but a saved choice or a stale click can, and resolving
+    /// a name that is not there would leave the panel showing one profile and slicing
+    /// another.
+    pub fn choose_preset(&mut self, kind: PresetKind, name: &str, cx: &mut Context<Self>) {
+        if !self
+            .preset_names_for(kind)
+            .iter()
+            .any(|entry| entry == name)
+        {
+            return;
+        }
+        match kind {
+            PresetKind::Machine => self.machine = name.to_owned(),
+            PresetKind::Process => self.process = name.to_owned(),
+            PresetKind::Filament => self.filament = name.to_owned(),
+        }
+        self.menu = None;
+
+        if let Ok(library) = &self.library {
+            self.profile = library
+                .resolve_with(
+                    &self.machine,
+                    &self.process,
+                    &self.filament,
+                    &self.overrides,
+                )
+                .map_err(|error| error.to_string());
+            self.values = library
+                .values(&self.machine, &self.process, &self.filament)
+                .unwrap_or_default();
+        }
         self.saved_path = None;
         self.save_error = None;
         self.state = State::Idle;
@@ -272,6 +347,46 @@ impl SlicePanel {
         });
         self.adopt_bed(cx);
         cx.notify();
+    }
+
+    /// Opens the list for one row, remembering where the row sits.
+    fn open_preset_menu(
+        &mut self,
+        kind: PresetKind,
+        anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu = Some(PresetMenu { kind, anchor });
+        cx.notify();
+    }
+
+    /// Closes the list without changing anything.
+    pub fn close_preset_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Whether a preset list is open.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn preset_menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// The open list: what it chooses, the names it offers, the one in force, and the
+    /// screen rectangle of the row it belongs under.
+    ///
+    /// The shell draws it, not this panel: a 300 px popup inside a 340 px column widened the
+    /// whole workspace and pushed the settings panel off the right edge — a screenshot
+    /// caught it. Popups belong to the window.
+    pub fn open_menu(&self) -> Option<OpenMenu> {
+        let menu = self.menu.as_ref()?;
+        Some(OpenMenu {
+            kind: menu.kind,
+            names: self.preset_names_for(menu.kind),
+            current: self.preset_name(menu.kind).to_owned(),
+            anchor: menu.anchor.get(),
+        })
     }
 
     /// The three chosen preset names. The panel renders the fields directly, so this
@@ -799,36 +914,21 @@ fn pick(names: &[String], preferred: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `Machine  ‹ Demo Klipper 220 ›`, with the arrows cycling the bundle.
+/// One preset row: `Machine  [ Demo Klipper 220  ⌄ ]`.
+///
+/// The Qt application puts a searchable combo box here, because a bundle holds several
+/// machines and the row is the answer to "what will this slice with". The list opens under
+/// the row it belongs to.
 fn preset_row(
     kind: PresetKind,
     name: &str,
     available: bool,
     palette: crate::theme::Palette,
+    anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    is_open: bool,
     cx: &Context<SlicePanel>,
 ) -> impl IntoElement {
-    let step = |direction: i32| {
-        cx.listener(move |this: &mut SlicePanel, _: &ClickEvent, _window, cx| {
-            this.cycle_preset(kind, direction, cx);
-            cx.notify();
-        })
-    };
-    let arrow = |id: (&'static str, usize), glyph: &'static str| {
-        div()
-            .id(id)
-            .px(px(8.0))
-            .py(px(2.0))
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .bg(rgb(palette.surface_container))
-            .text_size(px(TypeScale::SMALL))
-            .text_color(rgb(if available {
-                palette.text
-            } else {
-                palette.text_muted
-            }))
-            .cursor_pointer()
-            .child(glyph)
-    };
+    let report = anchor.clone();
     div()
         .flex()
         .flex_row()
@@ -841,22 +941,63 @@ fn preset_row(
                 .text_color(rgb(palette.text_dim))
                 .child(kind.label()),
         )
-        .child(arrow(("preset-prev", kind as usize), "‹").on_click(step(-1)))
         .child(
             div()
+                .id(("preset-row", kind as usize))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
                 .flex_1()
                 .min_w(px(0.0))
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if available {
-                    palette.text
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .px(px(10.0))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(palette.surface_container))
+                .border_1()
+                .border_color(rgb(if is_open {
+                    palette.primary
                 } else {
-                    palette.error
+                    palette.edge
                 }))
-                .child(name.to_string()),
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(if available {
+                            palette.text
+                        } else {
+                            palette.error
+                        }))
+                        .child(name.to_string()),
+                )
+                .child(crate::icons::icon(
+                    "arrow_drop_down",
+                    20.0,
+                    palette.text_muted,
+                ))
+                // The row reports where it is, so its list opens underneath rather than at
+                // the window's top-left corner.
+                .child(
+                    gpui::canvas(
+                        move |bounds, _window, _cx| report.set(Some(bounds)),
+                        |_bounds, _prepared, _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    if this.menu.as_ref().is_some_and(|menu| menu.kind == kind) {
+                        this.close_preset_menu(cx);
+                        return;
+                    }
+                    this.open_preset_menu(kind, anchor.clone(), cx);
+                })),
         )
-        .child(arrow(("preset-next", kind as usize), "›").on_click(step(1)))
 }
 
 impl Render for SlicePanel {
@@ -887,6 +1028,10 @@ impl Render for SlicePanel {
                 &self.machine,
                 self.library.is_ok(),
                 palette,
+                self.machine_anchor.clone(),
+                self.menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.kind == PresetKind::Machine),
                 cx,
             ))
             .child(preset_row(
@@ -894,6 +1039,10 @@ impl Render for SlicePanel {
                 &self.process,
                 self.library.is_ok(),
                 palette,
+                self.process_anchor.clone(),
+                self.menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.kind == PresetKind::Process),
                 cx,
             ))
             .child(preset_row(
@@ -901,6 +1050,10 @@ impl Render for SlicePanel {
                 &self.filament,
                 self.library.is_ok(),
                 palette,
+                self.filament_anchor.clone(),
+                self.menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.kind == PresetKind::Filament),
                 cx,
             ))
             .child(
@@ -986,6 +1139,94 @@ impl Render for SlicePanel {
         }
 
         column
+    }
+}
+
+#[cfg(test)]
+mod chooser_tests {
+    use super::*;
+    use crate::preview::ToolpathState;
+    use gpui::{AppContext, TestAppContext};
+    use nextlayer_core::Document;
+
+    fn panel(cx: &mut TestAppContext) -> Entity<SlicePanel> {
+        cx.update(|cx| {
+            let document = cx.new(|_| Document::new());
+            let preview = cx.new(|_| ToolpathState::new());
+            cx.new(|cx| SlicePanel::new(cx, document, preview))
+        })
+    }
+
+    #[test]
+    fn a_row_offers_the_bundles_own_names() {
+        let mut app = TestAppContext::single();
+        let panel = panel(&mut app);
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            let machines = panel.preset_names_for(PresetKind::Machine);
+            assert!(
+                machines.iter().any(|name| name == DEFAULT_MACHINE),
+                "the demo machine is not offered: {machines:?}"
+            );
+            assert_eq!(panel.preset_name(PresetKind::Machine), DEFAULT_MACHINE);
+        });
+    }
+
+    #[test]
+    fn choosing_a_name_changes_what_will_slice() {
+        let mut app = TestAppContext::single();
+        let panel = panel(&mut app);
+        // A machine other than the one in force: the demo bundle offers two, and the
+        // process and filament lists hold one each.
+        let machine = app.update(|cx| {
+            let panel = panel.read(cx);
+            let current = panel.preset_name(PresetKind::Machine).to_owned();
+            panel
+                .preset_names_for(PresetKind::Machine)
+                .into_iter()
+                .find(|name| *name != current)
+                .expect("the bundle offers two machines")
+        });
+        let before = app.update(|cx| panel.read(cx).profile_label());
+        let plate_before = app.update(|cx| {
+            let bed = panel.read(cx).document.read(cx).bed();
+            (bed.width_mm, bed.depth_mm)
+        });
+        panel.update(&mut app, |panel, cx| {
+            panel.choose_preset(PresetKind::Machine, &machine, cx);
+            assert_eq!(panel.preset_name(PresetKind::Machine), machine);
+            assert!(
+                !panel.preset_menu_open(),
+                "choosing a name should close the list"
+            );
+        });
+        let after = app.update(|cx| panel.read(cx).profile_label());
+        assert_ne!(before, after, "the profile did not follow the choice");
+        assert!(
+            after.contains(&machine),
+            "the profile should name the machine it resolved: {after}"
+        );
+        // The plate follows the machine: the other demo machine is 350 mm wide.
+        let plate_after = app.update(|cx| {
+            let bed = panel.read(cx).document.read(cx).bed();
+            (bed.width_mm, bed.depth_mm)
+        });
+        assert_ne!(
+            plate_before, plate_after,
+            "the plate did not follow the machine: {plate_before:?} → {plate_after:?}"
+        );
+    }
+
+    #[test]
+    fn a_name_the_bundle_does_not_have_is_ignored() {
+        let mut app = TestAppContext::single();
+        let panel = panel(&mut app);
+        let before = app.update(|cx| panel.read(cx).preset_name(PresetKind::Machine).to_owned());
+        panel.update(&mut app, |panel, cx| {
+            panel.choose_preset(PresetKind::Machine, "No Such Printer", cx);
+        });
+        let after = app.update(|cx| panel.read(cx).preset_name(PresetKind::Machine).to_owned());
+        assert_eq!(before, after, "an unknown name changed the selection");
     }
 }
 

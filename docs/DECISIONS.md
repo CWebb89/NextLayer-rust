@@ -1098,3 +1098,30 @@ slice, write 2.7 MB — 9.5 s wall clock (measured with `date +%s%3N` around `--
 Two things this does not explain away: 5–7 s of planner for a Benchy is slower than the
 reference slicers, and that number belongs to HFW, not to this application. If it is worth
 chasing, it is worth chasing there, with the same phase timing.
+
+## D48 — A preset row opens a list, and popups belong to the window
+
+The Qt application puts a searchable combo box on each of its three preset rows; this
+version cycled with `‹ ›`. That is a placeholder, not a design: a bundle holds several
+machines and the row is the answer to "what will this slice with", so it opens the bundle's
+own list, with the name in force marked.
+
+Two things worth writing down:
+
+* **The list is drawn by the window, not by the panel.** The first attempt put
+  `deferred(anchored(…))` inside the slice panel's own tree. It rendered — and widened the
+  whole workspace by its 300 px, pushing the settings panel off the right edge of a 948 px
+  window. A popover must not be a layout child of the thing it pops out of: `Shell::preset_popup`
+  draws it, `SlicePanel` only says which row is open and where that row is on screen.
+* **The row reports its own rectangle.** A `canvas` in each row's field records its bounds;
+  the popup anchors to that row's bottom edge and `snap_to_window` keeps it inside the
+  window. Guessing the position from the panel's width would have been wrong the moment the
+  window is tiled, the panel moves, or a row wraps.
+
+Selecting a name re-resolves the profile, refreshes the values the settings page shows,
+clears the preview (a slice of the old profile is not a slice of this one), and resizes the
+plate: choosing `Demo Orca 350` beside `Demo Klipper 220` moves the plate from 220 to 350 mm,
+which is what the test asserts.
+
+Still missing for the three-scope parity D46 describes: the printer and filament settings
+have no editor of their own yet — the settings page shows all four locations in one list.
