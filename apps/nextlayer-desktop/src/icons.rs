@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Icons, from the same font the Qt application draws its own with.
 //!
 //! `Material Symbols Outlined` is installed system-wide (and the Qt app bundles its own

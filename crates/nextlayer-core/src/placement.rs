@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Where an object sits on the plate.
 //!
 //! One `Placement` per object, holding exactly what a slicer's "move / rotate /

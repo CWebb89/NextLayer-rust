@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Project files: the plate as a 3MF document, so a session can be reopened.
 //!
 //! HFW owns the format (`Plate::to_project` / `from_project`, a 3MF archive with the

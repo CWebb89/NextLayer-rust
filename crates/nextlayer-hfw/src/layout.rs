@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The panel's topology: pages named after the print, sections inside them.
 //!
 //! `assets/settings-layout.json` is the Qt application's own data file (23 KB): three

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The one text field this application types into.
 //!
 //! GPUI has no editable text widget that works without an IME, so every field here is

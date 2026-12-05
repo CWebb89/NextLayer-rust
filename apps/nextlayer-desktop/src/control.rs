@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A text control channel, so this application can be driven without a pointer.
 //!
 //! Nothing on this machine can inject pointer input, and a screenshot of a window tells you

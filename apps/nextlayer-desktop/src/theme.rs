@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The application's look: palette, metrics and type.
 //!
 //! Three sources, in the order that serves both the owner and a stranger:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The "save these settings as a preset" card.
 //!
 //! The settings page edits the numbers the selected machine, process and material spell out,

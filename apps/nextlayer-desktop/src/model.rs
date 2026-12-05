@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Opening a file: a model (STL/3MF/OBJ) or a saved project.
 //!
 //! Both go through `nextlayer-hfw`. A project is preferred for `.3mf` because HFW's

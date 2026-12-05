@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Slice panel: plan the document with HFW, off the UI thread.
 //!
 //! Three rules from the brief shape this file:

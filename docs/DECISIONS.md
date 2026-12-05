@@ -2486,3 +2486,28 @@ application:
 
 **Still open from WP-01**: OD-1, the licence. The repository has no `LICENSE` and no `license`
 field, and choosing one is the owner's decision, not this agent's.
+
+## D85 — OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line
+
+The repository had no licence at all — no `LICENSE`, no `license` field in any `Cargo.toml` — while
+being public and depending on a git URL. OD-1 is the owner's decision and the owner has made it:
+
+- **NextLayer-rust is AGPL-3.0-or-later.** The same licence Orca and PrusaSlicer ship under, and
+  the one the Qt application this replaces is under: a slicer's users are entitled to the source
+  of the slicer they run, including anything reachable over a network. `LICENSE` is the FSF's
+  verbatim text (copied from the Qt repository's own copy rather than retyped), every source file
+  carries `SPDX-License-Identifier: AGPL-3.0-or-later`, and every crate declares
+  `license.workspace = true` with `license = "AGPL-3.0-or-later"` under `[workspace.package]`.
+- **HFW is not covered by this licence and is not part of this repository.** It stays the owner's
+  own engine, pinned here as a git dependency; `README.md` says so, and says that building this
+  application therefore needs access to that repository. Two consequences worth stating plainly
+  rather than discovering later: (1) a *distributed binary* of this application combines AGPL code
+  with HFW, and the owner — as HFW's copyright holder — is the only one who can decide what terms
+  that combination ships under; (2) CI as written has no credentials, so **if HFW's repository
+  becomes private, `.github/workflows/ci.yml` stops building** and needs a token or a vendored
+  copy. That is a decision for when HFW's visibility changes, not before.
+- Each file's SPDX line is the first line, above the module doc: `//` in Rust and WGSL, `#` under
+  the shebang in `tools/*` and `run.sh`.
+
+**Verified.** `cargo metadata --no-deps` reports `AGPL-3.0-or-later` for all five packages;
+`git grep -L SPDX-License-Identifier -- '*.rs' '*.wgsl'` is empty; `wc -l README.md` is 80.

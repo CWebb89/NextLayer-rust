@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # nl-build — this project's build commands, memory-capped.
 #
 # The machine has 16 GB and zram-only swap; a full next-layer configure/build once froze the

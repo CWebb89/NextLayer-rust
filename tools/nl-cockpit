@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """nl-cockpit — drive NextLayer-Rust by text, and photograph what it is doing.
 
 The window listens on a Unix socket (`--control`), takes one command per connection and

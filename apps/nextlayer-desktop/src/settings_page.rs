@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The settings page: what will slice the plate, 383 rows of it.
 //!
 //! The shape is the Qt application's, because it is the shape the reference slicers

@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # docs-index — one line per heading in docs/, so an agent can grep then read a range.
 #
 # `docs/DECISIONS.md` is 140 KB: reading it whole fills a context window and answers nothing

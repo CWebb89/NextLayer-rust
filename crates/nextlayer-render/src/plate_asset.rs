@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The plate's artwork: a bed picture the renderer paints onto the plate's top face.
 //!
 //! The Qt application gets this from the printer profile: `assets/bed/voron24_350_bed.png` in

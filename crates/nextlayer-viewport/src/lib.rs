@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Camera state, view presets, projection modes, screen/world conversion and the
 //! translate gizmo.
 //!

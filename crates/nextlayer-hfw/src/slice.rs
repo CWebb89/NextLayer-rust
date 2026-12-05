@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Slicing: the document on the bed, through HFW, to verified G-code.
 //!
 //! This is Stage 5 in one place. Three steps, in the order HFW wants them:

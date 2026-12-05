@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The document: the objects on the plate, the selection, and the undo history.
 
 use glam::{Mat4, Vec3};

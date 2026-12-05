@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The build plate: how big it is, and where its origin sits.
 //!
 //! The frame is the printer's own, not the viewport's: the bed spans

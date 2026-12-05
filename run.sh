@@ -1,4 +1,5 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Run NextLayer-Rust from anywhere, from a checkout that has already been built.
 #
 #   ./run.sh              launch the app

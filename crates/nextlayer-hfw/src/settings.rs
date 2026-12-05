@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The engine's settings surface, as a panel reads it, and the overrides a panel sets.
 //!
 //! HFW publishes its own settings surface — one row per setting it is expected to

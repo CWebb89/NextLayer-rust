@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reading this desktop's own preset store, so the application slices with real profiles.
 //!
 //! HFW's `Bundle` reads the Orca/PrusaSlicer preset formats (`.json`, `.ini`, `.cfg`). The

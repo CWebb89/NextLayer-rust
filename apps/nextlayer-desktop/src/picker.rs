@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! File dialogs, through the platform.
 //!
 //! GPUI-CE's Linux backend implements `prompt_for_paths` and `prompt_for_new_path`

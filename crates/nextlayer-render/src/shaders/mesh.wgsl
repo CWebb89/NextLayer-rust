@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Lit mesh: one directional light plus a sky/ground term, so no face is black.
 
 struct Globals {

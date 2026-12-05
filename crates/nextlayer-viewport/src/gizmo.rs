@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The translate gizmo: three axis handles and three plane handles.
 //!
 //! A gizmo is a 3D object whose **size is chosen so it looks the same on screen at

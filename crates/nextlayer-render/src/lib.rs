@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! wgpu rendering for the NextLayer-Rust viewport.
 //!
 //! The renderer owns pipelines, buffers and a depth texture. It does **not** own a

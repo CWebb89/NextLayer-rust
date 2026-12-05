@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Auto-orient: turn a part into the pose that needs the least support.
 //!
 //! The Qt application's `Auto-orient` (rail icon `autorenew`, hint "lowest,

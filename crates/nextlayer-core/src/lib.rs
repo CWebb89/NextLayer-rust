@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Application document state.
 //!
 //! This crate owns what the user is working on: which objects are on the plate,

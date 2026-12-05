@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! NextLayer-Rust — a standalone Rust desktop slicer.
 //!
 //! Stages 1–4B: the application shell, a wgpu viewport, a real model loaded through

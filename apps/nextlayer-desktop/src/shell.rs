@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The application shell: header, side panels, 3D viewport, status bar.
 //!
 //! The shell owns the `Document` entity and hands it to the viewport and the

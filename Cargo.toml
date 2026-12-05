@@ -13,6 +13,10 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
+# AGPL-3.0-or-later, the licence of the application this one replaces (OD-1). Orca and
+# PrusaSlicer are AGPL-3.0 too: a slicer's users are entitled to the source of the slicer
+# they run, including anything reachable over a network.
+license = "AGPL-3.0-or-later"
 
 # Dependencies — HFW above all — are optimised even in a `dev` build.
 #

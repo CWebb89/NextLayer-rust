@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The one place that talks to HFW.
 //!
 //! HFW is the slicing engine. This crate is a thin adapter: it calls HFW's **Rust**

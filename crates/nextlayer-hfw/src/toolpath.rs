@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! HFW's planned job as preview geometry: beads with a real width and a role.
 //!
 //! HFW keeps the plan as polylines with a width per vertex (`hfw_walls::Line`), and

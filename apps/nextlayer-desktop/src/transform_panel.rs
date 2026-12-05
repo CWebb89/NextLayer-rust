@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The transform panel: numeric position, rotation and scale for the selection.
 //!
 //! Every edit goes through `Document::set_placement`, so a typed number, a stepper

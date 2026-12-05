@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The toolpath preview: what the Slice panel produced, and how much of it is shown.
 //!
 //! This is its own entity because two views need it: the slice panel writes a

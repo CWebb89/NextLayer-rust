@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The mesh the document holds: flat-shaded triangles in millimetres.
 //!
 //! This type lives here, not in the HFW adapter, because the document owns the

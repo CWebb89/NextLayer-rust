@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Qt's `textPrompt`, for the one thing this application needs it for: renaming a plate.
 //!
 //! A modal card with a title, a text field (caret at the end) and an accept button. Enter

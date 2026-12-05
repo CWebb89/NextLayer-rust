@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The planned toolpath, as the renderer wants it: beads with a real width.
 //!
 //! A slicer's preview is not a line drawing. HFW plans beads whose width changes

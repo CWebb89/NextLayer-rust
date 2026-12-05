@@ -89,6 +89,7 @@ D81 | The plate options menu, Qt's five, and the lock | 2349
 D82 | A project holds every plate, its name and its lock | 2395
 D83 | The plates' furniture lies on the bed, as Qt's does | 2426
 D84 | Hygiene: no machine paths, a generated docs index, and CI | 2463
+D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2490
 
 ## `docs/ARCHITECTURE.md`
 

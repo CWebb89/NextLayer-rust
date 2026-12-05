@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! The 3D viewport: GPUI element, input handling, and the wgpu render target.
 //!
 //! This is the one file that knows about both GPUI and the GPU. Everything below it

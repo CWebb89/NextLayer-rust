@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Geometry for the first viewport: a build plate, a grid, world axes and a test
 //! cube.
 //!

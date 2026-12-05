@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // Unlit lines: bed outline, grid and axes.
 
 struct Globals {
