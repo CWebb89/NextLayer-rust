@@ -39,6 +39,8 @@ pub struct Shell {
     preview: Entity<ToolpathState>,
     /// The last thing a dialog had to say: an open failure, or where a file came from.
     notice: Option<String>,
+    /// `--save-gcode` / `--save-project`, applied on the first frame.
+    pending_saves: (Option<PathBuf>, Option<PathBuf>),
 }
 
 impl Shell {
@@ -73,7 +75,26 @@ impl Shell {
             slice,
             preview,
             notice: None,
+            pending_saves: (None, None),
         }
+    }
+
+    /// Records paths to write when the slice finishes, for the command line.
+    pub fn with_auto_saves(mut self, gcode: Option<PathBuf>, project: Option<PathBuf>) -> Self {
+        // The panel owns the save machinery, and `Shell::new` has no context to reach it
+        // with, so the paths are stashed and handed over on the first frame.
+        self.pending_saves = (gcode, project);
+        self
+    }
+
+    /// Applies [`Self::with_auto_saves`] once the shell has a context.
+    fn apply_pending_saves(&mut self, cx: &mut Context<Self>) {
+        if self.pending_saves == (None, None) {
+            return;
+        }
+        let (gcode, project) = std::mem::take(&mut self.pending_saves);
+        self.slice
+            .update(cx, |slice, _| slice.save_after_slice(gcode, project));
     }
 
     /// Asks the desktop for a file and opens it.
@@ -262,6 +283,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.apply_pending_saves(cx);
         div()
             .size_full()
             .flex()

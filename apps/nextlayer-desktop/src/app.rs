@@ -14,6 +14,8 @@ pub fn open_main_window(
     cx: &mut App,
     model: Option<PathBuf>,
     slice_on_start: bool,
+    save_gcode: Option<PathBuf>,
+    save_project: Option<PathBuf>,
 ) -> gpui::WindowHandle<Shell> {
     let options = WindowOptions::new()
         // The Wayland app id / X11 WM_CLASS: what compositor rules match on.
@@ -29,7 +31,7 @@ pub fn open_main_window(
         ))));
 
     cx.open_window(options, |_window, cx| {
-        cx.new(|cx| Shell::new(cx, model, slice_on_start))
+        cx.new(|cx| Shell::new(cx, model, slice_on_start).with_auto_saves(save_gcode, save_project))
     })
     .expect("failed to open the main window")
 }

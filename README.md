@@ -33,6 +33,9 @@ cd ~/dev/NextLayer-rust
 ./run.sh ~/dev/HFW/fixtures/cone.stl             # any stl, 3mf or obj
 ./run.sh fixtures/projects/plate-overrides.3mf   # a saved project
 ./run.sh --slice ~/dev/HFW/fixtures/cone.stl     # open and slice straight away
+# slice and write the files, no clicks (about a minute for a benchy)
+./run.sh --slice --save-gcode ~/downloads/benchy.gcode \
+         --save-project ~/downloads/benchy.3mf ~/downloads/3DBenchy.stl
 ```
 
 Controls: **middle-drag** orbits, **shift + middle-drag** pans, **wheel** zooms,

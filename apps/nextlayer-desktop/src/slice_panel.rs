@@ -100,6 +100,9 @@ pub struct SlicePanel {
     saved_path: Option<PathBuf>,
     /// Where the plate was last saved as a project, if it was.
     saved_project: Option<PathBuf>,
+    /// Paths to write as soon as a slice completes, for `--save-gcode` / `--save-project`.
+    auto_gcode: Option<PathBuf>,
+    auto_project: Option<PathBuf>,
     /// Why the last save failed, until the next attempt.
     save_error: Option<String>,
 }
@@ -186,6 +189,8 @@ impl SlicePanel {
             state: State::Idle,
             saved_path: None,
             saved_project: None,
+            auto_gcode: None,
+            auto_project: None,
             save_error: None,
         };
         panel.adopt_bed(cx);
@@ -399,19 +404,42 @@ impl SlicePanel {
         };
         let started_revision = running.started_revision;
         let cancelled = running.cancel.load(Ordering::Relaxed);
-        if let Ok(result) = &outcome {
-            // One slice, one truth: the preview and the file come from the same job.
+        let succeeded = outcome.is_ok();
+        // The state has to change before anything that reads the result runs: saves and
+        // the preview both ask `result()`, and a result the panel does not hold yet is a
+        // result nobody can write.
+        self.state = State::Done(Done {
+            result: outcome,
+            cancelled,
+            started_revision,
+        });
+
+        if succeeded && let Some(result) = self.result() {
+            // One slice, one truth: the preview and the files come from the same job.
             let toolpath = result.toolpath.clone();
             self.preview.update(cx, |preview, cx| {
                 preview.set(toolpath);
                 cx.notify();
             });
         }
-        self.state = State::Done(Done {
-            result: outcome,
-            cancelled,
-            started_revision,
-        });
+        if succeeded {
+            // Command-line saves happen here, on a finished slice, so they cannot write
+            // a partial file.
+            if let Some(path) = self.auto_gcode.take() {
+                match self.save_gcode_path(&path, cx) {
+                    // A headless run has no panel to look at, so the terminal gets the
+                    // path as well.
+                    Ok(path) => eprintln!("nextlayer: wrote {}", path.display()),
+                    Err(message) => self.save_error = Some(message),
+                }
+            }
+            if let Some(path) = self.auto_project.take() {
+                match self.save_project_path(&path, cx) {
+                    Ok(path) => eprintln!("nextlayer: wrote {}", path.display()),
+                    Err(message) => self.save_error = Some(message),
+                }
+            }
+        }
         true
     }
 
@@ -460,6 +488,13 @@ impl SlicePanel {
         let stem = self.first_object_name(cx);
         let path = gcode_path(dir, &stem);
         self.save_gcode_path(&path, cx)
+    }
+
+    /// Writes these paths as soon as a slice finishes: the command-line equivalent of
+    /// pressing the two Save buttons, so a headless run can produce files.
+    pub fn save_after_slice(&mut self, gcode: Option<PathBuf>, project: Option<PathBuf>) {
+        self.auto_gcode = gcode;
+        self.auto_project = project;
     }
 
     /// Asks the desktop where to save the plate, then writes it there.
@@ -1308,6 +1343,47 @@ mod tests {
                 .contains("slice"),
             "the panel did not explain why nothing was saved"
         );
+    }
+
+    #[test]
+    fn a_chosen_path_is_written_when_the_slice_finishes() {
+        // `--save-gcode` / `--save-project` on the command line: the files appear when
+        // the job completes, not before, and not half-written.
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document);
+
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-auto-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gcode = dir.join("named.gcode");
+        let project = dir.join("named.3mf");
+
+        window.update(|panel, _window, cx| {
+            panel.save_after_slice(Some(gcode.clone()), Some(project.clone()));
+            panel.start(cx);
+        });
+        assert!(
+            !gcode.exists(),
+            "a file was written before the slice finished"
+        );
+        wait_for_result(&mut window, Duration::from_secs(120));
+
+        assert!(gcode.exists(), "no G-code at {}", gcode.display());
+        assert!(project.exists(), "no project at {}", project.display());
+        let text = std::fs::read_to_string(&gcode).unwrap();
+        assert!(text.contains(";LAYER_CHANGE"), "the G-code looks empty");
+        assert!(
+            window.read(|panel, _| panel.save_error.is_none()),
+            "a save reported an error"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
