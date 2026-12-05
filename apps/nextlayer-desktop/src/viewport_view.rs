@@ -207,10 +207,11 @@ impl ViewportView {
             cx.notify();
             id
         });
-        if let Some(object) = self.document.read(cx).object(id) {
-            let (min, max) = object.world_bounds();
-            self.camera.frame_box(min, max);
-        }
+        // Frame the plate, not the model: a slicer's default view is the whole bed
+        // with the part on it, and the plate's axes (at its front-left corner) are
+        // part of what the user needs to see. `F` frames the selection when they ask.
+        let (min, max) = Scene::stage_bounds(bed.width_mm, bed.depth_mm);
+        self.camera.frame_box(min, max);
         self.last_error = None;
         self.scene_dirty = true;
         cx.notify();
@@ -1985,6 +1986,34 @@ mod tests {
             (min_z - 0.0).abs() < 0.01,
             "the model does not rest on the bed: min z {min_z}"
         );
+    }
+
+    #[test]
+    fn importing_keeps_the_whole_plate_in_view() {
+        let (_dir, path) = write_corner_cube();
+        let (_app, mut window, _document) = open_viewport();
+        load(&mut window, &path).expect("cube should load");
+
+        let (width, height, camera) = window.read(|view, _| {
+            (
+                view.canvas_size().unwrap().0,
+                view.canvas_size().unwrap().1,
+                view.camera(),
+            )
+        });
+        for corner in [
+            glam::Vec3::new(0.0, 0.0, 0.0),
+            glam::Vec3::new(220.0, 220.0, 0.0),
+        ] {
+            let screen = camera.world_to_screen(corner, width, height);
+            let inside = screen.is_some_and(|point| {
+                (0.0..=width).contains(&point.x) && (0.0..=height).contains(&point.y)
+            });
+            assert!(
+                inside,
+                "plate corner {corner:?} is not on screen after import (got {screen:?})"
+            );
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── main.rs                   entry point, quit-on-last-window
 ├── app.rs                    window options (title, app id, 1280x800 centred)
 ├── model.rs                  load a file through HFW -> name + mesh
+├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── shell.rs                  header / Objects | viewport | Transform / status bar
 ├── transform_panel.rs        numeric position/rotation/scale fields (entity)
 └── viewport_view.rs          the 3D panel: GPU context, gizmo drag, paint_surface
@@ -132,6 +133,32 @@ left press
 Typed numbers and stepper buttons call the same `Document::set_placement`, so the
 panel, the gizmo and (Stage 5) HFW's `Plate::set_placement` see one transform per
 object and one undo entry per edit.
+
+### Slicing from the panel (Stage 5B)
+
+```
+[Slice] ──► SlicePanel::start(cx)
+              ├─ document.clone() + document.revision()      the snapshot
+              ├─ std::thread("nextlayer-slice")
+              │    └─ slice_document_with_progress(snapshot, profile, |n, total| !cancel)
+              │         └─ mpsc::Sender<Result<SliceResult, String>>
+              └─ cx.spawn: 120 ms ticker -> SlicePanel::poll -> panel shows the result
+```
+
+- **Off the UI thread.** The job is plain CPU work, so it runs on its own OS
+  thread; the window keeps drawing while HFW plans.
+- **Snapshot semantics.** The thread owns a clone of the document. The panel keeps
+  the revision it started from and compares it live: any edit after the slice marks
+  the result **stale** in the status bar instead of pretending it describes the
+  plate on screen.
+- **One wake-up.** Nothing notifies the panel when the thread finishes, so a
+  foreground task ticks every 120 ms, polls the channel and repaints.
+- **Progress is HFW's granularity**: one callback per object. With one object there
+  is nothing to report between start and finish, so the panel shows elapsed seconds.
+  Cancel takes effect between objects (see `DECISIONS.md` D32).
+- **Saving writes exactly the verified text**: `Save G-code` writes
+  `$XDG_DOWNLOAD_DIR/<stem>.gcode` (else `~/Downloads`), the same bytes the report
+  was computed from.
 
 ### Slicing, from the document to verified G-code (Stage 5A)
 
@@ -253,11 +280,11 @@ is safe Rust.
 
 ## Verification today
 
-- **138 tests** (`cargo test --workspace`): bed/document/placement/undo (24),
+- **151 tests** (`cargo test --workspace`): bed/document/placement/undo (25),
   camera/presets/projection/picking/gizmo and bed-drag maths (45), scene and GPU
-  layout (18), HFW import + unit conversion + slicing and G-code verification (15),
-  GPUI input, shortcuts, selection, gizmo drag, body drag, edit keys, import
-  placement and numeric fields (36).
+  layout (19), HFW import + unit conversion + slicing, progress, cancellation and
+  G-code verification (18), GPUI input, shortcuts, selection, gizmo drag, body drag,
+  edit keys, import placement, numeric fields and the slice panel (44).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a

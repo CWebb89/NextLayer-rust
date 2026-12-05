@@ -17,6 +17,14 @@ pub const TEST_CUBE_MM: f32 = 30.0;
 /// them and the viewport looks like it has no axes at all.
 pub const AXIS_LENGTH_MM: f32 = 60.0;
 
+/// How far above the bed the axes are drawn, in millimetres.
+///
+/// The plate's origin corner is where the bed outline's two edges meet, and the
+/// axes run along exactly those lines. At the same depth the outline wins the depth
+/// test and the axes disappear — a bug you only see in pixels, because the geometry
+/// is right. 0.05 mm is invisible at bed scale and enough to win.
+pub const AXIS_LIFT_MM: f32 = 0.05;
+
 const BED_COLOR: [f32; 3] = [0.42, 0.45, 0.50];
 const GRID_COLOR: [f32; 3] = [0.20, 0.22, 0.26];
 const GRID_MAJOR_COLOR: [f32; 3] = [0.30, 0.33, 0.38];
@@ -211,11 +219,12 @@ impl Scene {
         }
     }
 
-    /// X, Y and Z axes from the origin.
+    /// X, Y and Z axes from the plate's origin corner, lifted clear of the bed.
     pub fn push_axes(&mut self, length_mm: f32) {
-        self.push_line([0.0, 0.0, 0.0], [length_mm, 0.0, 0.0], AXIS_X_COLOR);
-        self.push_line([0.0, 0.0, 0.0], [0.0, length_mm, 0.0], AXIS_Y_COLOR);
-        self.push_line([0.0, 0.0, 0.0], [0.0, 0.0, length_mm], AXIS_Z_COLOR);
+        let z = AXIS_LIFT_MM;
+        self.push_line([0.0, 0.0, z], [length_mm, 0.0, z], AXIS_X_COLOR);
+        self.push_line([0.0, 0.0, z], [0.0, length_mm, z], AXIS_Y_COLOR);
+        self.push_line([0.0, 0.0, z], [0.0, 0.0, length_mm], AXIS_Z_COLOR);
     }
 
     fn push_line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 3]) {
@@ -478,9 +487,33 @@ mod tests {
         for axis in 0..3 {
             let mut end = [0.0_f32; 3];
             end[axis] = AXIS_LENGTH_MM;
+            end[2] = if axis == 2 {
+                AXIS_LENGTH_MM
+            } else {
+                AXIS_LIFT_MM
+            };
             assert!(
                 scene.lines.iter().any(|v| v.position == end),
-                "axis {axis} does not reach {AXIS_LENGTH_MM} mm"
+                "axis {axis} does not reach {end:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_axes_sit_just_above_the_bed_so_its_edges_cannot_hide_them() {
+        // The bed outline runs along x = 0 and y = 0, which is exactly where the X
+        // and Y axes are. Same depth means the outline wins and the axes vanish, so
+        // the axes are lifted a hair. This test is the reason that constant exists.
+        let mut scene = Scene::default();
+        scene.push_bed(220.0, 220.0);
+        let bed_vertices = scene.lines.len();
+        let bed_z = scene.lines[0].position[2];
+        scene.push_axes(AXIS_LENGTH_MM);
+        for vertex in &scene.lines[bed_vertices..] {
+            assert!(
+                vertex.position[2] > bed_z,
+                "an axis vertex is level with the bed: {:?}",
+                vertex.position
             );
         }
     }

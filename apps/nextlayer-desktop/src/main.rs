@@ -9,6 +9,7 @@
 mod app;
 mod model;
 mod shell;
+mod slice_panel;
 mod transform_panel;
 mod viewport_view;
 

@@ -139,6 +139,12 @@ pub struct Document {
     /// The plate the objects sit on. Printer state, not an edit: it comes from the
     /// profile, so changing it is not something undo should reverse.
     bed: Bed,
+    /// Bumped by every applied, undone or redone command.
+    ///
+    /// A slice runs on a snapshot; comparing this counter when the result comes back
+    /// says whether the plate still matches what was sliced, without holding a lock
+    /// on the document for the length of a slice.
+    revision: u64,
 }
 
 impl Document {
@@ -291,6 +297,7 @@ impl Document {
         };
         self.revert(&command);
         self.redo.push(command);
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
@@ -301,6 +308,7 @@ impl Document {
         };
         self.reapply(&command);
         self.undo.push(command);
+        self.revision = self.revision.wrapping_add(1);
         true
     }
 
@@ -319,11 +327,17 @@ impl Document {
         self.undo.last().map(Command::label)
     }
 
+    /// How many edits the document has seen. Selection changes do not count.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Records a command and applies it, dropping any redo history.
     fn apply(&mut self, command: Command) {
         self.redo.clear();
         self.reapply(&command);
         self.undo.push(command);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn reapply(&mut self, command: &Command) {
@@ -585,6 +599,23 @@ mod tests {
             0,
             "a new edit must invalidate the redo branch"
         );
+    }
+
+    #[test]
+    fn the_revision_counts_edits_but_not_selection() {
+        let (mut document, id) = document_with_cube();
+        let after_add = document.revision();
+        assert!(after_add > 0, "adding is an edit");
+
+        document.select(Some(id));
+        assert_eq!(document.revision(), after_add, "selecting is not an edit");
+
+        document.nudge_selected(Axis::X, 1.0);
+        assert_eq!(document.revision(), after_add + 1);
+        document.undo();
+        assert_eq!(document.revision(), after_add + 2);
+        document.redo();
+        assert_eq!(document.revision(), after_add + 3);
     }
 
     #[test]

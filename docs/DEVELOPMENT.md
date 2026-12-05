@@ -37,31 +37,44 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **138** — `nextlayer-core` (bed, document, placement,
-undo) 24, `nextlayer-viewport` (camera, projection, picking, gizmo and bed-drag
-maths) 45, `nextlayer-render` (scene, GPU layout) 18, `nextlayer-hfw` (import,
-units, slicing, G-code verification) 15, and `nextlayer-desktop` (GPUI input,
-shortcuts, selection, gizmo drag, body drag, edit keys, bed following, import
-placement) 28 plus its transform panel 8.
+Expected test count today: **151** — `nextlayer-core` (bed, document, placement,
+undo, revision) 25, `nextlayer-viewport` (camera, projection, picking, gizmo and
+bed-drag maths) 45, `nextlayer-render` (scene, GPU layout) 19, `nextlayer-hfw`
+(import, units, slicing, progress, cancellation, G-code verification) 18, and
+`nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo drag, body drag, edit
+keys, bed following, import placement, slice panel) 36 plus its transform panel 8.
 
 The `nextlayer-hfw` suite takes ~20 s because six of its tests really slice: HFW's
 cost is roughly triangles x layers. They use this repository's `fixtures/`
 (checked in from HFW, see `fixtures/README.md`), so the gate needs no neighbouring
 checkout — only the pinned HFW revision, which Cargo fetches from GitHub.
 
-## Slicing by hand today
+## Slicing by hand
 
-There is no Slice button yet (Stage 5B). To exercise the slicing path, run that
-crate's tests with output:
+1. `./run.sh ~/dev/HFW/fixtures/cone.stl` — the cone lands centred on the bed.
+2. Right panel, **Slice**: the status bar counts seconds. The window keeps
+   responding (orbit works while it runs — that is the point of the thread).
+3. When it finishes the panel shows `N layers · X.XX m filament · ~M min`, HFW's
+   verdict (`verified: … layers, … moves, … warnings`), and the slice time.
+4. **Save G-code** writes `~/Downloads/cone.gcode` (or `$XDG_DOWNLOAD_DIR`) and the
+   panel prints the path. `head -20` on that file shows HFW's header.
+5. Move the object after slicing: the status bar says
+   `… — stale: the plate changed since this slice`. That is the intended behaviour,
+   not a bug.
+6. **Cancel** stops the job between objects. With one object it cannot interrupt
+   that object's planning (HFW's progress granularity); it prevents the file being
+   written.
+
+The profile is the demo bundle in `fixtures/bundle` (`Demo Klipper 220` / `0.20mm
+Demo` / `Demo PLA`). Point `NEXTLAYER_BUNDLE` at another bundle directory to slice
+with different presets; profile *selection* is Stage 7.
+
+Headless alternative, for the same code path without the window:
 
 ```fish
-cd ~/dev/NextLayer-rust
 cargo test -p nextlayer-hfw slice:: -- --nocapture
+cargo test -p nextlayer-desktop slice_panel
 ```
-
-Expected: nine slice tests pass, the fastest a couple of seconds, the real-model one
-~6 s. A failure message from HFW's verifier means the engine disagrees with its own
-output — that is a genuine finding, not a flaky test.
 
 ## Manual verification (what "it works" looks like)
 
@@ -190,10 +203,13 @@ EOF
 
 ## Known state
 
-- Stages 1–4B complete: shell, viewport, camera controls, model import through
-  HFW, selection, translate gizmo, numeric transform fields, snapping, undo/redo.
+- Stages 1–5B complete: shell, viewport, camera controls, model import through
+  HFW, selection, translate gizmo and bed drag, numeric transform fields, snapping,
+  undo/redo, and slicing through HFW to verified G-code saved as a file.
 - Translate is the only gizmo mode; rotation and scale are numeric fields.
-- Still missing: slicing, toolpaths, project files, multiple plates, settings UI.
+- Slicing uses the demo preset bundle in `fixtures/bundle`; profile selection, a
+  file dialog for saving, toolpath preview and project files are still missing.
+- Cancel stops between objects, not mid-object (HFW's progress granularity).
 - `Cargo.lock` is kept (binary workspace): versions are deliberate.
 - The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is
   pinned by git revision, so a clone needs no neighbouring checkout; the slicing

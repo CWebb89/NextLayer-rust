@@ -534,3 +534,52 @@ vendored, and the copies keep the gate runnable on a clone.
 
 Cost: two places to update if HFW's fixtures change deliberately, and a rev bump is
 a deliberate act (`cargo update` plus the full gate) rather than automatic.
+
+## D32 — The Slice button: a thread, a snapshot, and a verifier's verdict
+
+`SlicePanel` owns the interaction. `start` clones the document, records
+`Document::revision()`, and spawns `std::thread::Builder::new().name("nextlayer-slice")`
+running `slice_document_with_progress`. The result comes back on an `mpsc` channel;
+a foreground task ticks every 120 ms, polls it and repaints.
+
+Why a plain thread rather than `background_executor().spawn`: the work is CPU with
+no async I/O, it must not be able to starve the foreground executor, and a channel
+means the UI never holds a reference to anything the thread owns.
+
+Why the revision: a result describes a snapshot. `is_stale(cx)` compares the
+document's revision *now* with the one the job started from, so moving an object
+after a slice marks the file stale immediately (not only when the edit happened
+mid-job). The status bar says "stale: the plate changed since this slice".
+
+Cancellation is honest about its granularity: HFW calls the progress callback once
+per object, so a cancel lands **between objects**. With one object on the plate the
+button cannot interrupt the planning it is watching; it stops the job before G-code
+is written (HFW returns `Cancelled`, no partial file). Finer cancellation needs a
+hook inside HFW's planner — a change to that repository, not something to fake here.
+Tested both ways: HFW-level (`cancelling_stops_the_job_and_returns_no_gcode`) and
+panel-level (`cancelling_never_leaves_the_panel_stuck`).
+
+Saving: `Save G-code` writes `$XDG_DOWNLOAD_DIR/<stem>.gcode`, else
+`~/Downloads`, and shows the path. No file dialog yet (that is a platform picker and
+belongs with project files, Stage 7); the write is a pure function of the verified
+text, which is why the test compares the file byte-for-byte with the result.
+
+The profile is the bundle shipped under `fixtures/bundle`, resolved at startup
+(`NEXTLAYER_BUNDLE` overrides the directory). Real profile selection needs the
+settings UI; the panel shows which profile a slice used, and the result carries its
+numbers, so a file can still be explained after the fact.
+
+## D33 — The axes are drawn 0.05 mm above the bed
+
+With the bed frame adopted (D30) the axes start at the plate's origin corner, which
+is exactly where the bed outline's two edges meet and where the X/Y axes run. At the
+same depth the outline wins the depth test and the axes disappear: the pixels showed
+the bed, the grid and the model, and not one axis vertex, while the geometry was
+provably right.
+
+`AXIS_LIFT_MM = 0.05` lifts them clear. Invisible at bed scale, and a test asserts
+every axis vertex is above the bed plane, so the fix cannot be undone by a tidy-up
+that "removes a magic number".
+
+Cost: the axes are no longer coplanar with the plate, which matters if something
+later does exact plane maths on them. Nothing does.

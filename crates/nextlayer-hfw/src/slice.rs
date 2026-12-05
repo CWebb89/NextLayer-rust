@@ -29,7 +29,10 @@ use nextlayer_core::{Document, ModelMesh, Object};
 
 /// Everything a slice needs that is not geometry: the printer, the process and the
 /// material, resolved from a preset bundle.
-#[derive(Debug)]
+///
+/// Cloned into the worker thread: a slice holds a profile of its own, so changing
+/// the selected profile cannot reach a slice that is already running.
+#[derive(Clone, Debug)]
 pub struct Profile {
     config: PrinterConfig,
     settings: Settings,
@@ -91,6 +94,20 @@ impl Profile {
         self.config.layer_height
     }
 
+    /// How to name this profile in the interface: machine / process / material.
+    pub fn label(&self) -> String {
+        format!(
+            "{} · {:.2} mm layers · infill {:.0}%",
+            self.config.name,
+            self.config.layer_height,
+            self.settings
+                .infill
+                .as_ref()
+                .map(|infill| infill.density * 100.0)
+                .unwrap_or(0.0)
+        )
+    }
+
     /// Print sequence, as the profile asks for it.
     pub fn order(&self) -> PlateOrder {
         match self.config.print_sequence {
@@ -136,6 +153,21 @@ impl SliceResult {
     /// True when HFW's verification found nothing to complain about.
     pub fn is_verified(&self) -> bool {
         self.report.errors.is_empty()
+    }
+
+    /// One line about the check itself, for a panel that has room for more than a
+    /// summary but not for a table.
+    pub fn verification(&self) -> String {
+        if self.is_verified() {
+            format!(
+                "verified: {} layers, {} moves, {} warnings",
+                self.report.layers,
+                self.report.moves,
+                self.report.warnings.len()
+            )
+        } else {
+            format!("HFW rejected the file: {}", self.report.errors.join("; "))
+        }
     }
 }
 
@@ -272,15 +304,36 @@ pub fn plate_from_document(
 
 /// Slices the document and writes verified G-code.
 pub fn slice_document(document: &Document, profile: &Profile) -> Result<SliceResult, SliceError> {
+    slice_document_with_progress(document, profile, |_, _| true)
+}
+
+/// Slices the document, reporting progress and stopping when the caller says so.
+///
+/// `progress` is called before each object is planned, with the number planned so
+/// far and how many there are. Returning `false` stops the job and yields
+/// [`SliceError::Plate`]`(PlateError::Cancelled)`: a partial job is never written,
+/// so a cancelled slice cannot become a file by accident.
+///
+/// The granularity is HFW's: one call per object, not per layer. That means a
+/// cancel takes effect between objects — with one object on the plate it lands
+/// after that object has been planned, not in the middle of it. Anything finer
+/// needs a hook inside HFW's planner, which is a change to that repository rather
+/// than something to fake here.
+pub fn slice_document_with_progress(
+    document: &Document,
+    profile: &Profile,
+    progress: impl FnMut(usize, usize) -> bool,
+) -> Result<SliceResult, SliceError> {
     let started = Instant::now();
     let Some(plate) = plate_from_document(document, profile.settings())? else {
         return Err(SliceError::Empty);
     };
-    let job = plate.slice_using(
+    let job = plate.slice_using_with_progress(
         profile.settings(),
         profile.first_layer_height_mm(),
         profile.layer_height_mm(),
         profile.order(),
+        progress,
     )?;
     if job.layers.is_empty() {
         return Err(SliceError::Empty);
@@ -548,6 +601,58 @@ mod tests {
         assert!(
             message.contains("bed") || message.contains("outline"),
             "unexpected error: {message}"
+        );
+    }
+
+    #[test]
+    fn the_profile_label_names_the_machine_and_the_layer_height() {
+        let label = demo_profile().label();
+        assert!(label.contains("Demo Klipper 220"), "label was {label}");
+        assert!(label.contains("0.20 mm"), "label was {label}");
+    }
+
+    #[test]
+    fn progress_counts_the_objects_from_zero() {
+        let profile = demo_profile();
+        let mut document = Document::new();
+        let first = document.add("a.stl", short_cube());
+        document.set_placement(first, on_demo_bed());
+        let second = document.add("b.stl", short_cube());
+        document.set_placement(
+            second,
+            Placement::translated(glam::Vec3::new(160.0, 160.0, 0.0)),
+        );
+
+        let mut calls = Vec::new();
+        let result = slice_document_with_progress(&document, &profile, |planned, total| {
+            calls.push((planned, total));
+            true
+        })
+        .expect("two cubes should slice");
+
+        assert_eq!(calls, vec![(0, 2), (1, 2)], "progress calls were {calls:?}");
+        assert!(result.layers > 0);
+        assert!(result.is_verified(), "errors: {:?}", result.report.errors);
+    }
+
+    #[test]
+    fn cancelling_stops_the_job_and_returns_no_gcode() {
+        // HFW's granularity is one call per object, so a cancel is visible as
+        // "cancelled" rather than as a partial file.
+        let profile = demo_profile();
+        let (mut document, _) = document_with(short_cube(), on_demo_bed());
+        let second = document.add("second.stl", short_cube());
+        document.set_placement(
+            second,
+            Placement::translated(glam::Vec3::new(160.0, 160.0, 0.0)),
+        );
+
+        let error = slice_document_with_progress(&document, &profile, |_, _| false)
+            .expect_err("cancelling must not produce a result");
+        assert!(matches!(error, SliceError::Plate(_)), "got {error:?}");
+        assert!(
+            error.to_string().to_lowercase().contains("cancel"),
+            "error was {error}"
         );
     }
 

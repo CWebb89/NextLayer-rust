@@ -13,6 +13,7 @@ use gpui::{
 
 use nextlayer_core::{Document, ObjectId};
 
+use crate::slice_panel::SlicePanel;
 use crate::transform_panel::TransformPanel;
 use crate::viewport_view::ViewportView;
 
@@ -32,6 +33,7 @@ pub struct Shell {
     document: Entity<Document>,
     viewport: Entity<ViewportView>,
     panel: Entity<TransformPanel>,
+    slice: Entity<SlicePanel>,
 }
 
 impl Shell {
@@ -39,6 +41,7 @@ impl Shell {
         let document = cx.new(|_| Document::new());
         let viewport = cx.new(|cx| ViewportView::new(cx, document.clone()));
         let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
+        let slice = cx.new(|cx| SlicePanel::new(cx, document.clone()));
 
         if let Some(path) = model {
             viewport.update(cx, |viewport, cx| {
@@ -55,6 +58,7 @@ impl Shell {
             document,
             viewport,
             panel,
+            slice,
         }
     }
 
@@ -152,6 +156,7 @@ impl Shell {
             .map(|label| format!("undo {label}"))
             .unwrap_or_else(|| "no history".to_string());
         let status = self.viewport.read(cx).status_text(cx);
+        let slicing = self.slice.read(cx).status_text(cx);
         div()
             .h(px(STATUS_H))
             .flex()
@@ -168,6 +173,7 @@ impl Shell {
                     .flex()
                     .gap_4()
                     .child(status)
+                    .child(slicing)
                     .child(format!("Plate: {objects}"))
                     .child(format!("Undo: {undo} · Redo: {redo} ({next_undo})")),
             )
@@ -212,7 +218,8 @@ impl Render for Shell {
                             .bg(rgb(PANEL_BG))
                             .border_l_1()
                             .border_color(rgb(BORDER))
-                            .child(self.panel.clone()),
+                            .child(self.panel.clone())
+                            .child(self.slice.clone()),
                     ),
             )
             .child(self.status_bar(cx))

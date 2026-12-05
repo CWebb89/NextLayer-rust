@@ -1,0 +1,690 @@
+//! The Slice panel: plan the document with HFW, off the UI thread.
+//!
+//! Three rules from the brief shape this file:
+//!
+//! 1. **Never slice on the UI thread.** A 20 mm cone at 0.20 mm is ~20 s of CPU. The
+//!    job runs on its own OS thread and reports back through a channel, so the
+//!    window keeps drawing and the camera keeps orbiting while it works.
+//! 2. **A slice works on a snapshot.** The document is cloned before the thread
+//!    starts, so edits made while slicing cannot half-apply to the job. The
+//!    document's revision counter is compared when the result arrives; if it moved,
+//!    the result is marked stale rather than presented as if it described the plate
+//!    on screen.
+//! 3. **The verifier decides, not the writer.** The result carries HFW's own
+//!    `VerifyReport`, and the panel shows its verdict. Saving writes exactly the
+//!    text that was verified.
+//!
+//! Progress granularity is HFW's: one callback per object. With one object on the
+//! plate there is nothing between "started" and "done" to report, so the panel shows
+//! elapsed time instead of pretending to know how far along the planner is.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Task, Window, div, rgb,
+};
+use nextlayer_core::Document;
+use nextlayer_hfw::slice::{Profile, SliceResult, slice_document_with_progress};
+
+/// How often the running panel looks for a result, in milliseconds.
+const TICK_MS: u64 = 120;
+
+const TEXT: u32 = 0xe6e8ec;
+const TEXT_DIM: u32 = 0x9aa2af;
+const BUTTON_BG: u32 = 0x23272f;
+const BUTTON_ACTIVE_BG: u32 = 0x35507a;
+const BORDER: u32 = 0x2b2f38;
+const ERROR_TEXT: u32 = 0xe07a7a;
+const OK_TEXT: u32 = 0x76d08a;
+
+/// Preset names inside the bundle this application ships with.
+pub const DEFAULT_MACHINE: &str = "Demo Klipper 220";
+pub const DEFAULT_PROCESS: &str = "0.20mm Demo";
+pub const DEFAULT_FILAMENT: &str = "Demo PLA";
+
+/// The preset bundle to slice with until the settings UI exists (Stage 7).
+///
+/// The repository ships HFW's demo bundle under `fixtures/bundle`, which is where a
+/// build from a checkout finds it. `NEXTLAYER_BUNDLE` overrides the directory; the
+/// preset names stay the demo ones until profile selection is a real feature.
+pub fn default_bundle() -> PathBuf {
+    match std::env::var_os("NEXTLAYER_BUNDLE") {
+        Some(dir) => PathBuf::from(dir),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle"),
+    }
+}
+
+pub struct SlicePanel {
+    document: Entity<Document>,
+    /// The profile to slice with, or why it could not be loaded.
+    profile: Result<Profile, String>,
+    state: State,
+    /// Where the last result was written, if it was saved.
+    saved_path: Option<PathBuf>,
+    /// Why the last save failed, until the next attempt.
+    save_error: Option<String>,
+}
+
+enum State {
+    Idle,
+    Running(Running),
+    Done(Done),
+}
+
+struct Running {
+    progress: Arc<Progress>,
+    cancel: Arc<AtomicBool>,
+    rx: Receiver<Result<SliceResult, String>>,
+    started: Instant,
+    started_revision: u64,
+    /// Keeps the repaint ticker alive; dropping it stops the ticker.
+    _ticker: Task<()>,
+}
+
+impl Running {
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn objects(&self) -> (u32, u32) {
+        (
+            self.progress.planned.load(Ordering::Relaxed),
+            self.progress.total.load(Ordering::Relaxed),
+        )
+    }
+}
+
+#[derive(Default)]
+struct Progress {
+    planned: AtomicU32,
+    total: AtomicU32,
+}
+
+struct Done {
+    result: Result<SliceResult, String>,
+    cancelled: bool,
+    /// The document revision the slice was started from. Compared live, so a result
+    /// turns stale the moment the plate changes, not only while the job ran.
+    started_revision: u64,
+}
+
+impl SlicePanel {
+    /// Builds the panel and resolves the profile from the shipped bundle.
+    pub fn new(_cx: &mut Context<Self>, document: Entity<Document>) -> Self {
+        let profile = Profile::from_bundle(
+            default_bundle(),
+            DEFAULT_MACHINE,
+            DEFAULT_PROCESS,
+            DEFAULT_FILAMENT,
+        )
+        .map_err(|error| error.to_string());
+        Self::with_profile(document, profile)
+    }
+
+    /// A panel that slices with an already-resolved profile, for the tests.
+    fn with_profile(document: Entity<Document>, profile: Result<Profile, String>) -> Self {
+        Self {
+            document,
+            profile,
+            state: State::Idle,
+            saved_path: None,
+            save_error: None,
+        }
+    }
+
+    /// The profile the panel will slice with, for the panel and the status bar.
+    pub fn profile_label(&self) -> String {
+        match &self.profile {
+            Ok(profile) => profile.label(),
+            Err(error) => format!("no profile: {error}"),
+        }
+    }
+
+    /// Starts a slice on a snapshot of the document.
+    ///
+    /// Does nothing when a slice is already running; an empty plate or an unloadable
+    /// profile becomes a message in the panel rather than a job.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        if self.is_running() {
+            return;
+        }
+        let Ok(profile) = self.profile.clone() else {
+            return;
+        };
+        let (document, revision) = {
+            let document = self.document.read(cx);
+            if document.objects().is_empty() {
+                self.state = State::Done(Done {
+                    result: Err("nothing to slice: the plate is empty".to_string()),
+                    cancelled: false,
+                    started_revision: document.revision(),
+                });
+                cx.notify();
+                return;
+            }
+            (document.clone(), document.revision())
+        };
+
+        let (tx, rx) = mpsc::channel();
+        let progress = Arc::new(Progress::default());
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        {
+            let progress = progress.clone();
+            let cancel = cancel.clone();
+            // A plain OS thread on purpose: this is CPU work with no async I/O, and
+            // it must not be able to block the foreground executor.
+            std::thread::Builder::new()
+                .name("nextlayer-slice".to_string())
+                .spawn(move || {
+                    let report =
+                        slice_document_with_progress(&document, &profile, |planned, total| {
+                            progress.planned.store(planned as u32, Ordering::Relaxed);
+                            progress.total.store(total as u32, Ordering::Relaxed);
+                            !cancel.load(Ordering::Relaxed)
+                        })
+                        .map_err(|error| error.to_string());
+                    // The receiver is gone if the panel was closed; nothing to do then.
+                    let _ = tx.send(report);
+                })
+                .expect("spawning the slice thread");
+        }
+
+        // The ticker is the panel's only wake-up: nothing else notifies it when the
+        // background thread finishes.
+        let executor = cx.background_executor().clone();
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                executor.timer(Duration::from_millis(TICK_MS)).await;
+                let finished = this
+                    .update(cx, |panel, cx| {
+                        let finished = panel.poll(cx);
+                        cx.notify();
+                        finished
+                    })
+                    .unwrap_or(true);
+                if finished {
+                    break;
+                }
+            }
+        });
+
+        self.saved_path = None;
+        self.save_error = None;
+        self.state = State::Running(Running {
+            progress,
+            cancel,
+            rx,
+            started: Instant::now(),
+            started_revision: revision,
+            _ticker: ticker,
+        });
+        cx.notify();
+    }
+
+    /// Asks the job to stop. It lands between objects, not mid-object (HFW's
+    /// granularity), so the panel stays in `Running` until the job answers.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let State::Running(running) = &self.state {
+            running.cancel.store(true, Ordering::Relaxed);
+            cx.notify();
+        }
+    }
+
+    /// Collects the result if it has arrived. Returns whether the job is over.
+    pub fn poll(&mut self, cx: &App) -> bool {
+        let State::Running(running) = &self.state else {
+            return true;
+        };
+        let outcome = match running.rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("the slice thread died".to_string()),
+        };
+        let started_revision = running.started_revision;
+        let cancelled = running.cancel.load(Ordering::Relaxed);
+        let _ = cx;
+        self.state = State::Done(Done {
+            result: outcome,
+            cancelled,
+            started_revision,
+        });
+        true
+    }
+
+    /// The result of the last slice, if it produced one.
+    pub fn result(&self) -> Option<&SliceResult> {
+        match &self.state {
+            State::Done(done) => done.result.as_ref().ok(),
+            _ => None,
+        }
+    }
+
+    /// True when a slice is running right now.
+    pub fn is_running(&self) -> bool {
+        matches!(self.state, State::Running(_))
+    }
+
+    /// True when the plate or its profile has changed since the last result.
+    ///
+    /// A slice describes a snapshot. Once the document moves on, the result is still
+    /// real, but it is no longer the file this plate would print — and saying so is
+    /// the difference between a tool and a trap.
+    pub fn is_stale(&self, cx: &App) -> bool {
+        match &self.state {
+            State::Done(done) => self.document.read(cx).revision() != done.started_revision,
+            _ => false,
+        }
+    }
+
+    /// Writes the verified G-code for the design on the plate and returns the path.
+    ///
+    /// The text written is exactly the text HFW's verifier accepted: no
+    /// post-processing here, so the file on disk is the file that was checked.
+    pub fn save_gcode(&mut self, cx: &App) -> Result<PathBuf, String> {
+        let dir = download_dir();
+        self.save_to(&dir, cx)
+    }
+
+    /// Saves into an explicit directory, which is what the tests use.
+    pub fn save_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+        let Some(result) = self.result() else {
+            return Err("nothing to save: slice the plate first".to_string());
+        };
+        let stem = self
+            .document
+            .read(cx)
+            .objects()
+            .first()
+            .map(|object| object.name.clone())
+            .unwrap_or_else(|| "design".to_string());
+        let path = gcode_path(dir, &stem);
+        std::fs::write(&path, &result.gcode)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        self.saved_path = Some(path.clone());
+        self.save_error = None;
+        Ok(path)
+    }
+
+    /// One line for the shell's status bar.
+    pub fn status_text(&self, cx: &App) -> String {
+        match &self.state {
+            State::Idle => "Ready to slice".to_string(),
+            State::Running(running) => {
+                let (planned, total) = running.objects();
+                let seconds = running.elapsed().as_secs_f32();
+                if total > 1 {
+                    format!("Slicing… object {planned}/{total} · {seconds:.0} s")
+                } else {
+                    format!("Slicing… {seconds:.0} s")
+                }
+            }
+            State::Done(done) => match &done.result {
+                Err(error) if done.cancelled => format!("Slice cancelled ({error})"),
+                Err(error) => format!("Slice failed: {error}"),
+                Ok(_) if self.is_stale(cx) => format!(
+                    "{} — stale: the plate changed since this slice",
+                    match &done.result {
+                        Ok(result) => result.summary(),
+                        Err(_) => String::new(),
+                    }
+                ),
+                Ok(result) => result.summary(),
+            },
+        }
+    }
+}
+
+/// Where saved G-code goes: `$XDG_DOWNLOAD_DIR`, else `~/Downloads`, else the
+/// working directory.
+pub fn download_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        return PathBuf::from(dir);
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join("Downloads");
+    }
+    PathBuf::from(".")
+}
+
+/// The file a design is saved as: the model's stem with `.gcode`.
+pub fn gcode_path(dir: &Path, name: &str) -> PathBuf {
+    let stem = Path::new(name)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|stem| !stem.trim().is_empty())
+        .unwrap_or_else(|| "design".to_string());
+    dir.join(format!("{stem}.gcode"))
+}
+
+/// One clickable chip, same look as the viewport toolbar.
+fn chip(label: &'static str, enabled: bool) -> impl IntoElement {
+    div()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(if enabled { BUTTON_ACTIVE_BG } else { BUTTON_BG }))
+        .text_color(rgb(if enabled { TEXT } else { TEXT_DIM }))
+        .text_xs()
+        .cursor_pointer()
+        .child(label)
+}
+
+impl Render for SlicePanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let running = self.is_running();
+        let can_save = self.result().is_some();
+        let status = self.status_text(cx);
+        let profile = self.profile_label();
+
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child("Slice"))
+            .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(profile))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("slice-run")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.start(cx);
+                            }))
+                            .child(chip("Slice", !running)),
+                    )
+                    .child(
+                        div()
+                            .id("slice-cancel")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.cancel(cx);
+                            }))
+                            .child(chip("Cancel", running)),
+                    )
+                    .child(
+                        div()
+                            .id("slice-save")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                if let Err(message) = this.save_gcode(cx) {
+                                    this.save_error = Some(message);
+                                }
+                                cx.notify();
+                            }))
+                            .child(chip("Save G-code", can_save)),
+                    ),
+            )
+            .child(div().text_xs().text_color(rgb(TEXT)).child(status));
+
+        if let State::Done(done) = &self.state {
+            match &done.result {
+                Ok(result) => {
+                    column = column
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(if result.is_verified() {
+                                    OK_TEXT
+                                } else {
+                                    ERROR_TEXT
+                                }))
+                                .child(result.verification()),
+                        )
+                        .child(div().text_xs().text_color(rgb(TEXT_DIM)).child(format!(
+                            "{:.1} m filament · ~{:.0} min · sliced in {:.0} ms",
+                            result.filament_mm / 1000.0,
+                            result.est_seconds / 60.0,
+                            result.elapsed_ms
+                        )));
+                }
+                Err(error) => {
+                    column = column.child(div().text_xs().text_color(rgb(ERROR_TEXT)).child(
+                        if done.cancelled {
+                            "cancelled — no file was written".to_string()
+                        } else {
+                            error.clone()
+                        },
+                    ));
+                }
+            }
+        }
+
+        if let Some(path) = &self.saved_path {
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(OK_TEXT))
+                    .child(format!("saved to {}", path.display())),
+            );
+        }
+        if let Some(error) = &self.save_error {
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(ERROR_TEXT))
+                    .child(error.clone()),
+            );
+        }
+
+        column
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestApp;
+    use nextlayer_core::{ModelMesh, Placement};
+    use std::time::Instant;
+
+    /// This repository's fixtures directory.
+    fn fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+    }
+
+    /// A 20 mm cube squashed to 5 mm: 25 layers at 0.20 mm is about a second of HFW,
+    /// and the code path (plan, write, verify) is the same as a real model's.
+    fn short_cube() -> ModelMesh {
+        let mut mesh = nextlayer_hfw::load_model(fixtures().join("models/cube_20mm_binary.stl"))
+            .expect("the cube fixture should load");
+        for position in &mut mesh.positions {
+            position[2] *= 0.25;
+        }
+        mesh.min_mm[2] *= 0.25;
+        mesh.max_mm[2] *= 0.25;
+        mesh
+    }
+
+    fn document_with_cube(app: &mut TestApp) -> Entity<Document> {
+        let document = app.new_entity(|_| Document::new());
+        app.update_entity(&document, |document, _| {
+            let id = document.add("corner_cube.stl", short_cube());
+            document.set_placement(id, Placement::translated(glam::Vec3::new(60.0, 60.0, 0.0)));
+            document.select(Some(id));
+        });
+        document
+    }
+
+    /// Opens the panel in the given app; entities belong to one app, so the document
+    /// has to come from the same one.
+    fn open_panel(
+        app: &mut TestApp,
+        document: Entity<Document>,
+    ) -> gpui::TestAppWindow<SlicePanel> {
+        let for_window = document;
+        let mut window = app.open_window(move |_, cx| SlicePanel::new(cx, for_window));
+        window.draw();
+        window
+    }
+
+    /// Polls the panel until the job is over, the way the ticker would.
+    fn wait_for_result(window: &mut gpui::TestAppWindow<SlicePanel>, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        loop {
+            let done = window.update(|panel, _window, cx| panel.poll(cx));
+            if done {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the slice did not finish within {limit:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn the_shipped_bundle_loads_a_profile() {
+        let mut app = TestApp::new();
+        let document = app.new_entity(|_| Document::new());
+        let window = open_panel(&mut app, document);
+        let label = window.read(|panel, _| panel.profile_label());
+        assert!(label.contains("Demo Klipper 220"), "label was {label}");
+        assert!(!label.contains("no profile"), "profile failed: {label}");
+    }
+
+    #[test]
+    fn slicing_reports_layers_and_a_verified_file() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let mut window = open_panel(&mut app, document);
+
+        window.update(|panel, _window, cx| panel.start(cx));
+        assert!(
+            window.read(|panel, _| panel.is_running()),
+            "the job did not start"
+        );
+        wait_for_result(&mut window, Duration::from_secs(120));
+
+        let (layers, verified, status) = window.read(|panel, cx| {
+            let result = panel.result().expect("a result");
+            (result.layers, result.is_verified(), panel.status_text(cx))
+        });
+        assert!(layers > 0, "no layers: {status}");
+        assert!(verified, "HFW's verifier rejected the file: {status}");
+        assert!(status.contains("layers"), "status was {status}");
+        assert!(
+            !window.read(|panel, _| panel.is_running()),
+            "the panel is still running after a result"
+        );
+    }
+
+    #[test]
+    fn saving_writes_the_text_that_was_verified() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let mut window = open_panel(&mut app, document);
+        window.update(|panel, _window, cx| panel.start(cx));
+        wait_for_result(&mut window, Duration::from_secs(120));
+
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (path, expected_len) = window.update(|panel, _window, cx| {
+            let expected = panel.result().expect("a result").gcode.len();
+            let path = panel.save_to(&dir, cx).expect("saving should work");
+            (path, expected)
+        });
+
+        let written = std::fs::read_to_string(&path).expect("the file should exist");
+        assert_eq!(
+            written.len(),
+            expected_len,
+            "the saved file is not the verified text"
+        );
+        assert!(
+            written.contains(";LAYER_CHANGE"),
+            "no layer markers in the file"
+        );
+        assert!(
+            path.file_name().unwrap().to_string_lossy() == "corner_cube.gcode",
+            "unexpected file name: {}",
+            path.display()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_plate_says_so_instead_of_starting_a_job() {
+        let mut app = TestApp::new();
+        let document = app.new_entity(|_| Document::new());
+        let mut window = open_panel(&mut app, document);
+
+        window.update(|panel, _window, cx| panel.start(cx));
+        assert!(!window.read(|panel, _| panel.is_running()));
+        let status = window.read(|panel, cx| panel.status_text(cx));
+        assert!(status.contains("nothing to slice"), "status was {status}");
+        assert!(window.read(|panel, _| panel.result().is_none()));
+    }
+
+    #[test]
+    fn a_result_goes_stale_when_the_plate_changes_afterwards() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let mut window = open_panel(&mut app, document.clone());
+        window.update(|panel, _window, cx| panel.start(cx));
+        wait_for_result(&mut window, Duration::from_secs(120));
+        window.read(|panel, cx| {
+            assert!(!panel.is_stale(cx), "a fresh result is not stale");
+        });
+
+        // Move the model after the slice: the file no longer describes this plate.
+        app.update_entity(&document, |document, _| {
+            let id = document.selection().expect("selected");
+            document.nudge_selected(nextlayer_core::Axis::X, 5.0);
+            assert_eq!(document.selection(), Some(id));
+        });
+        window.read(|panel, cx| {
+            assert!(panel.is_stale(cx), "the result did not go stale");
+            assert!(panel.status_text(cx).contains("stale"));
+        });
+    }
+
+    #[test]
+    fn cancelling_never_leaves_the_panel_stuck() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let mut window = open_panel(&mut app, document);
+        window.update(|panel, _window, cx| {
+            panel.start(cx);
+            // Ask to stop immediately. HFW checks between objects, so this may land
+            // after the single object is done; either way the job must end.
+            panel.cancel(cx);
+        });
+        wait_for_result(&mut window, Duration::from_secs(120));
+        let status = window.read(|panel, cx| panel.status_text(cx));
+        assert!(
+            !window.read(|panel, _| panel.is_running()),
+            "still running: {status}"
+        );
+    }
+
+    #[test]
+    fn the_gcode_file_name_comes_from_the_model() {
+        let dir = Path::new("/tmp/designs");
+        assert_eq!(gcode_path(dir, "cone.stl"), dir.join("cone.gcode"));
+        assert_eq!(
+            gcode_path(dir, "no extension"),
+            dir.join("no extension.gcode")
+        );
+        assert_eq!(gcode_path(dir, ""), dir.join("design.gcode"));
+    }
+}
