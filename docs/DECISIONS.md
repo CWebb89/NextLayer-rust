@@ -1310,3 +1310,37 @@ Not done, and next: the **bed is still a grid, not a plate**. The Qt application
 (`Plate 1 · + copy delete · Slice plate · Export G-code`) across the viewport's top. Then the
 settings rows get Qt's `− value unit +` steppers (the panel already validates and normalises),
 and the footer's buttons move into that toolbar.
+
+## D54 — The bed is a plate, and the sidebar draws only the rows on screen
+
+Two things the owner reported in one message, both real.
+
+**"Very slow now, camera rotate and stuff."** The window repaints its whole element tree, and
+the sidebar had made that tree carry 200 rows of settings text on every frame — each row with
+a hover, a two-line clamp and a value field. The Qt application builds only its visible
+delegates, which is why it stays smooth. `SettingsPage` now builds the lines that fit
+(`LINE_HEIGHT` per row and per section heading, spacers standing in for the rest, the list
+measuring itself through a canvas). Measured with the ignored probe
+`cargo test -p nextlayer-desktop sidebar_repaint_cost -- --ignored --nocapture`: layout
+**0.44 ms → 0.20 ms** per frame with the sidebar shown, and it no longer scales with the
+number of settings. The paint saving is larger than the layout saving and does not show up in
+a headless test.
+
+**"The build plate is an actual plate in next-layer like orca."** It is, and ours was four
+lines. `Scene::push_bed` now pushes a slab: the face at Z = 0 (where a model rests), four
+outward-facing sides `PLATE_THICKNESS_MM = 1.6` below it, and the outline on top for a crisp
+edge. `StageColors` gained `plate` and `plate_side`, so the face is the Qt application's
+`viewportPlate` (canvas stepped 38 % toward black, measured `(65,52,48)` on this palette) and
+the sides are `viewportPlateSide`. The grid floats `GRID_LIFT_MM = 0.02` above the face — two
+coplanar surfaces shimmer — and `Scene::stage_bounds` starts at the plate's underside, so
+framing no longer cuts its edge off.
+
+Also fixed while looking: `set_model` used to clear the mesh, which would have deleted the
+plate; it now truncates to the plate's vertices. And a camera framed on one of GPUI's bogus
+first frames looked zoomed into the model — `ViewportView::pending_frame` re-applies the frame
+twice as the canvas settles.
+
+Gate: **269 tests**, fmt + clippy clean. Not done, and next: the **plate toolbar** across the
+viewport's top (`Plate 1 · + copy delete · Slice plate · Export G-code`) with the footer's
+buttons moving into it, then the settings rows' `− value unit +` steppers, then the plate's
+printed logo and `Plate 1` label (they need a texture, which this renderer does not have yet).

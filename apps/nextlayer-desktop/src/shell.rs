@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use gpui::{
     App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     PathPromptOptions, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder, px, rgb,
+    prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
@@ -524,7 +524,11 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(4.0))
-            .w(px(340.0))
+            // The corner buttons live on the same edge; on a narrow window a fixed 340 px card
+            // grew into them, which the screenshot showed. A relative cap keeps them apart.
+            .w(relative(0.42))
+            .min_w(px(220.0))
+            .max_w(px(340.0))
             .px(px(Metrics::PANEL_PADDING))
             .py(px(Metrics::SPACING))
             .rounded(px(Metrics::RADIUS_MEDIUM))
@@ -2107,5 +2111,34 @@ mod tests {
             );
             assert_eq!(shell.notice.as_deref(), Some(error.as_str()));
         });
+    }
+}
+
+#[cfg(test)]
+mod perf_probe {
+    use super::*;
+    use gpui::TestApp;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "timing probe, run by hand"]
+    fn sidebar_repaint_cost() {
+        let mut app = TestApp::new();
+        let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        for (label, open) in [("sidebar on", true), ("sidebar off", false)] {
+            window.update(|shell, _window, _cx| shell.settings_open = open);
+            window.draw();
+            let start = Instant::now();
+            for _ in 0..20 {
+                window.draw();
+            }
+            eprintln!(
+                "{label}: {:.2} ms/frame",
+                start.elapsed().as_secs_f64() * 1000.0 / 20.0
+            );
+        }
     }
 }

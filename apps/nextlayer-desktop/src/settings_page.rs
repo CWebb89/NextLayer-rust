@@ -37,8 +37,10 @@ const EDITOR_FRACTION: f32 = 0.46;
 /// The page is the Qt application's settings width.
 const PAGE_WIDTH: f32 = 514.0;
 /// Height of one setting row.
-const ROW_HEIGHT: f32 = 40.0;
 /// Height of an editor inside a row: less than the control height so the rows stay tight.
+/// One line of the row list: rows and section headings share it, which is what lets the
+/// page build only the lines that fit on screen.
+const LINE_HEIGHT: f32 = 40.0;
 const FIELD_HEIGHT: f32 = 30.0;
 /// Material Design's magnifier, from the Nerd Font glyph set the UI font carries.
 /// Checked with `fc-list ":charset=f0349"`: the plain `U+26B2` a first draft used is not
@@ -74,6 +76,8 @@ pub struct SettingsPage {
     error: Option<(String, String)>,
     /// Scrolling state of the row list; a scroll of 383 rows is the page's main surface.
     scroll: ScrollHandle,
+    /// How tall the row list was last frame, so this frame can build only the lines that fit.
+    list_height: std::rc::Rc<std::cell::Cell<f32>>,
     _profile_subscription: Subscription,
 }
 
@@ -94,6 +98,7 @@ impl SettingsPage {
             editing: None,
             error: None,
             scroll: ScrollHandle::new(),
+            list_height: Default::default(),
             _profile_subscription: subscription,
         }
     }
@@ -604,8 +609,7 @@ fn row_frame(
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .min_h(px(ROW_HEIGHT))
-        .py(px(4.0))
+        .h(px(LINE_HEIGHT))
         .px(px(6.0))
         .rounded(px(Metrics::RADIUS_SMALL))
         .hover(|style| style.bg(rgb(palette.surface_container)))
@@ -622,7 +626,7 @@ fn row_frame(
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(px(TypeScale::CAPTION))
-                .line_clamp(2)
+                .whitespace_nowrap()
                 .text_ellipsis()
                 .text_color(rgb(if overridden {
                     palette.primary
@@ -678,18 +682,22 @@ impl Render for SettingsPage {
         let slice = self.slice.read(cx);
         let changed = slice.overrides().len();
         let visible = self.visible();
-        let mut list = div()
-            .id("settings-rows")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .px(px(Metrics::PANEL_PADDING))
-            .pb(px(Metrics::PANEL_PADDING));
-        let mut group = String::new();
+        // Every entry in the list is one line of the same height — headings included — so the
+        // page can build the lines the viewport shows and nothing else.
+        //
+        // This is not a micro-optimisation. The window repaints its whole element tree, so
+        // 200 rows of text (each with a hover and a two-line clamp) were measured into,
+        // shaped and painted on every frame of a camera orbit; the Qt application builds only
+        // its visible delegates, which is why it stays smooth. Windowing here is the same
+        // idea, done by hand because GPUI's lazy list wants a fixed height per row and the
+        // rows interleave with section headings.
         let searching = !self.search.text().is_empty();
+        enum Line {
+            Heading(String),
+            Row(&'static SettingRow),
+        }
+        let mut lines: Vec<Line> = Vec::new();
+        let mut group = String::new();
         for row in &visible {
             let heading = if searching {
                 format!("{} › {}", row.location, row.group())
@@ -698,25 +706,68 @@ impl Render for SettingsPage {
             };
             if heading != group {
                 group = heading.clone();
-                list = list.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .pt(px(12.0))
-                        .pb(px(4.0))
-                        .child(
-                            div()
-                                .text_size(px(TypeScale::CAPTION))
-                                .text_color(rgb(palette.text_dim))
-                                .child(heading),
-                        )
-                        .child(div().h(px(1.0)).bg(rgb(palette.edge))),
-                );
+                lines.push(Line::Heading(heading));
             }
-            list = list.child(self.row(row, cx));
+            lines.push(Line::Row(row));
         }
+
+        let height = self.list_height.get().max(600.0);
+        let line_height = LINE_HEIGHT;
+        let offset = f32::from(self.scroll.offset().y).max(0.0);
+        let first = ((offset / line_height).floor() as usize).min(lines.len());
+        let count = (height / line_height).ceil() as usize + 2;
+        let last = (first + count).min(lines.len());
+        let mut list = div()
+            .id("settings-rows")
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(Metrics::PANEL_PADDING))
+            .pb(px(Metrics::PANEL_PADDING));
+        // The spacer above stands in for the lines that are scrolled away, so the scrollbar
+        // describes the whole 383-row page rather than the twenty rows that exist.
+        if first > 0 {
+            list = list.child(div().flex_none().h(px(first as f32 * line_height)));
+        }
+        for line in &lines[first..last] {
+            list = list.child(match line {
+                Line::Heading(heading) => div()
+                    .flex_none()
+                    .h(px(line_height))
+                    .flex()
+                    .items_end()
+                    .pb(px(4.0))
+                    .border_b_1()
+                    .border_color(rgb(palette.edge))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
+                    .child(heading.clone())
+                    .into_any_element(),
+                Line::Row(row) => self.row(row, cx).into_any_element(),
+            });
+        }
+        if last < lines.len() {
+            list = list.child(
+                div()
+                    .flex_none()
+                    .h(px((lines.len() - last) as f32 * line_height)),
+            );
+        }
+        // The list reports its own height; the next frame uses it to decide how many lines to
+        // build. One frame of lag is invisible, and it avoids asking the layout twice.
+        let measured = self.list_height.clone();
+        list = list.child(
+            gpui::canvas(
+                move |bounds, _window, _cx| measured.set(f32::from(bounds.size.height)),
+                |_bounds, _prepared, _window, _cx| {},
+            )
+            .absolute()
+            .size_full(),
+        );
         if visible.is_empty() {
             list = list.child(
                 div()

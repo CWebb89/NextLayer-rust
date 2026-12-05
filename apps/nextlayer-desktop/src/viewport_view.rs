@@ -34,6 +34,10 @@ use crate::model::{self, Opened};
 use crate::preview::ToolpathState;
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
+/// Vertex count of the build plate: a top face and four sides, two triangles each.
+#[cfg(test)]
+const PLATE_VERTICES: usize = 5 * 6;
+
 /// Default movement snap, in millimetres. Holding Alt during a drag turns it off.
 pub const SNAP_MM: f32 = 1.0;
 
@@ -63,6 +67,8 @@ fn stage_colors(cx: &App) -> StageColors {
     let palette = Theme::current(cx).palette;
     let grid = palette.grid();
     StageColors {
+        plate: rgb_components(palette.plate()),
+        plate_side: palette.plate_side(),
         bed: palette.plate_side(),
         grid,
         grid_major: blend(grid, palette.text_dim_components(), 0.45),
@@ -72,6 +78,15 @@ fn stage_colors(cx: &App) -> StageColors {
         axis_y: [0.62, 0.92, 0.66],
         axis_z: [0.62, 0.78, 1.0],
     }
+}
+
+/// One hex colour as the three floats a GPU colour wants.
+fn rgb_components(colour: u32) -> [f32; 3] {
+    [
+        ((colour >> 16) & 0xff) as f32 / 255.0,
+        ((colour >> 8) & 0xff) as f32 / 255.0,
+        (colour & 0xff) as f32 / 255.0,
+    ]
 }
 
 /// `a` lightened toward `b` by `amount`, per channel.
@@ -153,6 +168,9 @@ pub struct ViewportView {
     scene_dirty: bool,
     /// Last canvas size in logical pixels, and where it sits in the window.
     canvas: Option<(f32, f32, Point<Pixels>)>,
+    /// A frame requested before the layout settled: the box, and how many more size changes
+    /// should re-apply it.
+    pending_frame: Option<(glam::Vec3, glam::Vec3, u8)>,
     /// The last load failure, shown instead of the status line until cleared.
     last_error: Option<String>,
     context: Option<WgpuContextHandle>,
@@ -195,6 +213,7 @@ impl ViewportView {
             snap_mm: SNAP_MM,
             scene_dirty: true,
             canvas: None,
+            pending_frame: None,
             last_error: None,
             context: None,
             target: None,
@@ -296,6 +315,7 @@ impl ViewportView {
         // part of what the user needs to see. `F` frames the selection when they ask.
         let (min, max) = Scene::stage_bounds(bed.width_mm, bed.depth_mm);
         self.camera.frame_box(min, max);
+        self.pending_frame = Some((min, max, 2));
         self.last_error = None;
         self.scene_dirty = true;
         cx.notify();
@@ -417,11 +437,23 @@ impl ViewportView {
 
     /// Remembers where the canvas is, so a click can be turned into a ray.
     fn remember_canvas(&mut self, bounds: Bounds<Pixels>) {
-        self.canvas = Some((
-            f32::from(bounds.size.width),
-            f32::from(bounds.size.height),
-            bounds.origin,
-        ));
+        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let changed = self
+            .canvas
+            .is_none_or(|(width, height, _)| width != size.0 || height != size.1);
+        self.canvas = Some((size.0, size.1, bounds.origin));
+        // GPUI paints a frame or two at a bogus size right after a window opens, and a camera
+        // framed on that size is framed wrong: the first screenshot after this change showed
+        // a plate framed as if the canvas were 300 px wide. Frame *again* when the size the
+        // window settled on arrives — twice, so the second frame wins the race.
+        if let Some((min, max, reframes)) = self.pending_frame
+            && changed
+            && reframes > 0
+        {
+            self.camera.frame_box(min, max);
+            self.pending_frame = Some((min, max, reframes - 1));
+            self.scene_dirty = true;
+        }
     }
 
     /// Device-pixel size of the canvas, never zero (wgpu rejects empty attachments).
@@ -559,6 +591,7 @@ impl ViewportView {
             }
         };
         self.camera.frame_box(bounds.0, bounds.1);
+        self.pending_frame = Some((bounds.0, bounds.1, 2));
     }
 
     fn toggle_projection(&mut self) {
@@ -1811,8 +1844,13 @@ mod tests {
             )
         });
 
-        assert_eq!(scene.mesh.len(), local.len(), "one mesh, one object");
-        for (index, vertex) in scene.mesh.iter().enumerate() {
+        assert_eq!(
+            scene.mesh.len(),
+            PLATE_VERTICES + local.len(),
+            "one mesh, one object, on the plate"
+        );
+        // The plate is drawn first; the model is what comes after it.
+        for (index, vertex) in scene.mesh[PLATE_VERTICES..].iter().enumerate() {
             let expected = transform.transform_point3(glam::Vec3::from(local[index]));
             let drawn = glam::Vec3::from(vertex.position);
             assert!(
@@ -1830,7 +1868,11 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
-        assert_eq!(scene.mesh.len(), 36, "the Stage 2 cube is the placeholder");
+        assert_eq!(
+            scene.mesh.len(),
+            36 + PLATE_VERTICES,
+            "the Stage 2 cube is the placeholder, on the plate"
+        );
         assert!(scene.overlay.is_empty(), "no selection, no gizmo");
     }
 
@@ -2261,8 +2303,8 @@ mod tests {
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         // Eight solid beads (six triangles each) and no model mesh in sight.
-        assert_eq!(scene.mesh.len(), 8 * 18);
-        let colour = scene.mesh[0].color;
+        assert_eq!(scene.mesh.len(), PLATE_VERTICES + 8 * 18);
+        let colour = scene.mesh[PLATE_VERTICES].color;
         assert_eq!(
             colour,
             nextlayer_render::scene::role_color(nextlayer_core::ToolpathRole::OuterWall)
@@ -2293,7 +2335,11 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
-        assert_eq!(scene.mesh.len(), 2 * 2 * 18, "two layers of two beads");
+        assert_eq!(
+            scene.mesh.len(),
+            PLATE_VERTICES + 2 * 2 * 18,
+            "two layers of two beads, on the plate"
+        );
 
         window.simulate_keystroke("]");
         window.read(|_, cx| assert_eq!(preview.read(cx).visible_layers(), 3));

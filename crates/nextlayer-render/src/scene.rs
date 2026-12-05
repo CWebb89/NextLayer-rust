@@ -41,6 +41,13 @@ const BEAD_CAP_MIN_MM: f32 = 0.001;
 /// test and the axes disappear — a bug you only see in pixels, because the geometry
 /// is right. 0.05 mm is invisible at bed scale and enough to win.
 pub const AXIS_LIFT_MM: f32 = 0.05;
+/// How thick the build plate is, below the print surface at Z = 0.
+pub const PLATE_THICKNESS_MM: f32 = 1.6;
+/// How far the grid floats above the plate's face.
+pub const GRID_LIFT_MM: f32 = 0.02;
+
+/// Vertices in the plate: a top face and four sides, two triangles each.
+pub const PLATE_VERTICES: usize = 5 * 6;
 
 const BED_COLOR: [f32; 3] = [0.42, 0.45, 0.50];
 const GRID_COLOR: [f32; 3] = [0.20, 0.22, 0.26];
@@ -118,6 +125,10 @@ pub struct Scene {
 /// this renderer started with, kept for tests and for a caller that has no palette.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StageColors {
+    /// The plate's face (the PEI sheet), and its edge/skirt: the Qt application's
+    /// `viewportPlate` and `viewportPlateSide`.
+    pub plate: [f32; 3],
+    pub plate_side: [f32; 3],
     pub bed: [f32; 3],
     pub grid: [f32; 3],
     pub grid_major: [f32; 3],
@@ -129,6 +140,8 @@ pub struct StageColors {
 impl StageColors {
     /// The blue-grey set this renderer was designed against, on a near-black canvas.
     pub const DARK: Self = Self {
+        plate: BED_COLOR,
+        plate_side: BED_COLOR,
         bed: BED_COLOR,
         grid: GRID_COLOR,
         grid_major: GRID_MAJOR_COLOR,
@@ -200,7 +213,9 @@ impl Scene {
         transform: &Mat4,
         color: [f32; 3],
     ) {
-        self.mesh.clear();
+        // The plate is the first `PLATE_VERTICES` of the mesh and belongs to the stage, not to
+        // the model: replacing the model must not take the build plate with it.
+        self.mesh.truncate(PLATE_VERTICES);
         self.push_mesh(positions, normals, transform, color);
     }
 
@@ -354,19 +369,68 @@ impl Scene {
     /// Object bounds take over as soon as something is on the plate.
     pub fn stage_bounds(width_mm: f32, depth_mm: f32) -> (Vec3, Vec3) {
         (
-            Vec3::new(0.0, 0.0, 0.0),
+            // The plate hangs below the print surface; framing that stopped at Z = 0 cut its
+            // edge off the bottom of the window.
+            Vec3::new(0.0, 0.0, -PLATE_THICKNESS_MM),
             Vec3::new(width_mm, depth_mm, AXIS_LENGTH_MM.max(TEST_CUBE_MM)),
         )
     }
 
-    /// The four bed edges, drawn on Z = 0, from the origin at the front-left corner.
+    /// The build plate: a slab whose top face is the print surface, and its edges.
+    ///
+    /// The Qt application's plate is a modelled object — a dark PEI top, a side skirt a step
+    /// darker, the plate's own thickness visible from the corner view. Four lines on Z = 0
+    /// read as a wireframe where the other application reads as a machine, which is exactly
+    /// how the two screenshots differed.
+    ///
+    /// The top face is at Z = 0 because that is where a model rests; `PLATE_THICKNESS_MM`
+    /// hangs below it, so nothing moves when the plate stops being an outline.
     pub fn push_bed(&mut self, width_mm: f32, depth_mm: f32) {
-        let corners = [
-            [0.0, 0.0, 0.0],
-            [width_mm, 0.0, 0.0],
-            [width_mm, depth_mm, 0.0],
-            [0.0, depth_mm, 0.0],
-        ];
+        let (w, d, t) = (width_mm, depth_mm, PLATE_THICKNESS_MM);
+        // Top face.
+        self.push_quad(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(w, 0.0, 0.0),
+            Vec3::new(w, d, 0.0),
+            Vec3::new(0.0, d, 0.0),
+            [0.0, 0.0, 1.0],
+            self.colors.plate,
+        );
+        // The four sides, outward-facing so the plate has an edge from a low camera.
+        self.push_quad(
+            Vec3::new(0.0, 0.0, -t),
+            Vec3::new(w, 0.0, -t),
+            Vec3::new(w, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+            [0.0, -1.0, 0.0],
+            self.colors.plate_side,
+        );
+        self.push_quad(
+            Vec3::new(w, 0.0, -t),
+            Vec3::new(w, d, -t),
+            Vec3::new(w, d, 0.0),
+            Vec3::new(w, 0.0, 0.0),
+            [1.0, 0.0, 0.0],
+            self.colors.plate_side,
+        );
+        self.push_quad(
+            Vec3::new(w, d, -t),
+            Vec3::new(0.0, d, -t),
+            Vec3::new(0.0, d, 0.0),
+            Vec3::new(w, d, 0.0),
+            [0.0, 1.0, 0.0],
+            self.colors.plate_side,
+        );
+        self.push_quad(
+            Vec3::new(0.0, d, -t),
+            Vec3::new(0.0, 0.0, -t),
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, d, 0.0),
+            [-1.0, 0.0, 0.0],
+            self.colors.plate_side,
+        );
+        // The outline, so the top face's edge stays crisp against the canvas.
+        let corners = [[0.0, 0.0, 0.0], [w, 0.0, 0.0], [w, d, 0.0], [0.0, d, 0.0]];
         for index in 0..4 {
             self.push_line(corners[index], corners[(index + 1) % 4], self.colors.bed);
         }
@@ -378,6 +442,9 @@ impl Scene {
         if !step_mm.is_finite() || step_mm <= 0.0 {
             return;
         }
+        // A hair above the plate's face: the grid is drawn with the same depth test as the
+        // plate, and two coplanar surfaces are a shimmering mess.
+        let z = GRID_LIFT_MM;
         let columns = (width_mm / step_mm).floor() as i32;
         let rows = (depth_mm / step_mm).floor() as i32;
         for index in 1..=columns {
@@ -387,7 +454,7 @@ impl Scene {
             } else {
                 self.colors.grid
             };
-            self.push_line([offset, 0.0, 0.0], [offset, depth_mm, 0.0], color);
+            self.push_line([offset, 0.0, z], [offset, depth_mm, z], color);
         }
         for index in 1..=rows {
             let offset = index as f32 * step_mm;
@@ -396,7 +463,7 @@ impl Scene {
             } else {
                 self.colors.grid
             };
-            self.push_line([0.0, offset, 0.0], [width_mm, offset, 0.0], color);
+            self.push_line([0.0, offset, z], [width_mm, offset, z], color);
         }
     }
 
@@ -472,7 +539,11 @@ mod tests {
     #[test]
     fn reference_scene_has_geometry_to_draw() {
         let scene = Scene::reference(220.0, 220.0);
-        assert_eq!(scene.mesh.len(), 36, "cube is 6 faces x 2 triangles");
+        assert_eq!(
+            scene.mesh.len(),
+            PLATE_VERTICES + 36,
+            "the plate, then the cube's 6 faces x 2 triangles"
+        );
         assert!(!scene.lines.is_empty());
         assert_eq!(scene.lines.len() % 2, 0, "lines come in pairs");
     }
@@ -516,7 +587,10 @@ mod tests {
         scene.push_grid(200.0, 200.0, 10.0);
         for vertex in &scene.lines {
             let [x, y, z] = vertex.position;
-            assert_eq!(z, 0.0);
+            assert_eq!(
+                z, GRID_LIFT_MM,
+                "the grid floats just above the plate's face"
+            );
             assert!(
                 (0.0..=200.0 + 1e-4).contains(&x),
                 "grid left the plate at {x}"
@@ -551,16 +625,24 @@ mod tests {
     fn a_model_replaces_the_mesh_and_keeps_the_stage() {
         let mut scene = Scene::stage(220.0, 220.0);
         let line_count = scene.lines.len();
-        assert!(scene.mesh.is_empty());
+        assert_eq!(
+            scene.mesh.len(),
+            PLATE_VERTICES,
+            "the stage is a plate and nothing else"
+        );
 
         let positions = vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
         let normals = vec![[0.0, 0.0, 1.0]; 3];
         scene.set_model(&positions, &normals, &Mat4::IDENTITY, [0.5, 0.5, 0.5]);
 
-        assert_eq!(scene.mesh.len(), 3);
+        assert_eq!(
+            scene.mesh.len(),
+            PLATE_VERTICES + 3,
+            "the plate survives the model"
+        );
         assert_eq!(scene.lines.len(), line_count, "the bed must not disappear");
-        assert_eq!(scene.mesh[0].position, [0.0, 0.0, 0.0]);
-        assert_eq!(scene.mesh[0].color, [0.5, 0.5, 0.5]);
+        assert_eq!(scene.mesh[PLATE_VERTICES].position, [0.0, 0.0, 0.0]);
+        assert_eq!(scene.mesh[PLATE_VERTICES].color, [0.5, 0.5, 0.5]);
     }
 
     #[test]
@@ -614,9 +696,9 @@ mod tests {
             &Mat4::from_translation(Vec3::new(50.0, 0.0, 0.0)),
             [0.0, 1.0, 0.0],
         );
-        assert_eq!(scene.mesh.len(), 6);
-        assert_eq!(scene.mesh[3].position, [50.0, 0.0, 0.0]);
-        assert_eq!(scene.mesh[3].color, [0.0, 1.0, 0.0]);
+        assert_eq!(scene.mesh.len(), PLATE_VERTICES + 6);
+        assert_eq!(scene.mesh[PLATE_VERTICES + 3].position, [50.0, 0.0, 0.0]);
+        assert_eq!(scene.mesh[PLATE_VERTICES + 3].color, [0.0, 1.0, 0.0]);
     }
 
     #[test]
@@ -636,7 +718,11 @@ mod tests {
         scene.set_model(&positions, &normals, &Mat4::IDENTITY, [0.5; 3]);
 
         let (min, max) = scene.bounds();
-        assert!((min.z - 0.0).abs() < 1e-4);
+        assert!(
+            (min.z + PLATE_THICKNESS_MM).abs() < 1e-4,
+            "bounds start at the plate's underside, not its face: {}",
+            min.z
+        );
         assert!(
             (max.z - 300.0).abs() < 1e-4,
             "tall model clipped: {}",
@@ -728,7 +814,8 @@ mod tests {
     fn the_placeholder_cube_stands_in_the_middle_of_the_plate() {
         let scene = Scene::reference(220.0, 220.0);
         let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-        for vertex in &scene.mesh {
+        // Past the plate: this is about where the placeholder cube sits.
+        for vertex in &scene.mesh[PLATE_VERTICES..] {
             min = min.min(Vec3::from(vertex.position));
             max = max.max(Vec3::from(vertex.position));
         }
