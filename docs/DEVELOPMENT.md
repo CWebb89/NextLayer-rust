@@ -550,3 +550,18 @@ It reports `nothing to orient` when the part is already in its best pose — tha
 failure, it is why pressing the button does not add an empty undo step. The score is the
 overhang area (faces pointing down past 45°, minus the one it stands on), then the height;
 `DECISIONS.md` D62 says why height alone is the wrong rule.
+
+## Opening a menu without a pointer
+
+Menus cannot be clicked here, so the control channel opens them:
+
+```fish
+tools/nl-cockpit cmd "menu plate"    # the plate selector's menu
+tools/nl-cockpit cmd "menu slice"    # Slice plate's chevron
+tools/nl-cockpit cmd "menu export"   # Export G-code's chevron
+tools/nl-cockpit cmd "menu none"     # close
+tools/nl-cockpit shot /tmp/menu.png --crop 500,40,620,210
+```
+
+A menu is a claim about what the application can do; a screenshot of it is the only way to
+check the claim is true rather than trusting the code that builds it.

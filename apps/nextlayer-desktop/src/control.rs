@@ -85,6 +85,11 @@ pub enum Command {
     Arrange,
     /// Copies the selection, as the rail's copy button does.
     Duplicate,
+    /// Opens one of the strip's menus (`plate`, `slice`, `export`) or closes them (`none`).
+    ///
+    /// Menus are the one part of the interface a screenshot cannot otherwise reach here: no
+    /// pointer can be injected, so without this a menu could only be trusted, not seen.
+    Menu(String),
     /// Turns the selection, in degrees about X, Y and Z.
     Rotate { x: f32, y: f32, z: f32 },
     /// Puts text in the settings page's search box: the way to photograph or read a
@@ -214,6 +219,7 @@ impl Command {
             "orient" => Command::Orient,
             "arrange" => Command::Arrange,
             "duplicate" => Command::Duplicate,
+            "menu" => Command::Menu(need("menu")?),
             "rotate" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
                 if parts.len() != 3 {
@@ -269,6 +275,7 @@ impl Command {
             "rotate X Y Z              turn the selection, in degrees",
             "arrange                   lay the plate out so nothing overlaps",
             "duplicate                 copy the selection",
+            "menu plate|slice|export|none   open a menu of the strip over the viewport",
             "preview                   back to the model",
             "frame                     frame the plate",
             "place-on-bed              put every object on the plate",

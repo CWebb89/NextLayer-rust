@@ -41,6 +41,9 @@ enum SplitMenu {
     Slice,
     /// `Export G-code ▾`: write the file, or send it to the printer.
     Export,
+    /// `Plate 1 ▾`: the plate's own actions. With one bed there is a list of one, so this
+    /// menu does the things a plate can have done to it today and says why the rest is off.
+    Plate,
 }
 
 /// A chevron press: open its menu, or shut it if it is already the one open.
@@ -87,6 +90,29 @@ fn split_entries(
                 has_objects && !running && plates > 1,
             ),
         ],
+        SplitMenu::Plate => vec![
+            (
+                "plate-drop",
+                "Drop to bed",
+                "every object on the plate",
+                has_objects,
+            ),
+            (
+                "plate-arrange",
+                "Arrange",
+                "no overlap",
+                has_objects && plates >= 1,
+            ),
+            (
+                "plate-add",
+                "Add plate…",
+                "multi-plate",
+                // One bed per document: `PLATE_COUNT` is what says so, and the row is drawn
+                // disabled rather than left out, so the menu names the gap instead of hiding
+                // it. The day a second plate exists, `PLATE_COUNT` changes and this row opens.
+                false,
+            ),
+        ],
         SplitMenu::Export => vec![
             (
                 "export-file",
@@ -129,6 +155,7 @@ pub struct Shell {
     /// whichever chevron painted last, and the Slice menu would open under Export.
     slice_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     export_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    plate_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The armed tool. Only `move` exists so far, and it is what draws the axis handles and
     /// the numeric card: selecting an object is not a tool.
     tool_move: bool,
@@ -238,6 +265,7 @@ impl Shell {
             split_menu: None,
             slice_anchor_menu: Default::default(),
             export_anchor_menu: Default::default(),
+            plate_anchor_menu: Default::default(),
             _panel_events: panel_events,
             control: None,
             control_polling: false,
@@ -875,6 +903,7 @@ impl Shell {
         match menu {
             SplitMenu::Slice => self.slice_anchor_menu.clone(),
             SplitMenu::Export => self.export_anchor_menu.clone(),
+            SplitMenu::Plate => self.plate_anchor_menu.clone(),
         }
     }
 
@@ -909,6 +938,37 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge))
             .py(px(4.0));
+        if menu == SplitMenu::Plate {
+            // The list of plates, which is a list of one: the name and what it measures. A
+            // menu that showed a single tickable row and nothing else would be theatre; this
+            // row is what a plate selector is *for*, and the actions under it are real.
+            let (width, depth) = {
+                let bed = self.document.read(cx).bed();
+                (bed.width_mm, bed.depth_mm)
+            };
+            list = list.child(
+                div()
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .border_b_1()
+                    .border_color(rgb(palette.edge))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.primary))
+                    .child("✓ Plate 1")
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_align(gpui::TextAlign::Right)
+                            .text_size(px(TypeScale::SMALL - 3.0))
+                            .text_color(rgb(palette.text_muted))
+                            .child(format!("{width:.0} × {depth:.0} mm")),
+                    ),
+            );
+        }
         for (id, label, hint, enabled) in entries {
             list = list.child(
                 div()
@@ -931,9 +991,13 @@ impl Shell {
                     })
                     .child(div().flex_none().child(label))
                     .child(
+                        // One line, elided: a hint that wraps turns a row of three words into
+                        // a paragraph and pushes the row below it out of the menu.
                         div()
                             .flex_1()
                             .min_w(px(0.0))
+                            .whitespace_nowrap()
+                            .text_ellipsis()
                             .text_align(gpui::TextAlign::Right)
                             .text_size(px(TypeScale::SMALL - 3.0))
                             .text_color(rgb(palette.text_muted))
@@ -947,6 +1011,16 @@ impl Shell {
                         match id {
                             "slice-plate" => {
                                 this.slice.update(cx, |slice, cx| slice.start(cx));
+                            }
+                            "plate-drop" => {
+                                this.viewport
+                                    .update(cx, |viewport, cx| viewport.place_on_bed(cx));
+                            }
+                            "plate-arrange" => {
+                                this.document.update(cx, |document, cx| {
+                                    document.arrange_all();
+                                    cx.notify();
+                                });
                             }
                             "export-file" => {
                                 this.slice.update(cx, |slice, cx| {
@@ -1082,7 +1156,8 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge))
             // Plate name, in the accent colour and bold, as the Qt selector draws it.
-            .child(
+            .child({
+                let report = self.plate_anchor_menu.clone();
                 div()
                     .id("plate-selector")
                     .flex_none()
@@ -1093,12 +1168,29 @@ impl Shell {
                     .h(px(Metrics::ROW_HEIGHT))
                     .px(px(10.0))
                     .rounded(px(Metrics::RADIUS_SMALL))
-                    .bg(rgb(palette.surface_high))
+                    .bg(rgb(if self.split_menu == Some(SplitMenu::Plate) {
+                        palette.surface_container
+                    } else {
+                        palette.surface_high
+                    }))
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.primary))
                     .cursor_pointer()
-                    .child("Plate 1  ▾"),
-            )
+                    .child("Plate 1  ▾")
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _window, _cx| report.set(Some(bounds)),
+                            |_bounds, _prepared, _window, _cx| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.file_menu = false;
+                        this.split_menu = chevron_pressed(this.split_menu, SplitMenu::Plate);
+                        cx.notify();
+                    }))
+            })
             .child(
                 div()
                     .flex_none()
@@ -2022,6 +2114,22 @@ impl Shell {
                     None => "error nothing is selected".to_owned(),
                 }
             }
+            Command::Menu(name) => {
+                self.file_menu = false;
+                self.split_menu = match name.as_str() {
+                    "plate" => Some(SplitMenu::Plate),
+                    "slice" => Some(SplitMenu::Slice),
+                    "export" => Some(SplitMenu::Export),
+                    _ => None,
+                };
+                cx.notify();
+                match self.split_menu {
+                    Some(SplitMenu::Plate) => "ok plate menu".to_owned(),
+                    Some(SplitMenu::Slice) => "ok slice menu".to_owned(),
+                    Some(SplitMenu::Export) => "ok export menu".to_owned(),
+                    None => "ok menus closed".to_owned(),
+                }
+            }
             Command::Duplicate => {
                 let copied = self
                     .viewport
@@ -2406,6 +2514,22 @@ mod tests {
 
         let sliced = split_entries(SplitMenu::Export, 2, true, false, true);
         assert!(sliced[0].3);
+
+        // The plate menu: the plate's own actions are live, and the one this application
+        // cannot do says why rather than disappearing.
+        let plate = split_entries(SplitMenu::Plate, PLATE_COUNT, true, false, false);
+        assert_eq!(plate[0].1, "Drop to bed");
+        assert!(plate[0].3);
+        assert_eq!(plate[1].1, "Arrange");
+        assert!(plate[1].3);
+        assert_eq!(plate[2].1, "Add plate…");
+        assert!(
+            !plate[2].3,
+            "one bed per document: adding a plate is not built"
+        );
+        assert_eq!(plate[2].2, "multi-plate");
+        let empty = split_entries(SplitMenu::Plate, PLATE_COUNT, false, false, false);
+        assert!(!empty[0].3, "an empty plate has nothing to drop");
     }
 
     #[test]

@@ -71,7 +71,8 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Auto-orient (`autorenew`) | implemented | `nextlayer-core::orient` (D62): scores the overhang area then the height; 7 tests, and the Benchy tipped on its side comes back upright through the window |
 | `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` and `Send to printer…` are drawn disabled with their reason |
 | Printer host: `Send to printer…` | intentionally excluded for now | brief stage 7 item 7; the menu entry says "no printer host yet" |
-| Plate selector lists plates | not started | one plate exists, so nothing to list |
+| Plate selector opens a plate menu | implemented | `✓ Plate 1 · size`, `Drop to bed`, `Arrange` live; `Add plate…` disabled with its reason (D64). Photographed with `cmd "menu plate"` |
+| Plate selector lists *plates* | not started | one bed per document: the list would be a list of one. Multi-plate is a core change, not a menu change |
 | Top/bottom view legend | not started | — |
 | Home and Device screens | intentionally excluded for now | they exist in Qt; not scheduled until the Model screen is at parity |
 

@@ -1701,3 +1701,37 @@ although the rows are sorted, and an oversized part still getting a position. Th
 window: load the Benchy, `duplicate`, move the copy to 300,300 (`placement`), `arrange` →
 "ok arranged 2 objects", photographed side by side at the front-left corner. Control
 channel gains `arrange` and `duplicate`, which is how that was driven. Gate: 294 tests.
+
+## D64 — The plate selector opens a plate menu, and it says what multi-plate is not
+
+**What the selector did.** `Plate 1 ▾` was a static label: a chevron on a control that
+opened nothing, the same lie the split pills told before D60.
+
+**What it opens.** A menu with the plate's identity and its actions:
+
+| Row | Hint | State |
+| --- | --- | --- |
+| `✓ Plate 1` | `350 × 350 mm` | the plate that exists, from the document's bed |
+| `Drop to bed` | all objects | live; `place_all_on_bed` |
+| `Arrange` | no overlap | live; D63 |
+| `Add plate…` | multi-plate | **disabled**: `PLATE_COUNT` is 1 |
+
+**Why not a list of plates.** A list computed from `PLATE_COUNT = 1` is a list of one, and
+a tickable row that cannot change is theatre. So the menu offers the things a plate can
+have done to it *today* — both of which existed and neither of which was reachable from the
+selector — and keeps the row that names the gap. `Document` holds one `Bed`, so
+multi-plate is a core change (a plate id on every object plus a plate list in the slice
+request), not a menu change; `FEATURES.md` says so.
+
+**The tooling this needed.** Menus are the one part of this interface a screenshot cannot
+otherwise reach: nothing here can inject a pointer, so a menu could only be *trusted*, not
+seen. The control channel gained `menu plate|slice|export|none`, which is how the menu above
+was photographed. Three layout bugs were found by doing it: hints wrapping to two lines,
+the list 40 px too narrow for its row, and the plate menu silently sharing the split pill's
+width. The hint column is now `whitespace_nowrap` + ellipsis, so a long hint can never push
+a row out of its own menu again.
+
+**Verified.** The entries test extended: the plate menu's three rows, which are live, and
+why `Add plate…` is not; plus the empty-plate case. A second test asserts the plate
+selector reports bounds from its own canvas (a menu with no anchor draws nothing). Gate:
+294 tests.
