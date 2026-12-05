@@ -37,14 +37,15 @@ systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clipp
 systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
 ```
 
-Expected test count today: **186** — `nextlayer-core` (bed, document, placement,
-undo, revision, toolpath data) 31, `nextlayer-viewport` (camera, projection,
-picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU layout, bead
-geometry) 23, `nextlayer-hfw` (import, units, slicing, preview conversion, preset
-library, project save/open, progress, cancellation, G-code verification) 30, and
-`nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo drag, body drag, edit
-keys, bed following, import placement, project opening, slice panel, preset
-selection, preview state) 49 plus its transform panel 8.
+Expected test count today: **194** — `nextlayer-core` (bed and its usable strip,
+document, placement, undo, revision, toolpath data) 35, `nextlayer-viewport` (camera,
+projection, picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU
+layout, bead geometry) 23, `nextlayer-hfw` (import, units, slicing, preview
+conversion, preset library, project save/open, progress, cancellation, G-code
+verification) 30, and `nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo
+drag, body drag, edit keys, bed following, import placement, off-plate handling,
+project opening, slice panel, preset selection, preview state) 53 plus its transform
+panel 8.
 
 The `nextlayer-hfw` suite takes ~20 s because six of its tests really slice: HFW's
 cost is roughly triangles x layers. They use this repository's `fixtures/`
@@ -164,6 +165,7 @@ cargo test -p nextlayer-desktop slice_panel
 | `Ctrl+D` | duplicate the selection |
 | `Ctrl+Z` | undo |
 | `Ctrl+Shift+Z` or `Ctrl+Y` | redo |
+| `B` | slide every off-bed object back onto the usable plate |
 | `Escape` | cancel a drag, else clear the selection |
 | click a value in the panel | type a number (Enter commits, Escape cancels) |
 
@@ -216,6 +218,13 @@ c = Counter(vp.get_flattened_data())
 print("grid", c[(51, 56, 66)], "bed", c[(106, 114, 127)], "cube", c[(216, 149, 63)])
 EOF
 ```
+
+## "part plus skirt … does not sit inside the bed outline"
+
+That is HFW refusing a plate, not a bug in the slice: the part is too close to the
+edge once the skirt and the writer's 2 mm strip are added. The application now flags it
+before slicing (`2 objects stand off the plate — press B …`) and paints the parts red.
+Press `B` in the viewport, or drag the part inwards, and slice again.
 
 ## Troubleshooting
 

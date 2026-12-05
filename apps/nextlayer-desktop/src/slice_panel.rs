@@ -202,7 +202,7 @@ impl SlicePanel {
         };
         match profile.bed_mm() {
             Ok((width, depth)) => {
-                let bed = Bed::new(width, depth);
+                let bed = Bed::new(width, depth).with_margin(profile.plate_margin_mm());
                 self.document.update(cx, |document, cx| {
                     if document.bed() != bed {
                         document.set_bed(bed);
@@ -285,6 +285,26 @@ impl SlicePanel {
             if document.objects().is_empty() {
                 self.state = State::Done(Done {
                     result: Err("nothing to slice: the plate is empty".to_string()),
+                    cancelled: false,
+                    started_revision: document.revision(),
+                });
+                cx.notify();
+                return;
+            }
+            // Slicing a part that hangs off the bed costs half a minute and comes back
+            // as a wall of engine text. Say it in one line, before the work, with the
+            // key that fixes it.
+            let off_bed = document.objects_off_bed().len();
+            if off_bed > 0 {
+                let what = if off_bed == 1 {
+                    "1 object stands".to_string()
+                } else {
+                    format!("{off_bed} objects stand")
+                };
+                self.state = State::Done(Done {
+                    result: Err(format!(
+                        "{what} off the plate — press B in the viewport to put them on the bed"
+                    )),
                     cancelled: false,
                     started_revision: document.revision(),
                 });
@@ -488,8 +508,8 @@ impl SlicePanel {
                 }
             }
             State::Done(done) => match &done.result {
-                Err(error) if done.cancelled => format!("Slice cancelled ({error})"),
-                Err(error) => format!("Slice failed: {error}"),
+                Err(_) if done.cancelled => "Slice cancelled".to_string(),
+                Err(error) => format!("Slice failed: {}", first_line(error)),
                 Ok(_) if self.is_stale(cx) => format!(
                     "{} — stale: the plate changed since this slice",
                     match &done.result {
@@ -528,6 +548,14 @@ pub fn gcode_path(dir: &Path, name: &str) -> PathBuf {
         .filter(|stem| !stem.trim().is_empty())
         .unwrap_or_else(|| "design".to_string());
     dir.join(format!("{stem}.gcode"))
+}
+
+/// The first line of an engine message, for a one-line status field.
+///
+/// HFW writes thorough errors; they belong in the panel's detail block, not repeated
+/// inside the status bar where they cannot be read.
+fn first_line(message: &str) -> &str {
+    message.lines().next().unwrap_or(message)
 }
 
 /// The preferred name if the bundle has it, else the first one it does have.
@@ -1081,6 +1109,66 @@ mod tests {
             objects[0].placement.translation_mm
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_part_off_the_plate_is_refused_before_the_slice_runs() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        // The cube helper sits at 60,60; push it past the back-right corner. This is the
+        // state the viewport's B key fixes, and the slice must say so instead of
+        // spending half a minute producing an engine error.
+        app.update_entity(&document, |document, _| {
+            let id = document.selection().unwrap();
+            document.set_placement(
+                id,
+                Placement::translated(glam::Vec3::new(300.0, 300.0, 0.0)),
+            );
+        });
+        let (mut window, _preview) = open_panel(&mut app, document);
+
+        window.update(|panel, _window, cx| panel.start(cx));
+
+        assert!(
+            !window.read(|panel, _| panel.is_running()),
+            "a job was started for a part off the plate"
+        );
+        let status = window.read(|panel, cx| panel.status_text(cx));
+        assert!(status.contains("off the plate"), "status was {status}");
+        assert!(status.contains('B'), "the fix was not named: {status}");
+        assert!(
+            window.read(|panel, _| panel.result().is_none()),
+            "a refusal must not look like a slice"
+        );
+    }
+
+    #[test]
+    fn moving_the_part_back_on_the_bed_lets_the_slice_run() {
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        app.update_entity(&document, |document, _| {
+            let id = document.selection().unwrap();
+            document.set_placement(
+                id,
+                Placement::translated(glam::Vec3::new(300.0, 300.0, 0.0)),
+            );
+        });
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+
+        app.update_entity(&document, |document, _| {
+            assert!(document.place_all_on_bed() > 0, "nothing was placed back");
+        });
+        window.update(|panel, _window, cx| panel.start(cx));
+        wait_for_result(&mut window, Duration::from_secs(120));
+
+        let (layers, status) = window.read(|panel, cx| {
+            (
+                panel.result().map(|result| result.layers),
+                panel.status_text(cx),
+            )
+        });
+        assert!(layers.is_some(), "the slice still refused: {status}");
+        assert!(layers.unwrap() > 0);
     }
 
     #[test]

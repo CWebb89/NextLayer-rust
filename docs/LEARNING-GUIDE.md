@@ -122,6 +122,10 @@ Rough order of events when you run `cargo run -p nextlayer-desktop`:
 - **drag preview vs commit** — while the mouse button is down, the new placement
   lives in the viewport (the preview) and the document is untouched. Releasing
   sends one command, so undo has one step. `Escape` drops the preview.
+- **usable plate** — the plate minus a strip around its edge. A skirt is printed around
+  the part and the G-code writer keeps 2 mm clear of the outline, so "fits on the bed"
+  means "fits inside the plate less that strip". An object outside it is drawn red and
+  the slice refuses in one line; `B` slides it back in.
 - **snapping** — rounding an edit to a step (here 1 mm) so numbers stay round.
   Ours snaps the *movement*, not the absolute coordinate.
 - **screen-space picking** — deciding what the pointer is over by comparing

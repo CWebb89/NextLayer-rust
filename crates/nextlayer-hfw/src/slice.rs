@@ -193,6 +193,28 @@ impl Profile {
         Ok((width as f32, depth as f32))
     }
 
+    /// The strip around the plate this profile cannot print in, in millimetres.
+    ///
+    /// HFW's writer refuses a plate whose skirt leaves the bed outline, with a 2 mm
+    /// safety margin on top. This mirrors that rule (HFW keeps its own copy private)
+    /// so the viewport's "on the plate" matches what will actually be written: the
+    /// alternative is a part that looks fine and fails to slice.
+    pub fn plate_margin_mm(&self) -> f32 {
+        let cfg = &self.config;
+        let bead = cfg.line_width.max(0.0);
+        let skirt = if cfg.skirt_loops > 0 {
+            cfg.skirt_distance + cfg.skirt_loops as f64 * bead
+        } else {
+            0.0
+        };
+        let brim = if cfg.adhesion_brim_loops() > 0 {
+            cfg.brim_gap + cfg.adhesion_brim_loops() as f64 * bead
+        } else {
+            0.0
+        };
+        (skirt.max(brim) + 2.0) as f32
+    }
+
     /// How to name this profile in the interface: machine / process / material.
     pub fn label(&self) -> String {
         format!(
@@ -739,6 +761,11 @@ mod tests {
             .resolve(DEMO_MACHINE, DEMO_PROCESS, DEMO_FILAMENT)
             .expect("the demo machine resolves");
         assert_eq!(profile.bed_mm().expect("a plate"), (220.0, 220.0));
+        assert!(
+            profile.plate_margin_mm() >= 2.0,
+            "the margin has to include the writer's safety strip, got {}",
+            profile.plate_margin_mm()
+        );
 
         let big = library
             .resolve("Demo Orca 350", DEMO_PROCESS, DEMO_FILAMENT)

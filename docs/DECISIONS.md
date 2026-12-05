@@ -693,3 +693,41 @@ nothing outside one session can refer to an id. Selection is restored to the fir
 object rather than to what was selected when saving — HFW's project format does not
 carry a selection, and inventing one would be the application writing state it cannot
 read back for other tools.
+
+## D37 — The plate has a usable strip, and an off-plate part says so before slicing
+
+Found by using the application: a part dragged past the edge looked fine, and half a
+minute later HFW refused the file —
+
+> part plus skirt is 27.6 x 27.6 mm and does not sit inside the bed outline:
+> 0x0,220x0,220x220,0x220 (2 mm safety margin)
+
+The size was fine; the *position* was not. The writer will not let a plate whose skirt
+leaves the outline, and it wants a 2 mm strip on top of the skirt. So "on the plate"
+means something narrower than the outline, and the application has to know it.
+
+Three changes, one idea:
+
+- **`Bed::margin_mm`.** The plate carries the width of its unusable strip, and
+  `Bed::usable()` is the rectangle printing may use. `Profile::plate_margin_mm()`
+  computes it from the profile (skirt or brim width + HFW's 2 mm), and the panel puts it
+  on the bed when it resolves a profile. The drawn outline keeps its real size; only
+  the rule for what fits moves inwards.
+- **A part off the plate is visible immediately.** `Document::objects_off_bed()` uses
+  the usable rectangle; the viewport draws those objects in a warning red and the status
+  line says `2 objects off the plate — press B`. `B` calls `Document::place_all_on_bed`,
+  which slides each one just far enough to fit (one undoable command per object).
+- **The slice refuses early, in one line.** `SlicePanel::start` checks the plate before
+  spawning anything and answers
+  `2 objects stand off the plate — press B in the viewport to put them on the bed`
+  instead of a 30-second engine failure. When the engine does fail, its text appears
+  once in full; the status bar shows only its first line.
+
+Rejected: clamping the drag so a part cannot leave the plate. Slicers let you put a part
+where you like — sometimes deliberately half off while you think — and a hard stop that
+fights the mouse is worse than a red highlight plus a key that fixes it. Also rejected:
+auto-placing everything back on every edit, which would undo the user's placement.
+
+Cost: the margin is HFW's rule mirrored in our adapter (HFW keeps `skirt_margin`
+private); if the writer's rule changes, this constant drifts. It is one function with a
+comment saying so, and the slice still has the final word.

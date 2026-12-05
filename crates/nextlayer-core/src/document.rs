@@ -9,6 +9,12 @@ use crate::placement::{Axis, Placement};
 /// Where a duplicate lands relative to its original, in millimetres.
 pub const DUPLICATE_OFFSET_MM: f32 = 10.0;
 
+/// How far outside the plate a footprint may reach before it counts as off the bed.
+///
+/// A float comparison against 0 or the plate width is never exact, and a user cannot
+/// place anything to a thousandth of a millimetre on purpose.
+pub const OFF_BED_TOLERANCE_MM: f32 = 0.01;
+
 /// A stable object identity.
 ///
 /// Ids are handed out by the [`Document`] and never reused. Selection, commands
@@ -293,6 +299,76 @@ impl Document {
             return false;
         };
         self.set_placement(object.id, object.placement.nudged(axis, delta_mm))
+    }
+
+    /// Objects whose footprint leaves the plate.
+    ///
+    /// A slicer lets you move a part anywhere — pushing it back with a hard limit would
+    /// fight the user — but it must not let you *slice* one that hangs off the bed and
+    /// then blame the engine. This is the check that closes that loop.
+    pub fn objects_off_bed(&self) -> Vec<ObjectId> {
+        let (low, high) = self.bed.usable();
+        self.objects
+            .iter()
+            .filter(|object| {
+                let (min, max) = object.world_bounds();
+                min.x < low.x - OFF_BED_TOLERANCE_MM
+                    || min.y < low.y - OFF_BED_TOLERANCE_MM
+                    || max.x > high.x + OFF_BED_TOLERANCE_MM
+                    || max.y > high.y + OFF_BED_TOLERANCE_MM
+            })
+            .map(|object| object.id)
+            .collect()
+    }
+
+    /// Whether one object's footprint is on the plate.
+    pub fn is_on_bed(&self, id: ObjectId) -> bool {
+        !self.objects_off_bed().contains(&id)
+    }
+
+    /// Slides an object back so its footprint sits inside the plate.
+    ///
+    /// Only X/Y move, and only as far as needed: a part that is off the front-left
+    /// corner is nudged to 0, a part hanging off the back-right is pulled in by its
+    /// overshoot. The height is never touched. Recorded as one `SetPlacement`, so it is
+    /// undoable like any other move.
+    pub fn place_on_bed(&mut self, id: ObjectId) -> bool {
+        let (low, high) = self.bed.usable();
+        let Some(object) = self.object(id) else {
+            return false;
+        };
+        let (min, max) = object.world_bounds();
+        let mut shift = Vec3::ZERO;
+        if min.x < low.x {
+            shift.x = low.x - min.x;
+        } else if max.x > high.x {
+            shift.x = high.x - max.x;
+        }
+        if min.y < low.y {
+            shift.y = low.y - min.y;
+        } else if max.y > high.y {
+            shift.y = high.y - max.y;
+        }
+        // A part wider than the usable plate cannot be clamped into it: centre it, so
+        // the slice says "does not fit" instead of the part hiding at one edge.
+        if (max.x - min.x) > (high.x - low.x) {
+            shift.x = 0.5 * (low.x + high.x) - 0.5 * (min.x + max.x);
+        }
+        if (max.y - min.y) > (high.y - low.y) {
+            shift.y = 0.5 * (low.y + high.y) - 0.5 * (min.y + max.y);
+        }
+        if shift == Vec3::ZERO {
+            return false;
+        }
+        let placement = object.placement;
+        let moved = placement.nudged(Axis::X, shift.x).nudged(Axis::Y, shift.y);
+        self.set_placement(id, moved)
+    }
+
+    /// Slides every off-bed object back onto the plate. Returns how many moved.
+    pub fn place_all_on_bed(&mut self) -> usize {
+        let ids = self.objects_off_bed();
+        ids.into_iter().filter(|id| self.place_on_bed(*id)).count()
     }
 
     /// Undoes the last command. Returns whether anything happened.
@@ -639,6 +715,80 @@ mod tests {
             revision + 1,
             "setting the same plate again is not a change"
         );
+    }
+
+    #[test]
+    fn an_object_pushed_off_the_plate_is_reported() {
+        let (mut document, id) = document_with_cube();
+        // The test cube spans -10..10, so an unplaced one hangs off the plate's front
+        // left corner — which is exactly why importing places and centres it.
+        assert_eq!(
+            document.objects_off_bed(),
+            vec![id],
+            "unplaced cube is off the bed"
+        );
+
+        document.set_placement(id, Placement::translated(Vec3::new(110.0, 110.0, 0.0)));
+        assert!(
+            document.objects_off_bed().is_empty(),
+            "centred is on the plate"
+        );
+        assert!(document.is_on_bed(id));
+
+        document.set_placement(id, Placement::translated(Vec3::new(300.0, 300.0, 0.0)));
+        assert_eq!(
+            document.objects_off_bed(),
+            vec![id],
+            "past the back-right corner"
+        );
+        assert!(!document.is_on_bed(id));
+    }
+
+    #[test]
+    fn placing_an_object_on_the_bed_moves_only_as_far_as_it_has_to() {
+        let (mut document, id) = document_with_cube();
+        // The fixture cube spans -10..10, so it hangs 10 mm off two edges.
+        assert_eq!(document.objects_off_bed(), vec![id]);
+
+        assert!(document.place_on_bed(id));
+        let (min, max) = document.object(id).unwrap().world_bounds();
+        assert!((min.x - 0.0).abs() < 1e-3, "min x {}", min.x);
+        assert!((min.y - 0.0).abs() < 1e-3);
+        assert!(
+            (max.x - 20.0).abs() < 1e-3,
+            "width changed: max x {}",
+            max.x
+        );
+        assert!(
+            (document.object(id).unwrap().placement.translation_mm.z - 0.0).abs() < 1e-6,
+            "placing on the bed moved the part vertically"
+        );
+        assert!(
+            document.objects_off_bed().is_empty(),
+            "still off the plate after placing it"
+        );
+
+        // Already on the plate: nothing to do, no undo entry invented.
+        let depth = document.undo_depth();
+        assert!(!document.place_on_bed(id));
+        assert_eq!(document.undo_depth(), depth);
+    }
+
+    #[test]
+    fn one_action_can_put_the_whole_plate_back() {
+        let (mut document, first) = document_with_cube();
+        let second = document.add("second.stl", cube_mesh(5.0));
+        document.set_placement(second, Placement::translated(Vec3::new(300.0, 0.0, 0.0)));
+        let third = document.add("third.stl", cube_mesh(5.0));
+        document.set_placement(third, Placement::translated(Vec3::new(0.0, -80.0, 0.0)));
+
+        let moved = document.place_all_on_bed();
+        assert_eq!(moved, 3, "every object was off the plate in this setup");
+        assert!(document.objects_off_bed().is_empty());
+        // Each move is its own command, so undo walks back one object at a time.
+        assert!(document.undo_depth() >= 3);
+        assert_eq!(document.objects().len(), 3);
+        let _ = first;
     }
 
     #[test]

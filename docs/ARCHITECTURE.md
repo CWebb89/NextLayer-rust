@@ -283,7 +283,8 @@ this machine's printer profile). That is the printer's own convention — HFW's
 `bed_shape` starts at `0x0` and so does the G-code — so a value that is right here
 goes to HFW unchanged.
 
-`nextlayer_core::Bed` holds the size and is the only place the frame is stated;
+`nextlayer_core::Bed` holds the size and the width of the strip printing cannot use
+(the skirt plus HFW's 2 mm safety margin), and is the only place the frame is stated;
 `Camera::isometric_over_bed` puts the camera over its middle, and
 `Scene::stage(width, depth)` draws it. The camera is an orbit camera (target,
 distance, yaw, pitch).
@@ -347,13 +348,13 @@ is safe Rust.
 
 ## Verification today
 
-- **186 tests** (`cargo test --workspace`): bed/document/placement/undo/toolpath
-  data (31), camera/presets/projection/picking/gizmo and bed-drag maths (45), scene,
-  GPU layout and bead geometry (23), HFW import + slicing + preview conversion +
-  preset library + project save/open + progress/cancellation + G-code verification
-  (30), GPUI input, shortcuts, selection, gizmo drag, body drag, edit keys, import
-  placement, numeric fields, slice panel, preset selection, project opening and
-  preview state (57).
+- **194 tests** (`cargo test --workspace`): bed (usable strip), document, placement,
+  undo and toolpath data (35), camera/presets/projection/picking/gizmo and bed-drag
+  maths (45), scene, GPU layout and bead geometry (23), HFW import + slicing + preview
+  conversion + preset library + project save/open + progress/cancellation + G-code
+  verification (30), GPUI input, shortcuts, selection, gizmo drag, body drag, edit
+  keys, import placement, numeric fields, off-plate handling, slice panel, preset
+  selection, project opening and preview state (61).
 - Live run on this machine: window opens, renders, resizes, closes cleanly, no
   stderr output and no wgpu validation panic. A 1200x800 capture was checked
   against the camera maths: the cube's top face measured 83x42 px against a

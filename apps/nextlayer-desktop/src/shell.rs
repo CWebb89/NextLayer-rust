@@ -254,6 +254,6 @@ fn header() -> impl IntoElement {
             div()
                 .text_xs()
                 .text_color(rgb(TEXT_DIM))
-                .child("Stage 4B — import, select, transform"),
+                .child("Stage 7 — slice · preview · projects"),
         )
 }

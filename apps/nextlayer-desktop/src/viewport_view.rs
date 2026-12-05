@@ -46,6 +46,9 @@ pub const SNAP_MM: f32 = 1.0;
 const MODEL_COLOR: [f32; 3] = [0.62, 0.67, 0.75];
 /// Colour of the selected model.
 const SELECTED_COLOR: [f32; 3] = [0.30, 0.62, 0.98];
+/// Colour of an object that hangs off the plate: it will not slice, and saying so in
+/// the viewport is faster than a failed slice twenty seconds later.
+const OFF_BED_COLOR: [f32; 3] = [0.85, 0.32, 0.28];
 
 /// Which camera action a middle-button drag is performing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -332,9 +335,12 @@ impl ViewportView {
         }
 
         let selection = document.selection();
+        let off_bed = document.objects_off_bed();
         for object in document.objects() {
             let placement = self.preview_placement(object.id, &object.placement);
-            let color = if Some(object.id) == selection {
+            let color = if off_bed.contains(&object.id) {
+                OFF_BED_COLOR
+            } else if Some(object.id) == selection {
                 SELECTED_COLOR
             } else {
                 MODEL_COLOR
@@ -714,7 +720,8 @@ impl ViewportView {
     /// View: `1`-`7` presets, `F` frame, `P` perspective/orthographic, `Escape`
     /// cancels a drag or clears the selection.
     /// Edit: `Delete`, `Ctrl+D` duplicate, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
-    /// redo, arrow keys nudge the selection by the snap step.
+    /// redo, arrow keys nudge the selection by the snap step, `B` puts every off-bed
+    /// object back on the plate.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let keystroke = &event.keystroke;
         let key = keystroke.key.to_ascii_lowercase();
@@ -774,6 +781,7 @@ impl ViewportView {
                         self.toggle_preview(cx);
                         true
                     }
+                    "b" => self.place_on_bed(cx),
                     "[" => {
                         self.step_preview_layers(-1, cx);
                         true
@@ -894,7 +902,7 @@ impl ViewportView {
         let camera = self.camera();
         let mode = camera.projection_mode();
         format!(
-            "{device} · {mode} · {:.0} mm · snap {:.0} mm — 1-7 views · F frame · P {next} · T toolpath · [ ] layers · mid-drag orbit · shift+mid pan · drag a gizmo handle to move (Alt = no snap)",
+            "{device} · {mode} · {:.0} mm · snap {:.0} mm — 1-7 views · F frame · P {next} · T toolpath · [ ] layers · B place on bed · mid-drag orbit · shift+mid pan · drag a gizmo handle to move (Alt = no snap)",
             camera.distance(),
             self.snap_mm,
             mode = mode.label(),
@@ -910,11 +918,37 @@ impl ViewportView {
         let document = self.document.read(cx);
         let count = document.objects().len();
         let undo = document.undo_depth();
+        let off_bed = document.objects_off_bed().len();
+        let warning = if off_bed == 0 {
+            String::new()
+        } else if off_bed == 1 {
+            " · 1 object off the plate — press B".to_string()
+        } else {
+            format!(" · {off_bed} objects off the plate — press B")
+        };
         match document.selected() {
-            Some(object) => format!("{} · {count} on plate · undo {undo}", object.summary()),
+            Some(object) => format!(
+                "{} · {count} on plate · undo {undo}{warning}",
+                object.summary()
+            ),
             None if count == 0 => "No model loaded — test cube shown".to_string(),
-            None => format!("{count} on plate · nothing selected · undo {undo}"),
+            None => format!("{count} on plate · nothing selected · undo {undo}{warning}"),
         }
+    }
+
+    /// Slides every off-bed object back onto the plate (`B`).
+    pub fn place_on_bed(&mut self, cx: &mut Context<Self>) -> bool {
+        let moved = self.document.update(cx, |document, cx| {
+            let moved = document.place_all_on_bed();
+            if moved > 0 {
+                cx.notify();
+            }
+            moved
+        });
+        if moved > 0 {
+            self.scene_dirty = true;
+        }
+        moved > 0
     }
 
     /// One clickable chip in the view toolbar.
@@ -2334,5 +2368,81 @@ mod tests {
             .join("../../fixtures/models/cube_20mm_binary.stl");
         load(&mut window, &mesh_3mf).expect("the model should load");
         window.read(|_, cx| assert_eq!(document.read(cx).objects().len(), 1));
+    }
+
+    // ---- Stage 7C: parts off the plate ----
+
+    #[test]
+    fn pressing_b_puts_off_bed_objects_back_on_the_plate() {
+        let (_dir, path) = write_corner_cube();
+        let (_app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("cube should load");
+
+        // Push it past the back-right corner: the state a long drag can leave behind,
+        // and the state that makes HFW refuse the slice.
+        window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                let id = document.selection().unwrap();
+                document.set_placement(
+                    id,
+                    Placement::translated(glam::Vec3::new(300.0, 300.0, 0.0)),
+                );
+                cx.notify();
+            });
+        });
+        window.draw();
+        window.read(|_, cx| {
+            assert_eq!(
+                document.read(cx).objects_off_bed().len(),
+                1,
+                "the fixture should be off the plate"
+            );
+        });
+        let status = window.read(|view, cx| view.status_text(cx));
+        assert!(
+            status.contains("off the plate") && status.contains("press B"),
+            "the status line did not warn: {status}"
+        );
+
+        window.simulate_keystroke("b");
+
+        window.read(|_, cx| {
+            let doc = document.read(cx);
+            assert!(doc.objects_off_bed().is_empty(), "B did not put it back");
+            let (min, max) = doc.objects()[0].world_bounds();
+            assert!(min.x >= -0.01 && min.y >= -0.01, "still off: {min:?}");
+            assert!(max.x <= 220.01 && max.y <= 220.01, "still off: {max:?}");
+        });
+    }
+
+    #[test]
+    fn an_off_bed_object_is_drawn_in_the_warning_colour() {
+        let (_dir, path) = write_corner_cube();
+        let (_app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("cube should load");
+        window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                let id = document.selection().unwrap();
+                document.set_placement(
+                    id,
+                    Placement::translated(glam::Vec3::new(300.0, 300.0, 0.0)),
+                );
+                cx.notify();
+            });
+        });
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            scene
+                .mesh
+                .iter()
+                .any(|vertex| vertex.color == OFF_BED_COLOR),
+            "the off-bed object kept its normal colour"
+        );
+        window.read(|_, cx| assert!(!document.read(cx).objects_off_bed().is_empty()));
     }
 }
