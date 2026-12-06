@@ -884,20 +884,11 @@ impl ViewportView {
             return scene;
         }
 
-        if document
-            .plates()
-            .iter()
-            .all(|plate| plate.objects().is_empty())
-        {
-            // Nothing imported anywhere: the bed, the grid and the axes, and no test cube. The
-            // cube was a stage-2 stand-in and it reads as "this application opened somebody
-            // else's model": Qt opens an empty plate, and so does Orca.
-            //
-            // An *empty active plate* is not this case — with a second plate that has a model on
-            // it, returning here would drop the other plate and all of the chrome with it.
-            return Scene::stage_printed(bed.width_mm, bed.depth_mm, stage, printed);
-        }
-
+        // There is deliberately no "nothing to draw" return here. An empty document used to fall
+        // out of this function before the plate's furniture was built, so a freshly opened window
+        // had no bed buttons at all — no add, no delete, no lock — and the only way to see them was
+        // to import a model first. Everything below tolerates zero objects: it walks the plates and
+        // each plate's objects, and an empty list draws the furniture and nothing else.
         let selection: Vec<ObjectId> = document.selections().to_vec();
         let off_bed = document.objects_off_bed();
         // The chrome lying on each plate: the name strip, the icon column and (once there is

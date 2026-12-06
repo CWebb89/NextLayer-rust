@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # nl-run — build if needed, then launch the application window.
 #
-#   tools/nl-run              the debug build (fast to rebuild while editing)
+#   tools/nl-run              the debug build (the one the tests and nl-cockpit exercise)
 #   tools/nl-run --release    the release build
 #
 # The binary is run directly instead of through `cargo run`, so the process the window
-# belongs to is the app and not a cargo wrapper: Ctrl+C, `quickshell kill` and the
-# compositor's close all reach the application. A missing binary is built once with the
-# memory cap the rest of this project's builds use.
+# belongs to is the app and not a cargo wrapper: Ctrl+C, a kill and the compositor's
+# close all reach the application.
+#
+# It prints which binary it launched and when that binary was built. Half of one session
+# went on "this looks like an older version": without that line there is no way to tell a
+# window that is missing a feature from a window that is running yesterday's build.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -26,4 +29,9 @@ else
   cargo build -p nextlayer-desktop
 fi
 
+if [ ! -x "$bin" ]; then
+  printf 'nl-run: %s was not built\n' "$bin" >&2
+  exit 1
+fi
+printf 'nl-run: %s (%s), built %s\n' "$bin" "$profile" "$(date -r "$bin" '+%H:%M:%S')"
 exec "./$bin" "$@"
