@@ -4229,6 +4229,10 @@ tools/nl-cockpit cmd roles         # which line types are on
 tools/nl-cockpit shot /tmp/look.png
 ```
 
+**A pointer is available now** (`ydotool`, DEVELOPMENT.md), and it found its first defect within
+minutes: a real click on a legend row does nothing, while the channel's `legend NAME` toggles the same
+role. `docs/BUGS.md` carries it.
+
 `tools/nl-cockpit camera` + `cmd roles` are what make a view *reproducible*: a capture without them
 cannot be compared with the next one. `ydotool` (DEVELOPMENT.md) is what makes a *pointer* available —
 a click, a scroll, a drag — when the text channel is not enough; it is in `extra` and `/dev/uinput` is
