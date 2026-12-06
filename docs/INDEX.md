@@ -168,20 +168,20 @@ HARVEST:116 | The engine already has more than the Qt app used
 
 NEXT-PHASE:7 | Session prompt (paste into Pi, change only the WP id)
 NEXT-PHASE:19 | Status — what of this document has landed
-NEXT-PHASE:37 | Rules for every WP
-NEXT-PHASE:50 | Findings (evidence the WPs act on)
-NEXT-PHASE:76 | Owner decisions (agent must ask, not choose)
-NEXT-PHASE:82 | WP-01 Hygiene — S
-NEXT-PHASE:94 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
-NEXT-PHASE:106 | WP-03 `tools/nl-parity` — M
-NEXT-PHASE:117 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
-NEXT-PHASE:131 | WP-05 Instanced toolpath renderer — L (F-10)
-NEXT-PHASE:144 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
-NEXT-PHASE:154 | WP-07 Multi-selection — M (F-13)
-NEXT-PHASE:164 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
-NEXT-PHASE:171 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
-NEXT-PHASE:177 | WP-10 Beyond Qt — pick one per session, in this order
-NEXT-PHASE:190 | HFW requests index
+NEXT-PHASE:38 | Rules for every WP
+NEXT-PHASE:51 | Findings (evidence the WPs act on)
+NEXT-PHASE:77 | Owner decisions (agent must ask, not choose)
+NEXT-PHASE:83 | WP-01 Hygiene — S
+NEXT-PHASE:95 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
+NEXT-PHASE:107 | WP-03 `tools/nl-parity` — M
+NEXT-PHASE:118 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
+NEXT-PHASE:132 | WP-05 Instanced toolpath renderer — L (F-10)
+NEXT-PHASE:145 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
+NEXT-PHASE:155 | WP-07 Multi-selection — M (F-13)
+NEXT-PHASE:165 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
+NEXT-PHASE:172 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
+NEXT-PHASE:178 | WP-10 Beyond Qt — pick one per session, in this order
+NEXT-PHASE:191 | HFW requests index
 
 ## `docs/PARITY-PLAN.md`
 
