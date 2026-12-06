@@ -4470,3 +4470,59 @@ test that fails without the fix.
 Captured for this decision: `/tmp/wall-l108b.png` (layer 108 from above, camera `yaw 0 pitch 90
 distance 20`, over the bow) — the hull's bead lines and the cabin's walls are countable, and the app's
 prepare time reads 3713 ms.
+
+## D117 — A wall between whole beads is beads, not the same bead twice (HFW)
+
+The defect D116 left: a bar a *whole* number of beads thick was right, a bar *between* those widths was
+not — 1.4 mm covered 113.7 % of itself, 0.46 mm 172 %, and a 1.0 mm wall left 20 % of itself unprinted.
+It was not a missing generator, it was a line: `poly::ladder` dropped a loop where the eroded strip came
+back narrower than `w/8`, which is right for a fold and wrong for a wall (two beads whose centres are
+`s` apart overlap by `w - s`). The line is now the arithmetic of the case — a dropped loop leaves a
+middle `strip + w` wide and one strand covers at most `w_max`, so the loop is dropped under
+`w_max - w` and kept where dropping it would leave a middle too wide for one strand — and the gap pass
+reaches down to half a bead.
+
+Bars (covered / own area, `cargo test --release -p hfw-walls --test field_beads -- --ignored --nocapture
+what_each_mode_covers_on_a_bar`): 0.46 **98.8 %**, 1.0 **99.9 %**, 1.4 **99.2 %**, the other five 99.6–100.0 %.
+Benchy 240 layers at 0.2 mm: filament 3613.7 → **3614.6 mm**, slice CPU median of 5 (`getrusage`) 8.41 →
+**7.32 s**. Ratios cube 1.0070 / sphere 1.0037 / torus 1.0151 and the cube total 1138.6 mm unchanged.
+`fish scripts/test-hfw.fish` → **ALL HFW ENGINE CHECKS PASSED**. HFW `e0d9e0c` (and `3e3d8d0`, a
+diagnostic) are **committed locally and not pushed**, so the five `rev =` pins still name `5757356`;
+verified through this app with a temporary `[patch."https://github.com/CWebb89/HFW"]`: gate **431 passed**,
+Benchy **240 layers, 3.42 m, 71k beads**. Pushing HFW and moving the five pins to `3e3d8d0` is the one
+step left, and it needs an explicit go-ahead.
+
+## D118 — The bead's foot sinks through the chamfer below it, so a wall does not float
+
+Reported: "the gap at the bottom of the cabin is still there". Measured where it lives before changing
+anything — the plan or the drawing:
+
+```fish
+cd ~/dev/HFW
+HFW_CABIN_MODEL=~/downloads/3DBenchy.stl HFW_CABIN_Z=9.2 \
+    cargo test --release -p hfw-engine --test cabin_base -- --ignored --nocapture
+```
+
+At z = 9.2 the plan covers its walls and leaves 0.09 mm slivers at most (`uncovered: 232.8 mm² of
+1895.3 mm²`, in pieces 1.82 and 1.00 mm² that are **0.091 and 0.092 mm wide** — below a bead), and the
+deck's top surface at layers 37–41 is `TopSolid` 508–594 mm². **The plan has no hole.** The gap was the
+*drawn section*: a bead is 0.34 of a layer tall with a chamfered crest (`RIM_FRACTION`), so the bead
+underneath is only full width up to `layer bottom − 0.34 · height`. The foot above stopped at the layer's
+own bottom — `BEAD_BULGE` alone, six thousandths of a millimetre — and hung over that chamfer, leaving a
+wedge of air **0.062 mm deep and 0.09 mm wide** all round the foot of every wall. Invisible at plate
+scale; a dark line round the cabin at the zoom a reader uses.
+
+The fix is one number in `nextlayer-render`'s `section()`: the foot sinks by exactly the chamfer's depth,
+clamped at the bed for the first layer (`bottom = (mid_z - rise - height · RIM_FRACTION).max(0.0)`). Two
+sections now overlap in their full-width bands and meet in a concave crease instead of enclosing air; the
+crest is untouched, so the layer lines and the grooves between adjacent beads are exactly as they were.
+
+Measured, same window, same camera (`yaw -45 pitch 32 distance 20 target 175,175,24`), `git stash` of
+`scene.rs` between the two captures, `layers 33-48`: `/tmp/seam-before.png` and `/tmp/seam-after.png`,
+**26,084 of 2,012,316 pixels differ** (1.3 %), all of them on the junctions — the torn dark band where the
+deck's top surface met the wall band is filled. Pinned by
+`two_layers_meet_with_a_crease_and_no_air_between_them`, which asserts the layer above's foot reaches the
+layer below's shoulder, so a section that stops at its own layer fails the test.
+
+`tools/nl-build gate`: **432 passed, 16 skipped**.
+

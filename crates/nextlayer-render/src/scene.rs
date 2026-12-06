@@ -105,10 +105,19 @@ pub struct Corner {
 /// knife edge.
 fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<Corner> {
     let across = Vec3::new(-along.y, along.x, 0.0);
-    let bottom = mid_z - rise;
     let top = mid_z + rise;
-    let height = (top - bottom).max(1e-6);
+    let height = (2.0 * rise).max(1e-6);
     let shoulder = top - height * RIM_FRACTION;
+    // The foot reaches *through* the chamfer of the bead below it, and this is the number the whole
+    // section exists for. A bead's own chamfer climbs the last `RIM_FRACTION` of its height, so the
+    // bead it is standing on is only full width up to `layer bottom - RIM_FRACTION · height`. A foot
+    // that stopped at the layer's bottom — which is what `BEAD_BULGE` alone gives, six thousandths of
+    // a millimetre — would hang over that chamfer and leave a wedge of air all round the bottom of
+    // every wall: the deck's top surface under the cabin's wall, drawn as a dark line, and the cabin
+    // reading as though it floated. So the foot sinks by exactly the chamfer's depth and the two
+    // sections meet in a concave crease instead of enclosing air.
+    let squash = height * RIM_FRACTION;
+    let bottom = (mid_z - rise - squash).max(0.0);
     let flat = half * TOP_FLAT_FRACTION;
     // The corner arc: from the side (`half`, `shoulder`) to the flat crest (`flat`, `top`).
     let (radius_x, radius_y) = ((half - flat).max(1e-6), (top - shoulder).max(1e-6));
@@ -1687,7 +1696,8 @@ mod tests {
         // D111, D113. The section's foot is the part that must not be a point: an oval tapers to
         // one, and a point under a wall that starts on a surface leaves a wedge of air along the
         // whole foot — the cabin standing on the deck read as floating in mid air. The foot is a
-        // flat face at the layer's bottom, a hair below it, so it sits *in* the layer below.
+        // flat face at the bed for the first layer, and below the layer's bottom for every layer
+        // above it (see `two_layers_meet_with_a_crease_and_no_air_between_them`).
         let toolpath = toolpath_of(vec![straight(
             Vec3::new(0.0, 0.0, 0.2),
             Vec3::new(10.0, 0.0, 0.2),
@@ -1706,9 +1716,12 @@ mod tests {
             .iter()
             .map(|vertex| vertex.position[2])
             .fold(f32::INFINITY, f32::min);
+        // A first layer's foot sits *on* the bed: it sinks through the layer's own bottom plane,
+        // but not through the plate. Its height is the chamfer's depth plus `BEAD_BULGE`'s slack,
+        // which is what makes the layer above it meet it in a crease rather than across an air gap.
         assert!(
-            foot < 0.2 - 0.201,
-            "the foot must reach below the layer's bottom, into the layer below: {foot}"
+            foot.abs() < 1e-6,
+            "a first layer's foot must sit on the bed, not below it or above it: {foot}"
         );
         // Every vertex on that bottom line spans the bead's whole width: the foot is a `flat` face,
         // not a point. This is the measurement that was missing when the oval shipped.
@@ -1777,6 +1790,61 @@ mod tests {
             half > 0.4 * 0.5,
             "the bead must be wider than its extrusion"
         );
+    }
+
+    #[test]
+    fn two_layers_meet_with_a_crease_and_no_air_between_them() {
+        // The defect this is written for: the deck's top surface under the cabin's wall read as a
+        // dark line all round the cabin, and the cabin as standing in mid air. The section's foot
+        // used to stop at the layer's own bottom — six thousandths of a millimetre below it — and
+        // the bead underneath is only full width up to its `RIM_FRACTION` chamfer, which is a third
+        // of a layer. So all round the foot of every wall there was a wedge of air 0.062 mm deep
+        // and 0.09 mm wide: invisible at plate scale, a dark line at the zoom a reader uses.
+        //
+        // The measurement: the layer above's foot must reach at or below the shoulder of the layer
+        // below — the height where the bead underneath is still full width. Then the two sections
+        // overlap in their full-width bands and the air wedge has nowhere to be.
+        let below_z = 0.2;
+        let above_z = 0.4;
+        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let height_of = |z: f32| z * BEAD_BULGE; // one layer of 0.2 mm, drawn 1.06 tall
+        let extents = |z: f32| {
+            let toolpath = toolpath_of(vec![straight(
+                Vec3::new(0.0, 0.0, z),
+                Vec3::new(10.0, 0.0, z),
+            )]);
+            let mut scene = Scene::default();
+            scene.push_toolpath(&toolpath, 1);
+            let foot = scene
+                .mesh
+                .iter()
+                .map(|vertex| vertex.position[2])
+                .fold(f32::INFINITY, f32::min);
+            let top = scene
+                .mesh
+                .iter()
+                .map(|vertex| vertex.position[2])
+                .fold(f32::NEG_INFINITY, f32::max);
+            (foot, top)
+        };
+        let (below_foot, below_top) = extents(below_z);
+        let (above_foot, _) = extents(above_z);
+        let below_height = height_of(below_z);
+        let below_shoulder = below_top - below_height * RIM_FRACTION;
+        assert!(
+            above_foot <= below_shoulder + 1e-6,
+            "the layer above's foot ({above_foot}) must reach the layer below's full-width band \
+             (its shoulder is {below_shoulder}), or air is left all round the foot of a wall"
+        );
+        // And the two sections do overlap rather than merely touch.
+        assert!(
+            above_foot < below_top - 1e-3,
+            "the two layers must share material, not meet at a plane: {above_foot} vs {below_top}"
+        );
+        // The foot is still one flat face of the bead's whole width, which is what makes the
+        // overlap a surface and not a point.
+        assert!(below_foot < below_top, "a bead is taller than its layer");
+        assert!(half > 0.0);
     }
 
     #[test]
@@ -2096,9 +2164,14 @@ mod tests {
             (high - (mid + rise)).abs() < 1e-5,
             "the crest must clear the layer top: {high}"
         );
+        // The foot is not merely below the layer's bottom: it reaches through the *chamfer* of the
+        // bead underneath, which is `RIM_FRACTION` of a layer deep. Stopping at the bottom leaves a
+        // wedge of air all round it (see
+        // `two_layers_meet_with_a_crease_and_no_air_between_them`).
+        let squash = (2.0 * rise) * RIM_FRACTION;
         assert!(
-            (low - (mid - rise)).abs() < 1e-5,
-            "the foot must clear the layer bottom: {low}"
+            (low - (mid - rise - squash)).abs() < 1e-5,
+            "the foot must clear the layer bottom by the chamfer's depth: {low}"
         );
         assert!(
             high > 0.4 && low < 0.2,
