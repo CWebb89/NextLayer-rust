@@ -151,119 +151,104 @@ impl Shell {
 impl Shell {
     /// The object card in the viewport's bottom-left corner: what is on the plate, how big it
     /// is, and where it sits. The Qt application has the same card.
+    /// Qt's `SelectionCard`: what is selected, in the viewport's own corner — the name, its
+    /// measured size and where it stands.
+    ///
+    /// 300 px, `surfaceContainer` at 94%, radius medium (`components/SelectionCard.qml`). The
+    /// *list* is the drawer now (D98), which is what Qt has: this card answers "what am I looking
+    /// at", the drawer answers "what is on the plate", and one control doing both was a substitute
+    /// for the drawer rather than the drawer.
     pub(super) fn object_card(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        let objects: Vec<(ObjectId, String, bool)> = {
+        let (object, selected_count) = {
             let document = self.document.read(cx);
-            document
-                .objects()
-                .iter()
-                .map(|object| {
-                    let size =
-                        glam::Vec3::from(object.mesh.max_mm) - glam::Vec3::from(object.mesh.min_mm);
-                    (
-                        object.id,
-                        format!(
-                            "{}  ·  {:.0} × {:.0} × {:.0} mm",
-                            object.name, size.x, size.y, size.z
-                        ),
-                        document.is_selected(object.id),
-                    )
-                })
-                .collect()
+            let selected = document.selected().map(|object| {
+                let size =
+                    glam::Vec3::from(object.mesh.max_mm) - glam::Vec3::from(object.mesh.min_mm);
+                let at = object.placement.translation_mm;
+                (object.name.clone(), size, at)
+            });
+            (selected, document.selections().len())
         };
-        let placement = self
-            .document
-            .read(cx)
-            .selected()
-            .map(|object| object.placement.translation_mm);
-
+        let Some((name, size, at)) = object else {
+            // Qt: `visible: root.object !== null`. An empty card in the corner is furniture
+            // over the plate that says nothing.
+            return div().into_any_element();
+        };
+        let line = |text: String, color: u32| {
+            div()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(color))
+                .text_ellipsis()
+                .whitespace_nowrap()
+                .child(text)
+        };
         let mut card = div()
+            .id("selection-card")
             .absolute()
             .left(px(12.0))
             .bottom(px(12.0))
             .flex()
             .flex_col()
             .gap(px(4.0))
-            // The corner buttons live on the same edge; on a narrow window a fixed 340 px card
-            // grew into them, which the screenshot showed. A relative cap keeps them apart.
-            .w(relative(0.42))
-            .min_w(px(220.0))
-            .max_w(px(340.0))
-            .px(px(Metrics::PANEL_PADDING))
+            .w(px(300.0))
+            .px(px(16.0))
             .py(px(Metrics::SPACING))
             .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_low))
+            .bg(rgb(palette.surface_container))
             .border_1()
-            .border_color(rgb(palette.edge));
-        if objects.is_empty() {
-            return card.child(
+            .border_color(rgb(palette.edge))
+            .child(
                 div()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_muted))
-                    .child("No objects on the plate"),
-            );
-        }
-        // Qt's `ObjectListPanel` says "3 objects selected" while more than one is; with one, or
-        // none, the row itself is the whole story (D87).
-        let selected = objects.iter().filter(|(_, _, picked)| *picked).count();
-        if selected > 1 {
-            card = card.child(
-                div()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.primary))
-                    .child(format!("{selected} objects selected")),
-            );
-        }
-        for (id, label, selected) in objects {
-            card = card.child(
-                div()
-                    .id(("object-card", id.get() as usize))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .cursor_pointer()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if selected {
-                        palette.primary
-                    } else {
-                        palette.text_dim
-                    }))
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(label)
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                        // Ctrl or Shift on a row adds it to the selection, as it does in the
-                        // viewport and in Qt's list.
-                        let additive = event.modifiers().shift || event.modifiers().control;
-                        this.document.update(cx, |document, cx| {
-                            if additive {
-                                document.toggle_selected(id);
-                            } else {
-                                document.select(Some(id));
-                            }
-                            cx.notify();
-                        });
-                        cx.notify();
-                    })),
-            );
-        }
-        if let Some(at) = placement {
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_muted))
-                    .child(format!("X {:.1}", at.x))
-                    .child(format!("Y {:.1}", at.y))
-                    .child(format!("Z {:.1}", at.z)),
-            );
-        }
-        card
+                    .child(icons::icon("deployed_code", 18.0, palette.primary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(TypeScale::SMALL))
+                            .text_color(rgb(palette.text))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(name),
+                    )
+                    .when(selected_count > 1, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .px(px(Metrics::SPACING))
+                                .h(px(24.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(12.0))
+                                .bg(rgb(crate::theme::Palette::hover_tint(&palette, 0.18)))
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.primary))
+                                .child(format!("{selected_count} selected")),
+                        )
+                    }),
+            )
+            .child(line(
+                format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z),
+                palette.text_dim,
+            ))
+            .child(line(
+                format!("x {:.1}   y {:.1}   z {:.1}", at.x, at.y, at.z),
+                palette.text_muted,
+            ));
+        // Kept: a press on the card clears the selection, which the tests and the control
+        // channel rely on and a pointer has no reason to lose.
+        card = card.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.document.update(cx, |document, cx| {
+                document.select(None);
+                cx.notify();
+            });
+            cx.notify();
+        }));
+        card.into_any_element()
     }
 }
 

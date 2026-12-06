@@ -37,6 +37,103 @@ pub const BEAD_CAP_FRACTION: f32 = 0.5;
 /// Smallest cap, so a zero-width or degenerate bead still overlaps its neighbour.
 const BEAD_CAP_MIN_MM: f32 = 0.001;
 
+/// How much wider than its extruded width a bead is drawn, as a fraction of that width, each
+/// side (D105).
+///
+/// Every bead tiles exactly with its neighbour — measured on the Benchy's top surface, the
+/// perpendicular gap between adjacent beads of one role is `-0.000` mm — so with a domed
+/// cross-section two neighbours meet along a *line* at the base plane and curve away above it.
+/// That line is where the valley bottoms out, and if the two bases only touch, the valley is
+/// open to the layer below for a whole layer's height: you look down into a perimeter loop of the
+/// previous layer and see its colour, which reads as bars of the wrong role across a filled top
+/// (D104's open question, answered).
+///
+/// One per cent of the width each side — 4 µm on a 0.4 mm bead — closes the valley floor without
+/// moving the silhouette. Two beads then overlap by 8 µm, which is smaller than the depth buffer
+/// can resolve at preview range, so the shared surface does not z-fight; and where it does, the
+/// two surfaces are the same colour.
+pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
+
+/// How many facets go round a bead's elliptical cross-section (D105).
+///
+/// The section is an **ellipse spanning the whole layer height**, widest at mid-height and
+/// tapering to a line at the layer's top and bottom — a barrel, not the half-dome of a bead
+/// sitting on its layer (D105 found this by measuring the reference).
+///
+/// The reference (OrcaSlicer's preview, `libvgcode`, captured at 2 mm across) shows each layer
+/// line as a rounded bulge with a smooth gradient across it and a dark crease where two layers
+/// meet. The trapezoid of D102 could not give that gradient — its flanks were 0.06 mm wide
+/// against a 0.2 mm layer, a rounding error at preview scale — and a *half*-ellipse put the bead's
+/// widest point at the layer's bottom, so a wall read as a stack of upward cones with the sharp
+/// edge at the bottom of every layer. An ellipse centred on the layer's mid-height puts the
+/// widest point where the reference has it, makes consecutive layers meet along one line at each
+/// layer boundary (the reference's crease), and lets a fill of side-by-side beads seal along their
+/// widest lines instead of opening a valley to the layer below.
+///
+/// Four facets is the fewest that keeps a vertex on the crest and the widest line, and with
+/// *per-vertex* normals the shading is smooth whatever the facet count — it is the silhouette,
+/// not the shading, that a facet count changes.
+/// The vertices one bead contributes: [`FACETS`] quads round the section, plus a lid at each end,
+/// two triangles each.
+pub const BEAD_VERTICES: usize = FACETS * 6 + 2 * 6;
+
+/// The facets of a section that are never seen, kept as a note for the next reader: the lower
+/// half of the ellipse is covered by the layer below, whose own upper halves taper to the same
+/// line. It is drawn anyway, because a wall's silhouette is its widest line.
+const _: () = {
+    assert!(FACETS >= 4);
+};
+pub const FACETS: usize = 4;
+
+/// Where two beads of one role meet: the places a bead may reach past its own end.
+///
+/// A bend needs the overlap, because two rectangles meeting at an angle leave a square notch on
+/// the outside of the turn. The *end* of a chain does not: a fill line that stops at a perimeter
+/// has its end covered by the wall, and reaching half a width further puts its colour over it.
+///
+/// Built once per draw from the beads about to be drawn, keyed on the endpoint rounded to
+/// [`JOINT_GRID_MM`] and on the role, so two beads of different roles that happen to touch do
+/// not count as a join.
+#[derive(Debug, Default)]
+pub struct Joints {
+    counts: std::collections::HashMap<(i64, i64, u8), u32>,
+}
+
+/// The grid a joint is rounded to, in millimetres. Fine enough that two beads whose ends are
+/// meant to coincide always land in the same cell, coarse enough that floating-point noise in a
+/// G-code coordinate does not split them.
+pub const JOINT_GRID_MM: f32 = 0.01;
+
+impl Joints {
+    /// Counts every bead end, by role, on a [`JOINT_GRID_MM`] grid.
+    fn of<'a>(beads: impl Iterator<Item = &'a ToolpathMove>) -> Self {
+        let mut joints = Joints::default();
+        for bead in beads {
+            for point in [bead.start, bead.end] {
+                *joints
+                    .counts
+                    .entry(Self::cell(point, bead.role))
+                    .or_default() += 1;
+            }
+        }
+        joints
+    }
+
+    fn cell(point: Vec3, role: ToolpathRole) -> (i64, i64, u8) {
+        let cell = |value: f32| (value as f64 / JOINT_GRID_MM as f64).round() as i64;
+        (cell(point.x), cell(point.y), role as u8)
+    }
+
+    /// Whether another bead of this role also ends at `point`.
+    fn contains(&self, point: Vec3, role: ToolpathRole) -> bool {
+        self.counts
+            .get(&Self::cell(point, role))
+            .copied()
+            .unwrap_or(0)
+            > 1
+    }
+}
+
 /// How far above the bed the axes are drawn, in millimetres.
 ///
 /// The plate's origin corner is where the bed outline's two edges meet, and the
@@ -85,21 +182,44 @@ const CUBE_COLOR: [f32; 3] = [0.90, 0.62, 0.26];
 /// the renderer decides what that looks like. Outer walls are the brightest so a
 /// print's silhouette reads at a glance; scaffolding is desaturated so it recedes.
 pub fn role_color(role: ToolpathRole) -> [f32; 3] {
+    // Qt's `src/qt/src/FeatureColors.hpp`, value for value (D104). Its comment is the reason for
+    // the wheel: "the types a printed part actually shows are far apart — walls warm (orange,
+    // amber), fill cool (violet, orchid), the visible top surface bright mint, bridges cyan,
+    // supports green". Mirroring the numbers is the point: a preview in a different palette is a
+    // preview of a different application.
     match role {
-        ToolpathRole::OuterWall => [1.00, 0.55, 0.20],
-        ToolpathRole::InnerWall => [0.98, 0.75, 0.30],
-        ToolpathRole::Thin => [0.85, 0.65, 0.55],
-        ToolpathRole::Solid => [0.35, 0.65, 0.95],
-        ToolpathRole::TopSolid => [0.30, 0.50, 0.85],
-        ToolpathRole::Sparse => [0.32, 0.78, 0.62],
-        ToolpathRole::Bridge => [0.75, 0.45, 0.90],
-        ToolpathRole::Support => [0.55, 0.55, 0.60],
-        ToolpathRole::SupportInterface => [0.70, 0.70, 0.75],
-        ToolpathRole::Skirt => [0.55, 0.45, 0.35],
-        ToolpathRole::Brim => [0.65, 0.40, 0.30],
-        ToolpathRole::Ironing => [0.85, 0.85, 0.90],
-        ToolpathRole::Custom => [0.80, 0.80, 0.80],
+        // External perimeter / Outer wall.
+        ToolpathRole::OuterWall => hex(0xff6a00),
+        // Perimeter / Inner wall — and `Thin`, which this engine emits as its own role and which
+        // the reference app has no row for: it is a wall, so it wears the perimeter's amber.
+        ToolpathRole::InnerWall | ToolpathRole::Thin => hex(0xffd400),
+        // Internal infill / Sparse infill.
+        ToolpathRole::Sparse => hex(0x7b4bff),
+        // Solid infill / Internal solid infill.
+        ToolpathRole::Solid => hex(0xc04bff),
+        // Top solid infill / Top surface: the bright mint a finished part shows.
+        ToolpathRole::TopSolid => hex(0x00e6a8),
+        // Bridge infill.
+        ToolpathRole::Bridge => hex(0x00c2d1),
+        // Support material, and its interface.
+        ToolpathRole::Support => hex(0x3bb143),
+        ToolpathRole::SupportInterface => hex(0xa4de4a),
+        // Skirt / Brim.
+        ToolpathRole::Skirt | ToolpathRole::Brim => hex(0x6d8bff),
+        // Ironing.
+        ToolpathRole::Ironing => hex(0xb6e600),
+        // Custom, and the grey the reference falls back to for a role it has no row for.
+        ToolpathRole::Custom => hex(0xdcdcdc),
     }
+}
+
+/// One of the reference's `#rrggbb` colours, as the shader's 0..=1 floats.
+const fn hex(rgb: u32) -> [f32; 3] {
+    [
+        ((rgb >> 16) & 0xff) as f32 / 255.0,
+        ((rgb >> 8) & 0xff) as f32 / 255.0,
+        (rgb & 0xff) as f32 / 255.0,
+    ]
 }
 
 /// A vertex of a lit mesh.
@@ -494,6 +614,12 @@ impl Scene {
         let first = view.first_layer.min(view.last_layer);
         let last = view.last_layer;
         let cut = view.cut_layer_moves;
+        let joints = Joints::of(
+            toolpath
+                .moves
+                .iter()
+                .filter(|bead| (bead.layer as usize) >= first && (bead.layer as usize) <= last),
+        );
         for (index, bead) in toolpath.moves.iter().enumerate() {
             let layer = bead.layer as usize;
             if layer < first || layer > last {
@@ -513,7 +639,7 @@ impl Scene {
                     continue;
                 }
             }
-            self.push_bead(toolpath, bead);
+            self.push_bead(toolpath, bead, &joints);
         }
     }
 
@@ -542,14 +668,27 @@ impl Scene {
     }
 
     pub fn push_toolpath(&mut self, toolpath: &Toolpath, visible_layers: usize) {
+        let joints = Joints::of(toolpath.visible_moves(visible_layers));
         for bead in toolpath.visible_moves(visible_layers) {
-            self.push_bead(toolpath, bead);
+            self.push_bead(toolpath, bead, &joints);
         }
     }
 
-    /// One bead: its top face and its two sides, sized by its own widths and by the layer's
-    /// height. Split out so the role filter and the plain draw path cannot drift apart.
-    fn push_bead(&mut self, toolpath: &Toolpath, bead: &ToolpathMove) {
+    /// One bead: a rounded rope, inset at its top, reaching past its ends only at a bend
+    /// (D102, D104).
+    ///
+    /// Three things make a preview read as a print rather than as plastic blocks:
+    ///
+    /// 1. **A round cross-section.** Solid-fill beads tile exactly — measured at `-0.000` mm on
+    ///    the Benchy's top surface — so beads drawn as full-width boxes merge into one flat slab.
+    ///    A half-ellipse of [`FACETS`] facets per bead, [`BEAD_OVERLAP_FRACTION`] wider than its
+    ///    extrusion each side, leaves a shallow valley between neighbours and a smooth highlight
+    ///    over each crest, which is the line a print shows (D105, from the reference's own mesh).
+    /// 2. **No reach past the end of a chain.** The square cap exists to hide the notch two
+    ///    rectangles leave at a bend; at the end of a chain it is a ribbon lying over whatever it
+    ///    meets — the "top surface overlaps the walls" a filled top used to show.
+    /// 3. **The reference's colours** ([`role_color`]).
+    fn push_bead(&mut self, toolpath: &Toolpath, bead: &ToolpathMove, joints: &Joints) {
         let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
         if flat.length_squared() <= 1e-12 {
             return;
@@ -557,56 +696,102 @@ impl Scene {
         let along = flat.normalize();
         // The bead's width is measured across the path, in the plate plane.
         let across = Vec3::new(-along.y, along.x, 0.0);
-        let half_start = across * (bead.width_start_mm * 0.5).max(1e-3);
-        let half_end = across * (bead.width_end_mm * 0.5).max(1e-3);
-        // A square cap: reach half a width past each end, so a bend has no notch.
+        // Reach past an end only where another bead of this role also ends: that is a bend, and a
+        // bend needs the overlap to hide its notch.
         let cap = (bead.max_width_mm() * BEAD_CAP_FRACTION).max(BEAD_CAP_MIN_MM);
-        let reach = along * cap;
+        let start = if joints.contains(bead.start, bead.role) {
+            bead.start - along * cap
+        } else {
+            bead.start
+        };
+        let end = if joints.contains(bead.end, bead.role) {
+            bead.end + along * cap
+        } else {
+            bead.end
+        };
         let height = toolpath
             .layer(bead.layer)
             .map(|layer| layer.height_mm())
             .unwrap_or(0.2)
             .max(1e-3)
-            // A hair of vertical overlap so consecutive layers cannot show a seam
-            // either; the same-colour argument as the caps applies.
+            // A hair of vertical overlap so consecutive layers cannot show a seam either.
             + BEAD_CAP_MIN_MM;
         let color = role_color(bead.role);
 
-        let start = bead.start - reach;
-        let end = bead.end + reach;
-        let left_start = start - half_start;
-        let right_start = start + half_start;
-        let right_end = end + half_end;
-        let left_end = end - half_end;
-        let drop = |point: Vec3| Vec3::new(point.x, point.y, point.z - height);
+        // The cross-section: an ellipse spanning the layer's height, widest at mid-height
+        // (D105). Its width is the printed width plus [`BEAD_OVERLAP_FRACTION`] each side, so two
+        // neighbours of the same layer meet along their widest lines when they touch.
+        let mid_z = start.z - 0.5 * height;
+        let half_of = |width: f32| (width * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION)).max(1e-3);
+        let half_start = half_of(bead.width_start_mm);
+        let half_end = half_of(bead.width_end_mm);
+        // A point on the section and the section's outward normal there. For (x, z) =
+        // (a·cos θ, b·sin θ) the normal is proportional to (cos θ / a, sin θ / b) — the flatter
+        // the section, the more its crest leans up, which is the shading the reference shows.
+        let at = |point: Vec3, half: f32, angle: f32| {
+            let (sin, cos) = angle.sin_cos();
+            let position = Vec3::new(
+                point.x + across.x * half * cos,
+                point.y + across.y * half * cos,
+                mid_z + 0.5 * height * sin,
+            );
+            let normal = (across * (cos / half) + Vec3::new(0.0, 0.0, sin * 2.0 / height))
+                .normalize_or_zero();
+            (position, normal)
+        };
+        let step = std::f32::consts::TAU / FACETS as f32;
+        let mut previous = at(start, half_start, 0.0);
+        let mut previous_end = at(end, half_end, 0.0);
+        for corner in 1..=FACETS {
+            let angle = step * corner as f32;
+            let here = at(start, half_start, angle);
+            let here_end = at(end, half_end, angle);
+            self.push_quad_shaded(previous_end, here_end, here, previous, color);
+            previous = here;
+            previous_end = here_end;
+        }
+        // Both ends are lidded, and this is what the barrel section costs: the section tapers to
+        // a line at the layer's top and bottom, so an end left open is a lens-shaped hole — a
+        // row of dark wedges along every chain end and every bend, which is exactly what the
+        // preview showed. The lid is the section's own four corners, so it is buried inside the
+        // bead that meets it at a bend and flush at a chain end.
+        let ring = |point: Vec3, half: f32, along: Vec3| {
+            [0.0, 0.25, 0.5, 0.75].map(|turn| {
+                let (position, _) = at(point, half, std::f32::consts::TAU * turn);
+                (position, along)
+            })
+        };
+        let start_lid = ring(start, half_start, -along);
+        let end_lid = ring(end, half_end, along);
+        self.push_quad_shaded(
+            start_lid[0],
+            start_lid[1],
+            start_lid[2],
+            start_lid[3],
+            color,
+        );
+        self.push_quad_shaded(end_lid[0], end_lid[1], end_lid[2], end_lid[3], color);
+    }
 
-        // Top face: what a slicer shows when you look straight down.
-        self.push_quad(
-            left_start,
-            right_start,
-            right_end,
-            left_end,
-            [0.0, 0.0, 1.0],
-            color,
-        );
-        // The two long sides. Their normals point away from the bead, so one side is
-        // lit and the other is in shade — that difference is what reads as a wall.
-        self.push_quad(
-            left_end,
-            left_start,
-            drop(left_start),
-            drop(left_end),
-            (-across).to_array(),
-            color,
-        );
-        self.push_quad(
-            right_start,
-            right_end,
-            drop(right_end),
-            drop(right_start),
-            across.to_array(),
-            color,
-        );
+    /// Appends two triangles for a quad whose four corners carry their own normals, so a domed
+    /// surface shades smoothly instead of showing its facets.
+    #[allow(clippy::too_many_arguments)]
+    fn push_quad_shaded(
+        &mut self,
+        a: (Vec3, Vec3),
+        b: (Vec3, Vec3),
+        c: (Vec3, Vec3),
+        d: (Vec3, Vec3),
+        color: [f32; 3],
+    ) {
+        for (position, normal) in [a, b, c, a, c, d] {
+            self.mesh.push(MeshVertex {
+                position: position.to_array(),
+                normal: normal.to_array(),
+                color,
+                uv: NO_UV,
+            });
+        }
     }
 
     /// Appends two triangles for a quad, with one normal for the whole face.
@@ -1276,6 +1461,100 @@ mod tests {
     }
 
     #[test]
+    fn a_bead_is_a_barrel_so_the_print_reads_as_lines() {
+        // D105. Solid-fill beads tile exactly (measured: the perpendicular gap between adjacent
+        // top-surface beads is -0.000 mm), so beads drawn as full-width boxes with flat tops make
+        // one slab. A half-ellipse with per-vertex normals gives every bead a highlight over its
+        // crest and a valley between neighbours — the line a print shows — and the valley floor
+        // is closed by drawing the bead a hair wider than its extrusion.
+        let mut toolpath = Toolpath::default();
+        toolpath.moves.push(ToolpathMove {
+            start: Vec3::new(0.0, 0.0, 0.2),
+            end: Vec3::new(10.0, 0.0, 0.2),
+            width_start_mm: 0.4,
+            width_end_mm: 0.4,
+            role: ToolpathRole::TopSolid,
+            layer: 0,
+        });
+        toolpath.layers.push(ToolpathLayer {
+            print_z: 0.2,
+            bottom_z: 0.0,
+            first_move: 0,
+            move_count: 1,
+        });
+        let mut scene = Scene::default();
+        scene.push_toolpath(&toolpath, 1);
+        let bead: Vec<&MeshVertex> = scene.mesh.iter().collect();
+        assert_eq!(
+            bead.len(),
+            BEAD_VERTICES,
+            "one quad per facet plus a lid at each end"
+        );
+
+        // The section: a crest on the axis at the layer top, the widest line on the axis's
+        // flanks at mid-height, and a foot on the axis at the layer bottom.
+        let crest = bead
+            .iter()
+            .map(|vertex| vertex.position[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (crest - 0.2).abs() < 1e-4,
+            "the crest is the layer top: {crest}"
+        );
+        let crest_y: Vec<f32> = bead
+            .iter()
+            .filter(|vertex| (vertex.position[2] - 0.2).abs() < 1e-4)
+            .map(|vertex| vertex.position[1])
+            .collect();
+        assert!(
+            crest_y.iter().all(|y| y.abs() < 1e-4),
+            "the crest is a line on the axis, not a flat top: {crest_y:?}"
+        );
+        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let across: Vec<f32> = bead.iter().map(|vertex| vertex.position[1]).collect();
+        let low = across.iter().cloned().fold(f32::INFINITY, f32::min);
+        let high = across.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (low - -half).abs() < 1e-4 && (high - half).abs() < 1e-4,
+            "{low}..{high}"
+        );
+        // The widest line is at mid-height, not at the layer's bottom: measured on the vertices
+        // that carry it.
+        let widest: Vec<f32> = bead
+            .iter()
+            .filter(|vertex| (vertex.position[1] - half).abs() < 1e-4)
+            .map(|vertex| vertex.position[2])
+            .collect();
+        assert!(
+            widest.iter().all(|z| *z > 0.05 && *z < 0.15),
+            "the widest line must be at mid-height, not at either layer boundary: {widest:?}"
+        );
+
+        // The normals sweep: straight up at the crest, sideways at the widest line, straight down
+        // at the foot — where the layer below's own crest meets it, so the crease between two
+        // layers is a line and not a hole.
+        let normals: Vec<[f32; 3]> = bead.iter().map(|vertex| vertex.normal).collect();
+        assert!(
+            normals.iter().any(|normal| normal[2] > 0.95),
+            "the crest must face straight up"
+        );
+        assert!(
+            normals.iter().any(|normal| normal[1].abs() > 0.9),
+            "the widest line must face sideways"
+        );
+        assert!(
+            normals.iter().any(|normal| normal[2] < -0.95),
+            "the foot must face straight down, into the layer below"
+        );
+        // Two beads side by side overlap: the drawn width exceeds the extrusion on each side, so
+        // the valley between them is closed rather than open to the layer below.
+        assert!(
+            half > 0.4 * 0.5,
+            "the bead must be wider than its extrusion"
+        );
+    }
+
+    #[test]
     fn overlay_lines_are_kept_out_of_the_model_lines() {
         let mut scene = Scene::stage(220.0, 220.0);
         let stage_lines = scene.lines.len();
@@ -1430,60 +1709,113 @@ mod tests {
     fn a_bead_becomes_a_solid_as_wide_as_the_extrusion() {
         let mut scene = Scene::default();
         scene.push_toolpath(&two_beads(), 10);
-        // Six triangles per bead: a top face and two sides.
-        assert_eq!(scene.mesh.len(), 2 * 18, "two solid beads");
+        let per_bead = BEAD_VERTICES;
+        assert_eq!(scene.mesh.len(), 2 * per_bead, "two solid beads");
 
-        // The first bead lies along X at y = 10 with a 0.4 mm width: its vertices
-        // straddle that line by 0.2 mm.
-        let ys: Vec<f32> = scene.mesh[..18].iter().map(|v| v.position[1]).collect();
-        assert!((ys.iter().cloned().fold(f32::INFINITY, f32::min) - 9.8).abs() < 1e-4);
-        assert!((ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max) - 10.2).abs() < 1e-4);
+        // The first bead lies along X at y = 10 with a 0.4 mm width: its base corners straddle
+        // that line by half the printed width.
+        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let ys: Vec<f32> = scene.mesh[..per_bead]
+            .iter()
+            .map(|v| v.position[1])
+            .collect();
+        let low = ys.iter().cloned().fold(f32::INFINITY, f32::min);
+        let high = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!((low - (10.0 - half)).abs() < 1e-4, "{low}");
+        assert!((high - (10.0 + half)).abs() < 1e-4, "{high}");
 
-        // The second is 0.8 mm wide, so twice the spread — the whole point of
-        // drawing beads instead of lines.
-        let ys: Vec<f32> = scene.mesh[18..].iter().map(|v| v.position[1]).collect();
-        assert!((ys.iter().cloned().fold(f32::INFINITY, f32::min) - 19.6).abs() < 1e-4);
-        assert!((ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max) - 20.4).abs() < 1e-4);
+        // The second is 0.8 mm wide, so twice the spread — the whole point of drawing beads
+        // instead of lines.
+        let half = 0.8 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let ys: Vec<f32> = scene.mesh[per_bead..]
+            .iter()
+            .map(|v| v.position[1])
+            .collect();
+        let low = ys.iter().cloned().fold(f32::INFINITY, f32::min);
+        let high = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!((low - (20.0 - half)).abs() < 1e-4, "{low}");
+        assert!((high - (20.0 + half)).abs() < 1e-4, "{high}");
     }
 
     #[test]
-    fn beads_are_capped_by_half_a_width_so_bends_have_no_notch() {
-        // A butt joint at a bend leaves a notch as deep as half a bead width. A square
-        // cap — half a width past each end — is what fills it, and what every other
-        // slicer's preview does when it strokes a path.
+    fn only_a_bend_reaches_past_a_bead_end() {
+        // A butt joint at a bend leaves a notch as deep as half a bead width, and the square cap
+        // fills it. At the end of a chain there is no bend, and the cap is a ribbon lying over
+        // whatever the bead meets — the top surface overlapping the walls (D104).
         const {
             assert!(
                 BEAD_CAP_FRACTION >= 0.5,
                 "a cap shorter than half a width cannot fill a square corner"
             )
         };
-        let mut scene = Scene::default();
-        let toolpath = Toolpath {
-            layers: vec![ToolpathLayer {
-                print_z: 0.2,
-                bottom_z: 0.0,
-                first_move: 0,
-                move_count: 1,
-            }],
-            moves: vec![ToolpathMove {
-                start: Vec3::new(10.0, 10.0, 0.2),
-                end: Vec3::new(20.0, 10.0, 0.2),
-                width_start_mm: 0.45,
-                width_end_mm: 0.45,
-                role: ToolpathRole::OuterWall,
-                layer: 0,
-            }],
+        let bead = |start: [f32; 3], end: [f32; 3]| ToolpathMove {
+            start: Vec3::from(start),
+            end: Vec3::from(end),
+            width_start_mm: 0.45,
+            width_end_mm: 0.45,
+            role: ToolpathRole::OuterWall,
+            layer: 0,
         };
-        scene.push_toolpath(&toolpath, 10);
-        let xs: Vec<f32> = scene.mesh.iter().map(|v| v.position[0]).collect();
-        let low = xs.iter().cloned().fold(f32::INFINITY, f32::min);
-        let high = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let cap = 0.45 * BEAD_CAP_FRACTION;
-        assert!(
-            (low - (10.0 - cap)).abs() < 1e-5,
-            "the bead should reach half a width past its start: {low}"
+        let layer = ToolpathLayer {
+            print_z: 0.2,
+            bottom_z: 0.0,
+            first_move: 0,
+            move_count: 2,
+        };
+        let span = |scene: &Scene| {
+            let xs: Vec<f32> = scene.mesh.iter().map(|vertex| vertex.position[0]).collect();
+            (
+                xs.iter().cloned().fold(f32::INFINITY, f32::min),
+                xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max),
+            )
+        };
+
+        // One bead on its own: butt ends, starting and ending exactly where it says.
+        let mut alone = Scene::default();
+        alone.push_toolpath(
+            &Toolpath {
+                layers: vec![layer],
+                moves: vec![bead([10.0, 10.0, 0.2], [20.0, 10.0, 0.2])],
+            },
+            10,
         );
-        assert!((high - (20.0 + cap)).abs() < 1e-5);
+        let (low, high) = span(&alone);
+        assert!(
+            (low - 10.0).abs() < 1e-4,
+            "a chain end must not reach: {low}"
+        );
+        assert!(
+            (high - 20.0).abs() < 1e-4,
+            "a chain end must not reach: {high}"
+        );
+
+        // Two beads meeting at a corner: the joint reaches half a width past itself, and the
+        // outer ends do not.
+        let mut bend = Scene::default();
+        bend.push_toolpath(
+            &Toolpath {
+                layers: vec![layer],
+                moves: vec![
+                    bead([10.0, 10.0, 0.2], [20.0, 10.0, 0.2]),
+                    bead([20.0, 10.0, 0.2], [20.0, 20.0, 0.2]),
+                ],
+            },
+            10,
+        );
+        // The joint keeps the corner covered; what reaches past it now is the drawn half-width of
+        // the perpendicular bead, which is the extrusion plus the overlap that closes the valley.
+        let drawn_half = 0.45 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let xs: Vec<f32> = bend.mesh.iter().map(|vertex| vertex.position[0]).collect();
+        let high = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (high - (20.0 + drawn_half)).abs() < 1e-4,
+            "the bend must cover its corner: {high}"
+        );
+        let low = xs.iter().cloned().fold(f32::INFINITY, f32::min);
+        assert!(
+            (low - 10.0).abs() < 1e-4,
+            "the far end must not reach: {low}"
+        );
     }
 
     #[test]
@@ -1517,16 +1849,16 @@ mod tests {
             (low - (0.2 - BEAD_CAP_MIN_MM)).abs() < 1e-5,
             "sides should reach the layer bottom (plus the seam overlap): {low}"
         );
-        // Three faces with three different normals: top up, and one side each way.
+        // The dome's normals: crest up, the base facing sideways.
         let normals: Vec<[f32; 3]> = scene.mesh.iter().map(|v| v.normal).collect();
-        assert!(normals.iter().any(|normal| normal[2] > 0.9), "no top face");
+        assert!(normals.iter().any(|normal| normal[2] > 0.9), "no crest");
         assert!(
             normals.iter().any(|normal| normal[1] < -0.9),
-            "no side facing -Y"
+            "no flank facing -Y"
         );
         assert!(
             normals.iter().any(|normal| normal[1] > 0.9),
-            "no side facing +Y"
+            "no flank facing +Y"
         );
     }
 
@@ -1578,8 +1910,8 @@ mod tests {
         );
         assert_eq!(
             drawn.len(),
-            3 * 6,
-            "one bead is three quads of two triangles of three vertices"
+            BEAD_VERTICES,
+            "one bead is one quad per facet and a lid at each end"
         );
     }
 
@@ -1589,9 +1921,9 @@ mod tests {
         scene.push_toolpath(&two_beads(), 10);
         assert_eq!(scene.mesh[0].color, role_color(ToolpathRole::OuterWall));
         assert_eq!(
-            scene.mesh[18].color,
+            scene.mesh[BEAD_VERTICES].color,
             role_color(ToolpathRole::Sparse),
-            "the second bead's six triangles start at vertex 18"
+            "the second bead's faces start after the first bead's facets"
         );
         assert_ne!(
             role_color(ToolpathRole::OuterWall),
@@ -1605,7 +1937,7 @@ mod tests {
         scene.push_toolpath(&two_beads(), 0);
         assert!(scene.mesh.is_empty(), "zero layers shows nothing");
         scene.push_toolpath(&two_beads(), 1);
-        assert_eq!(scene.mesh.len(), 36);
+        assert_eq!(scene.mesh.len(), 2 * BEAD_VERTICES, "two beads");
     }
 
     #[test]

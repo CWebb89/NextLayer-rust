@@ -118,9 +118,34 @@ pub enum Command {
     Menu(String),
     /// Turns the selection, in degrees about X, Y and Z.
     Rotate { x: f32, y: f32, z: f32 },
+    /// Scales the selection uniformly, as the scale card's one field does (D100).
+    Scale { factor: f32 },
     /// Puts text in the settings page's search box: the way to photograph or read a
     /// particular row without a pointer.
     Search(String),
+    /// Opens or shuts the object drawer: `objects-panel open|close|toggle` (D98).
+    ///
+    /// The drawer is a control with a toggle in the strip, and nothing here can press it.
+    ObjectsPanel(String),
+    /// Hides or shows an object: `visible N on|off`, N being the 1-based row the drawer draws.
+    Visible { index: usize, on: bool },
+    /// Renames an object: `rename-object N NAME`.
+    RenameObject { index: usize, name: String },
+    /// Centres the selection on the bed in X/Y, as the drawer's `Centre` does.
+    Centre,
+    /// Opens or shuts Qt's object settings dialog: `object-settings open|close|toggle` (D99).
+    ///
+    /// Its rows are toggles with a value under them; without this, a value could only be typed
+    /// by a pointer that this machine cannot inject.
+    ObjectSettings(String),
+    /// Sets one setting on one object: `object-setting walls=4` (D99).
+    ObjectSetting { key: String, value: String },
+    /// Puts one setting back to the plate's: `object-reset walls`.
+    ObjectReset(String),
+    /// Sets the layer-height band of one object: `object-band FROM TO HEIGHT` (D99).
+    ObjectBand { from: f64, to: f64, height: f64 },
+    /// Gives one object the plate's uniform layer height.
+    ObjectUniform,
     /// Answers the close guard the way its own keys do: `close-guard save|discard|cancel`.
     ///
     /// The card is the one question a person meets because a *script* or the compositor asked the
@@ -143,6 +168,8 @@ pub enum Command {
     Orbit { dx: f32, dy: f32 },
     /// Sits the camera at a named view: `view iso|top|bottom|front|back|left|right`.
     View(String),
+    /// Zooms by wheel lines: `zoom 5` moves the eye closer, `zoom -5` further away (D102).
+    Zoom(f32),
     /// Put every object back on the plate.
     PlaceOnBed,
     /// Shows or hides one line type in the preview legend, by its label.
@@ -318,6 +345,12 @@ impl Command {
                     z: number(parts[2])?,
                 }
             }
+            "scale" => {
+                let factor = rest
+                    .parse::<f32>()
+                    .map_err(|_| format!("scale wants a factor, not '{rest}'"))?;
+                Command::Scale { factor }
+            }
             "preview" => Command::Preview,
             "frame" => Command::Frame,
             "orbit" => {
@@ -335,8 +368,70 @@ impl Command {
                 }
             }
             "view" => Command::View(need("view")?),
+            "zoom" => {
+                let lines = rest
+                    .parse::<f32>()
+                    .map_err(|_| format!("zoom wants wheel lines, not '{rest}'"))?;
+                Command::Zoom(lines)
+            }
             "hover" => Command::Hover(need("hover")?),
             "close-guard" => Command::CloseGuard(need("close-guard")?),
+            "objects-panel" => Command::ObjectsPanel(need("objects-panel")?),
+            "visible" => {
+                let (number, on) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "visible wants <object> on|off".to_owned())?;
+                let index = number
+                    .parse::<usize>()
+                    .map_err(|_| format!("visible wants an object number, not '{number}'"))?;
+                let on = match on.trim().to_ascii_lowercase().as_str() {
+                    "on" | "show" | "true" => true,
+                    "off" | "hide" | "false" => false,
+                    other => return Err(format!("visible takes on or off, not '{other}'")),
+                };
+                Command::Visible { index, on }
+            }
+            "rename-object" => {
+                let (number, name) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "rename-object wants <object> <name>".to_owned())?;
+                let index = number
+                    .parse::<usize>()
+                    .map_err(|_| format!("rename-object wants an object number, not '{number}'"))?;
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    return Err("rename-object needs a name".to_owned());
+                }
+                Command::RenameObject { index, name }
+            }
+            "centre" | "center" => Command::Centre,
+            "object-settings" => Command::ObjectSettings(need("object-settings")?),
+            "object-setting" => {
+                let (key, value) = rest.split_once('=').ok_or_else(|| {
+                    "object-setting wants KEY=VALUE, as the settings page's rows do".to_owned()
+                })?;
+                Command::ObjectSetting {
+                    key: key.trim().to_owned(),
+                    value: value.to_owned(),
+                }
+            }
+            "object-reset" => Command::ObjectReset(need("object-reset")?),
+            "object-band" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 3 {
+                    return Err("object-band wants FROM TO HEIGHT in millimetres".to_owned());
+                }
+                let number = |text: &str| {
+                    text.parse::<f64>()
+                        .map_err(|_| format!("'{text}' is not a number"))
+                };
+                Command::ObjectBand {
+                    from: number(parts[0])?,
+                    to: number(parts[1])?,
+                    height: number(parts[2])?,
+                }
+            }
+            "object-uniform" => Command::ObjectUniform,
             "place-on-bed" => Command::PlaceOnBed,
             "legend" => Command::Legend(need("legend")?),
             "layers" => Command::Layers(need("layers")?),
@@ -392,6 +487,7 @@ impl Command {
             "search TEXT               type into the settings page's search box",
             "orient                    auto-orient the selection: its lowest pose",
             "rotate X Y Z              turn the selection, in degrees",
+            "scale F                   scale the selection uniformly, as the card does",
             "arrange                   lay the plate out so nothing overlaps",
             "duplicate                 copy the selection",
             "menu file                 the header's File menu",
@@ -403,6 +499,7 @@ impl Command {
             "preview                   back to the model",
             "frame                     frame the plate",
             "view iso|top|bottom|front|back|left|right   sit the camera at a named view",
+            "zoom LINES                wheel lines: positive moves the eye closer",
             "orbit DX DY               turn the camera, in degrees, as a middle-drag does",
             concat!(
                 "hover NAME|none           the fill and the hint on a control: a plate button ",
@@ -418,6 +515,15 @@ impl Command {
             "bed                       the plate's size",
             "theme                     the colour scheme",
             "close-guard save|discard|cancel   answer the \"save before closing?\" card",
+            "objects-panel open|close|toggle  Qt's object drawer",
+            "object-settings open|close|toggle  Qt's object settings dialog (Ctrl+Shift+P)",
+            "object-setting KEY=VALUE  set one print setting on the selected object",
+            "object-reset KEY          give one setting back to the plate",
+            "object-band FROM TO HEIGHT  a layer-height band, as the dialog's Apply does",
+            "object-uniform            back to the printer's layer height",
+            "visible N on|off          hide or show object N (1-based), as the drawer's eye does",
+            "rename-object N NAME      rename object N",
+            "centre                    centre the selection on the bed",
             "quit                      close the window (asks first when there is unsaved work)",
         ]
         .join("\n")

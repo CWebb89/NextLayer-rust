@@ -166,6 +166,18 @@ impl Shell {
                     }))
                     .child(icon_button("plate-add", "add", true)),
             )
+            // Qt's strip carries the object list's own toggle: `icon: "list"`,
+            // `hint: "Show the objects on this plate (Ctrl+L)"`, `enabled: hasModel`, and it
+            // comes first among the object actions (`main.qml:213`, and the reference frame
+            // `/tmp/qt-model.png` from the spec's `--smoke --shot`). D98.
+            .child(
+                div()
+                    .id("plate-objects")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.toggle_object_list(cx);
+                    }))
+                    .child(icon_button("plate-objects", "list", has_objects)),
+            )
             .child(
                 div()
                     .id("plate-duplicate")

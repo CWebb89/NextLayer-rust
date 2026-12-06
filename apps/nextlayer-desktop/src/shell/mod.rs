@@ -14,6 +14,8 @@ mod close_guard;
 mod footer;
 mod header;
 mod menus;
+mod object_drawer;
+mod object_settings;
 mod plate_toolbar;
 mod preview_chrome;
 mod shortcuts;
@@ -42,7 +44,7 @@ use crate::preset_card::{PresetCard, PresetCardEvent};
 use crate::preview::{LayerMode, ToolpathState};
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
-use crate::transform_panel::TransformPanel;
+use crate::transform_panel::{Tool, TransformPanel};
 use crate::viewport_view::{PlateAction, ViewportEvent, ViewportView};
 
 use menus::{SplitMenu, chevron_pressed};
@@ -122,6 +124,12 @@ pub struct Shell {
     /// Set when it shuts, so the keyboard goes back to the viewport on the next frame.
     shortcuts_release_focus: bool,
     shortcuts_focus: gpui::FocusHandle,
+    /// The object settings dialog takes the keyboard while it is up, so `Escape` closes it
+    /// rather than reaching the viewport, where it would clear the selection (D99) — the same
+    /// rule the shortcut list follows.
+    object_settings_focus: gpui::FocusHandle,
+    object_settings_needs_focus: bool,
+    object_settings_release_focus: bool,
     /// The shortcut list's own scroll, so a window shorter than the table scrolls instead of
     /// hiding its last rows.
     shortcuts_scroll: gpui::ScrollHandle,
@@ -144,7 +152,9 @@ pub struct Shell {
     plate_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The armed tool. Only `move` exists so far, and it is what draws the axis handles and
     /// the numeric card: selecting an object is not a tool.
-    tool_move: bool,
+    /// The armed tool (D100): the transform card shows its numbers, and the viewport draws axis
+    /// handles for `Move` only, which is Qt's rule — rotate and scale have no handles.
+    tool: Tool,
     preview: Entity<ToolpathState>,
     /// The last thing a dialog had to say: an open failure, or where a file came from.
     notice: Option<String>,
@@ -174,6 +184,14 @@ pub struct Shell {
     moves_drag: Option<SliderHandle>,
     /// Whether the preview's G-code window is folded away (D78).
     gcode_collapsed: bool,
+    /// Whether Qt's object drawer is open (D98), the row being renamed, and the drawer's own
+    /// scroll. `Ctrl+L` and the strip's `list` button toggle it.
+    object_list_open: bool,
+    renaming: Option<(ObjectId, crate::text_field::TextField)>,
+    object_list_scroll: gpui::ScrollHandle,
+    /// Qt's `ObjectSettingsDialog` (D99): what the selected object prints differently from the
+    /// plate. Held by the shell because it is a few fields over the document, not a model.
+    object_settings: object_settings::ObjectSettingsState,
     /// Which of the window's own controls has its hint up (D95): the camera card and the tool
     /// rail. The plate's furniture is drawn by the viewport, which keeps its own.
     tooltip: crate::tooltip::Tooltip,
@@ -346,11 +364,18 @@ impl Shell {
             shortcuts_needs_focus: false,
             shortcuts_release_focus: false,
             shortcuts_focus: cx.focus_handle(),
+            object_settings_focus: cx.focus_handle(),
+            object_settings_needs_focus: false,
+            object_settings_release_focus: false,
             shortcuts_scroll: gpui::ScrollHandle::new(),
+            object_list_open: false,
+            renaming: None,
+            object_list_scroll: gpui::ScrollHandle::new(),
+            object_settings: object_settings::ObjectSettingsState::default(),
             tooltip: crate::tooltip::Tooltip::new(),
             control: None,
             control_polling: false,
-            tool_move: false,
+            tool: Tool::None,
             preview,
             notice: None,
             pending_saves: (None, None),
@@ -626,6 +651,8 @@ impl Shell {
                 self.add_plate(cx);
             }
             Action::Shortcuts => self.toggle_shortcuts(cx),
+            Action::ObjectList => self.toggle_object_list(cx),
+            Action::ObjectSettings => self.open_object_settings(cx),
             // Quitting is closing, so it asks the same question (`Command::Quit` too): a
             // script that quits a dirty window gets the card, not a silent loss (D96).
             Action::Quit => {
@@ -658,17 +685,29 @@ impl Shell {
         let result = self
             .viewport
             .update(cx, |viewport, cx| viewport.load_model(&path, cx));
-        if result.is_ok() {
-            self.note_opened(&path, cx);
-        }
         match result {
             Ok(_) => {
-                self.notice = Some(format!(
+                // The project names the printer, process and filament it was laid out for
+                // (D101). The presets are the slice panel's, so the panel adopts them and says
+                // what it did — before `note_opened`, because choosing a preset clears the
+                // panel's saved path and this file is where the work belongs.
+                let setup = self
+                    .viewport
+                    .update(cx, |viewport, _| viewport.take_opened_setup());
+                let mut message = format!(
                     "opened {}",
                     path.file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| path.display().to_string())
-                ));
+                );
+                if let Some(setup) = setup {
+                    let said = self
+                        .slice
+                        .update(cx, |slice, cx| slice.adopt_print_setup(&setup, cx));
+                    message = format!("{message} — {said}");
+                }
+                self.note_opened(&path, cx);
+                self.notice = Some(message);
                 Ok(())
             }
             Err(message) => {
@@ -1266,6 +1305,15 @@ impl Render for Shell {
             self.shortcuts_needs_focus = false;
             window.focus(&self.shortcuts_focus, cx);
         }
+        if self.object_settings_needs_focus {
+            self.object_settings_needs_focus = false;
+            window.focus(&self.object_settings_focus, cx);
+        }
+        if self.object_settings_release_focus {
+            self.object_settings_release_focus = false;
+            self.viewport
+                .update(cx, |viewport, cx| viewport.take_focus(window, cx));
+        }
         if self.shortcuts_release_focus {
             self.shortcuts_release_focus = false;
             self.viewport
@@ -1314,8 +1362,14 @@ impl Render for Shell {
                             // the view buttons bottom-right.
                             .child(self.plate_toolbar(cx))
                             .child(self.tool_rail(window, cx))
-                            .child(self.object_card(cx))
                             .child(self.view_buttons(window, cx))
+                            // Qt's `ObjectListPanel`: 386 px, beside the rail, under the strip
+                            // and above the footer (D98).
+                            .child(self.object_drawer(window, cx))
+                            // Qt paints the selection card *over* the drawer: `z: 5` against
+                            // the drawer's `z: 4` (`main.qml:1585` against 1513). The two share
+                            // the viewport's bottom-left corner by design (D98).
+                            .child(self.object_card(cx))
                             .child(self.status_toast(cx))
                             .when(self.preview.read(cx).show(), |area| {
                                 area.child(self.preview_layer_slider(cx))
@@ -1335,7 +1389,7 @@ impl Render for Shell {
                                         .child(self.preset_card.clone()),
                                 )
                             })
-                            .when(self.tool_move, |area| {
+                            .when(self.tool != Tool::None, |area| {
                                 area.child(
                                     div()
                                         .absolute()
@@ -1347,6 +1401,9 @@ impl Render for Shell {
                     ),
             )
             .child(self.footer(cx))
+            // Qt's object settings popup is a window-level layer: centred over the window, with
+            // no dim behind it (`dim: false`). Below the questions, above the workspace (D99).
+            .child(self.object_settings_dialog(window, cx))
             .child(self.name_prompt_modal(cx))
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
@@ -1487,11 +1544,12 @@ impl Shell {
                     None => "error nothing is selected".to_owned(),
                 }
             }
-            Command::Tool(tool) => {
-                if tool != self.tool_move_name() {
-                    self.toggle_move_tool(cx);
-                }
-                format!("ok {}", self.tool_move_name())
+            Command::Tool(name) => {
+                let Some(tool) = Tool::from_id(&name) else {
+                    return format!("tool takes move, rotate, scale or none, not '{name}'");
+                };
+                self.set_tool(tool, cx);
+                format!("ok {}", self.tool.id())
             }
             Command::Tools => format!(
                 "tool {}\nhandles {}",
@@ -1630,6 +1688,11 @@ impl Shell {
                 self.viewport
                     .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
                 format!("ok view {}", preset.name())
+            }
+            Command::Zoom(lines) => {
+                self.viewport
+                    .update(cx, |viewport, cx| viewport.zoom_by(lines, cx));
+                format!("ok zoom {lines:+.1}")
             }
             Command::PlaceOnBed => {
                 let moved = self
@@ -2036,6 +2099,196 @@ impl Shell {
                     Err(reason) => format!("error {reason}"),
                 }
             }
+            Command::ObjectsPanel(state) => match state.to_ascii_lowercase().as_str() {
+                "open" => {
+                    self.set_object_list(true, cx);
+                    "ok objects-panel open".to_owned()
+                }
+                "close" | "shut" => {
+                    self.set_object_list(false, cx);
+                    "ok objects-panel shut".to_owned()
+                }
+                "toggle" => {
+                    self.toggle_object_list(cx);
+                    format!(
+                        "ok objects-panel {}",
+                        if self.object_list_is_open() {
+                            "open"
+                        } else {
+                            "shut"
+                        }
+                    )
+                }
+                other => format!("objects-panel takes open, close or toggle, not '{other}'"),
+            },
+            Command::Visible { index, on } => {
+                let Some(id) = self.object_by_row(index, cx) else {
+                    return format!("no object {index}");
+                };
+                self.set_object_visible(id, on, cx);
+                format!("ok object {index} {}", if on { "shown" } else { "hidden" })
+            }
+            Command::RenameObject { index, name } => {
+                let Some(id) = self.object_by_row(index, cx) else {
+                    return format!("no object {index}");
+                };
+                let renamed = self.document.update(cx, |document, cx| {
+                    let renamed = document.rename_object(id, &name);
+                    if renamed {
+                        cx.notify();
+                    }
+                    renamed
+                });
+                match renamed {
+                    true => format!("ok object {index} named {name}"),
+                    false => format!("error object {index} was already called that"),
+                }
+            }
+            Command::Centre => {
+                self.centre_selection(cx);
+                "ok centred the selection".to_owned()
+            }
+            Command::Scale { factor } => {
+                let Some(id) = self.document.read(cx).selection() else {
+                    return "error nothing is selected".to_owned();
+                };
+                let Some(mut placement) = self
+                    .document
+                    .read(cx)
+                    .object(id)
+                    .map(|object| object.placement)
+                else {
+                    return "error nothing is selected".to_owned();
+                };
+                placement.scale = glam::Vec3::splat(factor);
+                if !placement.is_valid() {
+                    return "error a zero or negative scale cannot be applied".to_owned();
+                }
+                let changed = self.document.update(cx, |document, cx| {
+                    let changed = document.set_placement(id, placement);
+                    if changed {
+                        cx.notify();
+                    }
+                    changed
+                });
+                if changed {
+                    format!("ok scaled to {factor:.2}")
+                } else {
+                    "error nothing changed".to_owned()
+                }
+            }
+            Command::ObjectSettings(state) => match state.to_ascii_lowercase().as_str() {
+                "open" => {
+                    self.open_object_settings(cx);
+                    if self.object_settings_is_open() {
+                        "ok object-settings open".to_owned()
+                    } else {
+                        "error no object is selected".to_owned()
+                    }
+                }
+                "close" | "shut" => {
+                    self.close_object_settings(cx);
+                    "ok object-settings shut".to_owned()
+                }
+                "toggle" => {
+                    if self.object_settings_is_open() {
+                        self.close_object_settings(cx);
+                    } else {
+                        self.open_object_settings(cx);
+                    }
+                    if self.object_settings_is_open() {
+                        "ok object-settings open".to_owned()
+                    } else {
+                        "error no object is selected".to_owned()
+                    }
+                }
+                "layers" => {
+                    self.open_object_layer_heights(cx);
+                    if self.object_settings_is_open() {
+                        "ok object-settings layers".to_owned()
+                    } else {
+                        "error no object is selected".to_owned()
+                    }
+                }
+                other => {
+                    format!("object-settings takes open, close, toggle or layers, not '{other}'")
+                }
+            },
+            Command::ObjectSetting { key, value } => {
+                let Some(id) = self.document.read(cx).selection() else {
+                    return "error no object is selected".to_owned();
+                };
+                let mut checked = nextlayer_hfw::settings::Overrides::new();
+                if let Err(reason) = checked.set(&key, &value) {
+                    return format!("error {reason}");
+                }
+                let normalised = checked.get(&key).unwrap_or(&value).to_owned();
+                if self.document.update(cx, |document, cx| {
+                    let changed = document.set_object_setting(id, &key, &normalised);
+                    if changed {
+                        cx.notify();
+                    }
+                    changed
+                }) {
+                    format!("ok {key} = {normalised}")
+                } else {
+                    "error the plate is locked, or nothing changed".to_owned()
+                }
+            }
+            Command::ObjectReset(key) => {
+                let Some(id) = self.document.read(cx).selection() else {
+                    return "error no object is selected".to_owned();
+                };
+                if self.document.update(cx, |document, cx| {
+                    let changed = document.clear_object_setting(id, &key);
+                    if changed {
+                        cx.notify();
+                    }
+                    changed
+                }) {
+                    format!("ok {key} back to the plate's")
+                } else {
+                    format!("error {key} was not overridden")
+                }
+            }
+            Command::ObjectBand { from, to, height } => {
+                let Some(id) = self.document.read(cx).selection() else {
+                    return "error no object is selected".to_owned();
+                };
+                let Some(base) = self.slice.read(cx).layer_height_mm() else {
+                    return "error no profile is in force: there is no base layer height"
+                        .to_owned();
+                };
+                let applied = self.document.update(cx, |document, cx| {
+                    let applied = document.set_layer_height_band(id, from, to, height, base);
+                    if applied {
+                        cx.notify();
+                    }
+                    applied
+                });
+                if applied {
+                    format!("ok band {from}–{to} mm at {height} mm")
+                } else {
+                    "error the band is empty or lies outside the object".to_owned()
+                }
+            }
+            Command::ObjectUniform => {
+                let Some(id) = self.document.read(cx).selection() else {
+                    return "error no object is selected".to_owned();
+                };
+                let cleared = self.document.update(cx, |document, cx| {
+                    let changed = document.set_layer_heights(id, Vec::new());
+                    if changed {
+                        cx.notify();
+                    }
+                    changed
+                });
+                if cleared {
+                    "ok back to the printer's layer height".to_owned()
+                } else {
+                    "error this object has no profile of its own".to_owned()
+                }
+            }
             Command::CloseGuard(answer) => {
                 if !self.close_guard_open {
                     return "error the close guard is not open".to_owned();
@@ -2098,9 +2351,22 @@ impl Shell {
         self.slice.update(cx, |slice, _| slice.note_project(path));
     }
 
+    /// The object at a 1-based row of the drawer, for the control channel: the same order the
+    /// rows are drawn in, so a script names what a person would point at.
+    fn object_by_row(&self, row: usize, cx: &App) -> Option<ObjectId> {
+        if row == 0 {
+            return None;
+        }
+        self.document
+            .read(cx)
+            .objects()
+            .get(row - 1)
+            .map(|object| object.id)
+    }
+
     /// The move tool's name, for the control channel.
     fn tool_move_name(&self) -> &'static str {
-        if self.tool_move { "move" } else { "none" }
+        self.tool.id()
     }
 
     /// One line per fact about the window, for `state`.
@@ -2109,7 +2375,7 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nmodified {}\nclose-guard {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
@@ -2119,6 +2385,11 @@ impl Shell {
             document.plate_name(),
             document.active_plate_index() + 1,
             document.objects().len(),
+            document
+                .objects()
+                .iter()
+                .filter(|object| !object.visible)
+                .count(),
             document
                 .selected()
                 .map(|object| object.name.clone())
@@ -2145,27 +2416,67 @@ impl Shell {
             } else {
                 "shut"
             },
+            if self.object_list_open {
+                "open"
+            } else {
+                "shut"
+            },
+            if self.object_settings_is_open() {
+                "open"
+            } else {
+                "shut"
+            },
+            document
+                .selected()
+                .map(|object| object.settings.override_count())
+                .unwrap_or(0),
+            document
+                .selected()
+                .map(|object| object.settings.layer_heights.len())
+                .unwrap_or(0),
         )
     }
 
-    /// Arms or disarms the move tool: axis handles, the numeric card, and the accent.
-    pub fn toggle_move_tool(&mut self, cx: &mut Context<Self>) {
-        self.tool_move = !self.tool_move;
-        let on = self.tool_move;
+    /// Arms a tool, or disarms it when it is already armed (D100).
+    ///
+    /// Qt's `runTool` does the same: `arming = root.activeTool !== id`, so pressing the tool that
+    /// is already armed puts it away. The card follows the tool, and the viewport draws axis
+    /// handles for the move tool only — `Viewport.qml:777` gates its gizmo on `moveEnabled`, and
+    /// rotate and scale take numbers, not drags.
+    pub fn arm_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        let next = if self.tool == tool { Tool::None } else { tool };
+        self.set_tool(next, cx);
+    }
+
+    /// Sets the armed tool outright, with no toggle, for the channel and the card's close button.
+    pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if self.tool == tool {
+            return;
+        }
+        self.tool = tool;
+        self.panel.update(cx, |panel, cx| panel.set_tool(tool, cx));
+        let move_on = tool == Tool::Move;
         self.viewport
-            .update(cx, |viewport, cx| viewport.set_move_tool(on, cx));
-        self.notice = Some(if on {
-            "move tool: drag an axis handle, or drag the model".to_string()
-        } else {
-            "move tool off".to_string()
+            .update(cx, |viewport, cx| viewport.set_move_tool(move_on, cx));
+        self.notice = Some(match tool {
+            Tool::None => "tool off".to_string(),
+            Tool::Move => "move tool: drag an axis handle, or drag the model".to_string(),
+            Tool::Rotate => "rotate tool: type the angles, in degrees".to_string(),
+            Tool::Scale => "scale tool: type the uniform factor".to_string(),
         });
         cx.notify();
+    }
+
+    /// Arms or disarms the move tool: axis handles, the numeric card, and the accent.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn toggle_move_tool(&mut self, cx: &mut Context<Self>) {
+        self.arm_tool(Tool::Move, cx);
     }
 
     /// Whether the move tool is armed.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn move_tool(&self) -> bool {
-        self.tool_move
+        self.tool == Tool::Move
     }
 
     /// Opens the preset dialog on one scope: the Qt application's gear behaviour.
@@ -3046,6 +3357,49 @@ mod tests {
     }
 
     #[test]
+    fn the_rail_arms_one_tool_at_a_time_and_only_move_draws_handles() {
+        // D100. Qt's rule twice over: `arming = root.activeTool !== id` (pressing the armed tool
+        // puts it away) and the gizmo node drawn only while the move tool is armed
+        // (`Viewport.qml:777`) — rotate and scale take numbers, not drags.
+        let (mut _app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::Tool("rotate".to_owned()), cx),
+                "ok rotate"
+            );
+            assert_eq!(shell.panel.read(cx).tool(), Tool::Rotate);
+            assert!(shell.panel.read(cx).visible(), "the card shows the tool");
+            assert!(
+                !shell.viewport.read(cx).move_tool(),
+                "rotate draws no handles"
+            );
+
+            // Arming another tool replaces it; there is never a card for two tools.
+            assert_eq!(
+                shell.execute(Command::Tool("scale".to_owned()), cx),
+                "ok scale"
+            );
+            assert_eq!(shell.panel.read(cx).tool(), Tool::Scale);
+
+            // Move arms the handles.
+            assert_eq!(
+                shell.execute(Command::Tool("move".to_owned()), cx),
+                "ok move"
+            );
+            assert!(shell.viewport.read(cx).move_tool(), "move draws the gizmo");
+
+            // Pressing the armed tool puts it away, and the card goes with it.
+            shell.arm_tool(Tool::Move, cx);
+            assert_eq!(shell.panel.read(cx).tool(), Tool::None);
+            assert!(!shell.viewport.read(cx).move_tool());
+
+            // A name that is not a tool is refused by name rather than silently ignored.
+            let answer = shell.execute(Command::Tool("face".to_owned()), cx);
+            assert!(answer.starts_with("tool takes"), "{answer}");
+        });
+    }
+
+    #[test]
     fn closing_asks_before_it_throws_away_unsaved_work() {
         // D96, and Qt's `CloseGuard` filter: a clean document closes; a document that differs
         // from its file raises the card and the window stays; a second request while the card is
@@ -3084,6 +3438,76 @@ mod tests {
             );
             assert!(!shell.close_guard_is_open(), "the card is answered");
             assert!(shell.close_allowed, "the window may go");
+        });
+    }
+
+    #[test]
+    fn the_drawer_opens_from_the_channel_and_hides_a_row() {
+        // D98. The drawer's toggle and its eye are two presses nothing on this machine can make,
+        // so the channel names them: `objects-panel open`, `visible 1 off`. What is asserted is
+        // the state a capture would have to be trusted for, and the 1-based row convention the
+        // drawer and a script share.
+        let (mut _app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.document.update(cx, |document, _| {
+                document.add_placed(
+                    "cube.stl",
+                    nextlayer_core::ModelMesh {
+                        positions: vec![[0.0, 0.0, 0.0]; 3],
+                        normals: vec![[0.0, 0.0, 1.0]; 3],
+                        min_mm: [0.0; 3],
+                        max_mm: [10.0; 3],
+                    },
+                    nextlayer_core::Placement::IDENTITY,
+                );
+            });
+            assert_eq!(
+                shell.execute(Command::ObjectsPanel("toggle".to_owned()), cx),
+                "ok objects-panel open"
+            );
+            assert!(shell.object_list_is_open());
+            assert_eq!(
+                shell.execute(Command::ObjectsPanel("open".to_owned()), cx),
+                "ok objects-panel open",
+                "opening twice is not an error"
+            );
+            assert_eq!(
+                shell.execute(
+                    Command::Visible {
+                        index: 1,
+                        on: false
+                    },
+                    cx
+                ),
+                "ok object 1 hidden"
+            );
+            let hidden = shell.execute(Command::State, cx);
+            assert!(hidden.contains("hidden 1"), "{hidden}");
+            assert_eq!(
+                shell.execute(
+                    Command::RenameObject {
+                        index: 1,
+                        name: "bracket".to_owned()
+                    },
+                    cx
+                ),
+                "ok object 1 named bracket"
+            );
+            assert_eq!(shell.document.read(cx).objects()[0].name, "bracket");
+            assert_eq!(
+                shell.execute(Command::Centre, cx),
+                "ok centred the selection"
+            );
+            // A row that is not there says so rather than doing nothing.
+            assert_eq!(
+                shell.execute(Command::Visible { index: 9, on: true }, cx),
+                "no object 9"
+            );
+            assert_eq!(
+                shell.execute(Command::ObjectsPanel("close".to_owned()), cx),
+                "ok objects-panel shut"
+            );
+            assert!(!shell.object_list_is_open());
         });
     }
 

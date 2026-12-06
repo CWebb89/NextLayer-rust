@@ -681,8 +681,53 @@ fn plate_from_objects(
             "the plate lost an object it had just accepted".to_string(),
         ))?;
         placed.set_placement(placement_to_hfw(object));
+        // A hidden object travels into the file and into the engine with `enabled = false`:
+        // HFW's own job skips it (D98), which is Qt's rule — hidden is not printed — and it
+        // means a save keeps the part instead of dropping it.
+        placed.set_enabled(object.visible);
+        // The part's own print recipe (D99). Overrides go on after the object exists, the way
+        // the engine expects them: the first one clones the plate's settings onto the object, so
+        // the order cannot silently drop an earlier key.
+        for (key, value) in &object.settings.overrides {
+            plate.set_object_setting(id, key, value).map_err(|error| {
+                SliceError::Profile(format!(
+                    "'{}' cannot be sliced with {key} = {value}: {error}",
+                    object.name
+                ))
+            })?;
+        }
+        // What a foreign file carried was already refused once. It is not applied here — it is
+        // carried on the object so a save writes it back out, which is what keeps another
+        // slicer's settings from being deleted by ours (D99).
+        if !object.settings.foreign.is_empty() {
+            let held = plate.object_mut(id).ok_or(SliceError::Profile(
+                "the plate lost an object it had just accepted".to_string(),
+            ))?;
+            for foreign in &object.settings.foreign {
+                held.record_foreign(
+                    foreign.key.clone(),
+                    foreign.value.clone(),
+                    foreign_to_hfw(foreign.reason),
+                );
+            }
+        }
+        if !object.settings.layer_heights.is_empty() {
+            let held = plate.object_mut(id).ok_or(SliceError::Profile(
+                "the plate lost an object it had just accepted".to_string(),
+            ))?;
+            held.set_layer_heights(object.settings.layer_heights.clone())
+                .map_err(|error| SliceError::Profile(format!("'{}': {error}", object.name)))?;
+        }
     }
     Ok(Some(plate))
+}
+
+/// The engine's name for a refusal, from the document's (D99).
+fn foreign_to_hfw(reason: nextlayer_core::ForeignReason) -> hfw_plate::ForeignRefusal {
+    match reason {
+        nextlayer_core::ForeignReason::UnknownName => hfw_plate::ForeignRefusal::UnknownName,
+        nextlayer_core::ForeignReason::UnusableValue => hfw_plate::ForeignRefusal::UnusableValue,
+    }
 }
 
 /// Slices the document and writes verified G-code.

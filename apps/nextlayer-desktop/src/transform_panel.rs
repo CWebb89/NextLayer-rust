@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The transform panel: numeric position, rotation and scale for the selection.
+//! The transform card: Qt's `TransformPanel`, one card that shows the armed tool's numbers.
+//!
+//! Qt has **one** panel for every numeric tool (`views/TransformPanel.qml`, 300 × 220,
+//! floating over the viewport's top-left while Move/Rotate/Scale/Cut/Duplicate is armed):
+//! `visible: root.hasFields`, a title that is the tool's name, and one `Field` block per
+//! tool — `X / Y / Z degrees` for rotate, `Uniform factor` for scale, `Centre on X / Y` for
+//! move — each committing as it is typed, because "the field you just edited is the thing you
+//! meant". The values are the object's own, seeded from it when the tool is armed
+//! (`main.qml:929-945`, whose comment is about the bug of opening on leftover defaults).
+//!
+//! Rotate and scale have **no handles**: Qt's gizmo node is drawn only while the move tool is
+//! armed (`Viewport.qml:774-787`), and Qt's rail says why in one line — "Qt draws no axis
+//! handles on a bare selection; handles belong to the Move tool" (`QT-PARITY-SPEC.md` §434).
 //!
 //! Every edit goes through `Document::set_placement`, so a typed number, a stepper
 //! click and a gizmo drag all produce the same kind of undo step and the same
@@ -11,8 +23,9 @@
 //! a minus sign — because a slicer's numeric fields do not need rich text.
 
 use gpui::{
-    App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div, px, rgb,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, px, rgb,
 };
 
 use nextlayer_core::{Axis, Document, Placement};
@@ -20,10 +33,91 @@ use nextlayer_core::{Axis, Document, Placement};
 use crate::text_field::{self, TextField};
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
-const TEXT: u32 = 0xe6e8ec;
-const TEXT_DIM: u32 = 0x9aa2af;
-const FIELD_BG: u32 = 0x23272f;
-const FIELD_EDITING_BG: u32 = 0x35507a;
+/// The tool whose numbers the card is showing.
+///
+/// Qt carries this as a string (`root.activeTool`) because its rail is a list of strings; here
+/// it is an enum, because the card's fields, title and buttons are a function of it and a typo
+/// in a string would be a card with no fields. `Face`, `Cut`, `Measure`, `Text` and
+/// `Duplicate` are not built (D100), so they are not here either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    /// No tool armed: the card is not drawn at all, as Qt's `visible: hasFields` decides.
+    #[default]
+    None,
+    /// Drag the model or its axis handles; type its centre.
+    Move,
+    /// Turn the object about the three axes.
+    Rotate,
+    /// Scale it uniformly.
+    Scale,
+}
+
+impl Tool {
+    /// The name the channel and the rail use.
+    pub fn id(self) -> &'static str {
+        match self {
+            Tool::None => "none",
+            Tool::Move => "move",
+            Tool::Rotate => "rotate",
+            Tool::Scale => "scale",
+        }
+    }
+
+    /// The card's title: Qt's `tool === "rotate" ? "Rotate" : …` chain, start to finish.
+    pub fn title(self) -> &'static str {
+        match self {
+            Tool::None => "",
+            Tool::Move => "Move",
+            Tool::Rotate => "Rotate",
+            Tool::Scale => "Scale",
+        }
+    }
+
+    /// A tool by the name the channel uses.
+    pub fn from_id(id: &str) -> Option<Tool> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "none" | "off" | "" => Some(Tool::None),
+            "move" => Some(Tool::Move),
+            "rotate" => Some(Tool::Rotate),
+            "scale" => Some(Tool::Scale),
+            _ => None,
+        }
+    }
+
+    /// The fields this tool shows, in Qt's order.
+    pub fn fields(self) -> &'static [Field] {
+        match self {
+            Tool::None => &[],
+            Tool::Move => &[Field::Position(Axis::X), Field::Position(Axis::Y)],
+            Tool::Rotate => &[
+                Field::Rotation(Axis::X),
+                Field::Rotation(Axis::Y),
+                Field::Rotation(Axis::Z),
+            ],
+            Tool::Scale => &[Field::Scale(Axis::X)],
+        }
+    }
+
+    /// Qt's label above the fields.
+    pub fn field_label(self) -> &'static str {
+        match self {
+            Tool::None => "",
+            Tool::Move => "Centre on X / Y",
+            Tool::Rotate => "X / Y / Z degrees",
+            Tool::Scale => "Uniform factor",
+        }
+    }
+
+    /// Whether the footer carries Qt's `centre` button (move only).
+    pub fn has_centre(self) -> bool {
+        self == Tool::Move
+    }
+
+    /// Whether the footer carries Qt's `drop` button (move and rotate).
+    pub fn has_drop(self) -> bool {
+        matches!(self, Tool::Move | Tool::Rotate)
+    }
+}
 
 /// One editable number: a component of the position, the rotation or the scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,20 +146,6 @@ impl Field {
         match self {
             Field::Position(axis) | Field::Rotation(axis) | Field::Scale(axis) => axis,
         }
-    }
-
-    /// Group heading this field belongs to.
-    pub fn group(self) -> &'static str {
-        match self {
-            Field::Position(_) => "Position (mm)",
-            Field::Rotation(_) => "Rotation (deg)",
-            Field::Scale(_) => "Scale",
-        }
-    }
-
-    /// Short label inside the row.
-    pub fn label(self) -> &'static str {
-        self.axis().label()
     }
 
     /// How much one stepper click changes, in the field's own unit.
@@ -126,8 +206,13 @@ pub struct TransformPanel {
     _document_subscription: Subscription,
     focus_handle: FocusHandle,
     editing: Option<Editing>,
+    /// Which tool's card this is. `None` means the card is not drawn.
+    tool: Tool,
     /// Last rejected input, so the user sees why nothing changed.
     error: Option<String>,
+    /// What the last `centre` or `drop` did, said in the card rather than only in the toast:
+    /// the card is where the person is looking.
+    notice: Option<String>,
 }
 
 impl TransformPanel {
@@ -138,8 +223,37 @@ impl TransformPanel {
             _document_subscription: subscription,
             focus_handle: cx.focus_handle(),
             editing: None,
+            tool: Tool::None,
             error: None,
+            notice: None,
         }
+    }
+
+    /// Arms a tool: the card draws that tool's fields, or nothing at all.
+    ///
+    /// An armed tool's edit buffer and message are dropped, so a half-typed number cannot be
+    /// committed onto a card that is no longer showing it.
+    pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if self.tool == tool {
+            return;
+        }
+        self.tool = tool;
+        self.editing = None;
+        self.error = None;
+        self.notice = None;
+        cx.notify();
+    }
+
+    /// The tool whose numbers are on the card, for the shell and the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+
+    /// Whether the card is drawn: Qt's `visible: root.hasFields`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn visible(&self) -> bool {
+        self.tool != Tool::None
     }
 
     /// Starts typing into a field.
@@ -213,7 +327,17 @@ impl TransformPanel {
         else {
             return false;
         };
-        let next = field.set(current, value);
+        // The scale card is one number for three axes: Qt's `scaleSelected` is
+        // `setScale(vec3(f, f, f))`, so a uniform factor is uniform whatever the object's scale
+        // was. Every other field writes its own axis.
+        let next = match (self.tool, field) {
+            (Tool::Scale, Field::Scale(_)) => {
+                let mut placement = current;
+                placement.scale = glam::Vec3::splat(value);
+                placement
+            }
+            _ => field.set(current, value),
+        };
         if !next.is_valid() {
             self.error = Some("a zero or negative scale cannot be applied".to_string());
             return false;
@@ -282,9 +406,14 @@ impl TransformPanel {
         }
     }
 
-    fn value_row(&self, field: Field, cx: &Context<Self>) -> impl IntoElement {
+    /// One field as Qt's `NumberField` draws it: `−` stepper, the value right-aligned, the unit
+    /// beside it when there is room, `+` stepper. Three of these fit a rotate row, two a move row,
+    /// one the whole scale row — Qt's `(parent.width − xs*2)/3` arithmetic, which is why the unit
+    /// suffix disappears on the narrow ones (`visible: width >= 130 + units.width`).
+    fn field_cell(&self, field: Field, unit: &'static str, cx: &Context<Self>) -> AnyElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
+        let index = Field::ALL.iter().position(|f| *f == field).unwrap_or(0);
         let editing = self
             .editing
             .as_ref()
@@ -297,39 +426,56 @@ impl TransformPanel {
                 .unwrap_or_else(|| "—".to_string()),
         };
         let is_editing = editing.is_some();
+        let stepper = |id: (&'static str, usize), label: &'static str, steps: f32| {
+            div()
+                .id(id)
+                .w(px(22.0))
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_dim))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.step_field(field, steps, cx);
+                    cx.notify();
+                }))
+                .child(label)
+        };
 
-        div()
+        let mut cell = div()
+            .flex_1()
+            .min_w(px(60.0))
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
-            .gap_1()
-            .px_3()
-            .py_0p5()
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(if is_editing {
+                palette.surface_high
+            } else {
+                palette.surface_low
+            }))
+            .border_1()
+            .border_color(rgb(if is_editing {
+                palette.primary
+            } else {
+                palette.edge
+            }))
+            .child(stepper(("step-down", index), "−", -1.0))
             .child(
                 div()
-                    .w(px(14.0))
-                    .text_xs()
-                    .text_color(rgb(TEXT_DIM))
-                    .child(field.label()),
-            )
-            .child(
-                div()
-                    .id((
-                        "field",
-                        Field::ALL.iter().position(|f| *f == field).unwrap_or(0),
-                    ))
+                    .id(("field", index))
                     .flex_1()
-                    .px_2()
-                    .py_0p5()
-                    .rounded_sm()
-                    .bg(rgb(if is_editing {
-                        FIELD_EDITING_BG
-                    } else {
-                        FIELD_BG
-                    }))
-                    .text_color(rgb(if is_editing { TEXT } else { TEXT_DIM }))
-                    .text_xs()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .pr(px(2.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text))
                     .cursor_pointer()
                     .child(display)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -338,69 +484,52 @@ impl TransformPanel {
                         cx.notify();
                     })),
             )
-            .child(
+            .child(stepper(("step-up", index), "+", 1.0));
+        if !unit.is_empty() {
+            // The unit sits between the value and the `+`, as Qt's `unitsText` does.
+            cell = cell.child(
                 div()
-                    .id((
-                        "step-down",
-                        Field::ALL.iter().position(|f| *f == field).unwrap_or(0),
-                    ))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .bg(rgb(palette.surface_container))
+                    .flex_none()
+                    .pr(px(2.0))
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.text_dim))
-                    .cursor_pointer()
-                    .child("−")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.step_field(field, -1.0, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .id((
-                        "step-up",
-                        Field::ALL.iter().position(|f| *f == field).unwrap_or(0),
-                    ))
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .bg(rgb(palette.surface_container))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_dim))
-                    .cursor_pointer()
-                    .child("+")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.step_field(field, 1.0, cx);
-                        cx.notify();
-                    })),
-            )
+                    .child(unit),
+            );
+        }
+        cell.into_any_element()
+    }
+
+    /// The tool's row of fields: Qt's `Row` of `widow/3` fields for rotate, two for move, one
+    /// full-width for scale.
+    fn field_row(&self, cx: &Context<Self>) -> AnyElement {
+        let units: &[&'static str] = match self.tool {
+            // Qt hides a unit suffix at this width, and its caption names the order instead.
+            Tool::Rotate => &["", "", ""],
+            Tool::Move => &["x", "y"],
+            Tool::Scale => &[""],
+            Tool::None => &[],
+        };
+        let mut row = div().flex().flex_row().items_center().gap(px(4.0));
+        for (field, unit) in self.tool.fields().iter().zip(units.iter()) {
+            row = row.child(self.field_cell(*field, unit, cx));
+        }
+        row.into_any_element()
     }
 }
 
 impl Render for TransformPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selection = self.document.read(cx).selected().cloned();
-
         let theme = Theme::current(cx);
         let palette = theme.palette;
-        // The Qt application's `TransformPanel` shows the fields of the *active tool* — move
-        // takes X/Y, rotate takes three angles, scale takes a factor. Only the move tool
-        // exists here so far, so the card shows position; rotation and scale get their own
-        // cards when their tools do, rather than nine fields under a heading that says Move.
-        let fields: Vec<Field> = Field::ALL
-            .into_iter()
-            .filter(|field| matches!(field, Field::Position(_)))
-            .collect();
+
+        // Qt's card: 300 px, floating, only for a tool that takes numbers (`visible:
+        // root.hasFields`). No tool armed means no card — an empty panel with a dead Apply
+        // button for a tool that takes no numbers is worse than showing nothing.
         let mut column = div()
             .flex()
             .flex_col()
             .font_family(FONT_FAMILY)
-            // A floating card over the viewport, 300 px wide like the Qt application's
-            // `TransformPanel`: it shows only for a tool that takes numbers, and it is not a
-            // docked column. A permanent numeric panel beside the model is a different
-            // application's idea of how to move something.
             .w(px(300.0))
             .rounded(px(Metrics::RADIUS_MEDIUM))
             .bg(rgb(palette.surface_container))
@@ -411,22 +540,50 @@ impl Render for TransformPanel {
                 if this.handle_key(event, cx) {
                     cx.notify();
                 }
-            }))
-            .child(
-                div()
-                    .px(px(Metrics::PANEL_PADDING))
-                    .pt(px(Metrics::PANEL_PADDING))
-                    .pb(px(Metrics::SPACING))
-                    .text_size(px(TypeScale::HEADING))
-                    .text_color(rgb(palette.text))
-                    .child("Move"),
-            );
+            }));
+
+        // The title row: the tool's name and Qt's close button, which disarms the tool
+        // (`onDismissed: root.activeTool = ""`).
+        column = column.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(Metrics::PANEL_PADDING))
+                .pt(px(Metrics::PANEL_PADDING))
+                .pb(px(Metrics::SPACING))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(TypeScale::SMALL))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(palette.text))
+                        .child(self.tool.title()),
+                )
+                .child(
+                    div()
+                        .id("transform-close")
+                        .w(px(Metrics::CONTROL_HEIGHT))
+                        .h(px(Metrics::CONTROL_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(Metrics::RADIUS_SMALL))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .child(crate::icons::icon("close", 18.0, palette.text_dim))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.set_tool(Tool::None, cx);
+                        })),
+                ),
+        );
 
         let Some(selected) = selection else {
             return column.child(
                 div()
                     .px(px(Metrics::PANEL_PADDING))
-                    .py(px(TypeScale::CAPTION))
+                    .pb(px(Metrics::PANEL_PADDING))
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.text_muted))
                     .child("Select an object to move, rotate or scale it."),
@@ -439,23 +596,105 @@ impl Render for TransformPanel {
                 .pb(px(4.0))
                 .text_size(px(TypeScale::CAPTION))
                 .text_color(rgb(palette.primary))
-                .child(format!("{} {}", selected.id, selected.name)),
+                .child(selected.name.clone()),
         );
 
-        let mut group = "";
-        for field in fields {
-            if field.group() != group {
-                group = field.group();
-                column = column.child(
+        // Qt's `Field` block: one caption above the row of numbers.
+        column = column
+            .child(
+                div()
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::SPACING))
+                    .pb(px(2.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child(self.tool.field_label()),
+            )
+            .child(
+                div()
+                    .px(px(Metrics::PANEL_PADDING))
+                    .child(self.field_row(cx)),
+            );
+
+        // Qt's footer row: `centre` for move, `drop` for move and rotate, one undo step each.
+        if self.tool.has_centre() || self.tool.has_drop() {
+            let mut row = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(Metrics::SPACING))
+                .px(px(Metrics::PANEL_PADDING))
+                .pt(px(Metrics::SPACING));
+            if self.tool.has_centre() {
+                row = row.child(
                     div()
-                        .px(px(Metrics::PANEL_PADDING))
-                        .pt(px(Metrics::SPACING))
+                        .id("transform-centre")
+                        .h(px(Metrics::CONTROL_HEIGHT))
+                        .px(px(Metrics::SPACING * 1.5))
+                        .flex()
+                        .items_center()
+                        .rounded(px(Metrics::RADIUS_SMALL))
+                        .cursor_pointer()
+                        .bg(rgb(palette.surface_high))
                         .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text_muted))
-                        .child(group),
+                        .text_color(rgb(palette.text))
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .child("centre")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            let moved = this.document.update(cx, |document, cx| {
+                                let moved = document.centre_selection();
+                                if moved {
+                                    cx.notify();
+                                }
+                                moved
+                            });
+                            this.notice = Some(if moved {
+                                "centred on the bed".to_string()
+                            } else {
+                                "nothing to centre".to_string()
+                            });
+                            cx.notify();
+                        })),
                 );
             }
-            column = column.child(self.value_row(field, cx));
+            if self.tool.has_drop() {
+                row = row.child(
+                    div()
+                        .id("transform-drop")
+                        .h(px(Metrics::CONTROL_HEIGHT))
+                        .px(px(Metrics::SPACING * 1.5))
+                        .flex()
+                        .items_center()
+                        .rounded(px(Metrics::RADIUS_SMALL))
+                        .cursor_pointer()
+                        .bg(rgb(palette.surface_high))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text))
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .child("drop")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            let dropped = this.document.update(cx, |document, cx| {
+                                // Qt's `dropToBed`: the selection's lowest point onto z = 0,
+                                // which is the one Z control the reference has.
+                                let changed = document
+                                    .selection()
+                                    .map(|id| document.place_on_bed(id))
+                                    .unwrap_or(false);
+                                if changed {
+                                    cx.notify();
+                                }
+                                changed
+                            });
+                            this.notice = Some(if dropped {
+                                "dropped onto the bed".to_string()
+                            } else {
+                                "nothing to drop".to_string()
+                            });
+                            cx.notify();
+                        })),
+                );
+            }
+            column = column.child(row);
         }
 
         if let Some(error) = self.error.clone() {
@@ -468,6 +707,16 @@ impl Render for TransformPanel {
                     .child(error),
             );
         }
+        if let Some(notice) = self.notice.clone() {
+            column = column.child(
+                div()
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::SPACING))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child(notice),
+            );
+        }
 
         column.child(
             div()
@@ -476,7 +725,12 @@ impl Render for TransformPanel {
                 .pb(px(Metrics::SPACING))
                 .text_size(px(TypeScale::CAPTION))
                 .text_color(rgb(palette.text_muted))
-                .child("Click a value to type. Drag the gizmo to move."),
+                .child(match self.tool {
+                    Tool::Move => "Click a value to type. Drag the gizmo to move.",
+                    Tool::Rotate => "Click a value to type its angle in degrees.",
+                    Tool::Scale => "Click the factor to type. 1 is unchanged.",
+                    Tool::None => "",
+                }),
         )
     }
 }
@@ -698,5 +952,102 @@ mod tests {
         });
         assert!((placement.scale.x - 2.0).abs() < 1e-4);
         assert!((matrix.transform_point3(glam::Vec3::X).x - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_card_draws_the_armed_tools_fields_and_nothing_for_no_tool() {
+        // Qt's `visible: root.hasFields`, and its `Field` blocks: rotate is the three angles,
+        // scale is one uniform factor, move is the centre in X and Y (D100).
+        let (_app, mut window, _document) = open_panel();
+        window.update(|panel, _window, cx| {
+            assert!(!panel.visible(), "no tool, no card");
+            panel.set_tool(Tool::Rotate, cx);
+            assert!(panel.visible());
+            assert_eq!(panel.tool(), Tool::Rotate);
+        });
+        assert_eq!(
+            Tool::Rotate.fields(),
+            &[
+                Field::Rotation(Axis::X),
+                Field::Rotation(Axis::Y),
+                Field::Rotation(Axis::Z),
+            ]
+        );
+        assert_eq!(Tool::Scale.fields(), &[Field::Scale(Axis::X)]);
+        assert_eq!(
+            Tool::Move.fields(),
+            &[Field::Position(Axis::X), Field::Position(Axis::Y)],
+            "Qt's move card is the centre in X and Y; Z is `drop`'s business"
+        );
+        assert!(Tool::Rotate.has_drop() && Tool::Move.has_drop());
+        assert!(!Tool::Scale.has_drop(), "scale has no drop in Qt's footer");
+        assert!(Tool::Move.has_centre() && !Tool::Rotate.has_centre());
+        assert_eq!(Tool::from_id("rotate"), Some(Tool::Rotate));
+        assert_eq!(Tool::from_id("none"), Some(Tool::None));
+        assert_eq!(Tool::from_id("face"), None, "not built, so not accepted");
+    }
+
+    #[test]
+    fn a_typed_angle_turns_the_object_about_that_axis_and_is_one_undo_step() {
+        // The rotate card's three fields are the object's own angles, as Qt seeds them from
+        // `objectInfo` — not a rotation delta from wherever the part happens to be.
+        let (mut app, mut window, document) = open_panel();
+        window.update(|panel, _window, cx| panel.set_tool(Tool::Rotate, cx));
+        let depth = undo_depth(&mut app, &document);
+        type_number(&mut window, Field::Rotation(Axis::Z), "45");
+        let turned = placement(&mut app, &document);
+        assert!(
+            (turned.rotation_deg.z - 45.0).abs() < 1e-4,
+            "the angle did not land: {turned:?}"
+        );
+        assert_eq!(
+            undo_depth(&mut app, &document),
+            depth + 1,
+            "one edit is one press to take back"
+        );
+
+        type_number(&mut window, Field::Rotation(Axis::X), "90");
+        let turned = placement(&mut app, &document);
+        assert!((turned.rotation_deg.x - 90.0).abs() < 1e-4);
+        assert!(
+            (turned.rotation_deg.z - 45.0).abs() < 1e-4,
+            "one axis at a time leaves the others alone"
+        );
+    }
+
+    #[test]
+    fn a_typed_factor_scales_every_axis_uniformly() {
+        // Qt's `scaleSelected(factor)` is `setScale(vec3(factor, factor, factor))`: a uniform
+        // factor, whatever the object's scale was.
+        let (mut app, mut window, document) = open_panel();
+        window.update(|panel, _window, cx| panel.set_tool(Tool::Scale, cx));
+        type_number(&mut window, Field::Scale(Axis::X), "1.5");
+        let scaled = placement(&mut app, &document);
+        assert!((scaled.scale.x - 1.5).abs() < 1e-4);
+        assert!(
+            (scaled.scale.y - 1.5).abs() < 1e-4 && (scaled.scale.z - 1.5).abs() < 1e-4,
+            "a uniform factor is uniform: {scaled:?}"
+        );
+    }
+
+    #[test]
+    fn arming_another_tool_drops_a_half_typed_number() {
+        // A number typed into the rotate card must not commit onto the scale card it is no
+        // longer showing (D100).
+        let (mut app, mut window, document) = open_panel();
+        window.update(|panel, _window, cx| {
+            panel.set_tool(Tool::Rotate, cx);
+            panel.begin_edit(Field::Rotation(Axis::Y), cx);
+            if let Some(editing) = panel.editing.as_mut() {
+                editing.buffer.set("12");
+            }
+            panel.set_tool(Tool::Scale, cx);
+            panel.commit_edit(cx);
+        });
+        let unchanged = placement(&mut app, &document);
+        assert!(
+            (unchanged.rotation_deg.y).abs() < 1e-4,
+            "the abandoned edit was committed: {unchanged:?}"
+        );
     }
 }

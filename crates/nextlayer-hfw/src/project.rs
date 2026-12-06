@@ -23,7 +23,9 @@ use std::path::Path;
 
 use hfw_engine::{MeshTransform, Settings};
 use hfw_plate::{Plate, PlateError};
-use nextlayer_core::{Bed, Document, ModelMesh, Placement};
+use nextlayer_core::{
+    Bed, Document, ForeignReason, ForeignSetting, ModelMesh, ObjectSettings, Placement,
+};
 
 use crate::from_mesh;
 use crate::slice::{SliceError, plate_from_document};
@@ -34,6 +36,13 @@ pub struct ProjectObject {
     pub name: String,
     pub mesh: ModelMesh,
     pub placement: Placement,
+    /// Whether the object is printed. HFW's project keeps a hidden object with
+    /// `enabled = false` (its format version 10) rather than dropping it, so hiding a part
+    /// survives save and reopen (D98).
+    pub visible: bool,
+    /// What the part prints differently from the plate: its own settings, its layer heights and
+    /// whatever a foreign file carried (D99). HFW's project format already stores all three.
+    pub settings: ObjectSettings,
 }
 
 /// Why a project could not be read or written.
@@ -103,16 +112,58 @@ pub struct ProjectPlate {
     pub objects: Vec<ProjectObject>,
 }
 
-/// The version this module writes. 2 added the bed per plate (D97); 1 files still open, with the
-/// bed falling back to the printer profile the way they were written.
-const MANIFEST_VERSION: u32 = 2;
+/// The version this module writes. 2 added the bed per plate (D97); 3 added the print setup
+/// (D101). Older files still open: a missing field is `None`, never a guess.
+const MANIFEST_VERSION: u32 = 3;
 
-/// The archive's own manifest: the plate list, and which plate was in front.
+/// The archive's own manifest: the plate list, which plate was in front, and what the document
+/// was set up to print on.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Manifest {
     version: u32,
     active: usize,
     plates: Vec<ManifestPlate>,
+    /// The printer, process and filament the document was saved with (D101).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    print_setup: Option<PrintSetup>,
+}
+
+/// What a project was set up to print on: the three preset names.
+///
+/// Qt's `print_setup { printer, process, filament }` (`PlateDocument.cpp:3326-3331`), carried for
+/// the same reason: a project holds plates laid out for one machine, and opening it on another
+/// machine's profile slices it with the wrong nozzle, the wrong bed and the wrong temperatures
+/// (D101). Names, not values: the values live in the presets, which are the user's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PrintSetup {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub printer: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub process: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub filament: String,
+}
+
+impl PrintSetup {
+    /// Whether the file named anything at all. A setup of three empty names is what a file from
+    /// before D101 has, and the caller should not act on it.
+    pub fn is_empty(&self) -> bool {
+        self.printer.is_empty() && self.process.is_empty() && self.filament.is_empty()
+    }
+
+    /// The setup as a sentence, for a panel that has to say what the file was for.
+    pub fn description(&self) -> String {
+        let parts: Vec<&str> = [&self.printer, &self.process, &self.filament]
+            .into_iter()
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+            .collect();
+        if parts.is_empty() {
+            "no printer recorded".to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -172,11 +223,13 @@ pub fn save_document(
     document: &Document,
     settings: &Settings,
     path: &Path,
+    setup: Option<&PrintSetup>,
 ) -> Result<usize, ProjectError> {
     let mut manifest = Manifest {
         version: MANIFEST_VERSION,
         active: document.active_plate_index(),
         plates: Vec::with_capacity(document.plates().len()),
+        print_setup: setup.filter(|setup| !setup.is_empty()).cloned(),
     };
     let mut payloads = Vec::with_capacity(document.plates().len());
     let mut objects = 0;
@@ -246,21 +299,26 @@ fn nextlayer_plate_error(error: hfw_plate::PlateError) -> ProjectError {
 
 /// Reads a project file: this application's container, or a bare HFW project from an older
 /// save or from another tool.
-pub fn open_document(path: &Path, settings: &Settings) -> Result<Vec<ProjectPlate>, ProjectError> {
+pub fn open_document(path: &Path, settings: &Settings) -> Result<OpenedProject, ProjectError> {
     use std::io::Read;
     let file = std::fs::File::open(path)
         .map_err(|error| ProjectError::Empty(format!("{}: {error}", path.display())))?;
     let Ok(mut archive) = zip::ZipArchive::new(file) else {
         // Not a zip: a bare HFW project, which is what every save before D82 was.
         let plate = Plate::open_project(path, settings.clone())?;
-        return Ok(vec![ProjectPlate {
-            name: DEFAULT_PROJECT_PLATE_NAME.to_string(),
-            locked: false,
-            // A bare HFW project never recorded a bed: it is read against the profile the
-            // caller passed, which is what it was sliced with.
-            bed: None,
-            objects: objects_from_plate(&plate)?,
-        }]);
+        return Ok(OpenedProject {
+            plates: vec![ProjectPlate {
+                name: DEFAULT_PROJECT_PLATE_NAME.to_string(),
+                locked: false,
+                // A bare HFW project never recorded a bed: it is read against the profile the
+                // caller passed, which is what it was sliced with.
+                bed: None,
+                objects: objects_from_plate(&plate)?,
+            }],
+            // Nor a print setup: it came from this application, and a bare HFW project predates
+            // the manifest entirely.
+            setup: None,
+        });
     };
     let manifest: Manifest = match archive.by_name(MANIFEST) {
         Ok(mut entry) => {
@@ -309,13 +367,24 @@ pub fn open_document(path: &Path, settings: &Settings) -> Result<Vec<ProjectPlat
             "the project holds no plates".to_string(),
         ));
     }
-    Ok(plates)
+    Ok(OpenedProject {
+        plates,
+        setup: manifest.print_setup.filter(|setup| !setup.is_empty()),
+    })
+}
+
+/// A project read from a file: its plates, and what it was set up to print on.
+#[derive(Clone, Debug)]
+pub struct OpenedProject {
+    pub plates: Vec<ProjectPlate>,
+    /// `None` for a version 1 or 2 file, or a bare HFW project (D101).
+    pub setup: Option<PrintSetup>,
 }
 
 /// What a project file turned out to be.
 pub enum ProjectFile {
     /// This application's container: several plates, with their names and locks.
-    Document(Vec<ProjectPlate>),
+    Document(OpenedProject),
     /// A bare HFW project — one plate's objects, as every save before D82 wrote.
     Plate(Vec<ProjectObject>),
 }
@@ -386,9 +455,42 @@ pub fn objects_from_plate(plate: &Plate) -> Result<Vec<ProjectObject>, ProjectEr
             name,
             mesh,
             placement: placement_from_hfw(object.placement()),
+            visible: object.enabled(),
+            settings: settings_from_object(object),
         });
     }
     Ok(objects)
+}
+
+/// One object's own print recipe, out of the engine's object (D99).
+///
+/// The engine holds the settings as a whole [`Settings`] plus the set of keys that were
+/// overridden, so the override list is rebuilt from the keys and `key_value` — the engine's own
+/// inverse of `apply_key`, which is what keeps a value it wrote from coming back as text it
+/// cannot read.
+fn settings_from_object(object: &hfw_plate::PlateObject) -> ObjectSettings {
+    let mut settings = ObjectSettings {
+        layer_heights: object.layer_heights().to_vec(),
+        ..ObjectSettings::default()
+    };
+    if let Some(effective) = object.settings() {
+        for key in object.overrides() {
+            if let Ok(value) = effective.key_value(key) {
+                settings.overrides.push((key.to_owned(), value));
+            }
+        }
+    }
+    for foreign in object.foreign_settings() {
+        settings.foreign.push(ForeignSetting {
+            key: foreign.key().to_owned(),
+            value: foreign.value().to_owned(),
+            reason: match foreign.reason() {
+                hfw_plate::ForeignRefusal::UnknownName => ForeignReason::UnknownName,
+                hfw_plate::ForeignRefusal::UnusableValue => ForeignReason::UnusableValue,
+            },
+        });
+    }
+    settings
 }
 
 /// HFW's transform as the application's placement: the inverse of
@@ -501,17 +603,256 @@ mod tests {
         let dir = scratch("beds");
         let path = dir.join("beds.3mf");
         let document = two_plates_on_different_beds();
-        save_document(&document, &settings(), &path).expect("save");
+        save_document(&document, &settings(), &path, None).expect("save");
 
         // Reopened on a *different* profile: only the file can say what the beds were.
         let plates = match open_any(&path, &Settings::new(0.4, 3)).expect("open") {
-            ProjectFile::Document(plates) => plates,
+            ProjectFile::Document(opened) => opened.plates,
             ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
         };
         assert_eq!(plates.len(), 2);
         assert_eq!(plates[0].bed.map(|bed| bed.width_mm), Some(350.0));
         assert_eq!(plates[1].bed.map(|bed| bed.width_mm), Some(120.0));
         assert_eq!(plates[1].bed.map(|bed| bed.depth_mm), Some(120.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_parts_own_recipe_survives_save_and_reopen() {
+        // D99. The engine's project format has stored per-object settings, layer heights and
+        // kept foreign settings since its version 10/11; what was missing was this adapter and
+        // the document in front of it. Here the three go in, come back out of the file, and
+        // reach the engine's plate.
+        let dir = scratch("object-settings");
+        let path = dir.join("recipe.3mf");
+        let mut document = Document::new();
+        let mesh = load_model(fixtures().join("models/cube_20mm_binary.stl")).expect("cube");
+        let id = document.add_placed(
+            "recipe.stl",
+            mesh.clone(),
+            Placement::translated(glam::Vec3::new(60.0, 60.0, 0.0)),
+        );
+        assert!(document.set_object_setting(id, "walls", "5"));
+        assert!(document.set_object_setting(id, "infill_density", "35%"));
+        assert!(document.set_layer_heights(id, vec![(0.0, 0.2), (6.0, 0.3)]));
+        save_document(&document, &settings(), &path, None).expect("save");
+
+        let plates = match open_any(&path, &settings()).expect("open") {
+            ProjectFile::Document(opened) => opened.plates,
+            ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
+        };
+        let recipe = plates[0]
+            .objects
+            .iter()
+            .find(|object| object.name == "recipe.stl")
+            .expect("the object")
+            .settings
+            .clone();
+        assert_eq!(recipe.value("walls"), Some("5"), "the wall count came back");
+        assert_eq!(
+            recipe.value("infill_density"),
+            Some("35%"),
+            "and so did the density, in the engine's spelling"
+        );
+        assert_eq!(recipe.layer_heights, vec![(0.0, 0.2), (6.0, 0.3)]);
+
+        // What another slicer wrote and this one cannot use, exactly as an import keeps it: it
+        // is not applied, it goes into the engine's object, and the engine's own writer puts it
+        // back in the file.
+        let mut loaded: Vec<nextlayer_core::LoadedObject> = plates[0]
+            .objects
+            .iter()
+            .map(|object| nextlayer_core::LoadedObject {
+                name: object.name.clone(),
+                mesh: object.mesh.clone(),
+                placement: object.placement,
+                visible: object.visible,
+                settings: object.settings.clone(),
+            })
+            .collect();
+        loaded[0]
+            .settings
+            .foreign
+            .push(nextlayer_core::ForeignSetting {
+                key: "some_other_slicer_key".to_owned(),
+                value: "17".to_owned(),
+                reason: nextlayer_core::ForeignReason::UnknownName,
+            });
+        let mut imported = Document::new();
+        assert!(imported.load_plates(vec![nextlayer_core::LoadedPlate {
+            name: plates[0].name.clone(),
+            locked: plates[0].locked,
+            bed: plates[0].bed,
+            objects: loaded,
+        }]));
+        let kept = imported
+            .objects()
+            .first()
+            .expect("the object")
+            .settings
+            .foreign
+            .clone();
+        assert_eq!(kept.len(), 1, "the document keeps it");
+
+        // And all three reach the engine's plate, which is what a slice reads.
+        let engine = crate::slice::plate_from_document(&imported, &settings())
+            .expect("a plate")
+            .expect("one object at least");
+        let object = engine.objects().first().expect("the object");
+        assert_eq!(
+            object.overrides().count(),
+            2,
+            "the two settings are overrides"
+        );
+        assert_eq!(object.layer_heights(), &[(0.0, 0.2), (6.0, 0.3)]);
+        assert_eq!(object.foreign_settings().len(), 1);
+        assert!(
+            object.overrides().all(|key| key != "some_other_slicer_key"),
+            "a setting this engine refused is never applied"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_project_records_what_it_was_set_up_to_print_on() {
+        // D101, Qt's `print_setup { printer, process, filament }`. Names, not values: the values
+        // are the presets, which are the user's.
+        let dir = scratch("setup");
+        let path = dir.join("setup.3mf");
+        let mut document = Document::new();
+        let mesh = load_model(fixtures().join("models/cube_20mm_binary.stl")).expect("cube");
+        document.add_placed(
+            "part.stl",
+            mesh,
+            Placement::translated(glam::Vec3::new(60.0, 60.0, 0.0)),
+        );
+        let setup = PrintSetup {
+            printer: "Voron 2.4 350".to_owned(),
+            process: "0.24 Quality".to_owned(),
+            filament: "ASA".to_owned(),
+        };
+        save_document(&document, &settings(), &path, Some(&setup)).expect("save");
+        let opened = match open_any(&path, &settings()).expect("open") {
+            ProjectFile::Document(opened) => opened,
+            ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
+        };
+        let read = opened.setup.expect("the file names its setup");
+        assert_eq!(read, setup);
+        assert_eq!(read.description(), "Voron 2.4 350 · 0.24 Quality · ASA");
+
+        // A file written without one — this application before D101, or a bare HFW project —
+        // reads back `None`, never an invented name.
+        let bare = dir.join("bare.3mf");
+        save_document(&document, &settings(), &bare, None).expect("save");
+        let opened = match open_any(&bare, &settings()).expect("open") {
+            ProjectFile::Document(opened) => opened,
+            ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
+        };
+        assert!(opened.setup.is_none(), "no setup was written, none is read");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_2_manifest_still_opens_without_a_setup() {
+        // The version guard has to let the two older shapes through: 1 (no beds) and 2 (beds, no
+        // setup). This writes a version 2 file by hand, the way the previous build did.
+        let dir = scratch("manifest-v2");
+        let path = dir.join("v2.3mf");
+        let mut document = Document::new();
+        let mesh = load_model(fixtures().join("models/cube_20mm_binary.stl")).expect("cube");
+        document.add_placed(
+            "part.stl",
+            mesh,
+            Placement::translated(glam::Vec3::new(60.0, 60.0, 0.0)),
+        );
+        let full = dir.join("full.3mf");
+        save_document(&document, &settings(), &full, None).expect("save");
+
+        // Rebuild the archive with `version: 2`, which is what the previous build wrote.
+        let source = std::fs::read(&full).expect("read");
+        let mut archive =
+            zip::ZipArchive::new(std::io::Cursor::new(source.clone())).expect("archive");
+        let mut payload = Vec::new();
+        {
+            use std::io::Read;
+            let mut entry = archive.by_name("plate-1.3mf").expect("plate");
+            entry.read_to_end(&mut payload).expect("payload");
+        }
+        drop(archive);
+        let v2 = br#"{"version":2,"active":0,"plates":[{"name":"Plate 1","locked":false}]}"#;
+        let file = std::fs::File::create(&path).expect("create");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("meta.json", options).expect("meta");
+        {
+            use std::io::Write;
+            writer.write_all(v2).expect("meta bytes");
+            writer.start_file("plate-1.3mf", options).expect("plate");
+            writer.write_all(&payload).expect("plate bytes");
+        }
+        writer.finish().expect("finish");
+
+        let opened = match open_any(&path, &settings()).expect("a version 2 file opens") {
+            ProjectFile::Document(opened) => opened,
+            ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
+        };
+        assert_eq!(opened.plates.len(), 1);
+        assert!(opened.setup.is_none(), "version 2 never recorded one");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hidden_object_survives_save_and_reopen_and_is_not_printed() {
+        // D98. Qt's project writer *drops* an invisible object (`projectObjects` skips it); HFW's
+        // format keeps it with `enabled = false`, and its slicer leaves a disabled object out of
+        // the job — so hiding a part here is reversible and the print is still right.
+        let dir = scratch("hidden");
+        let path = dir.join("hidden.3mf");
+        let mut document = Document::new();
+        let mesh = load_model(fixtures().join("models/cube_20mm_binary.stl")).expect("cube");
+        let id = document.add_placed(
+            "hidden.stl",
+            mesh.clone(),
+            Placement::translated(glam::Vec3::new(40.0, 60.0, 0.0)),
+        );
+        document.add_placed(
+            "shown.stl",
+            mesh,
+            Placement::translated(glam::Vec3::new(90.0, 60.0, 0.0)),
+        );
+        assert!(document.set_visible(id, false));
+        save_document(&document, &settings(), &path, None).expect("save");
+
+        let plates = match open_any(&path, &settings()).expect("open") {
+            ProjectFile::Document(opened) => opened.plates,
+            ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
+        };
+        assert_eq!(plates[0].objects.len(), 2, "both objects are in the file");
+        let hidden = plates[0]
+            .objects
+            .iter()
+            .find(|object| object.name == "hidden.stl")
+            .expect("the hidden object");
+        assert!(!hidden.visible, "it comes back hidden");
+        assert!(
+            plates[0]
+                .objects
+                .iter()
+                .filter(|object| object.visible)
+                .count()
+                == 1
+        );
+
+        // The engine's own plate carries the flag, so the job skips it.
+        let engine = crate::slice::plate_from_document(&document, &settings())
+            .expect("a plate")
+            .expect("one object at least");
+        let enabled: Vec<bool> = engine
+            .objects()
+            .iter()
+            .map(|object| object.enabled())
+            .collect();
+        assert_eq!(enabled, vec![false, true]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -525,7 +866,7 @@ mod tests {
         let dir = scratch("v1");
         let path = dir.join("v1.3mf");
         let document = two_plates_on_different_beds();
-        save_document(&document, &settings(), &path).expect("save");
+        save_document(&document, &settings(), &path, None).expect("save");
 
         // Rewrite the manifest as version 1 wrote it: no bed, version 1, same plates.
         let file = std::fs::File::open(&path).expect("open the archive");
@@ -546,7 +887,7 @@ mod tests {
         writer.finish().expect("finish");
 
         let plates = match open_any(&path, &settings()).expect("a version 1 file opens") {
-            ProjectFile::Document(plates) => plates,
+            ProjectFile::Document(opened) => opened.plates,
             ProjectFile::Plate(_) => panic!("a container was read as a bare project"),
         };
         assert_eq!(plates.len(), 1);
@@ -564,7 +905,7 @@ mod tests {
         let dir = scratch("future");
         let path = dir.join("future.3mf");
         let document = placed_document();
-        save_document(&document, &settings(), &path).expect("save");
+        save_document(&document, &settings(), &path, None).expect("save");
 
         let file = std::fs::File::create(&path).expect("rewrite");
         let mut writer = zip::ZipWriter::new(file);

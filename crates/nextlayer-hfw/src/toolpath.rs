@@ -319,6 +319,151 @@ mod diagnose_benchy {
         println!("spacings between wall loops: {:?}", differences);
     }
 
+    /// Do beads of one role tile exactly, or leave a gap a preview would draw as a stripe?
+    ///
+    /// This is the measurement behind D102: on the Benchy's top surface the perpendicular gap
+    /// between adjacent parallel beads of one role is **-0.000 mm** — they tile exactly, so a
+    /// renderer that draws each bead at its printed width produces one flat slab. The stripes a
+    /// reference previewer shows are therefore a *rendering* choice (a seam or a grooved bead),
+    /// not a fact of the plan.
+    ///
+    /// Run it with
+    /// `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
+    ///  cargo test -p nextlayer-hfw do_beads_tile -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn do_beads_tile() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let toolpath = &result.toolpath;
+        for role in [
+            nextlayer_core::ToolpathRole::TopSolid,
+            nextlayer_core::ToolpathRole::Solid,
+            nextlayer_core::ToolpathRole::OuterWall,
+            nextlayer_core::ToolpathRole::InnerWall,
+        ] {
+            let mut gaps: Vec<f32> = Vec::new();
+            for layer_index in 0..toolpath.layer_count() {
+                let beads: Vec<&nextlayer_core::ToolpathMove> = toolpath
+                    .moves
+                    .iter()
+                    .filter(|bead| bead.layer as usize == layer_index && bead.role == role)
+                    .collect();
+                for bead in &beads {
+                    let along = (bead.end - bead.start).normalize_or_zero();
+                    if along.length_squared() < 0.5 {
+                        continue;
+                    }
+                    let perp = glam::Vec2::new(-along.y, along.x);
+                    let mut nearest = f32::INFINITY;
+                    for other in &beads {
+                        if std::ptr::eq(*bead, *other) {
+                            continue;
+                        }
+                        let other_along = (other.end - other.start).normalize_or_zero();
+                        if other_along.dot(along).abs() < 0.9 {
+                            continue;
+                        }
+                        let offset = other.start - bead.start;
+                        let side = (offset.x * perp.x + offset.y * perp.y).abs();
+                        let ahead = (offset.x * along.x + offset.y * along.y).abs();
+                        if ahead > 0.5 || side < 1e-3 {
+                            continue;
+                        }
+                        nearest = nearest.min(side);
+                    }
+                    if nearest.is_finite() {
+                        gaps.push(nearest - bead.max_width_mm());
+                    }
+                }
+            }
+            if gaps.is_empty() {
+                continue;
+            }
+            gaps.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            println!(
+                "{:12} n={:6} gap min {:+.3} median {:+.3} max {:+.3}",
+                role.label(),
+                gaps.len(),
+                gaps.first().copied().unwrap_or(0.0),
+                gaps[gaps.len() / 2],
+                gaps.last().copied().unwrap_or(0.0)
+            );
+        }
+    }
+
+    /// What roles one layer really holds.
+    ///
+    /// A preview that shows wall-coloured bars across a filled top surface is either a plan with
+    /// walls there or a renderer drawing the layer below through a gap, and the two look the same
+    /// in a photograph. This prints the plan's answer for the topmost layer (and the first twelve
+    /// beads, with their coordinates) so the question is settled by data.
+    ///
+    /// Run it with
+    /// `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
+    ///  cargo test -p nextlayer-hfw roles_on_the_top_layer -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn roles_on_the_top_layer() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let toolpath = &result.toolpath;
+        let top = toolpath.layer_count().saturating_sub(1);
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for bead in toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer as usize == top)
+        {
+            *counts.entry(bead.role.label()).or_default() += 1;
+        }
+        println!("layer {top} roles: {counts:?}");
+        for bead in toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer as usize == top)
+            .take(12)
+        {
+            println!(
+                "  {:14} ({:.1},{:.1}) -> ({:.1},{:.1}) width {:.2}",
+                bead.role.label(),
+                bead.start.x,
+                bead.start.y,
+                bead.end.x,
+                bead.end.y,
+                bead.max_width_mm()
+            );
+        }
+    }
+
     /// The model a diagnostic slices: `NEXTLAYER_DIAG_MODEL`, else the checked-in cube.
     fn diagnostic_model() -> std::path::PathBuf {
         std::env::var_os("NEXTLAYER_DIAG_MODEL")

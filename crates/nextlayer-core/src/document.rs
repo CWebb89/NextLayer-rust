@@ -40,6 +40,105 @@ impl std::fmt::Display for ObjectId {
 }
 
 /// One object on the plate: its mesh, its name and its placement.
+/// Why a setting from another slicer's file was not applied here.
+///
+/// Two reasons and no free text: every refusal the engine can give is one of these, and a
+/// panel that groups by reason needs a fixed set to group by (D99).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForeignReason {
+    /// The engine has no setting of that name.
+    UnknownName,
+    /// It has the name, but not a value of that shape.
+    UnusableValue,
+}
+
+impl ForeignReason {
+    /// The reason in a sentence a panel can show.
+    pub fn message(self) -> &'static str {
+        match self {
+            ForeignReason::UnknownName => "this engine has no setting of that name",
+            ForeignReason::UnusableValue => "this engine cannot read that value",
+        }
+    }
+}
+
+/// One setting a file carried that this build kept rather than applied.
+///
+/// Kept, not lost: it is written back out on save, so opening a project written by another
+/// slicer and saving it here does not quietly delete what that slicer wrote (D99).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignSetting {
+    pub key: String,
+    pub value: String,
+    pub reason: ForeignReason,
+}
+
+/// What one object prints differently from the plate (D99).
+///
+/// Three things belong to a part rather than to the bed: the print settings it overrides,
+/// the layer heights it steps at, and whatever a foreign file carried that this engine could
+/// not use. All three reach the slicer through the plate the adapter builds, so this struct
+/// is the whole of a part's own print recipe — there is no second copy anywhere.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ObjectSettings {
+    /// The keys this object overrides, with the value as text in the engine's spelling, in
+    /// the order they were set.
+    ///
+    /// Text rather than typed values on purpose: the engine is the only thing that knows what
+    /// a setting's value looks like, it validates one at a time, and the project file stores
+    /// text. A typed mirror here would be a third spelling to keep in step.
+    pub overrides: Vec<(String, String)>,
+    /// `(z, height)` pairs: a layer whose bottom sits at or above `z` uses that height until
+    /// the next pair takes over. Empty is the plate's own uniform layer height.
+    pub layer_heights: Vec<(f64, f64)>,
+    /// What a file carried that this build could not apply.
+    pub foreign: Vec<ForeignSetting>,
+}
+
+impl ObjectSettings {
+    /// Whether this object prints exactly like the plate.
+    pub fn is_plain(&self) -> bool {
+        self.overrides.is_empty() && self.layer_heights.is_empty()
+    }
+
+    /// How many settings this object overrides, for the dialog's "N override(s)".
+    pub fn override_count(&self) -> usize {
+        self.overrides.len()
+    }
+
+    /// One override's value, as the engine spells it.
+    pub fn value(&self, key: &str) -> Option<&str> {
+        self.overrides
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Sets one override, keeping the order the keys were first added in.
+    pub fn set(&mut self, key: &str, value: &str) {
+        if let Some(existing) = self.overrides.iter_mut().find(|(name, _)| name == key) {
+            existing.1 = value.to_owned();
+            return;
+        }
+        self.overrides.push((key.to_owned(), value.to_owned()));
+    }
+
+    /// Removes one override. Returns whether there was one.
+    pub fn clear(&mut self, key: &str) -> bool {
+        let before = self.overrides.len();
+        self.overrides.retain(|(name, _)| name != key);
+        self.overrides.len() != before
+    }
+
+    /// Drops every override, keeping what a foreign file left behind.
+    ///
+    /// The kept settings were never applied, so they are not overrides and "drop every
+    /// override" must not take them: the file still holds them.
+    pub fn clear_overrides(&mut self) {
+        self.overrides.clear();
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Object {
     pub id: ObjectId,
@@ -55,6 +154,16 @@ pub struct Object {
     pub mesh: Arc<ModelMesh>,
     /// The one transform. Renderer, picking, panels and HFW all use it.
     pub placement: Placement,
+    /// Whether this object is drawn, picked and printed (D98).
+    ///
+    /// Qt's `Object.visible`, and it means exactly that on three surfaces: a hidden object is
+    /// not drawn, cannot be picked and is **left out of the slice** (Qt's `sliceObjectsFor`
+    /// skips `!object.visible`). It stays in the document and in the project file, so hiding a
+    /// part is a way to leave it off the plate for one run, not a way to delete it.
+    pub visible: bool,
+    /// What this part prints differently from the plate: its own settings, its layer heights
+    /// and anything a foreign file left behind (D99). Plain for a freshly imported model.
+    pub settings: ObjectSettings,
 }
 
 impl Object {
@@ -162,6 +271,32 @@ pub enum Command {
         commands: Vec<Command>,
         label: &'static str,
     },
+    /// Hide or show one object (D98). Not a geometry change: the slice leaves a hidden object
+    /// out, the viewport does not draw it, and the file keeps it.
+    SetVisible {
+        plate: PlateId,
+        id: ObjectId,
+        before: bool,
+        after: bool,
+    },
+    /// Change what one object prints differently from the plate (D99).
+    ///
+    /// The whole [`ObjectSettings`] before and after rather than one key: the struct is a
+    /// handful of entries, "drop every override" is one edit, and an undo that has to replay
+    /// a sequence of key edits is a way to get the order wrong.
+    SetObjectSettings {
+        plate: PlateId,
+        id: ObjectId,
+        before: ObjectSettings,
+        after: ObjectSettings,
+    },
+    /// Rename one object. The name is the user's, and the only field on a row that is.
+    Rename {
+        plate: PlateId,
+        id: ObjectId,
+        before: String,
+        after: String,
+    },
 }
 
 impl Command {
@@ -172,6 +307,29 @@ impl Command {
             Command::Add { .. } => "add",
             Command::Delete { .. } => "delete",
             Command::ClearPlate { .. } => "clear plate",
+            Command::SetVisible { after, .. } => {
+                if *after {
+                    "show"
+                } else {
+                    "hide"
+                }
+            }
+            Command::Rename { .. } => "rename",
+            Command::SetObjectSettings { before, after, .. } => {
+                if after.layer_heights != before.layer_heights
+                    && after.overrides == before.overrides
+                {
+                    if after.layer_heights.is_empty() {
+                        "uniform layers"
+                    } else {
+                        "variable layer height"
+                    }
+                } else if after.overrides.is_empty() && !before.overrides.is_empty() {
+                    "drop overrides"
+                } else {
+                    "object setting"
+                }
+            }
             Command::Batch { label, .. } => label,
         }
     }
@@ -186,6 +344,9 @@ impl Command {
             | Command::Add { plate, .. }
             | Command::Delete { plate, .. }
             | Command::ClearPlate { plate, .. }
+            | Command::SetVisible { plate, .. }
+            | Command::SetObjectSettings { plate, .. }
+            | Command::Rename { plate, .. }
             | Command::Batch { plate, .. } => *plate,
         }
     }
@@ -317,6 +478,20 @@ impl Plate {
         &self.objects
     }
 
+    /// The objects this plate draws, picks and prints (D98).
+    ///
+    /// One definition, so "hidden" cannot mean one thing to the renderer and another to the
+    /// slicer: a hidden object is not drawn and not printed, but it is still in the document and
+    /// in the file.
+    pub fn visible_objects(&self) -> impl Iterator<Item = &Object> {
+        self.objects.iter().filter(|object| object.visible)
+    }
+
+    /// Whether an object is hidden. `false` for an id that is not here.
+    pub fn is_visible(&self, id: ObjectId) -> bool {
+        self.object(id).is_some_and(|object| object.visible)
+    }
+
     /// Look one up by id.
     pub fn object(&self, id: ObjectId) -> Option<&Object> {
         self.objects.iter().find(|object| object.id == id)
@@ -409,6 +584,10 @@ pub struct LoadedObject {
     pub name: String,
     pub mesh: ModelMesh,
     pub placement: Placement,
+    /// Whether it was hidden in the file; `false` there means "show it", as Qt's metadata does.
+    pub visible: bool,
+    /// The part's own print recipe, as the file carried it (D99).
+    pub settings: ObjectSettings,
 }
 
 /// The plates plus the undo history.
@@ -570,6 +749,8 @@ impl Document {
                 plate.objects.push(Object {
                     id,
                     name: object.name,
+                    visible: object.visible,
+                    settings: object.settings,
                     mesh: Arc::new(object.mesh),
                     placement: if object.placement.is_valid() {
                         object.placement
@@ -775,6 +956,24 @@ impl Document {
         self.active_plate().objects()
     }
 
+    /// The active plate's objects that are drawn, picked and printed (D98).
+    pub fn visible_objects(&self) -> impl Iterator<Item = &Object> {
+        self.active_plate().visible_objects()
+    }
+
+    /// Whether an object on the active plate is shown.
+    pub fn is_visible(&self, id: ObjectId) -> bool {
+        self.active_plate().is_visible(id)
+    }
+
+    /// Every object's id and whether it is shown, in plate order — the drawer's rows.
+    pub fn visibility(&self) -> Vec<(ObjectId, bool)> {
+        self.objects()
+            .iter()
+            .map(|object| (object.id, object.visible))
+            .collect()
+    }
+
     /// Look one up by id.
     pub fn object(&self, id: ObjectId) -> Option<&Object> {
         self.active_plate().object(id)
@@ -851,6 +1050,8 @@ impl Document {
         let object = Object {
             id,
             name: name.into(),
+            visible: true,
+            settings: ObjectSettings::default(),
             mesh: mesh.into(),
             // An invalid placement would poison every later transform; identity is the
             // honest fallback and the caller's bug to see in the status bar.
@@ -937,6 +1138,252 @@ impl Document {
             id,
             before,
             after: placement,
+        });
+        true
+    }
+
+    /// Hides or shows an object (D98). Returns whether anything changed.
+    ///
+    /// One undo step, like Qt's `setVisible` — its label is "Hide Foo" / "Show Foo" — because
+    /// hiding a part is an edit a person will want to take back.
+    pub fn set_visible(&mut self, id: ObjectId, visible: bool) -> bool {
+        if self.active_locked() {
+            return false;
+        }
+        let Some(before) = self.object(id).map(|object| object.visible) else {
+            return false;
+        };
+        if before == visible {
+            return false;
+        }
+        self.apply(Command::SetVisible {
+            plate: self.plate_id(),
+            id,
+            before,
+            after: visible,
+        });
+        true
+    }
+
+    /// Renames an object. The name is metadata, not an edit to the plate, but it is one undo
+    /// step: an accidental rename should not need the file reopened.
+    ///
+    /// An empty or unchanged name is refused rather than stored, so a caller can tell
+    /// "renamed" from "nothing happened".
+    pub fn rename_object(&mut self, id: ObjectId, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let Some(before) = self.object(id).map(|object| object.name.clone()) else {
+            return false;
+        };
+        if before == name {
+            return false;
+        }
+        self.apply(Command::Rename {
+            plate: self.plate_id(),
+            id,
+            before,
+            after: name.to_owned(),
+        });
+        true
+    }
+
+    /// One object's own print recipe, if it has been given one.
+    pub fn object_settings(&self, id: ObjectId) -> Option<&ObjectSettings> {
+        self.object(id).map(|object| &object.settings)
+    }
+
+    /// Sets one setting on one object, keeping the object's layer heights.
+    ///
+    /// The value is text and is **not** checked here: `nextlayer-core` has no dependency on the
+    /// engine, and a duplicate of the engine's type rules would be a second truth that drifts.
+    /// The caller that has the engine (the dialog through `nextlayer-hfw::settings`) checks the
+    /// text before calling, and the adapter reports a value the engine refuses when it builds
+    /// the plate. Returns whether anything changed.
+    pub fn set_object_setting(&mut self, id: ObjectId, key: &str, value: &str) -> bool {
+        self.edit_object_settings(id, |settings| {
+            if settings.value(key) == Some(value) {
+                return false;
+            }
+            settings.set(key, value);
+            true
+        })
+    }
+
+    /// Puts one setting back to the plate's, leaving the rest of the object alone.
+    pub fn clear_object_setting(&mut self, id: ObjectId, key: &str) -> bool {
+        self.edit_object_settings(id, |settings| settings.clear(key))
+    }
+
+    /// Drops every override on one object. What a foreign file left behind stays: it was
+    /// never applied, and the file still holds it.
+    pub fn clear_object_overrides(&mut self, id: ObjectId) -> bool {
+        self.edit_object_settings(id, |settings| {
+            if settings.overrides.is_empty() {
+                return false;
+            }
+            settings.clear_overrides();
+            true
+        })
+    }
+
+    /// Gives one object its own layer heights, or takes them away with an empty list.
+    ///
+    /// The pairs are checked here the way HFW checks them — a positive height and a rising `z` —
+    /// because a profile that cannot be applied would otherwise be accepted by the panel and
+    /// refused by the slice, which is the wrong place to find out.
+    pub fn set_layer_heights(&mut self, id: ObjectId, heights: Vec<(f64, f64)>) -> bool {
+        if !heights_are_usable(&heights) {
+            return false;
+        }
+        self.edit_object_settings(id, |settings| {
+            if settings.layer_heights == heights {
+                return false;
+            }
+            settings.layer_heights = heights;
+            true
+        })
+    }
+
+    /// Sets one band of an object to a different layer height: Qt's `setLayerHeightRange`.
+    ///
+    /// A layer-height profile has to cover the whole object: outside the edited band it restates
+    /// `base_mm` (the printer's own layer height), and inside it steps to `height_mm`. The band is
+    /// clamped to the object and refused when it is empty, exactly as the reference does — the
+    /// two epsilon bands at the edges are what make the engine's "a layer whose bottom sits at or
+    /// above z" rule land on the band rather than one layer past it.
+    ///
+    /// Returns whether a profile was written.
+    pub fn set_layer_height_band(
+        &mut self,
+        id: ObjectId,
+        bottom_mm: f64,
+        top_mm: f64,
+        height_mm: f64,
+        base_mm: f64,
+    ) -> bool {
+        let Some(object) = self.object(id) else {
+            return false;
+        };
+        if !height_mm.is_finite() || height_mm <= 0.0 || !base_mm.is_finite() || base_mm <= 0.0 {
+            return false;
+        }
+        // The object's own height range, from its placed geometry: a band outside the part has
+        // nothing to cut, so the reference clamps it and refuses an empty result.
+        let (low, high) = object.world_bounds();
+        let object_bottom = low.z as f64;
+        let object_top = high.z as f64;
+        let from = bottom_mm.clamp(object_bottom, object_top);
+        let to = top_mm.clamp(from, object_top);
+        if to - from < 1e-4 {
+            return false;
+        }
+        const EPSILON: f64 = 1e-3;
+        let mut profile: Vec<(f64, f64)> = Vec::new();
+        for (z, height) in [
+            (object_bottom, base_mm),
+            (from, base_mm),
+            (from + EPSILON, height_mm),
+            (to - EPSILON, height_mm),
+            (to, base_mm),
+            (object_top, base_mm),
+        ] {
+            match profile.last() {
+                Some((last_z, last_height))
+                    if (last_z - z).abs() < 1e-6 && (last_height - height).abs() < 1e-6 => {}
+                _ => profile.push((z, height)),
+            }
+        }
+        self.set_layer_heights(id, profile)
+    }
+
+    /// Replaces one object's settings as **one** undo step, or nothing when nothing changed.
+    ///
+    /// Every per-object edit goes through here, so the "unchanged means no undo entry" rule is
+    /// written once: pressing a toggle that is already in that position must not fill the
+    /// history with entries a person cannot tell apart.
+    fn edit_object_settings(
+        &mut self,
+        id: ObjectId,
+        edit: impl FnOnce(&mut ObjectSettings) -> bool,
+    ) -> bool {
+        if self.active_locked() {
+            return false;
+        }
+        let Some(before) = self.object(id).map(|object| object.settings.clone()) else {
+            return false;
+        };
+        let mut after = before.clone();
+        if !edit(&mut after) || after == before {
+            return false;
+        }
+        self.apply(Command::SetObjectSettings {
+            plate: self.plate_id(),
+            id,
+            before,
+            after,
+        });
+        true
+    }
+
+    /// Centres the selection on the bed in X/Y, keeping its Z: Qt's `centreSelection`.
+    ///
+    /// The selection as a whole is centred, not each object, so a group keeps its arrangement.
+    /// One undo step for the lot.
+    pub fn centre_selection(&mut self) -> bool {
+        if self.active_locked() || self.selections().is_empty() {
+            return false;
+        }
+        let bed = self.bed();
+        let centre = bed.centre();
+        let ids: Vec<ObjectId> = self.selections().to_vec();
+        let mut min = glam::Vec3::splat(f32::INFINITY);
+        let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
+        for id in &ids {
+            let Some(object) = self.object(*id) else {
+                continue;
+            };
+            let (low, high) = object.world_bounds();
+            min = min.min(low);
+            max = max.max(high);
+        }
+        if !min.is_finite() || !max.is_finite() {
+            return false;
+        }
+        let offset = glam::Vec3::new(
+            centre.x - (min.x + max.x) * 0.5,
+            centre.y - (min.y + max.y) * 0.5,
+            0.0,
+        );
+        let mut commands = Vec::new();
+        for id in ids {
+            let Some(object) = self.object(id) else {
+                continue;
+            };
+            let before = object.placement;
+            let after = Placement {
+                translation_mm: before.translation_mm + offset,
+                ..before
+            };
+            if !after.is_valid() {
+                continue;
+            }
+            commands.push(Command::SetPlacement {
+                plate: self.plate_id(),
+                id,
+                before,
+                after,
+            });
+        }
+        if commands.is_empty() {
+            return false;
+        }
+        self.apply(Command::Batch {
+            plate: self.plate_id(),
+            commands,
+            label: "centre",
         });
         true
     }
@@ -1082,8 +1529,7 @@ impl Document {
     pub fn objects_off_bed(&self) -> Vec<ObjectId> {
         let (low, high) = self.active_plate().bed.usable();
         self.active_plate()
-            .objects
-            .iter()
+            .visible_objects()
             .filter(|object| {
                 let (min, max) = object.world_bounds();
                 min.x < low.x - OFF_BED_TOLERANCE_MM
@@ -1348,6 +1794,21 @@ impl Document {
             Command::ClearPlate { .. } => {
                 plate.objects.clear();
             }
+            Command::SetVisible { id, after, .. } => {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
+                    object.visible = *after;
+                }
+            }
+            Command::Rename { id, after, .. } => {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
+                    object.name = after.clone();
+                }
+            }
+            Command::SetObjectSettings { id, after, .. } => {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
+                    object.settings = after.clone();
+                }
+            }
             // Handled above, before a plate is resolved.
             Command::Batch { .. } => {}
         }
@@ -1389,11 +1850,38 @@ impl Document {
                     plate.objects.insert(index, object.clone());
                 }
             }
+            Command::SetVisible { id, before, .. } => {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
+                    object.visible = *before;
+                }
+            }
+            Command::Rename { id, before, .. } => {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
+                    object.name = before.clone();
+                }
+            }
+            Command::SetObjectSettings { id, before, .. } => {
+                if let Some(object) = plate.objects.iter_mut().find(|object| object.id == *id) {
+                    object.settings = before.clone();
+                }
+            }
             // Handled above, before a plate is resolved.
             Command::Batch { .. } => {}
         }
         plate.drop_dangling_selection();
     }
+}
+
+/// Whether a layer-height profile is one the engine will take: positive heights, rising `z`.
+fn heights_are_usable(heights: &[(f64, f64)]) -> bool {
+    let mut last = f64::NEG_INFINITY;
+    for (z, height) in heights {
+        if !z.is_finite() || !height.is_finite() || *height <= 0.0 || *z <= last {
+            return false;
+        }
+        last = *z;
+    }
+    true
 }
 
 #[cfg(test)]
@@ -1460,6 +1948,269 @@ mod plate_tests {
         assert!(document.set_plate_name("left"));
         assert_eq!(document.revision(), revision, "a slice is still good");
         assert!(document.modified(), "but the file no longer matches");
+    }
+
+    /// A cube from 0 to 20 in every axis, standing at z = 0.
+    fn cube_at(translation: Vec3) -> (ModelMesh, Placement) {
+        (
+            ModelMesh {
+                positions: vec![[0.0, 0.0, 0.0]; 3],
+                normals: vec![[0.0, 0.0, 1.0]; 3],
+                min_mm: [0.0; 3],
+                max_mm: [20.0; 3],
+            },
+            Placement::translated(translation),
+        )
+    }
+
+    #[test]
+    fn one_setting_on_one_object_is_one_undo_step() {
+        // D99. A per-object change has to be a single press to take back, and setting a key to
+        // the value it already holds must not fill the history with entries nobody can tell apart.
+        let mut document = Document::new();
+        let (mesh, placement) = cube_at(Vec3::ZERO);
+        let id = document.add_placed("part.stl", mesh, placement);
+        assert!(document.set_object_setting(id, "walls", "5"));
+        assert_eq!(document.undo_depth(), 2, "add, set");
+        assert_eq!(document.next_undo_label(), Some("object setting"));
+        assert_eq!(
+            document.object_settings(id).and_then(|s| s.value("walls")),
+            Some("5")
+        );
+        assert!(!document.set_object_setting(id, "walls", "5"), "no change");
+        assert_eq!(document.undo_depth(), 2, "and no undo entry");
+
+        assert!(document.set_object_setting(id, "infill_density", "35%"));
+        assert_eq!(
+            document.object_settings(id).map(|s| s.override_count()),
+            Some(2)
+        );
+        assert!(document.clear_object_setting(id, "walls"));
+        assert_eq!(
+            document.object_settings(id).and_then(|s| s.value("walls")),
+            None
+        );
+        assert!(document.undo());
+        assert_eq!(
+            document.object_settings(id).and_then(|s| s.value("walls")),
+            Some("5"),
+            "undo puts the key back"
+        );
+        assert_eq!(
+            document
+                .object_settings(id)
+                .and_then(|s| s.value("infill_density")),
+            Some("35%"),
+            "and leaves the other key alone"
+        );
+    }
+
+    #[test]
+    fn dropping_the_overrides_keeps_the_layer_heights_and_what_a_foreign_file_left() {
+        // Qt's "Drop every override" clears the settings map. What a foreign file left behind was
+        // never applied, so it is not an override and it stays — the file still holds it.
+        let mut document = Document::new();
+        let (mesh, _) = cube_at(Vec3::ZERO);
+        assert!(document.load_plates(vec![LoadedPlate {
+            name: "Plate 1".to_owned(),
+            locked: false,
+            bed: None,
+            objects: vec![LoadedObject {
+                name: "imported.stl".to_owned(),
+                mesh,
+                placement: Placement::IDENTITY,
+                visible: true,
+                settings: ObjectSettings {
+                    overrides: vec![("walls".to_owned(), "4".to_owned())],
+                    layer_heights: vec![(0.0, 0.2), (5.0, 0.3)],
+                    foreign: vec![ForeignSetting {
+                        key: "third_party_key".to_owned(),
+                        value: "7".to_owned(),
+                        reason: ForeignReason::UnknownName,
+                    }],
+                },
+            }],
+        }]));
+        let id = document.objects()[0].id;
+        assert!(document.clear_object_overrides(id));
+        assert_eq!(
+            document.next_undo_label(),
+            Some("drop overrides"),
+            "the label says what was dropped"
+        );
+        let settings = document.object_settings(id).expect("the object");
+        assert!(settings.overrides.is_empty());
+        assert_eq!(settings.layer_heights.len(), 2, "layers are not overrides");
+        assert_eq!(settings.foreign.len(), 1, "and neither is a kept setting");
+        assert!(!document.clear_object_overrides(id), "nothing left to drop");
+    }
+
+    #[test]
+    fn a_layer_height_band_covers_the_object_and_leaves_the_rest_at_the_base() {
+        // D99, Qt's `setLayerHeightRange`: inside the band the object steps at the given height,
+        // outside it it restates the printer's. The two epsilon pairs at the edges are what make
+        // "a layer whose bottom sits at or above z" land inside the band rather than past it.
+        let mut document = Document::new();
+        let (mesh, placement) = cube_at(Vec3::ZERO);
+        let id = document.add_placed("part.stl", mesh, placement);
+        assert!(document.set_layer_height_band(id, 5.0, 15.0, 0.3, 0.2));
+        let profile = document
+            .object_settings(id)
+            .map(|settings| settings.layer_heights.clone())
+            .expect("a profile");
+        assert_eq!(
+            profile,
+            vec![
+                (0.0, 0.2),
+                (5.0, 0.2),
+                (5.001, 0.3),
+                (14.999, 0.3),
+                (15.0, 0.2),
+                (20.0, 0.2),
+            ]
+        );
+        assert_eq!(document.next_undo_label(), Some("variable layer height"));
+
+        // A band that starts at the object's own bottom does not restate the base twice, and one
+        // that runs to the top does not step past it.
+        assert!(document.set_layer_height_band(id, -5.0, 99.0, 0.3, 0.2));
+        let profile = document
+            .object_settings(id)
+            .map(|settings| settings.layer_heights.clone())
+            .expect("a profile");
+        assert_eq!(
+            profile,
+            vec![(0.0, 0.2), (0.001, 0.3), (19.999, 0.3), (20.0, 0.2)]
+        );
+
+        // An empty band, a negative height and a falling profile are all refused.
+        assert!(!document.set_layer_height_band(id, 10.0, 10.0, 0.3, 0.2));
+        assert!(!document.set_layer_height_band(id, 5.0, 15.0, 0.0, 0.2));
+        assert!(!document.set_layer_heights(id, vec![(5.0, 0.3), (5.0, 0.2)]));
+        assert!(!document.set_layer_heights(id, vec![(5.0, -1.0)]));
+
+        assert!(document.set_layer_heights(id, Vec::new()));
+        assert_eq!(document.next_undo_label(), Some("uniform layers"));
+        assert!(
+            document
+                .object_settings(id)
+                .map(|settings| settings.layer_heights.is_empty())
+                .unwrap_or(false)
+        );
+    }
+
+    #[test]
+    fn a_locked_plate_refuses_a_per_object_change() {
+        let mut document = Document::new();
+        let (mesh, placement) = cube_at(Vec3::ZERO);
+        let id = document.add_placed("part.stl", mesh, placement);
+        assert!(document.set_plate_locked(document.plate_id(), true));
+        assert!(!document.set_object_setting(id, "walls", "5"));
+        assert!(!document.set_layer_heights(id, vec![(0.0, 0.2)]));
+    }
+
+    #[test]
+    fn a_hidden_object_stays_on_the_plate_and_leaves_the_job() {
+        // D98, Qt's `setVisible`: hidden is not drawn, not picked and not printed — but it is
+        // still in the document, so hiding a part is a way to leave it out of one print, not a
+        // way to delete it. One undo step, labelled the way Qt labels it.
+        let mut document = Document::new();
+        let cube = || ModelMesh {
+            positions: vec![[0.0, 0.0, 0.0]; 3],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            min_mm: [0.0; 3],
+            max_mm: [10.0; 3],
+        };
+        let hidden = document.add_placed("hidden.stl", cube(), Placement::IDENTITY);
+        let shown = document.add_placed("shown.stl", cube(), Placement::IDENTITY);
+        assert_eq!(document.visible_objects().count(), 2);
+
+        assert!(document.set_visible(hidden, false));
+        assert!(!document.is_visible(hidden));
+        assert!(document.is_visible(shown));
+        assert_eq!(
+            document.objects().len(),
+            2,
+            "a hidden object is still on the plate"
+        );
+        assert_eq!(document.visible_objects().count(), 1);
+        assert_eq!(document.undo_depth(), 3, "add, add, hide");
+
+        assert!(document.undo());
+        assert!(document.is_visible(hidden), "undo shows it again");
+    }
+
+    #[test]
+    fn renaming_an_object_is_one_undo_step() {
+        let mut document = Document::new();
+        let id = document.add_placed(
+            "before.stl",
+            ModelMesh {
+                positions: vec![[0.0, 0.0, 0.0]; 3],
+                normals: vec![[0.0, 0.0, 1.0]; 3],
+                min_mm: [0.0; 3],
+                max_mm: [10.0; 3],
+            },
+            Placement::IDENTITY,
+        );
+        assert!(document.rename_object(id, "  bracket  "));
+        assert_eq!(document.object(id).unwrap().name, "bracket", "trimmed");
+        assert!(
+            !document.rename_object(id, "bracket"),
+            "unchanged is refused"
+        );
+        assert!(!document.rename_object(id, "   "), "empty is refused");
+        assert!(document.undo());
+        assert_eq!(document.object(id).unwrap().name, "before.stl");
+    }
+
+    #[test]
+    fn centring_the_selection_moves_the_group_to_the_bed_and_keeps_its_height() {
+        // Qt's `centreSelection`: the *group's* middle goes to the bed's middle, so a pair keeps
+        // its arrangement, and Z is untouched — centring is not dropping.
+        let mut document = Document::new();
+        let mesh = ModelMesh {
+            positions: vec![[0.0, 0.0, 0.0]; 3],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            min_mm: [0.0; 3],
+            max_mm: [10.0; 3],
+        };
+        let a = document.add_placed(
+            "a.stl",
+            mesh.clone(),
+            Placement::translated(glam::Vec3::new(5.0, 5.0, 3.0)),
+        );
+        let b = document.add_placed(
+            "b.stl",
+            mesh,
+            Placement::translated(glam::Vec3::new(25.0, 15.0, 3.0)),
+        );
+        document.select(Some(a));
+        document.toggle_selected(b);
+        let bed = document.bed();
+        assert!(document.centre_selection());
+        let centre = bed.centre();
+        let middle_x = (document.object(a).unwrap().placement.translation_mm.x
+            + document.object(b).unwrap().placement.translation_mm.x)
+            * 0.5;
+        let middle_y = (document.object(a).unwrap().placement.translation_mm.y
+            + document.object(b).unwrap().placement.translation_mm.y)
+            * 0.5;
+        let width = 10.0;
+        assert!(
+            (middle_x + width * 0.5 - centre.x).abs() < 0.01,
+            "{middle_x}"
+        );
+        assert!(
+            (middle_y + width * 0.5 - centre.y).abs() < 0.01,
+            "{middle_y}"
+        );
+        assert_eq!(
+            document.object(a).unwrap().placement.translation_mm.z,
+            3.0,
+            "centring must not drop the part"
+        );
+        assert!(document.undo(), "one step for the group");
     }
 
     #[test]

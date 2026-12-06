@@ -23,13 +23,16 @@ nextlayer-core = { path = "../nextlayer-core" }
 # would make this repository buildable only on the machine it was written on
 # (docs/DECISIONS.md D15). Bump the rev deliberately, and run the gate after.
 #
+# `c5a3bf4` is the support fix (D101/D102): contact nodes underflowed a `usize` on a
+# hook-shaped patch, which panicked the slice thread on rotated plates with supports on.
+#
 # - hfw-mesh:   STL/3MF/OBJ import, topology diagnostics, repairs
 # - hfw-plate:  the plate document, objects, placements, per-object settings
 # - hfw-engine: settings, layer planning types, print order
 # - hfw-config: preset bundles, PrinterConfig, the settings surface
 # - hfw-gcode:  the G-code writer and its independent verifier
-hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-mesh" }
-hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-plate" }
-hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-engine" }
-hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-config" }
-hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "5502f460682cc33f7c560e0c44f5fa3eb4052a45", package = "hfw-gcode" }
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "c5a3bf49e54413a0be0e2c3006a28ff35802efa4", package = "hfw-mesh" }
+hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "c5a3bf49e54413a0be0e2c3006a28ff35802efa4", package = "hfw-plate" }
+hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "c5a3bf49e54413a0be0e2c3006a28ff35802efa4", package = "hfw-engine" }
+hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "c5a3bf49e54413a0be0e2c3006a28ff35802efa4", package = "hfw-config" }
+hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "c5a3bf49e54413a0be0e2c3006a28ff35802efa4", package = "hfw-gcode" }

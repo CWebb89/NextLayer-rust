@@ -3235,3 +3235,656 @@ beds, reopened against a *different* profile, both beds come from the file),
   names, so opening a project on a different profile keeps the plates and slices with the wrong
   printer. That is the next gap, and a bigger one than a number: the panel's three selections, not
   one field.
+
+## D98 — The object drawer, and hiding a part
+
+The last Qt surface missing from the Model screen was the object list. This application had a
+floating card in the viewport's corner with one row per object, which is a **substitute** for Qt's
+drawer rather than the drawer — and it could not do the one thing the drawer is for: nothing in the
+document could hide a part, so the only way to leave something off the plate was to delete it.
+
+### What Qt has (read first, and one reference frame)
+
+- `views/ObjectListPanel.qml`, 413 lines: a **386 px** drawer (`Metrics.drawerWidth`) beside the
+  settings panel, from under the strip to the window's footer. Title row `Objects` + the count +
+  collapse-to-chip + close; rows **56 px** each (plus 26 per volume) with a visibility `ToolButton`
+  (`visibility` / `visibility_off`, hints "Hide this object" / "Show this object"), the name at
+  `Type.sizeSmall` with double-click inline rename (`TextInput`, `Return` commits, `Escape` gives
+  up), and a muted `W x D x H mm   at X, Y` line; nested volume rows; a footer with the selection
+  line and four `ToolButton`s (`Centre`, `Drop`, `Duplicate`, `Delete`) — `danger` on the last.
+- Selection: plain click replaces, `Ctrl` toggles one row, `Shift` extends a *range*.
+- **Its toggle is in the strip, not the rail**: `main.qml:213` (`icon: "list"`,
+  `hint: "Show the objects on this plate (Ctrl+L)"`, `enabled: hasModel`) and `Ctrl+L` in the
+  shortcut table (`main.qml:282`). The component's own comment says "the rail's third entry", which
+  the code contradicts — the comment is stale in the reference.
+- `components/SelectionCard.qml`: 300 px, `deployed_code` icon + name + an "N selected" badge,
+  then the size, then `x … y … z …`, in the viewport's bottom-left corner, **`z: 5`** against the
+  drawer's `z: 4`.
+- **`visible` means three things at once**: Qt's `sliceObjectsFor` and `projectObjects` both skip
+  `!object.visible`, so a hidden part is not printed — and not even written to the project. The
+  toggle is an undo step labelled "Hide Foo" / "Show Foo" (`PlateDocument::setVisible`).
+- The Model reference frame (`--smoke --shot /tmp/qt-model.png`, spec §"How to produce the reference
+  frames") settles the layout questions the source leaves open: the settings panel is docked
+  **left**, the strip carries eleven object actions between the plate cluster and `Slice plate`
+  (the list first among them), the rail carries the thirteen tools, and the selection card reads
+  `x 175.0   y 175.0   z 0.0`.
+
+### What this built
+
+- **`Object.visible`** (default `true`) and one definition of what it means: `Document::visible_objects`
+  / `Plate::visible_objects`. The scene, the picker, `objects_off_bed` and `frame_all` all read that
+  one function, so "hidden" cannot mean one thing to the renderer and another to the slicer.
+- **`Document::set_visible`** as an undo step (`Command::SetVisible`, labels "hide"/"show"), and
+  **`rename_object`** (`Command::Rename`), because the name is the one field on a row that is the
+  user's.
+- **`Document::centre_selection`**: the *group's* middle to the bed's middle, Z untouched, one
+  `Command::Batch` — Qt's `centreSelection`.
+- **HFW carries it both ways**: `plate_from_objects` sets `set_enabled(object.visible)` (the engine
+  skips a disabled object — `hfw_plate` filters on it), and the project writer keeps a hidden
+  object with `enabled = false` instead of dropping it as Qt does. So hiding here is **reversible
+  across a save**, which is one deliberate improvement on the reference, recorded as such.
+- **`ProjectObject.visible`**, `LoadedObject.visible`, and the mapping in `objects_from_plate`.
+- **`SlicePanel` answers in the person's words**: hiding everything and pressing Slice used to
+  reach the engine, which replied "HFW refused the plate: every object on the plate is disabled";
+  it now says `every object on the plate is hidden` and starts nothing.
+- **The drawer** (`apps/nextlayer-desktop/src/shell/object_drawer.rs`): Qt's geometry and anatomy —
+  386 px beside the rail, 44 px title row (`Objects` + count + close), 56 px rows with the eye, the
+  name at `sizeSmall` with double-click rename, the muted size-and-position line, a footer with the
+  selection line and `Centre` / `Drop` / `Duplicate` / `Delete`. Its buttons carry hints through
+  D95's component.
+- **The strip's `list` button**, first among the object actions as the reference frame shows, and
+  **`Ctrl+L`** as a real keymap row (`Action::ObjectList`) — which also closes one of F-14's gaps.
+- **The corner card is Qt's `SelectionCard` now**, not a list: icon, name, "N selected" badge, the
+  size, the `x … y … z …` line, hidden when nothing is selected, and painted *over* the drawer
+  (`z: 5` vs 4 — the render tree's order, not a z-index, because GPUI has none).
+- **The channel** (`objects-panel open|close|toggle`, `visible N on|off`, `rename-object N NAME`,
+  `centre`) and `state` (`hidden N`, `objects-panel open|shut`), because a drawer whose toggle and
+  whose eye both need a pointer would be unverifiable here.
+
+### Verification
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit cmd "objects-panel open"      # → ok objects-panel open
+tools/nl-cockpit state | tail -3               # objects-panel open
+tools/nl-cockpit shot /tmp/screenshot-2026-12-06_object-drawer.png
+tools/nl-cockpit cmd "visible 1 off"           # → ok object 1 hidden
+tools/nl-cockpit state | grep hidden           # hidden 1
+tools/nl-cockpit cmd slice                     # → the panel says every object is hidden
+```
+
+- The capture shows the drawer beside the rail, `Objects 1`, the row with the eye and the bold
+  accent name (selected), the muted `60.0 × 31.0 × 48.0 mm   at 124.2, 125.0` line, and the
+  selection card over its footer — **which is Qt's own z-order** (card `z: 5`, drawer `z: 4`), and
+  the reason the drawer's four footer buttons are unusable while something is selected. Mirrored as
+  it stands; if the owner wants them reachable, that is a decision about Qt's layout, not a silent
+  deviation.
+- Seven new tests: `a_hidden_object_stays_on_the_plate_and_leaves_the_job`,
+  `renaming_an_object_is_one_undo_step`,
+  `centring_the_selection_moves_the_group_to_the_bed_and_keeps_its_height`,
+  `a_hidden_object_survives_save_and_reopen_and_is_not_printed`,
+  `hiding_an_object_takes_it_off_the_screen_and_off_the_pick`,
+  `the_drawer_opens_from_the_channel_and_hides_a_row`,
+  `a_plate_whose_objects_are_all_hidden_refuses_to_slice_in_the_persons_words`. Gate **407 passed,
+  8 skipped** (was 400).
+
+### Still differs from Qt
+
+- **Volume rows** — this application has no volume concept at all, so the drawer shows objects only.
+- **The tool badge** (`T1`, cycled per object): a single-extruder printer never shows it in Qt either.
+- **The collapse-to-chip** (`unfold_less` + `FloatingChip` with a remembered drag position) is not
+  built; the drawer has `close` only.
+- **The row context menu** (right-click → Qt's `objectMenu` actions) is not built.
+- **`Shift` toggles rather than extending a range** — the document has no range selection, the same
+  gap as the marquee (F-13).
+- **`Drop`** does what this application's drop does (`place_on_bed` clamps X/Y for every object);
+  Qt's `dropSelection` sets Z so the part rests on the bed, which is a separate behaviour and not
+  built.
+- **The drawer itself cannot be photographed in Qt**: there is no CLI flag that opens it, so its
+  look is compared against `ObjectListPanel.qml`'s numbers and the Model reference frame's layout,
+  not against a frame of the drawer. That is a smaller claim than D93's, and it is the honest one.
+- **Per-object settings are still not in the document or the file.** The drawer is the door to
+  stage 11's override dialog; until it exists, opening a project written by the Qt application still
+  drops `settingsJson`, `layerHeights`, paint, volumes and the tool — the largest remaining silent
+  loss in this application, and the next work package.
+
+## D99 — A part's own print recipe, and the dialog that edits it
+
+Stage 11's second tranche. This was the last place the application **silently destroyed another
+slicer's data**: `objects_from_plate` kept a name, a mesh, a placement and a visibility, while the
+Qt application's writer sends per-object `settingsJson`, `layerHeights`, three paint channels,
+volumes, foreign settings and the tool. The engine underneath had carried all of it for versions —
+`Plate::set_object_setting`, `Settings::per_object_keys()` (54 published keys), `set_layer_heights`,
+`record_foreign`, and HFW's own project part stores each of them — so what was missing was this
+application: the document, the adapter and the dialog.
+
+### What Qt has
+
+- `views/ObjectSettingsDialog.qml`, 865 lines: `min(720, w − 32) × min(680, h − 32)`, `modal: false`,
+  `dim: false`, dragged by its header, closable with `Escape`. Header: the object's name, `N
+  override(s)`, collapse-to-chip, close. A two-tab row — `Settings` / `Layer height` — with **Drop
+  every override** at its right end.
+- The settings list is `SettingsModel.objectSettingDefs("")`: one row per setting the engine allows an
+  object to override, each 44 px (76 when overridden, tinted `alpha(accent, 0.10)`), with the label,
+  the state in words (`from the preset` / `this object`) and a `Toggle`. The editor appears only once
+  the row is the object's, and its first value is the value the plate already had — Qt's
+  `setOverride(name, current ?? true)`, which is also the engine's rule ("the object takes the
+  plate's settings the first time an override reaches it").
+- The list's footer is Qt's own honesty about foreign files: "N setting(s) from this object's file are
+  not used here. They are kept and written back when the project is saved."
+- The layer-height page: a band (`from`, `to`, `layer height`), **Apply to the band**, **Back to
+  uniform**, and the count of bands the object has.
+- Its doors: `Ctrl+Shift+P` (`main.qml:294`), the row's context menu (`objSettings`) and the rail's
+  `layers` tool, which opens it on the layer-height page.
+
+### What this built
+
+- **`nextlayer_core::ObjectSettings`**: `overrides: Vec<(key, text)>`, `layer_heights: Vec<(z,
+  height)>`, `foreign: Vec<ForeignSetting { key, value, reason }>`, on `Object` and on `LoadedObject`.
+  Text rather than typed values on purpose: the engine is the only thing that knows what a setting's
+  value looks like, it validates one at a time, and the file stores text. A typed mirror would be a
+  third spelling to keep in step.
+- **One command per edit**: `Command::SetObjectSettings { before, after }`, because the struct is a
+  handful of entries, "drop every override" is one press, and replaying key-by-key is a way to get
+  the order wrong. The label is derived (`object setting`, `drop overrides`, `variable layer height`,
+  `uniform layers`), and an edit that changes nothing adds no history.
+- **`Document::{set_object_setting, clear_object_setting, clear_object_overrides, set_layer_heights,
+  set_layer_height_band}`**, all through one `edit_object_settings` (locked plate refused, unchanged
+  value refused). `set_layer_height_band` is Qt's `setLayerHeightRange` exactly: clamp the band to the
+  object, refuse an empty one, and write `[(bottom, base), (from, base), (from+0.001, height),
+  (to−0.001, height), (to, base), (top, base)]` with consecutive duplicates dropped — the epsilon
+  pairs are what make the engine's "a layer whose bottom sits at or above z" land *inside* the band.
+  A profile with a falling `z` or a non-positive height is refused here, not at slice time.
+- **The adapter carries it both ways**: `plate_from_objects` applies the overrides with
+  `Plate::set_object_setting`, records the kept foreign settings (so a save writes them back out),
+  and sets the layer heights; `objects_from_plate` reads them back, rebuilding each override's text
+  through `Settings::key_value` — the engine's own inverse of `apply_key`. **The project format did
+  not change**: HFW's part already stored `<setting>`, `<layer>`, `<foreign>`, so the file needed no
+  new version, no manifest bump and no migration.
+- **The dialog** (`apps/nextlayer-desktop/src/shell/object_settings.rs`): 720 × 680, centred over the
+  window, no dim, the header (`name`, `N override(s)`, close), the two tabs with **Drop every
+  override**, the settings list in engine surface order (54 rows, the overridden ones tinted with
+  their editor under them), Qt's foreign-settings footer, and the layer-height page with the band.
+  It takes the keyboard while it is up — the same pending-focus rule the `?` window follows — so
+  `Escape` closes the dialog instead of clearing the selection and a character belongs to the field.
+- **Validation is the settings page's**: a value goes through `nextlayer_hfw::settings::Overrides`
+  before it reaches the document, so the same words come back for the same mistake and the same
+  spelling is stored.
+- **The channel**: `object-settings open|close|toggle|layers`, `object-setting KEY=VALUE`,
+  `object-reset KEY`, `object-band FROM TO HEIGHT`, `object-uniform`, and `state` gained
+  `object-settings`, `object-overrides N` and `layer-bands N`.
+- **`Ctrl+Shift+P`** as a real keymap row (`Action::ObjectSettings`), and a `tune` button in the
+  drawer's **title** row as the visible door — an extra door to a control Qt has, because the row
+  context menu is not built (D98) and the drawer's footer is exactly where the selection card paints
+  over it.
+
+### Verification — the stage's done-when, measured on the owner's Benchy
+
+```
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit cmd "select 1"
+tools/nl-cockpit cmd "slice"                     → 161 layers · 3.33 m filament · ~44 min
+tools/nl-cockpit cmd "object-band 5 20 0.12"
+tools/nl-cockpit cmd "slice"                     → 234 layers · 3.12 m filament · ~58 min
+tools/nl-cockpit cmd "object-band 5 20 0.40"
+tools/nl-cockpit cmd "slice"                     → 158 layers · 3.34 m filament · ~44 min
+tools/nl-cockpit cmd "object-uniform"            → back to the printer's 0.30 mm
+tools/nl-cockpit cmd "object-setting infill_density=60"
+tools/nl-cockpit cmd "slice"                     → 161 layers · 6.66 m filament · ~1.0 h
+tools/nl-cockpit cmd "object-reset infill_density"
+tools/nl-cockpit cmd "slice"                     → 161 layers · 3.33 m filament · ~44 min
+```
+
+The band moved the layer count in **both** directions around the profile's own 0.30 mm height, and a
+per-object infill density doubled the filament without moving a plate-level setting. (Qt's own table
+proves 125 → 84 on a cube at 0.20 → 0.30; the direction is the same claim.)
+
+The band is also the first time this application produced **thin** layers: 0.12 mm inside the band
+against a 0.30 mm profile, which is HFW's `min_layer_height` doing its job.
+
+**Round trip through the real app**: `object-setting walls=5` + a six-band profile, `save-project
+/tmp/object-settings.3mf`, `open` it, and `state` reports `object-overrides 1` and `layer-bands 6`.
+**Gate 417 passed, 8 skipped** (was 407). New tests: four in `nextlayer-core` (one undo step per
+edit and no entry for an unchanged value; dropping the overrides keeps layers and foreign settings; a
+band covers the object and refuses empty/negative/falling ones; a locked plate refuses), one in
+`nextlayer-hfw` (a part's recipe survives save → open, and all three reach the engine's plate), and
+five shell tests (opens on a selection and refuses on nothing; a value at the channel is normalised
+and resets; a refused value says why and writes nothing; the band writes a covering profile;
+`Escape` closes the dialog and a typed value lands on the object).
+
+### Still differs from Qt
+
+- **Painting** — the dialog's third block (brush kind, radius, shape, overhang-only, the three paint
+  modes) is not built, because this document has no paint channels at all. That is a feature of its
+  own, not a row of this dialog.
+- **Per-volume overrides** — no volume concept here (D98).
+- **The collapse-to-chip** and Qt's dragged position.
+- **The row's context menu** (right-click → `objSettings`, `objSettingsReset`, …).
+- **`Shift` range-select** in the list, as in the drawer (F-13).
+- The list is **not hoisted** to show overrides first, and is not scrolled to one on open: Qt does
+  neither, and the tint plus the count is its way of answering "what is different".
+- Qt's dialog has the row's value with a stepper; this one is a text field, the same control the
+  settings page gives every kind. `Kind::validate` still refuses what the engine would refuse.
+
+## D100 — The rotate and scale cards, and the handles they need (none)
+
+Stage 11's last three items. The plan's wording was "transform cards for rotate and scale (the move
+card exists), and the gizmo handles they need — Qt draws no handles on a bare selection, so they stay
+gated on the tool". Read against the reference, both halves turned out to be different from what
+that sentence implies.
+
+### What Qt has
+
+- **One card, not three.** `views/TransformPanel.qml`, 300 × 220: `visible: root.hasFields`, a title
+  that *is* the tool's name (`rotate → "Rotate"`), a close button that disarms the tool
+  (`onDismissed: root.activeTool = ""`), and one `Field` block per tool —
+  `X / Y / Z degrees` (three `NumberField`s, `(width − xs*2)/3` each, unit `°`),
+  `Uniform factor` (one, full width), `Centre on X / Y` (two, units `x`/`y`) — with `centre` (move
+  only) and `drop` (move and rotate) in a footer row. Values are **absolute**, seeded from the
+  object when the tool is armed (`main.qml:929-945` `seedTransformPanel`, whose own comment is about
+  the bug of opening on leftover 125/110 defaults), and every edit commits as it is typed:
+  `rotateSelected → PlateDocument.setRotation`, `scaleSelected → setScale(vec3(f,f,f))`,
+  `moveObjectTo → setPosition(x, y, keep z)`.
+- **The gizmo is move-only, and only in Model mode**: `Viewport.qml:774-787`, `visible:
+  root.mode !== "preview" && root.moveEnabled && PlateScene.hasGizmo`, drawn `NeverDepth`. There is
+  no rotate or scale handle anywhere in the reference — those tools take numbers.
+- The rail's first group is `move, rotate, scale, face` (`main.qml:399-404`), icons `open_with`,
+  `rotate_right`, `open_in_full`, and pressing the armed tool puts it away
+  (`arming = root.activeTool !== id`).
+- `NumberField.qml` puts a `−` stepper at the left, the value right-aligned, the unit beside it
+  **only when the field is wide enough** (`visible: width >= 130 + units.width`), and `+` at the
+  right — which is why the three rotate fields carry no `°` and the caption names the order.
+
+### What this built
+
+- `transform_panel::Tool` — `None`, `Move`, `Rotate`, `Scale` — carrying each tool's title, fields,
+  caption, and which footer buttons it has. `visible()` is Qt's `hasFields`: no tool, no card.
+- **The card is rewritten to Qt's anatomy**: title + close, the object's name, one caption and one
+  row of Qt's compact `− value [unit] +` cells (three for rotate, two with `x`/`y` for move, one
+  full-width for scale), and the `centre`/`drop` footer. The scale field writes all three axes
+  (`setScale(vec3(f,f,f))`), which is the one place a field is not its own axis.
+- **Arming** replaces the old `tool_move: bool`: `Shell::arm_tool` toggles, `set_tool` sets, one tool
+  at a time, and the viewport's gizmo flag is `tool == Move` — the same gate Qt's `moveEnabled` is.
+  `Command::Tool` takes `move|rotate|scale|none` and refuses anything else **by name** (`face` is not
+  built, so it is not accepted).
+- **The rail** gains `rotate_right` and `open_in_full` in Qt's group and order, with Qt's hints.
+- **`scale F`** on the channel, because a card whose one field cannot be typed into from a script is
+  a card that cannot be verified here — the same reason `rotate X Y Z` exists.
+- Arming another tool **drops a half-typed number** rather than committing it onto a card that is no
+  longer showing it.
+
+### The engine panic this found, and what the app now says
+
+Rotating the Benchy 15°/45° with supports on makes **HFW panic**: `attempt to subtract with
+overflow` at `crates/support/src/lib.rs:823` in `hfw-support` (unsigned `(cx - x0)` where `x0` is a
+`(usize, usize)` minimum — it can only underflow if the members are not the pairs the code assumes).
+It is the engine's fault, not a setting's: the same plate slices with `support=off` (259 layers).
+The app used to report `the slice thread died`, which told a person nothing; the per-plate slice now
+runs under `catch_unwind` and reports the panic's own sentence plus whose bug it is, and the
+remaining plates still slice. **This is a report for the HFW repository**, and a workaround (per-object
+`support=off`) is available in the object settings dialog.
+
+### Verification
+
+```
+tools/nl-cockpit cmd "select 1"; tools/nl-cockpit cmd "tool rotate"
+tools/nl-cockpit cmd "rotate 0 0 45"      → ok rotated to 0.0,0.0,45.0; the card reads 45.0
+tools/nl-cockpit cmd "tool scale"; tools/nl-cockpit cmd "scale 1.5"
+                                          → ok scaled to 1.50; the card reads 1.50
+tools/nl-cockpit cmd "tool move"          → the axis gizmo appears; `tools` says `handles drawn`
+```
+
+Captures: `/tmp/screenshot-2026-12-06_rotate-card.png` (three fields `− 0.0 +` under `X / Y / Z
+degrees`, `drop`), `..._move-card.png` (`Centre on X / Y`, two fields with `x`/`y`, `centre` +
+`drop`), `..._scale-card.png` (`Uniform factor`, one field reading 1.50), `..._move-gizmo.png` (the
+three axes and two plane handles over the Benchy). **Gate 423 passed, 8 skipped** (was 417). New
+tests: four in `transform_panel` (the card's fields per tool and `from_id`; a typed angle turns the
+object and is one undo step; a typed factor scales every axis; arming another tool drops a
+half-typed number) and one shell test (one tool at a time, only move draws handles, an unbuilt tool
+name is refused), plus the panic-message test in `slice_panel`.
+
+### Still differs from Qt
+
+- **`face`, `cut`, `measure`, `text`, `duplicate`** cards stay unbuilt; each needs its tool.
+- Qt's card has **no object-name line**; ours shows the selected object's name because the card can
+  be open while the selection changes underneath it (a second title is cheaper than a wrong number).
+- Qt's move card has **no Z field**, and neither does ours: Z is `drop`'s business, exactly as in
+  the reference. The channel still has `placement X Y Z`.
+- Qt's card is dragged by nothing (it has no drag) and sits at the viewport's top-left, over the
+  rail's top buttons — mirrored as it stands.
+- The gizmo's look (line colours, plane squares) is our own: Qt draws `gizmoGeometry` with vertex
+  colours and **arrows** at the handle ends. Ours is lines and plane quads; D94's chrome work did not
+  touch it, and Qt's frame cannot be reproduced for the gizmo (it needs a selection at capture time).
+
+## D101 — The project remembers its printer
+
+The last item on the thread D97 started. A project held every plate, its lock, its objects and (since
+D97) each plate's bed — but not the three names it was set up with, so opening a project on another
+profile silently sliced someone else's plates with the wrong machine, the wrong process and the wrong
+filament. Everything on the plate was right and the print was wrong, which is the worst shape a data
+loss can take.
+
+### What Qt has
+
+`PlateDocument::documentMetadata` writes `print_setup { printer, process, filament }`
+(`PlateDocument.cpp:3326-3331`) beside the plate list and the tool colours; `setPrintSetup` keeps the
+three names in the document, and the reader takes them back (`:3444-3446`). Opening then either
+resolves them or refuses: `main.qml`'s `onRememberedPrinterMissing` says "the printer last used, X, is
+no longer in the profile list" rather than carrying on with whatever was open. Names, not values — the
+values are the presets, which are the user's.
+
+### What this built
+
+- **`nextlayer_hfw::project::PrintSetup { printer, process, filament }`**, written into the manifest
+  as `print_setup` (**manifest version 3**; a version 1 or 2 file reads back `None`, never an invented
+  name, and a bare HFW project has none at all). `is_empty` and `description` are there so a caller
+  cannot mistake "three empty strings" for a setup and so a panel has one sentence to show.
+- **`save_document` takes the setup** (`Option<&PrintSetup>`), and `SlicePanel::save_project_path`
+  passes the three names in force, so every save from now on carries them.
+- **`open_document` returns `OpenedProject { plates, setup }`** — one struct instead of a bare
+  `Vec<ProjectPlate>`, so the file's own facts travel together. `ProjectFile::Document` carries it;
+  `model::Opened::Document` carries it; the viewport hands it back once through `take_opened_setup`.
+- **`SlicePanel::adopt_print_setup`** is Qt's rule: each name the library has is chosen, a name it
+  does not have is reported by name, and **nothing is forced** — a profile that resolves to nothing
+  is worse than one that resolves to the wrong printer. The status line says which happened:
+  `opened setup-test.3mf — set up for Voron 2.4 350 · voron 2.4 · 2.4 ABS` or
+  `… this library has no X — staying on …`.
+- The adoption happens **before** `note_opened`, because choosing a preset clears the panel's saved
+  path: the file that was just opened is where the work belongs.
+
+### Verification
+
+```
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit cmd "preset machine Voron 2.4 350"      # the project is set up for this one
+tools/nl-cockpit cmd "save-project /tmp/setup-test.3mf"
+tools/nl-cockpit cmd "preset machine Voron 0.2"          # the wrong one is now in force
+tools/nl-cockpit cmd "open /tmp/setup-test.3mf"
+tools/nl-cockpit state | grep ^machine                   # → Voron 2.4 350
+```
+
+The toast reads `opened setup-test.3mf — set up for Voron 2.4 350 · voron 2.4 …`
+(`/tmp/screenshot-2026-12-06_setup-adopted.png`), and `modified no` afterwards, which is the check
+that adoption did not cost the saved path. Two adapter tests (a setup survives save → open; a
+hand-built **version 2** manifest opens with `setup: None`) and one app test (the file's own presets
+are adopted and reported; a name the library lacks changes nothing and is named). Gate
+**426 passed, 8 skipped** (was 423).
+
+### Still differs from Qt
+
+- Qt keeps the three names **in its document** and re-applies them on every save; here they are the
+  slice panel's, read at save time. One source, not two — but it means a save made after switching
+  presets records the new ones, which is what Qt's `setPrintSetup` does too when the panel changes.
+- Qt's view also carries `tool_colours`, the brush radius and shape, and per-object `source` paths in
+  the same metadata block; none of those exist here yet.
+
+## D102 — The toolpath reads as lines, not as slabs
+
+Reported from the app, with three captures: our preview at layer 161 looked **blocky**, "not like
+layer lines like other slicers", and the blue top surface was "very bad". D98–D101 were about what
+the application *knows*; this is about what it *shows*, and the report was right.
+
+### What was measured first
+
+The question the diagnostic exists for — is the blockiness the engine's plan or the renderer's
+drawing? — is answered by `crates/nextlayer-hfw/src/toolpath.rs`'s `do_beads_tile`:
+
+```
+NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl cargo test -p nextlayer-hfw do_beads_tile -- --ignored --nocapture
+Top surface  n=  2191 gap min -0.000 median -0.000 max +21.600
+Solid infill n=  2247 gap min -0.000 median -0.000 max +18.400
+```
+
+Adjacent solid-fill beads are **exactly one width apart**; the plan is right. So a renderer that
+draws every bead at its printed width, all tops coplanar and all the same colour, produces one
+**flat slab** — which is what the top surface was. Nothing was wrong with the slice.
+
+### What the reference does, and what it cannot show here
+
+OrcaSlicer's preview (the owner's capture) shows individual lines on solid surfaces, and the Qt
+application's preview is `libvgcode` — the same instanced-ribbon renderer, one vertex per segment
+expanded to a quad in the shader. So the reference draws ribbons too; what differs is that its
+ribbons read as lines.
+
+The Qt application's preview **cannot be photographed on this machine**: the spec's
+`--preview … --smoke --shot` command renders the chrome (legend, G-code window, sliders, footer) and
+prints `smoke: GcodeView never initialized` — the GL item does not come up headless, so the 3D half
+of that frame is empty. That is a limit of the check, not of the app; recorded here so nobody
+re-runs it expecting a picture.
+
+### What was built
+
+**A bead is a truncated prism, not a box** (`crates/nextlayer-render/src/scene.rs`, `push_bead`): the
+top face is inset by `BEAD_SEAM_MM` (0.06 mm, with a floor at a quarter of the width) and the flanks
+slope out to the printed width at the base. Two beads that tile exactly then touch at their bases and
+leave a shallow V-groove between their tops; the groove's flanks face sideways, the shader's sky term
+darkens them, and the surface reads as lines. The same groove runs between consecutive layers, so a
+wall reads as layer lines too.
+
+The first attempt was to draw every bead *narrower*, which is a one-line change and looked right on
+the roof — but it opens a slot straight through the layer, and what shows through it is whatever bead
+is underneath (on a thin top surface, a perimeter loop of the layer below **in its own colour** —
+orange lines among the blue). A groove that never breaks the surface cannot do that. Both attempts
+were photographed; the groove is the one that survived.
+
+**`zoom LINES` on the channel** (`zoom 20` to get close, `zoom -20` back out): the scroll wheel is the
+only way to get near a part and nothing on this machine can inject one, so before this every preview
+capture was the whole plate and a 20 mm cube was fifty pixels. It is how the captures below were made.
+
+### Verification
+
+```
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit cmd slice; tools/nl-cockpit cmd "wait 400"
+tools/nl-cockpit cmd "select 1"; tools/nl-cockpit cmd "zoom 20"
+tools/nl-cockpit shot /tmp/pv-final.png
+```
+
+`/tmp/pv-final-crop.png`: the deck's top surface shows fine parallel lines; the cabin's sloped walls
+show layer lines; the hull's curves read as printed layers. `/tmp/cube-zoom2-crop.png` is the same
+change on the 20 mm cube — a solid blue top with visible line structure.
+
+**Gate 427 passed, 9 skipped** (was 426; one new render test asserts the top face is
+`width − BEAD_SEAM_MM` across and the base is the printed width).
+
+### Still differs from Orca, honestly
+
+- Orca shades each line with its own ambient occlusion and draws a darker edge; ours has one
+  directional light plus a sky term, so the seams are softer than the reference's.
+- Orca's colours are its own theme; ours are `role_color`'s, and the Qt application's own palette for
+  the toolpath is a different set again. That is a comparison nobody has made yet.
+- The seam is a *rendering* number (0.06 mm), not a print number: no setting changes it, and it is
+  deliberately not in the settings surface.
+
+## D103 — The HFW pin moves to the support fix
+
+HFW `c5a3bf4` is pushed to `origin/master` and `crates/nextlayer-hfw/Cargo.toml` pins it (it pinned
+`5502f46`). The rev carries exactly one change — the `contact_nodes` underflow that panicked the
+slice thread on rotated plates with supports on (`docs/BUGS.md` in HFW, reported from here) — and the
+same plate that panicked now slices on the pinned dependency: Benchy turned 15°/45° with supports on,
+`259 layers · 3.24 m filament · ~57 min`. Gate re-run after the bump: 427 passed, 9 skipped.
+
+Bumping a pin is deliberate, not routine: the app must be gated against the new engine, and the
+engine's own gate must have run (it did — HFW's test suite plus its 83 end-to-end sections; the four
+`hfw-engine::closing` tests that need a model this machine lacks fail exactly as they did before the
+change).
+
+## D104 — The preview in the reference's palette, and what the bead is not yet
+
+Reported again after D102, with the owner's own captures of this application, of OrcaSlicer and of
+the older Qt prototype: "it still doesn't look right… this looks square, I think Orca's 3D view is a
+round bead… the blue top layer overlaps the perimeters." Three separate claims, and only two of them
+could be settled here.
+
+### The references, and which of them can be photographed
+
+- **The Qt application's preview can be captured after all — live, not headless.** The spec's
+  `--preview … --smoke --shot` under `QT_QPA_PLATFORM=eglfs` prints `smoke: GcodeView never
+  initialized` and renders the chrome only; run the *same* command with the ordinary Wayland
+  platform, on an empty workspace so the window is full width, and it prints `gcode view: 3 frames`
+  and writes the toolpath. That is the reference picture now: `/tmp/qt-ref.png`, 1902×1058.
+  **`--view yaw,pitch,zoom` does not survive the load** — the QML frames the plate after the property
+  is set — so the model is always ~150 px wide and the capture has to be cropped and upscaled to
+  read the texture.
+- **OrcaSlicer cannot be driven here.** It launches and loads a file from the command line, but
+  switching to Preview is a click and this machine cannot inject one (`hl.dsp` has no keystroke or
+  scroll dispatch, and neither `wtype` nor `ydotool` is installed). Its CLI refuses to slice with the
+  profile it has: `Relative extruder addressing requires resetting the extruder position at each
+  layer… run found error, return -51`. So Orca is represented by the owner's capture, and the Qt
+  application — the same `libvgcode` renderer — stands in for it.
+
+### The palette, mirrored
+
+`src/qt/src/FeatureColors.hpp` is one table with a reason written above it: "the types a printed
+part actually shows are far apart — walls warm (orange, amber), fill cool (violet, orchid), the
+visible top surface bright mint, bridges cyan, supports green". `role_color` now carries those
+values, role for role:
+
+| role | reference | ours now |
+| --- | --- | --- |
+| Outer wall / external perimeter | `#ff6a00` | same |
+| Inner wall / perimeter | `#ffd400` | same (and `Thin`, which the reference has no row for) |
+| Sparse infill / internal infill | `#7b4bff` | same |
+| Solid infill | `#c04bff` | same |
+| Top surface / top solid infill | `#00e6a8` | same |
+| Bridge | `#00c2d1` | same |
+| Support / support interface | `#3bb143` / `#a4de4a` | same |
+| Skirt / brim | `#6d8bff` | same |
+| Ironing | `#b6e600` | same |
+| Custom | `#dcdcdc` | same |
+
+Before this, the top surface was a saturated **blue** and the walls orange-amber; the owner's "the blue
+top layer looks very bad" is answered by the mint the reference uses, and the legend's dots follow the
+same function, so the panel and the picture cannot disagree.
+
+### The caps: only a bend reaches past a bead end
+
+`BEAD_CAP_FRACTION` used to reach half a width past *both* ends of every bead, on the argument that a
+bend needs the overlap to hide its notch. At the end of a chain there is no bend: a fill line that
+stops at a perimeter had its ribbon lying 0.2 mm over the wall — "the top layer overlaps the
+perimeters". `Joints` now counts bead ends per layer by role on a 0.01 mm grid, and a bead reaches past
+an end only where another bead of its role also ends there. Two tests pin it: a lone bead starts and
+ends exactly where it says, and two beads meeting at a corner reach past the joint but not past their
+far ends.
+
+### The round bead: two designs tried, neither landed
+
+The owner's hypothesis — "Orca's 3D view is a round bead" — was implemented twice and photographed:
+
+1. **A half-ellipse cross-section, four facets, base at the layer bottom.** Round, and wrong: a dome
+   that reaches the layer bottom leaves a valley the full height of the layer between neighbours, so
+   you look straight down into the layer below, and what is down there is a perimeter loop *in its own
+   colour* — orange bars across a mint top surface.
+2. **A printed body with a shallow domed cap** (crest at the layer top, shoulders 45 % of the height
+   below, body at the printed width underneath). The bars were still there, which is the useful
+   finding: **the bars are not caused by the cross-section.**
+
+Both were reverted; the gated shape is D102's trapezoid (printed base, inset crest, two flanks), and
+the seam went back to 0.06 mm. The bars are therefore an open question, and `toolpath.rs` gained the
+diagnostic that answers it: `roles_on_the_top_layer` prints what the plan holds for the topmost layer.
+On the Benchy that layer is the chimney's ring — 90 outer and 90 inner wall beads, **no fill at all** —
+which is correct for a chimney, and means the bars on a *deck* have to be looked at on the layer that
+deck lives on, not on the last one.
+
+### Verification
+
+- **Gate 427 passed, 10 skipped** after the palette, the caps and the reverted cross-section; the ten
+  skipped are the by-hand diagnostics, `roles_on_the_top_layer` included.
+- Captures: `/tmp/qt-ref.png` + `/tmp/qt-ref-tight.png` (the reference), `/tmp/ours-final2.png`
+  (ours, same model, same layer, palette mirrored), `/tmp/compare-qt-vs-ours.png` (the two stacked).
+- The one that failed is kept as a record: `/tmp/ours-v3.png` (dome) and `/tmp/ours-v4.png` (shallow
+  cap) both show the orange bars, which is what moved this out of the renderer's column and into the
+  plan's.
+
+### Still open
+
+1. **The wall-coloured bars over filled surfaces.** Data first: `roles_on_the_top_layer`, and the same
+   dump for the layer a deck lives on. If the plan holds walls there, HFW's layer plan is the owner of
+   the defect; if it does not, the renderer is drawing the layer below through something.
+2. **The bead's cross-section.** Once (1) is answered, the rounded profile is a small change with a
+   measured cost (four facets instead of three faces is 4/3 of the toolpath geometry: 54,193 beads is
+   31 MB now and 42 MB then).
+3. **Orca as a reference needs a person**: either a saved `.3mf` with the sliced plate, or a capture
+   taken by hand. There is no headless route on this machine.
+
+## D105 — The bead is a lidded barrel, and the reference was measured, not guessed
+
+The owner supplied what D104 could not produce: **three captures of OrcaSlicer's own preview** of the
+Benchy, plus the G-code Orca wrote for it. That file settles the geometry numerically, and the
+captures settle the look. This entry replaces D104's open question with an answer, and reverts D104's
+`BEAD_SEAM_MM` argument with a measured one.
+
+### What the reference is, measured from its own G-code
+
+`~/downloads/3DBenchy_PLA_39m45s.gcode`, written by OrcaSlicer 2.5.3 for "Voron 2.4 350", process
+"0.20mm Standard@Voron", filament "Generic PLA":
+
+| | reference | ours, before this entry |
+| --- | --- | --- |
+| layer height | 0.2 mm, **240 layers** | 0.2 mm profile gives 240 too — but the app was *slicing at 0.3 mm* (see below) |
+| extrusion width | 0.400 mm median, every wall role | 0.40 mm |
+| sparse infill width | 0.450 mm | 0.45 mm |
+| filament | 3.88 m | 3.51 m |
+| print time | 39 m 44 s | 56 m |
+
+The widths agree exactly, so **spacing equals width in the reference too** — beads touch edge to edge
+(`;WIDTH:` on 20 963 moves, `;TYPE:` on 11 roles). D104's premise, that the cross-section is what makes
+a line read, is right; what was wrong was the section.
+
+**The profile was the other half of the complaint.** The application was slicing at **0.3 mm**
+("Voron 2.4 350 · 0.30 mm layers", 161 layers) while the reference was 0.2 mm — a 0.4 × 0.3 bead is
+nearly square, which is what "blocky" looks like. The "Voron 0.2" process preset gives 240 layers and
+the same 0.2/0.4 proportion as the reference; that is the profile any comparison must use.
+
+### The section: an ellipse spanning the layer, not a dome on it
+
+Read off the reference's extreme close-up (2 mm across, `screenshot` #2): each layer's line is a barrel
+— widest at **mid-height**, tapering to a line at the layer's top and bottom edges, with a dark crease
+where two layers meet. Two earlier attempts failed against that:
+
+- D102's **trapezoid**: crest inset by 0.06 mm, flanks 0.06 mm wide against a 0.2 mm layer — a rounding
+  error at preview scale, so the bead read as a box.
+- D104's **half-ellipse**: round, but its widest point was the layer's *bottom*, so a wall read as a
+  stack of upward cones with the sharp edge at the bottom of every layer.
+
+`push_bead` now draws the full ellipse, `FACETS = 4` quads round it (24 vertices), **plus a lid at each
+end** (2 triangles, 12 vertices). The lids are the part that is not obvious: the section tapers to a
+line at the layer's top and bottom, so an end left open is a **lens-shaped hole**, and a row of them
+along a chain end is a visible line of dark wedges — which is exactly what the first capture with the
+barrel showed. With the lids the same capture shows orange planes and no holes.
+
+The bead is also drawn `BEAD_OVERLAP_FRACTION = 0.01` wider than its extrusion each side (4 µm on a
+0.4 mm bead): two neighbours of a layer then overlap along their widest lines, sealing the groove
+between them at the height where it would otherwise open onto the layer below. That, not the seam, is
+what stops the "orange bars across a mint top surface" of D104 — the bars were the layer below seen
+through an open groove, and the groove is now closed.
+
+### Cost, measured
+
+74 144 beads on the Benchy at 0.2 mm (`nl-cockpit state`: "240 of 240 layers · 74k beads"). At 36
+vertices × 44 bytes (`MeshVertex` is position, normal, colour, UV as 11 `f32`) that is **117 MB of
+preview geometry**, against 58 MB for the 18-vertex bead of D102. It builds and draws fine on this
+machine; it is the largest single allocation in the application, and it is the number that makes
+D100's instanced toolpath (F-10 in the plan) worth doing rather than theoretical.
+
+### Verification
+
+- **Gate 427 passed, 10 skipped.** New and rewritten tests: the bead's crest is a line on the axis at
+  the layer top, its widest line is at *mid-height* and not at either boundary, its foot faces
+  straight down into the layer below, and it is wider than its extrusion; the union of a wall's beads
+  is opaque (the notch test).
+- Captures, all at 0.2 mm, same model, same layer range: `/tmp/ours-02-lid.png` (whole superstructure),
+  `/tmp/ours-02-lidzoom.png` (the 2 mm close-up that matches the reference's #2), and
+  `/tmp/ours-02-lidzoom-crop.png` — no holes, ribbed walls, mint top-surface ribbons in grooves.
+- The failing intermediate is kept: `/tmp/ours-v5.png` is the barrel **before** the lids, and the row
+  of dark wedges down the seam is what a missing lid looks like.
+
+### Still open
+
+1. **Ambient occlusion.** The reference darkens its creases; we rely on the section's own shading. A
+   depth-only pass would close the remaining gap in mood, and it is the last look difference worth
+   naming.
+2. **Seam markers** (`Seams` is a row in the reference's legend; 744 of them, 0.9 m). We have no seam
+   role, so our aligned seam shows as bare lids.
+3. **The 56 minutes against the reference's 40**: a slicing-side difference (speeds, infill pattern),
+   not a look one, and out of scope here.

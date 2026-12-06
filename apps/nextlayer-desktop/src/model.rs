@@ -9,7 +9,7 @@ use std::path::Path;
 
 use nextlayer_core::ModelMesh;
 use nextlayer_hfw::load_model;
-use nextlayer_hfw::project::{ProjectFile, ProjectObject, ProjectPlate, open_any_default};
+use nextlayer_hfw::project::{ProjectFile, ProjectObject, open_any_default};
 
 /// What a file turned out to be.
 pub enum Opened {
@@ -17,8 +17,9 @@ pub enum Opened {
     Model { name: String, mesh: ModelMesh },
     /// A saved plate: objects with the placements they were saved with.
     Project(Vec<ProjectObject>),
-    /// A saved document: every plate, with its name and its lock (D82).
-    Document(Vec<ProjectPlate>),
+    /// A saved document: every plate, with its name and its lock (D82), and what it was set up
+    /// to print on (D101).
+    Document(nextlayer_hfw::project::OpenedProject),
 }
 
 /// Name to show for a path: the file name, or the whole path if it has none.
@@ -46,8 +47,8 @@ pub fn open(path: impl AsRef<Path>) -> Result<Opened, String> {
         // This application's container first, then bare HFW projects: both are `.3mf` zips,
         // and only the manifest tells them apart.
         match open_any_default(path) {
-            Ok(ProjectFile::Document(plates)) if !plates.is_empty() => {
-                return Ok(Opened::Document(plates));
+            Ok(ProjectFile::Document(opened)) if !opened.plates.is_empty() => {
+                return Ok(Opened::Document(opened));
             }
             Ok(ProjectFile::Plate(objects)) if !objects.is_empty() => {
                 return Ok(Opened::Project(objects));

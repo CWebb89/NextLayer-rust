@@ -279,6 +279,151 @@ Z steps of 0.3 mm in the file (first layer 0.2, the profile's own first-layer he
   `xdg-desktop-portal-gtk` and `xdg-desktop-portal-hyprland`. Without a portal the app
   reports "the file dialog is not available" and the command line keeps working.
 
+## The object drawer
+
+Qt's object list is a 386 px drawer beside the rail, toggled by the strip's `list` button and
+`Ctrl+L` (D98). Each row has a visibility eye, the name (double-click to rename), and the object's
+size and position; the footer acts on the selection. Hiding a part is a real edit, not a view
+option: a hidden object is not drawn, not picked and not printed, and it stays in the file.
+
+Nothing here can press a toggle or an eye, so both are on the control channel:
+
+```fish
+tools/nl-cockpit cmd "objects-panel open"     # open | close | toggle
+tools/nl-cockpit cmd "visible 1 off"          # object 1 (1-based, as the drawer draws them)
+tools/nl-cockpit cmd "rename-object 1 bracket"
+tools/nl-cockpit cmd "centre"                 # the selection, X/Y, as the drawer's button does
+tools/nl-cockpit state | grep -E "hidden|objects-panel"
+```
+
+Hiding everything and slicing is answered in the person's words — `every object on the plate is
+hidden` — rather than by the engine's ("every object on the plate is disabled").
+
+## Looking at a slice
+
+A preview is the only way to judge what the engine planned, and getting close to a part needs the
+scroll wheel, which nothing here can inject. Both are on the channel:
+
+```fish
+tools/nl-cockpit cmd slice
+tools/nl-cockpit cmd "wait 400"
+tools/nl-cockpit cmd "layers 100-161"     # a band, or `layers all`
+tools/nl-cockpit cmd "legend Sparse infill"   # one line type off, as the legend's eye does
+tools/nl-cockpit cmd "select 1"
+tools/nl-cockpit cmd "zoom 20"            # wheel lines: positive closer (D102)
+tools/nl-cockpit shot /tmp/preview.png
+```
+
+Each bead is drawn as a **lidded barrel** — an ellipse spanning the layer's height, widest at
+mid-height, `1 %` wider than its extrusion each side, lidded at both ends — in the reference's own
+palette, and reaches past an end only where another bead of its role also ends (D102, D105). If a preview looks like plastic blocks rather than lines, that is the number to check first:
+`cargo test -p nextlayer-hfw do_beads_tile -- --ignored --nocapture` reports the gaps per role, and
+`roles_on_the_top_layer` prints what one layer's plan actually holds — a bar drawn across a filled
+surface is either a wall in the plan or the layer below showing through.
+
+The **reference picture** for the preview is the Qt application, captured live (the headless `--smoke
+--shot` under eglfs does not initialise its G-code view; the same command on Wayland does):
+
+```fish
+hyprctl dispatch 'hl.dsp.focus({workspace=9})'      # an empty workspace, so the window is full width
+cd ~/dev/NextLayer/upstream
+build/src/next-layer-qt/next-layer-qt ~/downloads/3DBenchy.stl --preview ~/downloads/benchy.gcode \
+    --smoke --shot /tmp/qt-ref.png                  # prints "gcode view: N frames"
+```
+
+**OrcaSlicer is the reference for the *model*, and its G-code is readable even though its UI cannot be
+driven here** (switching it to Preview is a click; its CLI refuses to slice with this machine's
+profile — `Relative extruder addressing requires resetting the extruder position`). The owner's sliced
+file is `~/downloads/3DBenchy_PLA_39m45s.gcode`, and it answers questions about the look that a
+photograph cannot:
+
+```fish
+grep -c ';TYPE:' ~/downloads/3DBenchy_PLA_39m45s.gcode                      # roles
+grep -m1 '; total layer number' ~/downloads/3DBenchy_PLA_39m45s.gcode      # 240
+# extrusion widths per role: pair each ;WIDTH: with the following G1 move
+```
+
+**Compare at the same layer height.** Orca's reference is 0.2 mm; the default process preset here is
+0.3 mm, and a 0.4 × 0.3 bead is nearly square — "blocky" is mostly the profile, not the renderer:
+
+```fish
+tools/nl-cockpit cmd "preset process Voron 0.2"
+tools/nl-cockpit cmd slice
+tools/nl-cockpit cmd "zoom 100"        # about 2 mm across, where the section is visible
+```
+
+## The transform card and its tools
+
+Qt has one numeric card, shown while a tool that takes numbers is armed (D100):
+
+```fish
+tools/nl-cockpit cmd "select 1"
+tools/nl-cockpit cmd "tool rotate"        # move | rotate | scale | none
+tools/nl-cockpit cmd "rotate 0 0 45"      # the card's three angles, absolute
+tools/nl-cockpit cmd "tool scale"
+tools/nl-cockpit cmd "scale 1.5"          # uniform, as the card's one field
+tools/nl-cockpit cmd "tool move"          # the axis gizmo appears; `tools` says handles drawn
+tools/nl-cockpit cmd "placement 120 110 0"
+```
+
+A typed number in the card is one undo step and goes through `Document::set_placement`, so it is the
+same transform the renderer draws and HFW slices. Only the move tool has handles — Qt gates its gizmo
+on `moveEnabled` and gives rotate and scale numbers instead.
+
+One warning worth knowing: HFW's support generator **panics** (`attempt to subtract with overflow`,
+`support/src/lib.rs:823`) on some rotated plates — the Benchy turned 15°/45° is one. The panel
+reports the panic's own sentence, names it as an HFW fault, and keeps the other plates slicing; the
+workaround is `object-setting support=off` on that object.
+
+## What a project remembers
+
+A project is a zip holding `meta.json` (the plate list, the active index, each plate's bed, and the
+print setup) plus one HFW project per plate. The **print setup** is the three preset names the
+document was saved with (D101); opening adopts them when this library has them and says so when it
+does not, rather than slicing on whatever machine happens to be open:
+
+```fish
+tools/nl-cockpit cmd "preset machine Voron 2.4 350"
+tools/nl-cockpit cmd "save-project /tmp/setup-test.3mf"
+tools/nl-cockpit cmd "preset machine Voron 0.2"
+tools/nl-cockpit cmd "open /tmp/setup-test.3mf"
+tools/nl-cockpit state | grep ^machine      # back to Voron 2.4 350
+```
+
+The manifest is at version 3: 1 had no beds, 2 added them, 3 the setup. Older files open, with the
+missing facts read as `None` (the bed falls back to the profile in force; the setup is simply not
+there). A newer file is refused by number rather than half-read.
+
+## What one object prints differently
+
+A part can carry its own print settings, its own layer heights, and settings a foreign file held
+that this engine cannot use (D99). All three live in `nextlayer_core::ObjectSettings` on the object,
+reach HFW's plate when the slice snapshot is built, and come back out of HFW's own project part — so
+they survive save and reopen, and opening a project written by the Qt application no longer drops
+them.
+
+Qt's `ObjectSettingsDialog` is here as the object settings dialog: 720 × 680 over the window, two
+tabs, one row per setting the engine lets an object override, an inherit/override toggle, "Drop
+every override", the kept-foreign footer, and the layer-height band. `Ctrl+Shift+P` opens it for the
+selection, and the drawer's title row has a `tune` button while the selection card covers the
+footer.
+
+Nothing here can click a toggle or type into a field either, so the channel carries both:
+
+```fish
+tools/nl-cockpit cmd "select 1"
+tools/nl-cockpit cmd "object-settings open"          # open | close | toggle | layers
+tools/nl-cockpit cmd "object-setting walls=5"        # one setting, checked before it is stored
+tools/nl-cockpit cmd "object-reset walls"            # back to the plate's
+tools/nl-cockpit cmd "object-band 5 20 0.12"         # a layer-height band, as Apply does
+tools/nl-cockpit cmd "object-uniform"                # back to the printer's layer height
+tools/nl-cockpit state | grep -E "object-overrides|layer-bands"
+```
+
+A band restates the profile's own layer height outside itself and steps to the band's height inside,
+which is Qt's `setLayerHeightRange`; the measured effect on the Benchy at a 0.30 mm profile is 161
+layers plain, 234 with a 0.12 mm band from 5 to 20 mm, and 158 with a 0.40 mm one.
+
 ## Unsaved work: the close guard
 
 Closing the window — its close button, the compositor, `Ctrl+Q`, or a script's `quit` — asks first

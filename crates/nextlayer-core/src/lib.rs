@@ -21,7 +21,8 @@ pub mod toolpath;
 
 pub use bed::Bed;
 pub use document::{
-    Command, Document, LoadedObject, LoadedPlate, Object, ObjectId, Plate, PlateId,
+    Command, Document, ForeignReason, ForeignSetting, LoadedObject, LoadedPlate, Object, ObjectId,
+    ObjectSettings, Plate, PlateId,
 };
 pub use mesh::ModelMesh;
 pub use placement::{Axis, Placement};

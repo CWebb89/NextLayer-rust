@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// Qt's three transform tools, verbatim from `main.qml:399-404`. A `&'static` table rather than
+/// three copies beside the loop, so the rail's list and the card's `Tool` cannot drift apart.
+const TRANSFORM_HINTS: [&str; 3] = [
+    "Move — drag the model on the bed, or centre it at X/Y",
+    "Rotate about X/Y/Z in degrees",
+    "Scale uniformly",
+];
+
 impl Shell {
     /// The tools, as a column down the left edge of the viewport.
     ///
@@ -39,19 +47,38 @@ impl Shell {
             .bg(rgb(palette.surface_low))
             .border_1()
             .border_color(rgb(palette.edge))
-            .child(
-                div()
-                    .id("rail-move")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.toggle_move_tool(cx);
-                    }))
-                    .child(button(
-                        "rail-move",
-                        "open_with",
-                        "Move — drag the model on the bed, or centre it at X/Y",
-                        self.tool_move,
-                    )),
-            )
+            // Qt's first group: `move`, `rotate`, `scale`, `face` (`main.qml:399-404`, icons and
+            // hints copied from it). `face` is not built (D100). One armed tool at a time, and
+            // pressing the armed one puts it away, as Qt's `arming = activeTool !== id` does.
+            .child({
+                let mut group = div().flex().flex_col().gap(px(2.0));
+                for (id, icon, hint, tool) in [
+                    ("rail-move", "open_with", TRANSFORM_HINTS[0], Tool::Move),
+                    (
+                        "rail-rotate",
+                        "rotate_right",
+                        TRANSFORM_HINTS[1],
+                        Tool::Rotate,
+                    ),
+                    (
+                        "rail-scale",
+                        "open_in_full",
+                        TRANSFORM_HINTS[2],
+                        Tool::Scale,
+                    ),
+                ] {
+                    let armed = self.tool == tool;
+                    group = group.child(
+                        div()
+                            .id(id)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.arm_tool(tool, cx);
+                            }))
+                            .child(button(id, icon, hint, armed)),
+                    );
+                }
+                group
+            })
             .child(divider())
             .child(
                 div()

@@ -102,6 +102,14 @@ D94 | The buttons' glyphs vanished when the camera turned, and the camera card i
 D95 | Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs | 2933
 D96 | The close guard: the application asks before it throws work away | 3059
 D97 | The bed is in the project file | 3169
+D98 | The object drawer, and hiding a part | 3239
+D99 | A part's own print recipe, and the dialog that edits it | 3351
+D100 | The rotate and scale cards, and the handles they need (none) | 3469
+D101 | The project remembers its printer | 3559
+D102 | The toolpath reads as lines, not as slabs | 3621
+D103 | The HFW pin moves to the support fix | 3699
+D104 | The preview in the reference's palette, and what the bead is not yet | 3712
+D105 | The bead is a lidded barrel, and the reference was measured, not guessed | 3810
 
 ## `docs/ARCHITECTURE.md`
 
@@ -131,34 +139,39 @@ DEVELOPMENT:229 | Moving a model
 DEVELOPMENT:237 | Where things are on screen
 DEVELOPMENT:244 | Changing a setting
 DEVELOPMENT:272 | Opening and saving from the window
-DEVELOPMENT:282 | Unsaved work: the close guard
-DEVELOPMENT:314 | Saving and reopening a plate
-DEVELOPMENT:348 | Manual verification (what "it works" looks like)
-DEVELOPMENT:417 | Machine-specific traps
-DEVELOPMENT:443 | Capturing for review
-DEVELOPMENT:464 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:478 | Speckles on the toolpath
-DEVELOPMENT:485 | Saving fails with "No such file or directory"
-DEVELOPMENT:492 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:499 | Troubleshooting
-DEVELOPMENT:509 | Known state
-DEVELOPMENT:525 | The plate's artwork (a bed picture)
-DEVELOPMENT:548 | Stepping a number
-DEVELOPMENT:563 | Reading one setting without a pointer
-DEVELOPMENT:581 | Auto-orienting a part
-DEVELOPMENT:597 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:626 | The buttons on the bed
-DEVELOPMENT:650 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:680 | The keyboard, and the list of it
-DEVELOPMENT:701 | Selecting more than one object
-DEVELOPMENT:720 | Opening a menu without a pointer
+DEVELOPMENT:282 | The object drawer
+DEVELOPMENT:302 | Looking at a slice
+DEVELOPMENT:337 | The transform card and its tools
+DEVELOPMENT:360 | What a project remembers
+DEVELOPMENT:379 | What one object prints differently
+DEVELOPMENT:409 | Unsaved work: the close guard
+DEVELOPMENT:441 | Saving and reopening a plate
+DEVELOPMENT:475 | Manual verification (what "it works" looks like)
+DEVELOPMENT:544 | Machine-specific traps
+DEVELOPMENT:570 | Capturing for review
+DEVELOPMENT:591 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:605 | Speckles on the toolpath
+DEVELOPMENT:612 | Saving fails with "No such file or directory"
+DEVELOPMENT:619 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:626 | Troubleshooting
+DEVELOPMENT:636 | Known state
+DEVELOPMENT:652 | The plate's artwork (a bed picture)
+DEVELOPMENT:675 | Stepping a number
+DEVELOPMENT:690 | Reading one setting without a pointer
+DEVELOPMENT:708 | Auto-orienting a part
+DEVELOPMENT:724 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:753 | The buttons on the bed
+DEVELOPMENT:777 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:807 | The keyboard, and the list of it
+DEVELOPMENT:828 | Selecting more than one object
+DEVELOPMENT:847 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 
-FEATURES:34 | Foundations (brief stages 0–6)
-FEATURES:57 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:93 | Application behaviour (brief stage 7)
-FEATURES:107 | What this inventory says to do next
+FEATURES:33 | Foundations (brief stages 0–6)
+FEATURES:56 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:92 | Application behaviour (brief stage 7)
+FEATURES:111 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 
@@ -172,31 +185,31 @@ HARVEST:116 | The engine already has more than the Qt app used
 
 NEXT-PHASE:7 | Session prompt (paste into Pi, change only the WP id)
 NEXT-PHASE:19 | Status — what of this document has landed
-NEXT-PHASE:40 | Rules for every WP
-NEXT-PHASE:53 | Findings (evidence the WPs act on)
-NEXT-PHASE:80 | Owner decisions (agent must ask, not choose)
-NEXT-PHASE:86 | WP-01 Hygiene — S
-NEXT-PHASE:98 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
-NEXT-PHASE:110 | WP-03 `tools/nl-parity` — M
-NEXT-PHASE:121 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
-NEXT-PHASE:135 | WP-05 Instanced toolpath renderer — L (F-10)
-NEXT-PHASE:148 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
-NEXT-PHASE:158 | WP-07 Multi-selection — M (F-13)
-NEXT-PHASE:168 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
-NEXT-PHASE:175 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
-NEXT-PHASE:181 | WP-10 Beyond Qt — pick one per session, in this order
-NEXT-PHASE:194 | HFW requests index
+NEXT-PHASE:43 | Rules for every WP
+NEXT-PHASE:56 | Findings (evidence the WPs act on)
+NEXT-PHASE:83 | Owner decisions (agent must ask, not choose)
+NEXT-PHASE:89 | WP-01 Hygiene — S
+NEXT-PHASE:101 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
+NEXT-PHASE:113 | WP-03 `tools/nl-parity` — M
+NEXT-PHASE:124 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
+NEXT-PHASE:138 | WP-05 Instanced toolpath renderer — L (F-10)
+NEXT-PHASE:151 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
+NEXT-PHASE:161 | WP-07 Multi-selection — M (F-13)
+NEXT-PHASE:171 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
+NEXT-PHASE:178 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
+NEXT-PHASE:184 | WP-10 Beyond Qt — pick one per session, in this order
+NEXT-PHASE:197 | HFW requests index
 
 ## `docs/PARITY-PLAN.md`
 
 PARITY-PLAN:22 | Stage 9 — The look of the workspace (finish what stage 8 started)
 PARITY-PLAN:119 | Stage 10 — Multi-plate and the workspace state that survives a restart
 PARITY-PLAN:133 | Stage 11 — The object drawer and per-object editing
-PARITY-PLAN:145 | Stage 12 — What a host needs before it will show the print nicely
-PARITY-PLAN:158 | Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
-PARITY-PLAN:170 | Stage 14 — Calibration (only if the owner wants it)
-PARITY-PLAN:180 | Deliberately not on this plan
-PARITY-PLAN:190 | The one thing to stop doing
+PARITY-PLAN:153 | Stage 12 — What a host needs before it will show the print nicely
+PARITY-PLAN:166 | Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
+PARITY-PLAN:178 | Stage 14 — Calibration (only if the owner wants it)
+PARITY-PLAN:188 | Deliberately not on this plan
+PARITY-PLAN:198 | The one thing to stop doing
 
 ## `docs/QT-PARITY-SPEC.md`
 

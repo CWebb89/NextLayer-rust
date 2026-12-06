@@ -38,6 +38,12 @@ pub enum Action {
     NewPlate,
     /// The shortcuts window itself.
     Shortcuts,
+    /// The object list drawer (D98): Qt's `objects` action, `Ctrl+L`.
+    ObjectList,
+    /// What one object prints differently from the plate (D99): Qt's `objectPanel`,
+    /// `Ctrl+Shift+P` (`main.qml:294`). Qt reaches the same dialog from the row's context menu,
+    /// which this application does not have yet.
+    ObjectSettings,
     /// Quit.
     Quit,
     // --- the viewport
@@ -107,6 +113,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "ctrl-n",
         label: "New plate",
         action: Some(Action::NewPlate),
+    },
+    Shortcut {
+        keys: "ctrl-l",
+        label: "Object list",
+        action: Some(Action::ObjectList),
+    },
+    Shortcut {
+        keys: "ctrl-shift-p",
+        label: "Object settings",
+        action: Some(Action::ObjectSettings),
     },
     Shortcut {
         keys: "ctrl-q",
@@ -353,6 +369,7 @@ pub fn groups() -> Vec<(&'static str, Vec<&'static Shortcut>)> {
             Some(Action::Open | Action::SaveProject | Action::SaveGcode | Action::Quit) => "File",
             Some(Action::NewPlate) => "Plate",
             Some(Action::Shortcuts) => "Help",
+            Some(Action::ObjectList | Action::ObjectSettings) => "View",
             Some(Action::Frame | Action::Projection | Action::Preview | Action::View(_)) => "View",
             Some(Action::StepLayers(_) | Action::OnBed) => "View",
             Some(
@@ -457,6 +474,8 @@ mod tests {
             Action::SaveGcode,
             Action::NewPlate,
             Action::Shortcuts,
+            Action::ObjectList,
+            Action::ObjectSettings,
             Action::Quit,
         ];
         let viewport = [

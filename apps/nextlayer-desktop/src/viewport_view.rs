@@ -498,6 +498,11 @@ pub struct ViewportView {
     /// A frame requested before the layout settled: the box, and how many more size changes
     /// should re-apply it.
     pending_frame: Option<(glam::Vec3, glam::Vec3, u8)>,
+    /// What the project just opened said it was set up to print on (D101).
+    ///
+    /// Handed back once through `take_opened_setup`: the profile belongs to the slice panel, and
+    /// a viewport that changed it would be reaching across the shell for a preset it does not own.
+    pending_setup: Option<nextlayer_hfw::project::PrintSetup>,
     /// The last load failure, shown instead of the status line until cleared.
     last_error: Option<String>,
     context: Option<WgpuContextHandle>,
@@ -588,6 +593,7 @@ impl ViewportView {
             scene_dirty: true,
             canvas: None,
             pending_frame: None,
+            pending_setup: None,
             last_error: None,
             context: None,
             target: None,
@@ -670,11 +676,13 @@ impl ViewportView {
                     id
                 })
             }
-            Opened::Document(plates) => {
+            Opened::Document(opened) => {
+                self.pending_setup = opened.setup.clone();
                 // A saved document replaces the plate list, names and locks included: that is
                 // what opening a project means, and adding its plates one by one to whatever
                 // was already open would be a merge nobody asked for (D82).
-                let loaded = plates
+                let loaded = opened
+                    .plates
                     .into_iter()
                     .map(|plate| nextlayer_core::LoadedPlate {
                         name: plate.name,
@@ -687,6 +695,8 @@ impl ViewportView {
                                 name: object.name,
                                 mesh: object.mesh,
                                 placement: object.placement,
+                                visible: object.visible,
+                                settings: object.settings,
                             })
                             .collect(),
                     })
@@ -743,6 +753,13 @@ impl ViewportView {
         self.scene_dirty = true;
         cx.notify();
         Ok(id)
+    }
+
+    /// The print setup the last opened project carried, once (D101).
+    ///
+    /// `None` for a model, a bare HFW project, or a file written before the setup was recorded.
+    pub fn take_opened_setup(&mut self) -> Option<nextlayer_hfw::project::PrintSetup> {
+        self.pending_setup.take()
     }
 
     /// The gizmo for the current selection, sized for the viewport.
@@ -945,7 +962,7 @@ impl ViewportView {
             }
             let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
             let shift = glam::Mat4::from_translation(glam::Vec3::new(origin.0, origin.1, 0.0));
-            for object in plate.objects() {
+            for object in plate.visible_objects() {
                 scene.push_object(
                     std::sync::Arc::clone(&object.mesh),
                     shift * object.transform(),
@@ -953,7 +970,7 @@ impl ViewportView {
                 );
             }
         }
-        for object in document.objects() {
+        for object in document.visible_objects() {
             let placement = self.preview_placement(object.id, &object.placement);
             let color = if off_bed.contains(&object.id) {
                 OFF_BED_COLOR
@@ -1502,12 +1519,12 @@ impl ViewportView {
                 None => {
                     let mut min = glam::Vec3::splat(f32::INFINITY);
                     let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
-                    for object in document.objects() {
+                    for object in document.visible_objects() {
                         let (object_min, object_max) = object.world_bounds();
                         min = min.min(object_min);
                         max = max.max(object_max);
                     }
-                    if document.objects().is_empty() {
+                    if document.visible_objects().next().is_none() {
                         let bed = document.bed();
                         Scene::stage_bounds(bed.width_mm, bed.depth_mm)
                     } else {
@@ -1539,7 +1556,9 @@ impl ViewportView {
     fn object_at(&self, ray: Ray, cx: &App) -> Option<ObjectId> {
         let document = self.document.read(cx);
         let mut nearest: Option<(f32, ObjectId)> = None;
-        for object in document.objects() {
+        // A hidden object is not drawn, so it cannot be picked: Qt's drawer hides a part to
+        // leave it off the plate, and a click landing on nothing is the right answer (D98).
+        for object in document.visible_objects() {
             let transform = object.transform();
             let Some(hit) = raycast_transformed(ray, &object.mesh.positions, &transform, f32::MAX)
             else {
@@ -1787,6 +1806,17 @@ impl ViewportView {
         self.last_cursor = None;
     }
 
+    /// Zooms by wheel lines, for the control channel (D102).
+    ///
+    /// The scroll wheel is the only way to get close to a part and nothing on this machine can
+    /// inject one: without this, every preview capture is the whole plate and a 20 mm cube is
+    /// fifty pixels. Positive moves the eye closer, as scrolling up does.
+    pub fn zoom_by(&mut self, lines: f32, cx: &mut Context<Self>) {
+        self.camera.zoom(lines);
+        self.scene_dirty = true;
+        cx.notify();
+    }
+
     fn apply_zoom(&mut self, event: &ScrollWheelEvent) {
         let lines = match event.delta {
             ScrollDelta::Lines(delta) => delta.y,
@@ -1864,12 +1894,15 @@ impl ViewportView {
                 self.nudge_selected(axis, self.snap_mm * f32::from(sign), cx)
             }
             Action::SelectAll => self.select_everything(cx),
-            // The shell's, and it has already answered them.
+            // The shell's, and it has already answered them — the drawer's key and the object
+            // dialog's too.
             Action::Open
             | Action::SaveProject
             | Action::SaveGcode
             | Action::NewPlate
             | Action::Shortcuts
+            | Action::ObjectList
+            | Action::ObjectSettings
             | Action::Quit => false,
         }
     }
@@ -3303,6 +3336,38 @@ mod tests {
     }
 
     #[test]
+    fn hiding_an_object_takes_it_off_the_screen_and_off_the_pick() {
+        // D98: hidden is not drawn and cannot be picked. The count of drawn objects is the
+        // evidence the renderer was told, and the click is the evidence the picker was.
+        let (_dir, path) = write_corner_cube();
+        let (mut app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("the cube should load");
+        window.draw();
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let shown = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert_eq!(shown.objects.len(), 1, "the cube is drawn");
+
+        let id = app.update_entity(&document, |document, _| document.objects()[0].id);
+        app.update_entity(&document, |document, cx| {
+            assert!(document.set_visible(id, false));
+            cx.notify();
+        });
+        window.draw();
+        let hidden = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            hidden.objects.is_empty(),
+            "a hidden object is not drawn: {} still there",
+            hidden.objects.len()
+        );
+        assert!(
+            !app.update_entity(&document, |document, _| document.is_visible(id)),
+            "and the document says it is hidden"
+        );
+    }
+
+    #[test]
     fn an_empty_plate_draws_the_reference_cube() {
         let (_app, mut window, _document, _preview) = open_viewport();
         window.draw();
@@ -4006,8 +4071,8 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
-        // Eight solid beads (six triangles each) and no model mesh in sight.
-        assert_eq!(scene.mesh.len(), PLATE_VERTICES + 8 * 18);
+        // Eight beads (a lidded barrel each) and no model mesh in sight.
+        assert_eq!(scene.mesh.len(), PLATE_VERTICES + 8 * 36);
         let colour = scene.mesh[PLATE_VERTICES].color;
         assert_eq!(
             colour,
@@ -4041,7 +4106,7 @@ mod tests {
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         assert_eq!(
             scene.mesh.len(),
-            PLATE_VERTICES + 2 * 2 * 18,
+            PLATE_VERTICES + 2 * 2 * 36,
             "two layers of two beads, on the plate"
         );
 

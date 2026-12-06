@@ -473,6 +473,67 @@ impl SlicePanel {
         self.choose_preset(kind, &names[next].clone(), cx);
     }
 
+    /// Takes the print setup a project file carried (D101), and says what it did.
+    ///
+    /// Qt's rule, from `main.qml`'s `onRememberedPrinterMissing`: use the presets the file names
+    /// when this library has them, and say so plainly when it does not, rather than silently
+    /// slicing someone else's plates on the machine that happens to be open. A name the library
+    /// does not have is **not** forced onto the panel — `choose_preset` refuses those anyway, and
+    /// a profile that resolves to nothing is worse than one that resolves to the wrong printer.
+    pub fn adopt_print_setup(
+        &mut self,
+        setup: &nextlayer_hfw::project::PrintSetup,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let wanted = [
+            (PresetKind::Machine, setup.printer.as_str()),
+            (PresetKind::Process, setup.process.as_str()),
+            (PresetKind::Filament, setup.filament.as_str()),
+        ];
+        let mut applied = Vec::new();
+        let mut missing = Vec::new();
+        for (kind, name) in wanted {
+            if name.is_empty() {
+                continue;
+            }
+            if !self
+                .preset_names_for(kind)
+                .iter()
+                .any(|entry| entry == name)
+            {
+                missing.push(name.to_owned());
+                continue;
+            }
+            if self.preset_name(kind) != name {
+                self.choose_preset(kind, name, cx);
+            }
+            applied.push(name.to_owned());
+        }
+        if missing.is_empty() {
+            if applied.is_empty() {
+                "the project records no printer".to_string()
+            } else {
+                format!("set up for {}", applied.join(" · "))
+            }
+        } else {
+            format!(
+                "the project was set up for {}; this library has no {} — staying on {}",
+                setup.description(),
+                missing.join(", "),
+                self.print_setup().description()
+            )
+        }
+    }
+
+    /// The three names in force, as the project file writes them.
+    pub fn print_setup(&self) -> nextlayer_hfw::project::PrintSetup {
+        nextlayer_hfw::project::PrintSetup {
+            printer: self.machine.clone(),
+            process: self.process.clone(),
+            filament: self.filament.clone(),
+        }
+    }
+
     /// The names one selector row offers, in the bundle's order.
     pub fn preset_names_for(&self, kind: PresetKind) -> Vec<String> {
         match &self.library {
@@ -642,6 +703,18 @@ impl SlicePanel {
     }
 
     /// The settings the person has changed.
+    /// The layer height the profile in force slices at, if one resolved.
+    ///
+    /// The object settings dialog needs it for a different reason than the panel does: a
+    /// layer-height band restates this height outside the band it edits, so a band cannot be
+    /// built without knowing what the rest of the object prints at (D99).
+    pub fn layer_height_mm(&self) -> Option<f64> {
+        self.profile
+            .as_ref()
+            .ok()
+            .map(|profile| profile.layer_height_mm())
+    }
+
     pub fn overrides(&self) -> &Overrides {
         &self.overrides
     }
@@ -829,6 +902,16 @@ impl SlicePanel {
         let Ok(profile) = self.profile.clone() else {
             return;
         };
+        // Every object hidden is a plate with nothing to print (D98). The engine says so —
+        // "HFW refused the plate: every object on the plate is disabled" — but the person's own
+        // word for it is "hidden", and the press is answered before a job is built.
+        if self.document.read(cx).visible_objects().next().is_none()
+            && !self.document.read(cx).objects().is_empty()
+        {
+            self.save_error = Some("every object on the plate is hidden".to_string());
+            cx.notify();
+            return;
+        }
 
         // Everything is snapshotted on the UI thread: the job must describe the document as
         // it is now, and HFW slices whichever plate is active in the snapshot it is given, so
@@ -935,13 +1018,21 @@ impl SlicePanel {
                         };
                         progress.planned.store(0, Ordering::Relaxed);
                         progress.total.store(0, Ordering::Relaxed);
-                        let result =
+                        // The engine is a dependency, and a dependency can panic: HFW's
+                        // support generator overflows a `usize` on some rotated plates (found
+                        // 2026-12-06, `support/src/lib.rs:823`, Benchy turned 15/45 degrees
+                        // with supports on). Catching it here turns "the slice thread died" —
+                        // which says nothing — into the panic's own sentence, and keeps the
+                        // thread alive so the remaining plates still slice (D100).
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             slice_document_with_progress(&snapshot, &profile, |planned, total| {
                                 progress.planned.store(planned as u32, Ordering::Relaxed);
                                 progress.total.store(total as u32, Ordering::Relaxed);
                                 !cancel.load(Ordering::Relaxed)
                             })
-                            .map_err(|error| error.to_string());
+                        }))
+                        .map_err(engine_panicked)
+                        .and_then(|result| result.map_err(|error| error.to_string()));
                         progress.plates_done.fetch_add(1, Ordering::Relaxed);
                         slices.push(PlateSlice::new(job.plate, job.name, result));
                     }
@@ -1006,7 +1097,10 @@ impl SlicePanel {
                     plates: vec![PlateSlice::new(
                         PlateId::default(),
                         String::new(),
-                        Err("the slice thread died".to_string()),
+                        Err(
+                            "the slice thread stopped without an answer; the log says why"
+                                .to_string(),
+                        ),
                     )],
                     current: 0,
                     totals: Totals::default(),
@@ -1357,7 +1451,15 @@ impl SlicePanel {
         let written = document.save_stamp();
         // Every plate goes into the file, with its name and its lock (D82): a project that
         // dropped the plates nobody was looking at would be a save that loses work.
-        save_document(&document, profile.settings(), path).map_err(|error| error.to_string())?;
+        // The three names travel with the file (D101): a project laid out for one machine, opened
+        // on another machine's profile, is a project that slices with the wrong everything.
+        save_document(
+            &document,
+            profile.settings(),
+            path,
+            Some(&self.print_setup()),
+        )
+        .map_err(|error| error.to_string())?;
         // What was written is the clone's stamp, not the live document's: an edit made while
         // the zip was being written is still unsaved (D96).
         self.document
@@ -2303,6 +2405,61 @@ mod save_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `adopt_print_setup` on an entity, inside an `app.update` closure.
+    fn panel_adopt(
+        cx: &mut gpui::App,
+        panel: &Entity<SlicePanel>,
+        setup: &nextlayer_hfw::project::PrintSetup,
+    ) -> String {
+        panel.update(cx, |panel, cx| panel.adopt_print_setup(setup, cx))
+    }
+
+    #[test]
+    fn a_projects_print_setup_is_adopted_and_a_missing_name_is_said_out_loud() {
+        // D101. Qt's `onRememberedPrinterMissing`: use what the file names when the library has
+        // it, and say so when it does not rather than slice on whatever machine is open.
+        let mut app = TestAppContext::single();
+        let dir = store_root("print-setup");
+        let panel = panel(&mut app, dir.clone());
+        app.update(|cx| {
+            let (machine, process, filament) = panel.read(cx).preset_names();
+            let said = panel_adopt(
+                cx,
+                &panel,
+                &nextlayer_hfw::project::PrintSetup {
+                    printer: machine.clone(),
+                    process: process.clone(),
+                    filament: filament.clone(),
+                },
+            );
+            assert!(said.starts_with("set up for "), "{said}");
+            assert!(said.contains(&machine), "{said}");
+        });
+
+        // A name the library does not have is reported, and the panel keeps what it had.
+        let said = app.update(|cx| {
+            let before = panel.read(cx).preset_names();
+            let said = panel_adopt(
+                cx,
+                &panel,
+                &nextlayer_hfw::project::PrintSetup {
+                    printer: "A printer nobody has".to_owned(),
+                    process: before.1.clone(),
+                    filament: before.2.clone(),
+                },
+            );
+            assert_eq!(
+                panel.read(cx).preset_names(),
+                before,
+                "a missing name must not change the profile"
+            );
+            said
+        });
+        assert!(said.contains("this library has no"), "{said}");
+        assert!(said.contains("staying on"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_scope_holds_only_its_own_settings() {
         let mut app = TestAppContext::single();
@@ -2336,6 +2493,23 @@ mod save_tests {
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// What to say when the engine panics mid-slice.
+///
+/// A panic payload is a `&str` or a `String`, and the default hook has already printed the file
+/// and line to the log. Both are named here, because "the slice thread died" told a person
+/// nothing about whether to change a setting, report a bug, or try again (D100).
+fn engine_panicked(payload: Box<dyn std::any::Any + Send>) -> String {
+    let detail = payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "no message".to_string());
+    format!(
+        "the engine panicked while slicing ({detail}). That is a fault in HFW, not in a \
+         setting: the log has the file and line, and the plate is unchanged"
+    )
 }
 
 #[cfg(test)]
@@ -2424,6 +2598,56 @@ mod tests {
             );
         });
         document
+    }
+
+    #[test]
+    fn a_plate_whose_objects_are_all_hidden_refuses_to_slice_in_the_persons_words() {
+        // D98. HFW would refuse it too ("every object on the plate is disabled"), but the engine's
+        // word for it is not the one the drawer uses, and a press that starts a job destined to
+        // fail is a press answered badly.
+        let mut app = TestApp::new();
+        let document = document_with_two_plates(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+        let visible =
+            app.update_entity(&document, |document, _| document.visible_objects().count());
+        assert!(visible > 0, "the fixture has objects to hide");
+        app.update_entity(&document, |document, cx| {
+            for id in document
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>()
+            {
+                assert!(document.set_visible(id, false));
+            }
+            cx.notify();
+        });
+        window.update(|panel, _window, cx| panel.start(cx));
+        window.read(|panel, _| {
+            assert!(!panel.is_running(), "no job should have started");
+            assert_eq!(
+                panel.save_error.as_deref(),
+                Some("every object on the plate is hidden"),
+                "the panel has to say what a person did, not what the engine did"
+            );
+        });
+    }
+
+    #[test]
+    fn an_engine_panic_becomes_a_sentence_rather_than_a_dead_thread() {
+        // D100. HFW's support generator can overflow a `usize` (found on a rotated Benchy), and
+        // "the slice thread died" is not something a person can act on.
+        let message = engine_panicked(Box::new("attempt to subtract with overflow"));
+        assert!(
+            message.contains("attempt to subtract with overflow"),
+            "{message}"
+        );
+        assert!(
+            message.contains("fault in HFW"),
+            "it has to say whose bug it is: {message}"
+        );
+        let owned = engine_panicked(Box::new("owned message".to_string()));
+        assert!(owned.contains("owned message"), "{owned}");
     }
 
     #[test]
@@ -2901,9 +3125,9 @@ mod tests {
         // The file is a project that reads back, with the object still on it. It is a
         // container now (D82), so the reader is the one that handles both kinds.
         let objects = match nextlayer_hfw::project::open_any_default(&path).expect("reopen") {
-            nextlayer_hfw::project::ProjectFile::Document(mut plates) => {
-                assert_eq!(plates.len(), 1);
-                plates.remove(0).objects
+            nextlayer_hfw::project::ProjectFile::Document(mut opened) => {
+                assert_eq!(opened.plates.len(), 1);
+                opened.plates.remove(0).objects
             }
             nextlayer_hfw::project::ProjectFile::Plate(objects) => objects,
         };
@@ -3008,15 +3232,20 @@ mod tests {
         assert!(chosen.exists(), "no file at {}", chosen.display());
         // A container now, so the reader is the container's (D82). A bare HFW project is
         // still readable, and `open_any_default` picks whichever the file is.
-        let plates = match nextlayer_hfw::project::open_any_default(&chosen).expect("reopen") {
-            nextlayer_hfw::project::ProjectFile::Document(plates) => plates,
+        let opened = match nextlayer_hfw::project::open_any_default(&chosen).expect("reopen") {
+            nextlayer_hfw::project::ProjectFile::Document(opened) => opened,
             nextlayer_hfw::project::ProjectFile::Plate(objects) => {
                 panic!("a save wrote a bare plate ({} objects)", objects.len())
             }
         };
-        assert_eq!(plates.len(), 1);
-        assert_eq!(plates[0].objects.len(), 1);
-        assert_eq!(plates[0].name, "Plate 1");
+        assert_eq!(opened.plates.len(), 1);
+        assert_eq!(opened.plates[0].objects.len(), 1);
+        assert_eq!(opened.plates[0].name, "Plate 1");
+        // The file names the presets it was saved with (D101): this store's own three.
+        let setup = opened.setup.expect("the save names its print setup");
+        assert!(!setup.printer.is_empty(), "{setup:?}");
+        assert!(!setup.process.is_empty(), "{setup:?}");
+        assert!(!setup.filament.is_empty(), "{setup:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3088,17 +3317,18 @@ mod tests {
         let path = dir.join("two-plates.3mf");
         window.update(|panel, _window, cx| panel.save_project_path(&path, cx).expect("the save"));
 
-        let plates = match nextlayer_hfw::project::open_any_default(&path).expect("reopen") {
-            nextlayer_hfw::project::ProjectFile::Document(plates) => plates,
+        let opened = match nextlayer_hfw::project::open_any_default(&path).expect("reopen") {
+            nextlayer_hfw::project::ProjectFile::Document(opened) => opened,
             nextlayer_hfw::project::ProjectFile::Plate(_) => panic!("not a container"),
         };
-        assert_eq!(plates.len(), 2, "both plates are in the file");
-        assert_eq!(plates[0].name, "Plate 1");
-        assert_eq!(plates[1].name, "Voron intake");
-        assert!(!plates[0].locked);
-        assert!(plates[1].locked, "the lock is part of the document");
-        assert_eq!(plates[0].objects.len(), 1);
-        assert_eq!(plates[1].objects.len(), 1);
+        assert_eq!(opened.plates.len(), 2, "both plates are in the file");
+        assert_eq!(opened.plates[0].name, "Plate 1");
+        assert_eq!(opened.plates[1].name, "Voron intake");
+        assert!(!opened.plates[0].locked);
+        assert!(opened.plates[1].locked, "the lock is part of the document");
+        assert_eq!(opened.plates[0].objects.len(), 1);
+        assert_eq!(opened.plates[1].objects.len(), 1);
+        let plates = opened.plates;
 
         // And the same file made into a document: the plates come back with their names,
         // their locks and their own objects.
@@ -3116,6 +3346,8 @@ mod tests {
                         name: object.name,
                         mesh: object.mesh,
                         placement: object.placement,
+                        visible: object.visible,
+                        settings: object.settings,
                     })
                     .collect(),
             })

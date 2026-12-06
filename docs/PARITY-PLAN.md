@@ -133,14 +133,22 @@ only rays, which we have).
 ## Stage 11 — The object drawer and per-object editing
 
 - **Object drawer** 386 px: rows with name, visibility, X/Y, and per-row centre / drop /
-  duplicate / delete; nests volumes; double-click renames.
+  duplicate / delete; nests volumes; double-click renames. **Done (D98)** — without the volume
+  rows, the collapse chip and the row context menu, which D98 records.
 - **Per-object override dialog** 720 × 680: every overridable print setting with an
   inherit/override switch, the layer-height band, per-volume overrides, and the paint
-  summary.
-- **Transform cards** for rotate and scale (the move card exists), and the gizmo handles
-  they need — Qt draws no handles on a bare selection, so they stay gated on the tool.
-- Done when: a per-object 0.30 mm layer height lowers the layer count in a real slice
-  (the Qt side proves 125 → 84 that way).
+  summary. **Done for settings and layer heights (D99)**; per-volume overrides have no
+  volume concept to hang on, and the paint block is a feature of its own (the document has no
+  paint channels).
+- Done when: a per-object layer height moves the layer count in a real slice (the Qt side
+  proves 125 → 84 that way). **Done (D99)**: the Benchy went 161 → 234 layers at 0.12 mm
+  inside a band, and 158 at 0.40 mm, against a 0.30 mm profile.
+- **Transform cards** for rotate and scale, and the handles they need. **Done (D100)**, and
+  the handles turned out to be none: the reference has one mutable card for every numeric tool
+  (`TransformPanel.qml`) and draws its gizmo only for Move, in Model mode only
+  (`Viewport.qml:774-787`). So the card is now Qt's single 300 px card with the armed tool's
+  fields, `centre`/`drop` in its footer, and the rail's first group is `move, rotate, scale`.
+  Stage 11 is complete.
 
 ## Stage 12 — What a host needs before it will show the print nicely
 
