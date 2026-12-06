@@ -31,7 +31,15 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── theme.rs                  palette (matugen + 5 schemes), metrics, type scale
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── preview.rs                the toolpath the panel produced, and which layers show
-├── shell.rs                  header / Objects | viewport | Transform / status bar
+├── shell/                    the workspace's state and behaviour (mod.rs)
+│   ├── mod.rs                struct Shell, how it is built, wiring, sliders, execute
+│   ├── header.rs             title, File, Save preset, Model/Preview
+│   ├── sidebar.rs            the settings sidebar, preset block, preset dialog
+│   ├── plate_toolbar.rs      the strip over the viewport and its plate list
+│   ├── tool_rail.rs          the tools down the left of the canvas
+│   ├── preview_chrome.rs     legend, G-code window, view buttons
+│   ├── menus.rs              File, split, preset and plate popups
+│   └── footer.rs             the footer strip and the toast
 ├── transform_panel.rs        numeric position/rotation/scale fields (entity)
 └── viewport_view.rs          the 3D panel: GPU context, gizmo drag, paint_surface
 

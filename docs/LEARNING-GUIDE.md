@@ -54,7 +54,7 @@ Rough order of events when you run `cargo run -p nextlayer-desktop`:
 | `src/main.rs` | entry point, quit behaviour |
 | `src/app.rs` | window creation; the `APP_ID` constant |
 | `src/model.rs` | loading a file through HFW; nothing else |
-| `src/shell.rs` | the layout: header, object list, viewport, panel, status bar |
+| `src/shell/` | the workspace's state and behaviour (`mod.rs`), and one file per region: `header.rs`, `sidebar.rs`, `plate_toolbar.rs`, `tool_rail.rs`, `preview_chrome.rs`, `menus.rs`, `footer.rs` |
 | `src/transform_panel.rs` | the numeric fields; a tiny text field of its own |
 | `src/viewport_view.rs` | the 3D panel; the only file that knows both GPUI and wgpu |
 | `crates/nextlayer-core` | the document: objects, placement, selection, undo |
@@ -270,7 +270,7 @@ it selects a part when you click the empty corner of its box.
 2. `crates/nextlayer-core/src/placement.rs` — the one transform, in 200 lines.
 3. `crates/nextlayer-core/src/document.rs` — objects, selection, commands, undo.
 4. `src/app.rs` — the only place that talks to the window system.
-5. `src/shell.rs` — the layout and the object list.
+5. `src/shell/mod.rs` — the state and what it does; the regions it draws are beside it.
 6. `crates/nextlayer-viewport/src/lib.rs` — the camera; `gizmo.rs` next door for
    the handles.
 7. `src/viewport_view.rs` — the GPU/UI seam: drawing, picking, dragging.

@@ -2511,3 +2511,38 @@ being public and depending on a git URL. OD-1 is the owner's decision and the ow
 
 **Verified.** `cargo metadata --no-deps` reports `AGPL-3.0-or-later` for all five packages;
 `git grep -L SPDX-License-Identifier -- '*.rs' '*.wgsl'` is empty; `wc -l README.md` is 80.
+
+## D86 — The shell is a directory, and one file draws one region
+
+WP-02 asks for `shell.rs` (4,478 lines when the work package was written; 5,088 by the time it was
+done) to become the modules the Qt application already has. It is too large a move to make in one
+session without losing a working window, so it goes in tranches; this is the first.
+
+- **What moved, verbatim: nothing was rewritten on the way.** Seven files, each drawn by the same
+  `Shell` methods, each opening with `use super::*;` so the code reads as it did in one file:
+  `header.rs`, `sidebar.rs`, `plate_toolbar.rs`, `tool_rail.rs`, `preview_chrome.rs`, `menus.rs`,
+  `footer.rs`. The child modules reach `Shell`'s fields because Rust's privacy is module *and
+  descendants* — no field became `pub`, and no wrapper type was invented to avoid one.
+- **What stayed in `mod.rs`, and why:** the struct and its constructors, the control-channel and
+  slice-panel wiring, the two preview sliders with their maths, `execute`, the preset-editor
+  accessors and the tests. The sliders are the next tranche (a `RangeSlider` with one set of
+  maths, F-07) and `execute` is the one after that (F-06); moving them now would mix a move with a
+  rewrite, and a move is the only thing this change is allowed to be.
+- **Tests did not move, and kept their names.** They stay in `mod.rs` beside the code they still
+  reach; `cargo test --workspace` prints the same 343 passed / 6 ignored before and after, and the
+  function names are byte-identical to the pre-split file. Moving each test beside its code is a
+  later tranche, where the diff can be read as a move.
+- **Visibility grew by `pub(super)` and nothing else.** That is what the split costs: `SplitMenu`,
+  `PlateListRow` and its fields, `chevron_pressed`, `split_entries` and `plate_list_rows` are now
+  visible to the sibling modules that use them. Nothing outside `shell` is public that was not
+  public before (`app.rs` still knows only `shell::Shell`).
+
+**Verified.** `cargo test --workspace` — 343 passed, 6 ignored, identical to `d7eab06`, and the
+test function names are byte-identical to the pre-split file. `tools/nl-cockpit shot` on the
+Benchy, Model mode, cursor parked with `hl.dsp.cursor.move({x=5,y=5})`: byte-identical before and
+after (`md5sum` `36eeb9f077695be63a557e7017a4d387` in both). Preview mode differs only in the
+measured slice time — three text bands, 309 pixels of 968,856, at rows 650–659 (legend
+`Prepare time`), 704–713 and 986–995 (footer), because a slice of the same model took 2962 ms on
+one run and 2991 ms on the other. `wc -l apps/nextlayer-desktop/src/shell/*.rs` — largest file
+2,694 lines (`mod.rs`), every region file under 620; 2,376 of the 5,088 lines moved out.
+

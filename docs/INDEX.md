@@ -90,20 +90,21 @@ D82 | A project holds every plate, its name and its lock | 2395
 D83 | The plates' furniture lies on the bed, as Qt's does | 2426
 D84 | Hygiene: no machine paths, a generated docs index, and CI | 2463
 D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2490
+D86 | The shell is a directory, and one file draws one region | 2515
 
 ## `docs/ARCHITECTURE.md`
 
 ARCHITECTURE:6 | Three projects
 ARCHITECTURE:19 | What is built (Stages 1–4B)
-ARCHITECTURE:70 | Data flow of one frame
-ARCHITECTURE:268 | Camera surface (Stage 3)
-ARCHITECTURE:289 | Coordinate system
-ARCHITECTURE:307 | Scene contents (Stage 2)
-ARCHITECTURE:318 | Planned direction (Stages 5+)
-ARCHITECTURE:343 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
-ARCHITECTURE:360 | Verification today
-ARCHITECTURE:387 | The look
-ARCHITECTURE:396 | Open questions
+ARCHITECTURE:78 | Data flow of one frame
+ARCHITECTURE:276 | Camera surface (Stage 3)
+ARCHITECTURE:297 | Coordinate system
+ARCHITECTURE:315 | Scene contents (Stage 2)
+ARCHITECTURE:326 | Planned direction (Stages 5+)
+ARCHITECTURE:351 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
+ARCHITECTURE:368 | Verification today
+ARCHITECTURE:395 | The look
+ARCHITECTURE:404 | Open questions
 
 ## `docs/DEVELOPMENT.md`
 

@@ -1,0 +1,618 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The popups that belong to the window: `File`, the split menus, the preset list.
+
+use super::*;
+
+/// The menus over the viewport, and the list under the plate selector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SplitMenu {
+    /// `Slice plate ▾`: this plate, or every plate.
+    Slice,
+    /// `Export G-code ▾`: write the file, or send it to the printer.
+    Export,
+    /// The selector's list: every plate, the active one marked. Qt's `plateList`, which is
+    /// what keeps fourteen plates down to one control on the bar.
+    PlateList,
+    /// `Plate options…`, opened from the bottom of that list the way Qt opens it: the things
+    /// done to a plate rather than to what is on it.
+    Plate,
+}
+
+/// A chevron press: open its menu, or shut it if it is already the one open.
+///
+/// One button cannot leave two menus open, and pressing the chevron that opened a menu is
+/// how it is expected to close again.
+pub(super) fn chevron_pressed(current: Option<SplitMenu>, wanted: SplitMenu) -> Option<SplitMenu> {
+    if current == Some(wanted) {
+        None
+    } else {
+        Some(wanted)
+    }
+}
+
+/// What a split menu offers: id, label, the hint beside it, and whether it can be pressed.
+///
+/// Qt's `sliceMenu` is `Slice plate` plus `Slice all plates` (disabled below two plates);
+/// its `exportMenu` is `Export G-code…` plus `Send to printer…`. The second entry of each is
+/// kept as a disabled row that names its reason, so the menu says what is missing instead of
+/// quietly offering less.
+pub(super) fn split_entries(
+    menu: SplitMenu,
+    plates: usize,
+    has_objects: bool,
+    running: bool,
+    can_save: bool,
+    locked: bool,
+) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+    match menu {
+        SplitMenu::Slice => vec![
+            (
+                "slice-plate",
+                "Slice plate",
+                "the active plate",
+                has_objects && !running,
+            ),
+            (
+                "slice-all",
+                "Slice all plates",
+                if plates > 1 {
+                    // Two words: "every plate, in order" came out elided as "every plate, i…".
+                    "every plate"
+                } else {
+                    "only one plate"
+                },
+                plates > 1 && has_objects && !running,
+            ),
+        ],
+        SplitMenu::Plate => {
+            // Qt's `plateMenuEntries`, in Qt's order (D81): rename, duplicate, lock, clear,
+            // rule, delete. `Delete plate` is refused at one plate, as Qt refuses it. The
+            // three rows the old menu carried (drop to bed, arrange, add) follow a rule of
+            // their own: they are plate actions too, but Qt keeps them on the rail and this
+            // menu is where this application has always offered them.
+            let rows = vec![
+                ("plate-rename", "Rename plate…", "", true),
+                ("plate-duplicate", "Duplicate plate", "keeps objects", true),
+                (
+                    "plate-lock",
+                    if locked { "Unlock plate" } else { "Lock plate" },
+                    "read-only",
+                    true,
+                ),
+                (
+                    "plate-clear",
+                    "Clear the plate",
+                    "keep it",
+                    has_objects && !locked,
+                ),
+                ("sep", "", "", false),
+                (
+                    "plate-delete",
+                    "Delete plate",
+                    if plates > 1 { "" } else { "only one plate" },
+                    plates > 1 && !locked,
+                ),
+                ("sep", "", "", false),
+                (
+                    "plate-drop",
+                    "Drop to bed",
+                    "the plate",
+                    has_objects && !locked,
+                ),
+                (
+                    "plate-arrange",
+                    "Arrange",
+                    "no overlap",
+                    has_objects && !locked,
+                ),
+                ("plate-add", "Add plate…", "same bed", true),
+            ];
+            rows
+        }
+        // The list is built from the document, not from these rows: it is one row per plate.
+        SplitMenu::PlateList => Vec::new(),
+        SplitMenu::Export => vec![
+            (
+                "export-file",
+                "Export G-code…",
+                "choose where to write it",
+                can_save,
+            ),
+            (
+                "export-send",
+                "Send to printer…",
+                "no printer host yet",
+                // Nothing to connect to yet: the brief puts print-host work after the core
+                // workflow (stage 7 item 7), and `docs/FEATURES.md` records it as excluded.
+                false,
+            ),
+        ],
+    }
+}
+
+impl Shell {
+    /// The `File` menu: the actions that act on the document rather than on the plate.
+    pub(super) fn file_popup(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let mut popup = div();
+        if !self.file_menu {
+            return popup;
+        }
+        let Some(anchor) = self.file_anchor.get() else {
+            return popup;
+        };
+        let theme_label = format!("Theme: {}", Theme::current(cx).scheme.label());
+        let items: Vec<(&'static str, String)> = vec![
+            ("file-open", "Open…".to_owned()),
+            ("file-save-project", "Save project…".to_owned()),
+            ("file-save-gcode", "Save G-code…".to_owned()),
+            ("file-theme", theme_label),
+            ("file-quit", "Quit".to_owned()),
+        ];
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(240.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        for (id, label) in items {
+            list = list.child(
+                div()
+                    .id(id)
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .items_center()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text))
+                    .hover(|style| style.bg(rgb(palette.surface_container)))
+                    .cursor_pointer()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.file_menu = false;
+                        match id {
+                            "file-open" => this.open_file_dialog(window, cx),
+                            "file-save-project" => {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_project_dialog(window, cx);
+                                });
+                            }
+                            "file-save-gcode" => {
+                                this.slice.update(cx, |slice, cx| {
+                                    slice.save_gcode_dialog(window, cx);
+                                });
+                            }
+                            "file-theme" => this.cycle_theme(cx),
+                            "file-quit" => cx.quit(),
+                            _ => {}
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
+    }
+}
+
+impl Shell {
+    /// The cell a menu's chevron reports its bounds into.
+    pub(super) fn menu_anchor(
+        &self,
+        menu: SplitMenu,
+    ) -> std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>> {
+        match menu {
+            SplitMenu::Slice => self.slice_anchor_menu.clone(),
+            SplitMenu::Export => self.export_anchor_menu.clone(),
+            // The list and the options menu both open under the selector: Qt anchors the
+            // options menu at the point the list was opened from, for the same reason.
+            SplitMenu::PlateList | SplitMenu::Plate => self.plate_anchor_menu.clone(),
+        }
+    }
+}
+
+impl Shell {
+    /// The menu under a split button's chevron.
+    ///
+    /// Entries are Qt's, with the ones this application cannot yet honour disabled rather
+    /// than absent: `Slice all plates` needs a second plate, and `Send to printer…` needs a
+    /// host this application has not got. A disabled row that names its reason is honest; a
+    /// missing row is a silent gap, and a working-looking row that does nothing is a lie.
+    pub(super) fn split_popup(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let mut popup = div();
+        let Some(menu) = self.split_menu else {
+            return popup;
+        };
+        let Some(anchor) = self.menu_anchor(menu).get() else {
+            return popup;
+        };
+        let (entries, rows) = {
+            let document = self.document.read(cx);
+            (
+                split_entries(
+                    menu,
+                    document.plates().len(),
+                    !document.objects().is_empty(),
+                    self.slice.read(cx).is_running(),
+                    self.slice.read(cx).result().is_some(),
+                    document.plate_locked(document.plate_id()),
+                ),
+                if menu == SplitMenu::PlateList {
+                    plate_list_rows(document)
+                } else {
+                    Vec::new()
+                },
+            )
+        };
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        // One row shape for both menus: label left, hint right, dimmed when it cannot be
+        // pressed. Building it twice would let the plate list drift from the other menus
+        // one padding at a time.
+        let menu_row = move |id: String,
+                             label: String,
+                             hint: String,
+                             enabled: bool,
+                             separator: bool|
+              -> gpui::Stateful<gpui::Div> {
+            let mut row = div()
+                .id(id)
+                .h(px(Metrics::ROW_HEIGHT))
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if enabled {
+                    palette.text
+                } else {
+                    palette.text_muted
+                }));
+            if separator {
+                row = row.mt(px(4.0)).border_t_1().border_color(rgb(palette.edge));
+            }
+            if enabled {
+                // The same hover in both menus: a row that lights up only in one of them
+                // reads as two different widgets.
+                row = row
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.surface_container)));
+            }
+            row.child(div().flex_none().child(label)).child(
+                // One line, elided: a hint that wraps turns a row of three words into a
+                // paragraph and pushes the row below it out of the menu.
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_align(gpui::TextAlign::Right)
+                    .text_size(px(TypeScale::SMALL - 3.0))
+                    .text_color(rgb(palette.text_muted))
+                    .child(hint),
+            )
+        };
+        for row in rows {
+            let id = match row.plate {
+                Some(plate) => format!("plate-go-{}", plate.get()),
+                None => "plate-options".to_owned(),
+            };
+            // A tick on the active plate, and the same width of space on the others so the
+            // names stay in one column.
+            let label = if row.active {
+                format!("✓ {}", row.label)
+            } else {
+                format!("   {}", row.label)
+            };
+            let element = menu_row(id, label, row.hint.to_owned(), true, row.separator);
+            list = list.child(match row.plate {
+                Some(plate) => {
+                    element.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.split_menu = None;
+                        this.select_plate(plate, cx);
+                        cx.notify();
+                    }))
+                }
+                None => element.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.split_menu = Some(SplitMenu::Plate);
+                    cx.notify();
+                })),
+            });
+        }
+        for (id, label, hint, enabled) in entries {
+            list = list.child(
+                menu_row(
+                    id.to_owned(),
+                    label.to_owned(),
+                    hint.to_owned(),
+                    enabled,
+                    false,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if !enabled {
+                        return;
+                    }
+                    this.split_menu = None;
+                    match id {
+                        "slice-plate" => {
+                            this.slice.update(cx, |slice, cx| slice.start(cx));
+                        }
+                        "slice-all" => {
+                            this.slice.update(cx, |slice, cx| slice.start_all(cx));
+                        }
+                        "plate-drop" => {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.place_on_bed(cx));
+                        }
+                        "plate-arrange" => {
+                            this.document.update(cx, |document, cx| {
+                                document.arrange_all();
+                                cx.notify();
+                            });
+                        }
+                        "plate-add" => {
+                            this.add_plate(cx);
+                        }
+                        "plate-rename" => {
+                            this.open_rename_prompt(cx);
+                        }
+                        "plate-duplicate" => {
+                            let active = this.document.read(cx).plate_id();
+                            let copied = this.document.update(cx, |document, cx| {
+                                let copied = document.duplicate_plate(active);
+                                if copied.is_some() {
+                                    cx.notify();
+                                }
+                                copied
+                            });
+                            match copied {
+                                Some(id) => {
+                                    this.select_plate(id, cx);
+                                    this.notice = Some("duplicated the plate".to_string());
+                                }
+                                None => {
+                                    this.notice = Some("could not duplicate the plate".to_string())
+                                }
+                            }
+                        }
+                        "plate-lock" => {
+                            let (plate, locked) = {
+                                let document = this.document.read(cx);
+                                (
+                                    document.plate_id(),
+                                    document.plate_locked(document.plate_id()),
+                                )
+                            };
+                            let changed = this.document.update(cx, |document, cx| {
+                                let changed = document.set_plate_locked(plate, !locked);
+                                if changed {
+                                    cx.notify();
+                                }
+                                changed
+                            });
+                            if changed {
+                                this.notice = Some(if locked {
+                                    "plate unlocked".to_string()
+                                } else {
+                                    "plate locked: it is read-only now".to_string()
+                                });
+                            }
+                        }
+                        "plate-clear" => {
+                            let active = this.document.read(cx).plate_id();
+                            let cleared = this.document.update(cx, |document, cx| {
+                                let cleared = document.clear_plate(active);
+                                if cleared > 0 {
+                                    cx.notify();
+                                }
+                                cleared
+                            });
+                            if cleared > 0 {
+                                this.preview.update(cx, |preview, cx| {
+                                    preview.clear();
+                                    cx.notify();
+                                });
+                                this.notice = Some(format!(
+                                    "cleared the plate: {cleared} object{}",
+                                    if cleared == 1 { "" } else { "s" }
+                                ));
+                            } else {
+                                this.notice =
+                                    Some("nothing to clear, or the plate is locked".to_string());
+                            }
+                        }
+                        "plate-delete" => {
+                            let active = this.document.read(cx).plate_id();
+                            let removed = this.document.update(cx, |document, cx| {
+                                let removed = document.remove_plate(active);
+                                if removed {
+                                    cx.notify();
+                                }
+                                removed
+                            });
+                            if removed {
+                                let now = this.document.read(cx).plate_id();
+                                this.select_plate(now, cx);
+                                this.notice = Some("deleted the plate".to_string());
+                            } else {
+                                this.notice = Some(
+                                    "cannot delete: the plate is locked or it is the last one"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                        "export-file" => {
+                            this.slice.update(cx, |slice, cx| {
+                                slice.save_gcode_dialog(window, cx);
+                            });
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
+    }
+}
+
+impl Shell {
+    /// One half of a split button: the action, or the chevron that opens its menu.
+    ///
+    /// Qt's `SplitButton` is one pill with a divider and two hit areas. The chevron reports
+    /// its own bounds so the menu lands under it rather than in a corner of the window.
+    pub(super) fn split_half(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        menu: Option<SplitMenu>,
+        colour: u32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let anchor = menu.map(|menu| self.menu_anchor(menu));
+        let open = self.split_menu == menu && menu.is_some();
+        div()
+            .id(id)
+            .flex_none()
+            .h(px(Metrics::ROW_HEIGHT))
+            .px(px(if menu.is_some() { 8.0 } else { 12.0 }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .text_size(px(TypeScale::CAPTION))
+            .text_color(rgb(colour))
+            .when(open, |half| half.bg(rgb(palette.surface_container)))
+            .when(enabled, |half| {
+                half.cursor_pointer()
+                    .hover(|style| style.bg(rgb(palette.surface_container)))
+            })
+            .child(label)
+            .when_some(menu, |half, menu| {
+                let report = anchor.clone();
+                half.child(
+                    gpui::canvas(
+                        move |bounds, _window, _cx| {
+                            if let Some(cell) = report.as_ref() {
+                                cell.set(Some(bounds));
+                            }
+                        },
+                        |_bounds, _prepared, _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.file_menu = false;
+                    this.split_menu = chevron_pressed(this.split_menu, menu);
+                    cx.notify();
+                }))
+            })
+    }
+}
+
+impl Shell {
+    /// The preset list a click opened, drawn at window level under the row it belongs to.
+    ///
+    /// `deferred` + `anchored` is GPUI's popover machinery: the list escapes its panel's
+    /// bounds and lands under the row, and `snap_to_window` keeps it inside the window when
+    /// the row is near the bottom.
+    pub(super) fn preset_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let open = self.slice.read(cx).open_menu();
+        let mut popup = div();
+        let Some(menu) = open else {
+            return popup;
+        };
+        let Some(anchor) = menu.anchor else {
+            return popup;
+        };
+        let kind = menu.kind;
+        let current = menu.current.clone();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        for name in menu.names {
+            let selected = name == current;
+            let target = name.clone();
+            list = list.child(
+                div()
+                    .id(format!("preset-option-{}-{target}", kind as usize))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(10.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if selected {
+                        palette.primary
+                    } else {
+                        palette.text
+                    }))
+                    .bg(rgb(if selected {
+                        palette.surface_container
+                    } else {
+                        palette.surface_high
+                    }))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(name.clone()),
+                    )
+                    .child(if selected {
+                        icons::icon("check", 16.0, palette.primary).into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.slice
+                            .update(cx, |slice, cx| slice.choose_preset(kind, &target, cx));
+                        cx.notify();
+                    })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
+    }
+}

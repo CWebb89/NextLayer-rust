@@ -1,0 +1,565 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! What floats over the preview: the legend, the G-code window, the view buttons.
+
+use super::*;
+
+impl Shell {
+    /// A duration as a legend prints it: `3h25m`, `44m12s`, `7s` — no spaces, because the
+    /// time column is narrow (`PreviewLegend.qml`'s own `clock`).
+    pub(super) fn clock(seconds: f64) -> String {
+        let total = seconds.max(0.0).round() as u64;
+        let (hours, minutes, secs) = (total / 3600, (total % 3600) / 60, total % 60);
+        if hours > 0 {
+            format!("{hours}h{minutes}m")
+        } else if minutes > 0 {
+            format!("{minutes}m{secs}s")
+        } else {
+            format!("{secs}s")
+        }
+    }
+}
+
+impl Shell {
+    /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
+    pub(super) fn legend_length(mm: f64) -> String {
+        if mm < 1000.0 {
+            format!("{mm:.0}mm")
+        } else {
+            format!("{:.2}m", mm / 1000.0)
+        }
+    }
+}
+
+impl Shell {
+    /// A mass as the legend's usage column prints it: `818mg` under a gram, `1.24g` over.
+    pub(super) fn legend_mass(grams: f64) -> String {
+        if grams < 1.0 {
+            format!("{:.0}mg", grams * 1000.0)
+        } else {
+            format!("{grams:.2}g")
+        }
+    }
+}
+
+impl Shell {
+    /// The preview legend: Qt's right-hand column card over the toolpath (D75).
+    ///
+    /// Rows are the line types this slice actually printed, with what each one contributes;
+    /// a press hides that role and the viewport rebuilds its beads without it. The totals
+    /// are the same numbers the footer's cost line is made from, so the card and the footer
+    /// cannot disagree.
+    pub(super) fn preview_legend(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let preview = self.preview.read(cx);
+        let slice = self.slice.read(cx);
+        let collapsed = self.legend_collapsed;
+        let stats = preview.role_stats();
+        let density = slice.filament_density();
+        // The share is of the filament each line type lays down: the legend's own volumes,
+        // which are what is on screen, rather than the G-code's estimate of the same thing.
+        let total_mass: f64 = stats
+            .iter()
+            .map(|entry| entry.volume_mm3 / 1000.0 * density.unwrap_or(0.0))
+            .sum();
+        let total_length: f64 = stats.iter().map(|entry| entry.length_mm).sum();
+        // The same arithmetic the footer's cost line uses, from the same result: one number,
+        // one place it is computed.
+        let total_grams = slice
+            .result()
+            .and_then(|result| slice.filament_grams(result));
+        let (filament_mm, seconds, elapsed_ms) = slice
+            .result()
+            .map(|result| (result.filament_mm, result.est_seconds, result.elapsed_ms))
+            .unwrap_or((0.0, 0.0, 0.0));
+
+        let caption = |text: String, colour: u32, bold: bool| {
+            let cell = div()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(colour))
+                .child(text);
+            if bold {
+                cell.font_weight(gpui::FontWeight::BOLD)
+            } else {
+                cell
+            }
+        };
+
+        let mut card = div()
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .text_size(px(TypeScale::CAPTION));
+
+        // Header: `</>`, the view type, and the chevron that folds the card away. The combo
+        // has one entry — the toolpath has no speed/flow bands yet — so it is a label, not a
+        // control that opens a list of one (D75).
+        card = card.child(
+            div()
+                .id("legend-header")
+                .h(px(Metrics::ROW_HEIGHT))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.legend_collapsed = !this.legend_collapsed;
+                    cx.notify();
+                }))
+                .child(caption("</>".to_string(), palette.text_muted, false))
+                .child(div().flex_1().child(caption(
+                    "Feature type".to_string(),
+                    palette.text,
+                    false,
+                )))
+                .child(caption(
+                    if collapsed {
+                        "▸".to_string()
+                    } else {
+                        "▾".to_string()
+                    },
+                    palette.text_dim,
+                    false,
+                )),
+        );
+
+        if !collapsed {
+            // Column headings, as Qt prints them: line type, share, usage.
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pb(px(2.0))
+                    .border_b_1()
+                    .border_color(rgb(palette.edge))
+                    .child(div().flex_1().child(caption(
+                        "Line type".to_string(),
+                        palette.text_muted,
+                        true,
+                    )))
+                    .child(
+                        div()
+                            .w(px(44.0))
+                            .text_align(gpui::TextAlign::Right)
+                            .child(caption("%".to_string(), palette.text_muted, true)),
+                    )
+                    .child(
+                        div()
+                            .w(px(Self::USAGE_WIDTH))
+                            .whitespace_nowrap()
+                            .text_align(gpui::TextAlign::Right)
+                            .child(caption("Usage".to_string(), palette.text_muted, true)),
+                    ),
+            );
+
+            for entry in &stats {
+                let colour = nextlayer_render::scene::role_color(entry.role);
+                let rgb_colour = ((colour[0] * 255.0) as u32) << 16
+                    | ((colour[1] * 255.0) as u32) << 8
+                    | ((colour[2] * 255.0) as u32);
+                let grams = entry.volume_mm3 / 1000.0 * density.unwrap_or(0.0);
+                let share = if total_mass > 0.0 {
+                    grams / total_mass * 100.0
+                } else if total_length > 0.0 {
+                    entry.length_mm / total_length * 100.0
+                } else {
+                    0.0
+                };
+                let usage = if density.is_some() {
+                    format!(
+                        "{} {}",
+                        Self::legend_length(entry.length_mm),
+                        Self::legend_mass(grams)
+                    )
+                } else {
+                    Self::legend_length(entry.length_mm)
+                };
+                let role = entry.role;
+                let label = role.label();
+                card =
+                    card.child(
+                        div()
+                            .id(format!("legend-role-{}", role.index()))
+                            .h(px(Metrics::ROW_HEIGHT))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .opacity(if entry.visible { 1.0 } else { 0.42 })
+                            .hover(|style| style.bg(rgb(palette.surface_high)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                let hidden = !this.preview.read(cx).role_visible(role);
+                                this.preview.update(cx, |preview, cx| {
+                                    preview.set_role_visible(role, hidden);
+                                    cx.notify();
+                                });
+                                cx.notify();
+                            }))
+                            .child(div().flex_none().w(px(8.0)).h(px(8.0)).rounded(px(2.0)).bg(
+                                rgb(if entry.visible {
+                                    rgb_colour
+                                } else {
+                                    palette.text_muted
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(if entry.visible {
+                                        palette.text
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(44.0))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(format!("{share:.1}%")),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(Self::USAGE_WIDTH))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(usage),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(TypeScale::CAPTION))
+                                    .text_align(gpui::TextAlign::Center)
+                                    .text_color(rgb(if entry.visible {
+                                        palette.primary
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(if entry.visible { "◉" } else { "○" }),
+                            ),
+                    );
+            }
+
+            // The totals, in Qt's rows. Cost is a dash because this application has no price
+            // for a material; prepare time is the slice's own elapsed time, not a constant.
+            card = card.child(
+                div()
+                    .pt(px(4.0))
+                    .border_t_1()
+                    .border_color(rgb(palette.edge))
+                    .child(caption(
+                        "Total estimation".to_string(),
+                        palette.text_dim,
+                        true,
+                    )),
+            );
+            let rows = [
+                (
+                    "Total filament",
+                    match total_grams {
+                        Some(grams) => format!("{:.2} m   {grams:.2} g", filament_mm / 1000.0),
+                        None => format!("{:.2} m", filament_mm / 1000.0),
+                    },
+                ),
+                ("Cost", "—".to_string()),
+                ("Prepare time", format!("{elapsed_ms:.0} ms")),
+                ("Model printing time", Self::clock(seconds)),
+                ("Total time", Self::clock(seconds + elapsed_ms / 1000.0)),
+            ];
+            for (label, value) in rows {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().flex_1().child(caption(
+                            label.to_string(),
+                            palette.text_dim,
+                            false,
+                        )))
+                        .child(caption(value, palette.text, true)),
+                );
+            }
+        }
+
+        card
+    }
+}
+
+impl Shell {
+    /// The preview's G-code window: Qt's 330 px card with numbered monospace lines and the
+    /// line that starts the layer the model is cut at, boxed (D78).
+    ///
+    /// The text is the file the verifier accepted — the same bytes a save writes — and the
+    /// box marks the `;LAYER_CHANGE` that begins the cut layer. HFW's result carries no
+    /// move→line table, so "the line for this move" is not available; the layer's own marker
+    /// is, and pretending otherwise would be a highlight with no source.
+    pub(super) fn preview_gcode_window(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let slice = self.slice.read(cx);
+        let layer = self.preview.read(cx).last_layer();
+        let marker = slice.layer_line(layer);
+        let collapsed = self.gcode_collapsed;
+        // Six lines: the marker and what follows it. A taller window pushed the card into the
+        // camera cluster below, which a capture showed clipping it.
+        let lines = 6;
+        let from = marker.map(|line| line.saturating_sub(1)).unwrap_or(0);
+        let numbered = slice.gcode_lines(from, lines);
+        let total = slice.gcode_line_count();
+        let mut card = div()
+            .id("gcode-window")
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(8.0));
+        card = card.child(
+            div()
+                .id("gcode-header")
+                .h(px(28.0))
+                .px(px(12.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.gcode_collapsed = !this.gcode_collapsed;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_muted))
+                        .child("</>"),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(TypeScale::CAPTION))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(palette.text))
+                        .child("G-code"),
+                )
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .child(if collapsed { "▸" } else { "▾" }),
+                ),
+        );
+        if !collapsed {
+            card = card.child(div().px(px(12.0)).pt(px(4.0)).flex().flex_col().children(
+                numbered.into_iter().map(|(number, line)| {
+                    let is_marker = marker == Some(number - 1);
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .when(is_marker, |row| {
+                            row.px(px(4.0))
+                                .rounded(px(2.0))
+                                .border_1()
+                                .border_color(rgb(palette.edge_strong))
+                        })
+                        .child(
+                            div()
+                                .w(px(52.0))
+                                .text_align(gpui::TextAlign::Right)
+                                .text_size(px(TypeScale::CAPTION - 2.0))
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!("{number}")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .text_size(px(TypeScale::CAPTION - 2.0))
+                                .text_color(rgb(if is_marker {
+                                    palette.primary
+                                } else {
+                                    palette.text_dim
+                                }))
+                                .child(line.to_owned()),
+                        )
+                }),
+            ));
+            card = card.child(
+                div()
+                    .px(px(12.0))
+                    .pt(px(4.0))
+                    .text_size(px(TypeScale::CAPTION - 3.0))
+                    .text_color(rgb(palette.text_muted))
+                    .child(match marker {
+                        Some(line) => format!("layer {} · line {} of {total}", layer + 1, line + 1),
+                        None => "no layer marker".to_string(),
+                    }),
+            );
+        }
+        card
+    }
+}
+
+impl Shell {
+    /// Qt's `rightStack`: the legend and the G-code window stacked in one column at the
+    /// viewport's right edge, clear of the layer slider and of the camera cluster (D75–D78).
+    ///
+    /// One column rather than two absolutes: the second card used to be placed against the
+    /// window's bottom and disappeared behind the first, which is what a capture showed.
+    pub(super) fn preview_right_column(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .absolute()
+            .right(px(Self::SLIDER_WIDTH + 12.0))
+            .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
+            // Clear of the camera cluster at the bottom-right, which owns that corner.
+            .bottom(px(130.0))
+            .w(relative(0.46))
+            .max_w(px(430.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(self.preview_legend(cx))
+            .child(self.preview_gcode_window(cx))
+    }
+}
+
+impl Shell {
+    pub(super) fn view_buttons(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let viewport = self.viewport.read(cx);
+        let current = viewport.preset();
+        let orthographic = viewport.projection_mode() == Projection::Orthographic;
+        let mut cluster = div()
+            .absolute()
+            .right(px(12.0))
+            .bottom(px(12.0))
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap(px(6.0));
+
+        let mut row: Vec<gpui::AnyElement> = Vec::new();
+        for preset in ViewPreset::ALL {
+            let active = current == Some(preset);
+            row.push(
+                div()
+                    .id(format!("view-{}", preset.label()))
+                    .flex_none()
+                    .w(px(58.0))
+                    .h(px(34.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgb(if active {
+                        palette.primary
+                    } else {
+                        palette.surface_high
+                    }))
+                    .border_1()
+                    .border_color(rgb(palette.edge))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if active {
+                        palette.on_primary
+                    } else {
+                        palette.text_dim
+                    }))
+                    .cursor_pointer()
+                    .child(preset.label())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.viewport
+                            .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
+                    }))
+                    .into_any_element(),
+            );
+            if row.len() == 4 {
+                cluster = cluster.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0))
+                        .children(std::mem::take(&mut row)),
+                );
+            }
+        }
+        if !row.is_empty() {
+            cluster = cluster.child(div().flex().flex_row().gap(px(6.0)).children(row));
+        }
+
+        cluster.child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("view-projection")
+                        .flex_none()
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(rgb(palette.surface_high))
+                        .border_1()
+                        .border_color(rgb(palette.edge))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .cursor_pointer()
+                        .child(if orthographic { "Ortho" } else { "Persp" })
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.flip_projection(cx));
+                        })),
+                )
+                .child(
+                    div()
+                        .id("view-fit")
+                        .flex_none()
+                        .h(px(32.0))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(rgb(palette.surface_high))
+                        .border_1()
+                        .border_color(rgb(palette.edge))
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .cursor_pointer()
+                        .child("Fit")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.frame_all(cx));
+                        })),
+                ),
+        )
+    }
+}
