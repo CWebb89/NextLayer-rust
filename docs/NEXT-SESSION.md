@@ -15,9 +15,26 @@ that makes HFW worse than libslic3r and say what it cost.
   tree clean. D113's bead (rounded rectangle in ten points, flat foot, mitre stretched by `1/cos(θ/2)`,
   the reference's light rig) and D114's pin bump are both committed.
 
-## The one piece of work: a thin wall gets as many beads as fit, and no loop on a strip with no room
+## DONE since this brief was written: the loop with no room
 
-This is the first place HFW loses to libslic3r, measured in D114:
+HFW `4a22916` is the pin and it does what this brief asked: a loop whose two sides are closer than an
+eighth of its bead is not emitted, its strip goes to the gap pass, and the hull's 2.0 mm wall gets five
+centre lines where PrusaSlicer puts five (measured in D115 and HFW `docs/BUGS.md`). Leave that alone.
+
+## The one piece of work now: a wall *between* whole-bead widths, where the ladder cannot re-space
+
+The ladder's offsets are fixed at `0.5 w + k·w`, so a 1.4 mm wall gets two loops where three beads fit
+and covers 14 % more than the wall holds. libslic3r chooses the count from the measured thickness and
+spreads the beads. HFW already has the generator that does that — `Mode::Field`, beads traced from a
+distance field, variable width — and it covers every bar from 0.46 to 2.4 mm within 1 %
+(`crates/walls/tests/field_beads.rs`, `what_each_mode_covers_on_a_bar`).
+
+So: make `Mode::Field` the engine's wall mode (it is `Mode::Hfw` today, `crates/engine/src/lib.rs`),
+measure what that does to slice time (it scales with the area under the layer, not the boundary — the
+Benchy is the test) and to the preview, and fix what it gets wrong: it over-covers a 1.0 mm bar (45.10
+mm² against 40.00).
+
+The measurement it replaces, kept for the record:
 
 | | a 2.0 mm wall, three perimeters requested |
 | --- | --- |
