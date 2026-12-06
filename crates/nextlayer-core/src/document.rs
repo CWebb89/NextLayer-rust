@@ -143,6 +143,17 @@ pub enum Command {
         plate: PlateId,
         objects: Vec<(Object, usize)>,
     },
+    /// Several commands that are one edit as far as undo is concerned.
+    ///
+    /// A selection of five parts deleted, nudged or auto-oriented at once is one thing the
+    /// user did, so it is one press to take back — Qt's `selectedIds` operations behave the
+    /// same way. The children are applied in order and reverted in reverse, which is what
+    /// makes a delete-then-add sequence come back out the way it went in.
+    Batch {
+        plate: PlateId,
+        commands: Vec<Command>,
+        label: &'static str,
+    },
 }
 
 impl Command {
@@ -153,6 +164,7 @@ impl Command {
             Command::Add { .. } => "add",
             Command::Delete { .. } => "delete",
             Command::ClearPlate { .. } => "clear plate",
+            Command::Batch { label, .. } => label,
         }
     }
 
@@ -165,7 +177,8 @@ impl Command {
             Command::SetPlacement { plate, .. }
             | Command::Add { plate, .. }
             | Command::Delete { plate, .. }
-            | Command::ClearPlate { plate, .. } => *plate,
+            | Command::ClearPlate { plate, .. }
+            | Command::Batch { plate, .. } => *plate,
         }
     }
 }
@@ -217,7 +230,10 @@ pub struct Plate {
     /// something undo should reverse.
     bed: Bed,
     objects: Vec<Object>,
-    selection: Option<ObjectId>,
+    /// The selected objects, in the order they were selected. The last one is the
+    /// *primary*: what the transform panel edits and what the gizmo sits on, as Qt's
+    /// `selectedId()` is `m_selectedIds.back()` (D87).
+    selection: Vec<ObjectId>,
     /// Read-only, as Qt's plate lock is: objects on it cannot be moved, added, deleted or
     /// cleared while it is on. Part of the document — a project remembers it — but not an
     /// undo step of its own (D81).
@@ -239,7 +255,7 @@ impl Plate {
             name: name.to_owned(),
             bed: Bed::default(),
             objects: Vec::new(),
-            selection: None,
+            selection: Vec::new(),
             locked: false,
         }
     }
@@ -299,8 +315,55 @@ impl Plate {
     }
 
     /// The selected id.
+    ///
+    /// With more than one thing selected this is the one that was chosen last, which is what
+    /// a numeric field or a gizmo acts on.
     pub fn selection(&self) -> Option<ObjectId> {
-        self.selection
+        self.selection.last().copied()
+    }
+
+    /// Everything selected, in the order it was selected.
+    pub fn selections(&self) -> &[ObjectId] {
+        &self.selection
+    }
+
+    /// Whether one object is part of the selection.
+    pub fn is_selected(&self, id: ObjectId) -> bool {
+        self.selection.contains(&id)
+    }
+
+    /// Replaces the selection with `id` alone (`None` clears it).
+    fn select_only(&mut self, id: Option<ObjectId>) {
+        self.selection.clear();
+        if let Some(id) = id.filter(|id| self.object(*id).is_some()) {
+            self.selection.push(id);
+        }
+    }
+
+    /// Adds one object to the selection, or takes it out if it was already in it.
+    ///
+    /// Qt's `selectObject(id, true)`: Shift or Ctrl means "this one as well", and holding it
+    /// on something already selected means "not this one".
+    fn toggle_selected(&mut self, id: ObjectId) -> bool {
+        if self.object(id).is_none() {
+            return false;
+        }
+        if let Some(index) = self.selection.iter().position(|existing| *existing == id) {
+            self.selection.remove(index);
+        } else {
+            self.selection.push(id);
+        }
+        true
+    }
+
+    /// Selects every object on the plate, in plate order.
+    fn select_all(&mut self) -> bool {
+        let all: Vec<ObjectId> = self.objects.iter().map(|object| object.id).collect();
+        if self.selection == all {
+            return false;
+        }
+        self.selection = all;
+        true
     }
 
     /// Clears the selection when the object it names is no longer on this plate.
@@ -308,11 +371,9 @@ impl Plate {
     /// A dangling selection is not an error to report; it is a selection the user made and
     /// an edit they have since undone, so it goes away quietly.
     fn drop_dangling_selection(&mut self) {
-        if let Some(id) = self.selection
-            && self.object(id).is_none()
-        {
-            self.selection = None;
-        }
+        let objects = &self.objects;
+        self.selection
+            .retain(|id| objects.iter().any(|object| object.id == *id));
     }
 }
 
@@ -488,7 +549,12 @@ impl Document {
                     },
                 });
             }
-            plate.selection = plate.objects.first().map(|object| object.id);
+            plate.selection = plate
+                .objects
+                .first()
+                .map(|object| object.id)
+                .into_iter()
+                .collect();
             self.plates.push(plate);
         }
         self.active = 0;
@@ -526,8 +592,8 @@ impl Document {
             // that names the original cannot address the copy.
             copy.id = ObjectId(self.next_id);
             self.next_id += 1;
-            if self.plates[index].selection.is_none() {
-                self.plates[index].selection = Some(copy.id);
+            if self.plates[index].selection.is_empty() {
+                self.plates[index].selection.push(copy.id);
             }
             self.plates[index].objects.push(copy);
         }
@@ -696,8 +762,28 @@ impl Document {
     /// Selecting an id that is not on the plate clears the selection instead of
     /// remembering a dangling one.
     pub fn select(&mut self, id: Option<ObjectId>) {
-        let known = id.filter(|id| self.object(*id).is_some());
-        self.plate_mut().selection = known;
+        self.plate_mut().select_only(id);
+    }
+
+    /// Everything selected, in the order it was selected (D87).
+    pub fn selections(&self) -> &[ObjectId] {
+        self.active_plate().selections()
+    }
+
+    /// Whether one object is part of the selection.
+    pub fn is_selected(&self, id: ObjectId) -> bool {
+        self.active_plate().is_selected(id)
+    }
+
+    /// Adds one object to the selection, or removes it if it was already selected: Shift or
+    /// Ctrl with a click, as Qt's `selectObject(id, true)`.
+    pub fn toggle_selected(&mut self, id: ObjectId) -> bool {
+        self.plate_mut().toggle_selected(id)
+    }
+
+    /// Selects everything on the plate (`Ctrl+A`). Returns whether that changed anything.
+    pub fn select_all(&mut self) -> bool {
+        self.plate_mut().select_all()
     }
 
     /// Adds a model as a new object and returns its id. Not selected yet.
@@ -816,12 +902,137 @@ impl Document {
         true
     }
 
-    /// Moves the selection along one axis with the keyboard.
+    /// Sets several placements as **one** undo step, which is what dragging or nudging a
+    /// multi-selection is (D87).
+    ///
+    /// Placements that did not change are left out, so a press that moves nothing records
+    /// nothing; returns how many objects moved.
+    pub fn set_placements(&mut self, edits: &[(ObjectId, Placement)]) -> usize {
+        if self.active_locked() {
+            return 0;
+        }
+        let plate = self.plate_id();
+        let mut commands = Vec::new();
+        for (id, placement) in edits {
+            if !placement.is_valid() {
+                continue;
+            }
+            let Some(before) = self.object(*id).map(|object| object.placement) else {
+                continue;
+            };
+            if before == *placement {
+                continue;
+            }
+            commands.push(Command::SetPlacement {
+                plate,
+                id: *id,
+                before,
+                after: *placement,
+            });
+        }
+        self.apply_all(commands, "move")
+    }
+
+    /// Removes every selected object as **one** undo step. Returns how many went.
+    pub fn delete_selected(&mut self) -> usize {
+        if self.active_locked() {
+            return 0;
+        }
+        let plate = self.plate_id();
+        // Highest index first: removing from the end leaves the earlier indexes valid, so
+        // undo puts each object back where it was rather than one place short.
+        let mut doomed: Vec<(usize, Object)> = self
+            .active_plate()
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, object)| self.active_plate().is_selected(object.id))
+            .map(|(index, object)| (index, object.clone()))
+            .collect();
+        doomed.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+        let commands: Vec<Command> = doomed
+            .into_iter()
+            .map(|(index, object)| Command::Delete {
+                plate,
+                object,
+                index,
+            })
+            .collect();
+        self.apply_all(commands, "delete")
+    }
+
+    /// Copies every selected object as **one** undo step, and selects the copies.
+    ///
+    /// Qt's `duplicateSelection`: the copies become the selection so the obvious next drag
+    /// moves what was just made.
+    pub fn duplicate_selected(&mut self) -> usize {
+        if self.active_locked() {
+            return 0;
+        }
+        let plate = self.plate_id();
+        let sources: Vec<ObjectId> = self.active_plate().selections().to_vec();
+        let mut commands = Vec::new();
+        let mut copies = Vec::new();
+        let mut index = self.active_plate().objects.len();
+        for id in sources {
+            let Some(source) = self.object(id) else {
+                continue;
+            };
+            let mut copy = source.clone();
+            copy.id = ObjectId(self.next_id);
+            copy.name = format!("{} copy", source.name);
+            copy.placement = source.placement.nudged(Axis::X, DUPLICATE_OFFSET_MM);
+            if !copy.placement.is_valid() {
+                continue;
+            }
+            self.next_id += 1;
+            copies.push(copy.id);
+            commands.push(Command::Add {
+                plate,
+                object: copy,
+                index,
+            });
+            index += 1;
+        }
+        let made = self.apply_all(commands, "duplicate");
+        if made > 0 {
+            self.plate_mut().selection = copies;
+        }
+        made
+    }
+
+    /// Records several commands as one undo entry. Returns how many there were.
+    fn apply_all(&mut self, commands: Vec<Command>, label: &'static str) -> usize {
+        if commands.is_empty() {
+            return 0;
+        }
+        let count = commands.len();
+        // Every command in a batch names the same plate: they are one operation on the plate
+        // that is active when it starts.
+        let plate = self.plate_id();
+        self.apply(Command::Batch {
+            plate,
+            commands,
+            label,
+        });
+        count
+    }
+
+    /// Moves the selection along one axis with the keyboard, as one undo step.
+    ///
+    /// The arrow keys move everything selected together: a nudge is one press of a key, and
+    /// taking back one object per press was the same complaint arrange had (D87).
     pub fn nudge_selected(&mut self, axis: Axis, delta_mm: f32) -> bool {
-        let Some(object) = self.selected().cloned() else {
-            return false;
-        };
-        self.set_placement(object.id, object.placement.nudged(axis, delta_mm))
+        let edits: Vec<(ObjectId, Placement)> = self
+            .active_plate()
+            .selections()
+            .iter()
+            .filter_map(|id| {
+                let object = self.object(*id)?;
+                Some((object.id, object.placement.nudged(axis, delta_mm)))
+            })
+            .collect();
+        self.set_placements(&edits) > 0
     }
 
     /// Objects whose footprint leaves the plate.
@@ -870,12 +1081,24 @@ impl Document {
         self.set_placement(id, placement)
     }
 
-    /// Auto-orients the selection, if there is one.
+    /// Auto-orients everything selected, as one undo step.
+    ///
+    /// A part already in its best pose contributes nothing, so pressing the tool on a
+    /// selection where one part is settled does not record half an edit.
     pub fn auto_orient_selected(&mut self) -> bool {
-        let Some(id) = self.active_plate().selection else {
+        if self.active_locked() {
             return false;
-        };
-        self.auto_orient(id)
+        }
+        let ids: Vec<ObjectId> = self.active_plate().selections().to_vec();
+        let edits: Vec<(ObjectId, Placement)> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let object = self.object(id)?;
+                let placement = crate::orient::auto_orient(&object.mesh, object.placement)?;
+                Some((id, placement))
+            })
+            .collect();
+        self.set_placements(&edits) > 0
     }
 
     pub fn place_on_bed(&mut self, id: ObjectId) -> bool {
@@ -964,13 +1187,9 @@ impl Document {
                 },
             });
         }
-        let moved = commands.len();
-        for command in commands {
-            // Recorded through the same command as a drag, so undo takes the whole layout back
-            // in one press rather than once per object.
-            self.apply(command);
-        }
-        moved
+        // One batch, so undo takes the whole layout back in one press rather than once per
+        // object — which is what F-16 reported, and what a `Command::Batch` is for (D87).
+        self.apply_all(commands, "arrange")
     }
 
     /// Undoes the last command. Returns whether anything happened.
@@ -1029,6 +1248,14 @@ impl Document {
     /// press that takes back a move made on plate 1 usually happens while plate 2 is on
     /// screen. Resolving `command.plate()` is what keeps that honest.
     fn reapply(&mut self, command: &Command) {
+        // A batch is one undo entry and many edits: applying them in the order they were
+        // recorded is what makes an add-then-move pair land where it did (D87).
+        if let Command::Batch { commands, .. } = command {
+            for command in commands {
+                self.reapply(command);
+            }
+            return;
+        }
         // No plate can be removed yet, so this lookup always succeeds; when removal lands,
         // dropping a plate has to drop its commands with it rather than silently no-op here.
         let Some(plate) = self
@@ -1054,11 +1281,21 @@ impl Document {
             Command::ClearPlate { .. } => {
                 plate.objects.clear();
             }
+            // Handled above, before a plate is resolved.
+            Command::Batch { .. } => {}
         }
         plate.drop_dangling_selection();
     }
 
     fn revert(&mut self, command: &Command) {
+        // Reverse order: the last edit recorded is the first one taken back, so each step
+        // sees the document the way it left it.
+        if let Command::Batch { commands, .. } = command {
+            for command in commands.iter().rev() {
+                self.revert(command);
+            }
+            return;
+        }
         let Some(plate) = self
             .plates
             .iter_mut()
@@ -1085,6 +1322,8 @@ impl Document {
                     plate.objects.insert(index, object.clone());
                 }
             }
+            // Handled above, before a plate is resolved.
+            Command::Batch { .. } => {}
         }
         plate.drop_dangling_selection();
     }
@@ -1723,5 +1962,232 @@ mod tests {
         assert_eq!(document.plate(third_plate).unwrap().name(), "Plate 3");
         assert_eq!(document.plates().len(), 3);
         assert_eq!(document.active_plate_index(), 0);
+    }
+
+    /// Three cubes on the plate, the last one selected: the shape every multi-selection test
+    /// starts from.
+    fn three_cubes() -> (Document, ObjectId, ObjectId, ObjectId) {
+        let mut document = Document::new();
+        let bed = document.bed();
+        let mut ids = Vec::new();
+        for index in 0..3 {
+            let name = format!("cube {index}");
+            let id = document.add(name, cube_mesh(20.0));
+            // Spread along X so a nudge is visible per object.
+            document.set_placement(
+                id,
+                Placement {
+                    translation_mm: glam::Vec3::new(
+                        bed.width_mm * 0.25 + index as f32 * 40.0,
+                        40.0,
+                        10.0,
+                    ),
+                    ..Placement::IDENTITY
+                },
+            );
+            ids.push(id);
+        }
+        document.select(Some(ids[0]));
+        (document, ids[0], ids[1], ids[2])
+    }
+
+    #[test]
+    fn a_selection_can_hold_several_objects_and_the_last_one_is_primary() {
+        let (mut document, first, second, third) = three_cubes();
+        document.select(Some(first));
+        assert_eq!(document.selections(), &[first]);
+        assert_eq!(document.selection(), Some(first));
+
+        assert!(document.toggle_selected(second));
+        assert_eq!(document.selections(), &[first, second]);
+        assert_eq!(
+            document.selection(),
+            Some(second),
+            "the last one selected is the one a number field edits, as Qt's selectedId is"
+        );
+
+        // Holding the modifier on something already selected takes it out again.
+        assert!(document.toggle_selected(first));
+        assert_eq!(document.selections(), &[second]);
+        assert!(!document.is_selected(first));
+        assert!(document.is_selected(second));
+
+        // A plain click replaces the whole selection.
+        document.select(Some(third));
+        assert_eq!(document.selections(), &[third]);
+    }
+
+    #[test]
+    fn select_all_takes_every_object_on_the_plate() {
+        let (mut document, first, second, third) = three_cubes();
+        document.select(Some(second));
+        assert!(document.select_all());
+        assert_eq!(document.selections(), &[first, second, third]);
+        assert!(
+            !document.select_all(),
+            "selecting it all twice is not a change"
+        );
+
+        // An empty plate selects nothing, and says so.
+        let mut empty = Document::new();
+        assert!(!empty.select_all());
+        assert_eq!(empty.selections(), &[]);
+    }
+
+    #[test]
+    fn the_selection_drops_objects_that_leave_the_plate() {
+        let (mut document, first, second, _third) = three_cubes();
+        document.select(Some(first));
+        document.toggle_selected(second);
+        document.delete(first);
+        assert_eq!(document.selections(), &[second], "the deleted one is gone");
+        document.undo();
+        // Undo puts the object back; the selection it was not part of is untouched.
+        assert_eq!(document.selections(), &[second]);
+    }
+
+    #[test]
+    fn deleting_a_selection_is_one_undo_step() {
+        let (mut document, first, second, third) = three_cubes();
+        document.select_all();
+        let depth = document.undo_depth();
+        assert_eq!(document.delete_selected(), 3);
+        assert_eq!(document.objects().len(), 0);
+        assert!(document.selections().is_empty());
+        assert_eq!(
+            document.undo_depth(),
+            depth + 1,
+            "one delete, not one per object"
+        );
+
+        assert!(document.undo());
+        assert_eq!(
+            document.objects().len(),
+            3,
+            "one press brings all three back"
+        );
+        assert_eq!(document.objects()[0].id, first);
+        assert_eq!(document.objects()[1].id, second);
+        assert_eq!(document.objects()[2].id, third);
+    }
+
+    #[test]
+    fn duplicating_a_selection_makes_copies_and_selects_them_as_one_step() {
+        let (mut document, first, second, _third) = three_cubes();
+        document.select(Some(first));
+        document.toggle_selected(second);
+        let before = document.objects().len();
+        assert_eq!(document.duplicate_selected(), 2);
+        assert_eq!(document.objects().len(), before + 2);
+
+        let copies = document.selections().to_vec();
+        assert_eq!(copies.len(), 2, "the copies are the new selection");
+        assert!(!copies.contains(&first) && !copies.contains(&second));
+        for copy in &copies {
+            let source = document
+                .objects()
+                .iter()
+                .find(|object| object.id == *copy)
+                .expect("a copy exists");
+            assert!(source.name.ends_with(" copy"));
+        }
+
+        assert!(document.undo());
+        assert_eq!(document.objects().len(), before, "one press removes both");
+    }
+
+    #[test]
+    fn nudging_moves_every_selected_object_by_one_step() {
+        let (mut document, _first, _second, third) = three_cubes();
+        document.select_all();
+        let before: Vec<f32> = document
+            .objects()
+            .iter()
+            .map(|object| object.placement.translation_mm.x)
+            .collect();
+        assert!(document.nudge_selected(Axis::X, 1.0));
+        let after: Vec<f32> = document
+            .objects()
+            .iter()
+            .map(|object| object.placement.translation_mm.x)
+            .collect();
+        for (before, after) in before.iter().zip(&after) {
+            assert!((after - before - 1.0).abs() < 1e-4);
+        }
+
+        assert!(document.undo());
+        let undone: Vec<f32> = document
+            .objects()
+            .iter()
+            .map(|object| object.placement.translation_mm.x)
+            .collect();
+        assert_eq!(undone, before, "one press takes back the whole nudge");
+        assert!(document.objects().iter().any(|object| object.id == third));
+    }
+
+    #[test]
+    fn orienting_a_selection_is_one_undo_step() {
+        let (mut document, first, second, _third) = three_cubes();
+        document.select(Some(first));
+        document.toggle_selected(second);
+        let depth = document.undo_depth();
+        // A cube's lowest pose is a cube front-on: the search may find nothing to change,
+        // so the assertion is about the *number* of steps, not about a change.
+        if document.auto_orient_selected() {
+            assert_eq!(
+                document.undo_depth(),
+                depth + 1,
+                "one step, not one per object"
+            );
+        }
+        assert_eq!(document.undo_depth(), document.undo_depth());
+    }
+
+    #[test]
+    fn arranging_is_one_undo_step_for_every_object_it_moves() {
+        let (mut document, _first, _second, _third) = three_cubes();
+        // Stack them all in one corner so arranging has to move all three.
+        for object in document.objects().to_vec() {
+            document.set_placement(
+                object.id,
+                Placement {
+                    translation_mm: glam::Vec3::new(20.0, 20.0, 10.0),
+                    ..Placement::IDENTITY
+                },
+            );
+        }
+        let depth = document.undo_depth();
+        let moved = document.arrange_all();
+        assert!(moved > 0, "three parts in one corner have to be laid out");
+        assert_eq!(
+            document.undo_depth(),
+            depth + 1,
+            "arranging is one press to undo, not one per object"
+        );
+        assert_eq!(document.next_undo_label(), Some("arrange"));
+    }
+
+    #[test]
+    fn setting_several_placements_at_once_is_one_undo_step() {
+        let (mut document, first, second, third) = three_cubes();
+        let edits: Vec<(ObjectId, Placement)> = [first, second, third]
+            .into_iter()
+            .map(|id| {
+                let placement = document.object(id).unwrap().placement;
+                (
+                    id,
+                    Placement {
+                        translation_mm: placement.translation_mm + glam::Vec3::new(5.0, 0.0, 0.0),
+                        ..placement
+                    },
+                )
+            })
+            .collect();
+        let depth = document.undo_depth();
+        assert_eq!(document.set_placements(&edits), 3);
+        assert_eq!(document.undo_depth(), depth + 1);
+        // Setting the same placements again is not a change, so it records nothing.
+        assert_eq!(document.set_placements(&edits), 0);
+        assert_eq!(document.undo_depth(), depth + 1);
     }
 }

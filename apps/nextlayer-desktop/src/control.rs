@@ -76,6 +76,11 @@ pub enum Command {
     Objects,
     /// Select one object by index (1-based, as the object list numbers them).
     Select(usize),
+    /// Select several objects at once, 1-based, space separated: `select 1 3`. The last one
+    /// is the primary, as a run of Ctrl-clicks would leave it (D87).
+    SelectMany(Vec<usize>),
+    /// Select everything on the plate, as `Ctrl+A` does.
+    SelectAll,
     /// Move the selection, in the printer's millimetres.
     Placement { x: f32, y: f32, z: f32 },
     /// Arm a tool: `move`, or `none`.
@@ -219,10 +224,21 @@ impl Command {
             "overrides" => Command::Overrides,
             "objects" => Command::Objects,
             "select" => {
-                let index = rest
-                    .parse::<usize>()
-                    .map_err(|_| format!("select wants an object number, not '{rest}'"))?;
-                Command::Select(index)
+                if rest == "all" {
+                    return Ok(Command::SelectAll);
+                }
+                let numbers = rest
+                    .split_whitespace()
+                    .map(|part| {
+                        part.parse::<usize>()
+                            .map_err(|_| format!("select wants an object number, not '{part}'"))
+                    })
+                    .collect::<Result<Vec<usize>, String>>()?;
+                match numbers.len() {
+                    0 => return Err("select wants an object number, or 'all'".to_owned()),
+                    1 => Command::Select(numbers[0]),
+                    _ => Command::SelectMany(numbers),
+                }
             }
             "placement" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -310,6 +326,8 @@ impl Command {
             "open PATH                 open a model or a project",
             "objects                   the objects on the plate, one per line",
             "select N                  select object N (1-based)",
+            "select N M …              select several: the last one is the primary",
+            "select all                select every object, as Ctrl+A does",
             "placement X Y Z           move the selection",
             "tool move|none            arm or disarm the move tool",
             "presets machine|process|filament   the names the library offers",

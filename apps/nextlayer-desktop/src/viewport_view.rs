@@ -311,6 +311,10 @@ impl DragSource {
 }
 
 /// A move in progress.
+///
+/// The grabbed object is `id` and its start decides the delta; everything else selected moves
+/// by the same delta, so a multi-selection drags as one thing and commits as one undo step
+/// (D87). `others` holds the rest of the selection and where each of them started.
 struct ObjectDragState {
     id: ObjectId,
     source: DragSource,
@@ -318,7 +322,47 @@ struct ObjectDragState {
     start: Placement,
     /// The placement to draw and to commit on release.
     preview: Placement,
+    /// The rest of the selection, and where each started.
+    others: Vec<(ObjectId, Placement)>,
     moved: bool,
+}
+
+impl ObjectDragState {
+    /// How far the grabbed object has moved, as a translation.
+    fn delta(&self) -> glam::Vec3 {
+        self.preview.translation_mm - self.start.translation_mm
+    }
+
+    /// Where one object of the drag is drawn: the grabbed one at its preview, every other one
+    /// at its own start plus the same delta.
+    fn preview_of(&self, id: ObjectId) -> Option<Placement> {
+        if id == self.id {
+            return Some(self.preview);
+        }
+        self.others
+            .iter()
+            .find(|(other, _)| *other == id)
+            .map(|(_, start)| Placement {
+                translation_mm: start.translation_mm + self.delta(),
+                ..*start
+            })
+    }
+
+    /// Every object in the drag and its preview, for committing on release.
+    fn commits(&self) -> Vec<(ObjectId, Placement)> {
+        let mut edits = Vec::with_capacity(self.others.len() + 1);
+        edits.push((self.id, self.preview));
+        for (id, start) in &self.others {
+            edits.push((
+                *id,
+                Placement {
+                    translation_mm: start.translation_mm + self.delta(),
+                    ..*start
+                },
+            ));
+        }
+        edits
+    }
 }
 
 pub struct ViewportView {
@@ -341,6 +385,12 @@ pub struct ViewportView {
     /// the gesture. A permanently drawn trio of axes on every selection is what that
     /// difference looks like when it is got wrong.
     move_tool: bool,
+    /// Whether the last left press already decided the selection.
+    ///
+    /// Selection is a press gesture, as it is in Qt: the release only picks up what the press
+    /// did not — a click on empty plate clears. Without this flag a Ctrl-press that took an
+    /// object *out* of the selection was undone by the release that followed it.
+    press_consumed: bool,
     /// Snap step for gizmo drags, in millimetres.
     snap_mm: f32,
     /// Set when the geometry changed and the GPU buffers need re-uploading.
@@ -408,6 +458,7 @@ impl ViewportView {
             _preview_subscription: preview_subscription,
             camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
             move_tool: false,
+            press_consumed: false,
             preset: Some(ViewPreset::Isometric),
             drag: None,
             object_drag: None,
@@ -602,10 +653,10 @@ impl ViewportView {
     /// The placement to draw for an object: the drag preview while one is in
     /// progress, otherwise the document's own placement.
     fn preview_placement(&self, id: ObjectId, placement: &Placement) -> Placement {
-        match self.object_drag.as_ref().filter(|drag| drag.id == id) {
-            Some(drag) => drag.preview,
-            None => *placement,
-        }
+        self.object_drag
+            .as_ref()
+            .and_then(|drag| drag.preview_of(id))
+            .unwrap_or(*placement)
     }
 
     /// The scene to draw: the stage, every object, and the gizmo for the selection.
@@ -670,7 +721,7 @@ impl ViewportView {
             return Scene::reference_printed(bed.width_mm, bed.depth_mm, stage, printed);
         }
 
-        let selection = document.selection();
+        let selection: Vec<ObjectId> = document.selections().to_vec();
         let off_bed = document.objects_off_bed();
         // The chrome lying on each plate: the name strip, the icon column and (once there is
         // more than one plate) the number. Drawn as quads in the scene, as Qt draws its
@@ -732,7 +783,7 @@ impl ViewportView {
             let placement = self.preview_placement(object.id, &object.placement);
             let color = if off_bed.contains(&object.id) {
                 OFF_BED_COLOR
-            } else if Some(object.id) == selection {
+            } else if selection.contains(&object.id) {
                 SELECTED_COLOR
             } else {
                 MODEL_COLOR
@@ -1089,12 +1140,20 @@ impl ViewportView {
     /// Orca and PrusaSlicer do. Pressing a body also selects it, so what is moving
     /// is visible immediately; a press that never moves commits nothing.
     fn begin_left_press(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        // Cleared here rather than on the release: a release can be dispatched more than once
+        // (bubble and capture), and a second look at it must not re-select what the press
+        // already decided.
+        self.press_consumed = false;
         let Some(ray) = self.ray_at(event.position) else {
             return;
         };
         let Some((width, height, _)) = self.canvas else {
             return;
         };
+
+        // Shift or Ctrl with a press adds the object under the pointer to the selection, and
+        // takes it out again if it was already in it — Qt's `selectObject(id, true)` (D87).
+        let additive = event.modifiers.shift || event.modifiers.control;
 
         if let Some((object, gizmo)) = self
             .move_tool
@@ -1104,11 +1163,13 @@ impl ViewportView {
             && let Some(drag) =
                 GizmoDrag::begin(handle, &gizmo, object.placement.translation_mm, ray)
         {
+            self.press_consumed = true;
             self.object_drag = Some(ObjectDragState {
                 id: object.id,
                 source: DragSource::Handle(drag),
                 start: object.placement,
                 preview: object.placement,
+                others: self.rest_of_selection(object.id, cx),
                 moved: false,
             });
             self.last_cursor = Some(event.position);
@@ -1117,22 +1178,42 @@ impl ViewportView {
         }
 
         let Some(id) = self.object_at(ray, cx) else {
+            // Empty plate: the release is what clears the selection, as Qt does it.
+            self.press_consumed = false;
             return;
         };
-        let placement = self
-            .document
-            .read(cx)
-            .object(id)
-            .map(|object| object.placement);
+        self.press_consumed = true;
+        let (placement, selected) = {
+            let document = self.document.read(cx);
+            (
+                document.object(id).map(|object| object.placement),
+                document.is_selected(id),
+            )
+        };
         let Some(placement) = placement else {
             return;
         };
         self.document.update(cx, |document, cx| {
-            if document.selection() != Some(id) {
+            if additive {
+                document.toggle_selected(id);
+                cx.notify();
+            } else if !document.is_selected(id) {
+                // A plain press on something already selected keeps the whole selection, so
+                // the group can be dragged by any part of it.
                 document.select(Some(id));
                 cx.notify();
+            } else {
+                let _ = selected;
             }
         });
+        if !self.document.read(cx).is_selected(id) {
+            // Shift/Ctrl took the pressed object *out* of the selection: there is nothing to
+            // drag, and the press was the whole gesture.
+            self.last_cursor = Some(event.position);
+            cx.notify();
+            return;
+        }
+        let others = self.rest_of_selection(id, cx);
         let Some(drag) = FreeDrag::begin(placement.translation_mm.z, placement.translation_mm, ray)
         else {
             return;
@@ -1142,10 +1223,33 @@ impl ViewportView {
             source: DragSource::Body(drag),
             start: placement,
             preview: placement,
+            others,
             moved: false,
         });
         self.last_cursor = Some(event.position);
         cx.notify();
+    }
+
+    /// Everything selected except `id`, with where each one starts.
+    ///
+    /// A drag moves the whole selection, so each of the others needs its own start to be
+    /// moved by the same delta — and to be put back untouched if the drag is cancelled.
+    fn rest_of_selection(
+        &self,
+        id: ObjectId,
+        cx: &App,
+    ) -> Vec<(ObjectId, nextlayer_core::Placement)> {
+        let document = self.document.read(cx);
+        document
+            .selections()
+            .iter()
+            .filter(|other| **other != id)
+            .filter_map(|other| {
+                document
+                    .object(*other)
+                    .map(|object| (object.id, object.placement))
+            })
+            .collect()
     }
 
     /// Left drag: move the grabbed handle's object as a preview.
@@ -1183,10 +1287,10 @@ impl ViewportView {
         self.last_cursor = None;
         self.scene_dirty = true;
         if state.moved && state.preview != state.start {
-            let id = state.id;
-            let preview = state.preview;
+            // One batch: a five-part drag is one press of undo, not five (D87).
+            let edits = state.commits();
             self.document.update(cx, |document, cx| {
-                document.set_placement(id, preview);
+                document.set_placements(&edits);
                 cx.notify();
             });
         } else {
@@ -1210,6 +1314,9 @@ impl ViewportView {
         let Some(ray) = self.ray_at(position) else {
             return;
         };
+        if self.press_consumed {
+            return;
+        }
         let hit = self.object_at(ray, cx);
         self.document.update(cx, |document, cx| {
             if document.selection() != hit {
@@ -1275,9 +1382,9 @@ impl ViewportView {
     ///
     /// View: `1`-`7` presets, `F` frame, `P` perspective/orthographic, `Escape`
     /// cancels a drag or clears the selection.
-    /// Edit: `Delete`, `Ctrl+D` duplicate, `Ctrl+Z` undo, `Ctrl+Shift+Z`/`Ctrl+Y`
-    /// redo, arrow keys nudge the selection by the snap step, `B` puts every off-bed
-    /// object back on the plate.
+    /// Edit: `Delete`, `Ctrl+D` duplicate, `Ctrl+A` select all, `Ctrl+Z` undo,
+    /// `Ctrl+Shift+Z`/`Ctrl+Y` redo, arrow keys nudge the selection by the snap step,
+    /// `B` puts every off-bed object back on the plate.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let keystroke = &event.keystroke;
         let key = keystroke.key.to_ascii_lowercase();
@@ -1303,6 +1410,7 @@ impl ViewportView {
                 "z" => self.undo(cx),
                 "y" => self.redo(cx),
                 "d" => self.duplicate_selection(cx),
+                "a" => self.select_everything(cx),
                 _ => false,
             };
         }
@@ -1404,32 +1512,51 @@ impl ViewportView {
         true
     }
 
+    /// Deletes everything selected, as one undo step.
     pub fn delete_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(id) = self.document.read(cx).selection() else {
+        if self.document.read(cx).selections().is_empty() {
             return false;
-        };
-        self.document.update(cx, |document, cx| {
-            document.delete(id);
-            cx.notify();
-        });
-        self.scene_dirty = true;
-        true
-    }
-
-    pub fn duplicate_selection(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(id) = self.document.read(cx).selection() else {
-            return false;
-        };
-        let copy = self.document.update(cx, |document, cx| {
-            let copy = document.duplicate(id);
-            if copy.is_some() {
-                document.select(copy);
+        }
+        let deleted = self.document.update(cx, |document, cx| {
+            let deleted = document.delete_selected();
+            if deleted > 0 {
                 cx.notify();
             }
-            copy
+            deleted
         });
         self.scene_dirty = true;
-        copy.is_some()
+        deleted > 0
+    }
+
+    /// Copies everything selected, as one undo step, and selects the copies.
+    pub fn duplicate_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.document.read(cx).selections().is_empty() {
+            return false;
+        }
+        let made = self.document.update(cx, |document, cx| {
+            let made = document.duplicate_selected();
+            if made > 0 {
+                cx.notify();
+            }
+            made
+        });
+        self.scene_dirty = true;
+        made > 0
+    }
+
+    /// Selects every object on the plate (`Ctrl+A`).
+    pub fn select_everything(&mut self, cx: &mut Context<Self>) -> bool {
+        let changed = self.document.update(cx, |document, cx| {
+            let changed = document.select_all();
+            if changed {
+                cx.notify();
+            }
+            changed
+        });
+        if changed {
+            self.scene_dirty = true;
+        }
+        changed
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2054,6 +2181,221 @@ mod tests {
         let end = window.read(|view, _| view.camera());
         assert_ne!(start.target(), end.target(), "shift-drag did not pan");
         assert_eq!(start.distance(), end.distance(), "pan changed the distance");
+    }
+
+    // ---- D87: a selection can hold several objects ----
+
+    /// Two plates' worth of geometry, standing apart on the bed, and where each one is on
+    /// screen. Loading a second model and moving it is how a user gets here.
+    fn two_objects(
+        window: &mut gpui::TestAppWindow<ViewportView>,
+        document: &Entity<Document>,
+        path: &Path,
+    ) -> (ObjectId, ObjectId, Point<Pixels>, Point<Pixels>) {
+        let first = load(window, path).expect("plate should load");
+        let second = window.update(|view, _window, cx| {
+            view.document.update(cx, |document, cx| {
+                let second = document.duplicate(first).expect("a copy");
+                // Two small quads far apart: the fixture is a 200 mm plate, and two of those
+                // overlapping on screen would make "which one did the press land on?" a
+                // question about the picker rather than about the selection.
+                document.set_placement(
+                    second,
+                    Placement {
+                        translation_mm: glam::Vec3::new(120.0, 260.0, 0.0),
+                        scale: glam::Vec3::splat(0.15),
+                        ..Placement::IDENTITY
+                    },
+                );
+                document.set_placement(
+                    first,
+                    Placement {
+                        translation_mm: glam::Vec3::new(120.0, 120.0, 0.0),
+                        scale: glam::Vec3::splat(0.15),
+                        ..Placement::IDENTITY
+                    },
+                );
+                document.select(Some(first));
+                cx.notify();
+                second
+            })
+        });
+        window.draw();
+
+        let middle = |id: ObjectId, cx: &App| {
+            let document = document.read(cx);
+            let (min, max) = document.object(id).expect("object").world_bounds();
+            (min + max) * 0.5
+        };
+        let (width, height) = window.read(|view, _| view.canvas_size().expect("canvas size"));
+        let screen = |world: glam::Vec3, view: &ViewportView| {
+            let at = view
+                .camera()
+                .world_to_screen(world, width, height)
+                .expect("on screen");
+            point(px(at.x), px(at.y))
+        };
+        let (a, b) = window.read(|view, cx| {
+            (
+                screen(middle(first, cx), view),
+                screen(middle(second, cx), view),
+            )
+        });
+        (first, second, a, b)
+    }
+
+    #[test]
+    fn shift_click_adds_to_the_selection_and_ctrl_a_takes_the_whole_plate() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document, _preview) = open_viewport();
+        let (first, second, _at_first, at_second) = two_objects(&mut window, &document, &path);
+
+        // A plain press replaces the selection.
+        assert_eq!(
+            window.read(|_, cx| document.read(cx).selections().to_vec()),
+            vec![first]
+        );
+
+        // Shift-press on the other one adds it.
+        window.simulate_mouse_move(at_second);
+        window.simulate_event(MouseDownEvent {
+            position: at_second,
+            button: MouseButton::Left,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+            click_count: 1,
+            first_mouse: false,
+        });
+        window.simulate_mouse_up(at_second, MouseButton::Left);
+        assert_eq!(
+            window.read(|_, cx| document.read(cx).selections().to_vec()),
+            vec![first, second],
+            "shift-press should add the second object, not replace the first"
+        );
+
+        // Ctrl-press on it again takes it back out. The pointer is moved away and back: a
+        // second press at the same point needs the harness to see the pointer arrive again.
+        window.draw();
+        window.simulate_mouse_move(point(px(4.0), px(4.0)));
+        window.simulate_mouse_move(at_second);
+        window.simulate_event(MouseDownEvent {
+            position: at_second,
+            button: MouseButton::Left,
+            modifiers: Modifiers {
+                shift: true,
+                ..Modifiers::default()
+            },
+            click_count: 1,
+            first_mouse: false,
+        });
+        window.simulate_mouse_up(at_second, MouseButton::Left);
+        assert_eq!(
+            window.read(|_, cx| document.read(cx).selections().to_vec()),
+            vec![first],
+            "a modified press on a selected object should take it out"
+        );
+
+        // Ctrl+A takes the plate.
+        window.simulate_keystroke("ctrl-a");
+        assert_eq!(
+            window.read(|_, cx| document.read(cx).selections().to_vec()),
+            vec![first, second]
+        );
+    }
+
+    #[test]
+    fn dragging_one_of_two_selected_objects_moves_both_and_undoes_as_one_step() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document, _preview) = open_viewport();
+        let (first, second, at_first, _at_second) = two_objects(&mut window, &document, &path);
+        window.simulate_keystroke("ctrl-a");
+
+        let (before, depth) = window.read(|_, cx| {
+            let document = document.read(cx);
+            let placements: Vec<Placement> = document
+                .objects()
+                .iter()
+                .map(|object| object.placement)
+                .collect();
+            (placements, document.undo_depth())
+        });
+
+        let target = point(
+            px(f32::from(at_first.x) + 60.0),
+            f32::from(at_first.y).into(),
+        );
+        window.simulate_mouse_move(at_first);
+        window.simulate_mouse_down(at_first, MouseButton::Left);
+        window.simulate_event(MouseMoveEvent {
+            position: target,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        window.simulate_mouse_up(target, MouseButton::Left);
+
+        let (after, depth_after) = window.read(|_, cx| {
+            let document = document.read(cx);
+            let placements: Vec<Placement> = document
+                .objects()
+                .iter()
+                .map(|object| object.placement)
+                .collect();
+            (placements, document.undo_depth())
+        });
+        let moved = after[0].translation_mm - before[0].translation_mm;
+        assert!(
+            moved.length() > 1.0,
+            "the drag did not move the object that was grabbed"
+        );
+        assert!(
+            (after[1].translation_mm - before[1].translation_mm - moved).length() < 1e-3,
+            "the second selected object did not follow: {moved:?} vs {:?}",
+            after[1].translation_mm - before[1].translation_mm
+        );
+        assert_eq!(
+            depth_after,
+            depth + 1,
+            "a two-object drag is one undo step, not one per object"
+        );
+
+        // One press of Ctrl+Z puts both back.
+        window.simulate_keystroke("ctrl-z");
+        let undone: Vec<Placement> = window.read(|_, cx| {
+            document
+                .read(cx)
+                .objects()
+                .iter()
+                .map(|object| object.placement)
+                .collect()
+        });
+        assert_eq!(undone, before, "undo did not take the whole drag back");
+        assert_eq!(undone.len(), 2);
+        let _ = (first, second);
+    }
+
+    #[test]
+    fn deleting_two_selected_objects_is_one_undo_step() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document, _preview) = open_viewport();
+        two_objects(&mut window, &document, &path);
+        window.simulate_keystroke("ctrl-a");
+        let depth = window.read(|_, cx| document.read(cx).undo_depth());
+
+        window.simulate_keystroke("delete");
+        assert_eq!(window.read(|_, cx| document.read(cx).objects().len()), 0);
+        assert_eq!(
+            window.read(|_, cx| document.read(cx).undo_depth()),
+            depth + 1
+        );
+
+        window.simulate_keystroke("ctrl-z");
+        assert_eq!(
+            window.read(|_, cx| document.read(cx).objects().len()),
+            2,
+            "one press should bring both objects back"
+        );
     }
 
     #[test]

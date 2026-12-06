@@ -551,6 +551,25 @@ failure, it is why pressing the button does not add an empty undo step. The scor
 overhang area (faces pointing down past 45°, minus the one it stands on), then the height;
 `DECISIONS.md` D62 says why height alone is the wrong rule.
 
+## Selecting more than one object
+
+A selection holds several objects, as Qt's does: **Shift or Ctrl** with a left press adds the
+object under the pointer, and pressing it again takes it out. **Ctrl+A** selects the plate.
+Everything selected moves together (one drag, one undo step), and Delete, duplicate,
+auto-orient and the arrow keys act on the whole selection.
+
+Nothing here can inject a pointer, so the control channel makes the same selection by number —
+the last one named becomes the primary, the object a numeric field or the gizmo acts on:
+
+```fish
+tools/nl-cockpit cmd "select 1 2"     # two objects, the second primary
+tools/nl-cockpit cmd "select all"     # Ctrl+A
+tools/nl-cockpit cmd objects          # `+` is another selected object, `*` the primary
+tools/nl-cockpit shot /tmp/two.png --crop 300,700,700,220
+```
+
+`select N` still selects one. In `objects`, `+` marks a selected object and `*` the primary.
+
 ## Opening a menu without a pointer
 
 Menus cannot be clicked here, so the control channel opens them:

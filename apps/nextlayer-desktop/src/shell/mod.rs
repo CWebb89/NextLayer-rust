@@ -1110,7 +1110,14 @@ impl Shell {
                     out.push_str(&format!(
                         "{}{} {} {:.1}x{:.1}x{:.1} mm at {:.1},{:.1},{:.1}\n",
                         index + 1,
-                        if Some(object.id) == selected { "*" } else { "" },
+                        // `*` is the primary, `+` another selected object (D87).
+                        if Some(object.id) == selected {
+                            "*"
+                        } else if document.is_selected(object.id) {
+                            "+"
+                        } else {
+                            ""
+                        },
                         object.name,
                         object.mesh.max_mm[0] - object.mesh.min_mm[0],
                         object.mesh.max_mm[1] - object.mesh.min_mm[1],
@@ -1140,6 +1147,40 @@ impl Shell {
                     }
                     None => format!("error there is no object {index}"),
                 }
+            }
+            Command::SelectMany(indices) => {
+                let ids: Vec<ObjectId> = {
+                    let document = self.document.read(cx);
+                    indices
+                        .iter()
+                        .map(|index| {
+                            document
+                                .objects()
+                                .get(index.saturating_sub(1))
+                                .map(|object| object.id)
+                                .ok_or_else(|| format!("there is no object {index}"))
+                        })
+                        .collect::<Result<Vec<ObjectId>, String>>()
+                        .unwrap_or_default()
+                };
+                if ids.len() != indices.len() {
+                    return "error there is no object with one of those numbers".to_owned();
+                }
+                self.document.update(cx, |document, cx| {
+                    document.select(ids.first().copied());
+                    for id in ids.iter().skip(1) {
+                        document.toggle_selected(*id);
+                    }
+                    cx.notify();
+                });
+                format!("ok selected {}", indices.len())
+            }
+            Command::SelectAll => {
+                self.viewport.update(cx, |viewport, cx| {
+                    viewport.select_everything(cx);
+                });
+                let count = self.document.read(cx).selections().len();
+                format!("ok selected {count}")
             }
             Command::Placement { x, y, z } => {
                 let id = self.document.read(cx).selection();
@@ -1473,7 +1514,8 @@ impl Shell {
                     .update(cx, |viewport, cx| viewport.duplicate_selection(cx));
                 cx.notify();
                 if copied {
-                    "ok duplicated the selection".to_owned()
+                    let objects = self.document.read(cx).selections().len();
+                    format!("ok duplicated {objects} {}", plural(objects))
                 } else {
                     "error nothing is selected to duplicate".to_owned()
                 }
@@ -1833,6 +1875,11 @@ impl Shell {
 }
 
 /// A control channel's word for a preset list.
+/// "1 object" or "3 objects": the messages the control channel answers with name a count.
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "object" } else { "objects" }
+}
+
 fn preset_kind(text: &str) -> Option<PresetKind> {
     match text {
         "machine" | "printer" => Some(PresetKind::Machine),
@@ -2345,6 +2392,48 @@ mod tests {
             Some(SplitMenu::Export),
             "the other chevron swaps the open menu rather than leaving both"
         );
+    }
+
+    #[test]
+    fn the_control_channel_can_select_several_objects_for_a_capture() {
+        // Nothing here can inject pointer input, so the multi-selection the owner would make
+        // with Shift-clicks has to be reachable by text for a screenshot to show it (D87).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell
+                .open_path(project_fixture(), cx)
+                .expect("the project should open");
+        });
+        // A second object: the project's own selection, copied.
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::Duplicate, cx),
+                "ok duplicated 1 object"
+            );
+        });
+
+        let many = Command::parse("select 1 2").expect("select 1 2 parses");
+        let answer = window.update(|shell, _window, cx| shell.execute(many, cx));
+        assert_eq!(answer, "ok selected 2");
+
+        let rows = window.update(|shell, _window, cx| shell.execute(Command::Objects, cx));
+        let total = rows.lines().count();
+        let marked = rows
+            .lines()
+            .filter(|row| row.contains('*') || row.contains('+'))
+            .count();
+        assert_eq!(marked, 2, "only the two asked for are selected:\n{rows}");
+        assert!(
+            rows.lines().any(|row| row.contains('*')),
+            "the last one selected is the primary, so it is marked `*`:\n{rows}"
+        );
+
+        let answer = window.update(|shell, _window, cx| shell.execute(Command::SelectAll, cx));
+        assert_eq!(answer, format!("ok selected {total}"));
+        let answer = window.update(|shell, _window, cx| {
+            shell.execute(Command::parse("select all").expect("select all parses"), cx)
+        });
+        assert_eq!(answer, format!("ok selected {total}"));
     }
 
     fn project_fixture() -> PathBuf {

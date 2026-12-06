@@ -155,7 +155,6 @@ impl Shell {
         let palette = Theme::current(cx).palette;
         let objects: Vec<(ObjectId, String, bool)> = {
             let document = self.document.read(cx);
-            let selection = document.selection();
             document
                 .objects()
                 .iter()
@@ -168,7 +167,7 @@ impl Shell {
                             "{}  ·  {:.0} × {:.0} × {:.0} mm",
                             object.name, size.x, size.y, size.z
                         ),
-                        Some(object.id) == selection,
+                        document.is_selected(object.id),
                     )
                 })
                 .collect()
@@ -205,6 +204,17 @@ impl Shell {
                     .child("No objects on the plate"),
             );
         }
+        // Qt's `ObjectListPanel` says "3 objects selected" while more than one is; with one, or
+        // none, the row itself is the whole story (D87).
+        let selected = objects.iter().filter(|(_, _, picked)| *picked).count();
+        if selected > 1 {
+            card = card.child(
+                div()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.primary))
+                    .child(format!("{selected} objects selected")),
+            );
+        }
         for (id, label, selected) in objects {
             card = card.child(
                 div()
@@ -224,9 +234,16 @@ impl Shell {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                        // Ctrl or Shift on a row adds it to the selection, as it does in the
+                        // viewport and in Qt's list.
+                        let additive = event.modifiers().shift || event.modifiers().control;
                         this.document.update(cx, |document, cx| {
-                            document.select(Some(id));
+                            if additive {
+                                document.toggle_selected(id);
+                            } else {
+                                document.select(Some(id));
+                            }
                             cx.notify();
                         });
                         cx.notify();

@@ -2546,3 +2546,44 @@ measured slice time — three text bands, 309 pixels of 968,856, at rows 650–6
 one run and 2991 ms on the other. `wc -l apps/nextlayer-desktop/src/shell/*.rs` — largest file
 2,694 lines (`mod.rs`), every region file under 620; 2,376 of the 5,088 lines moved out.
 
+## D87 — A selection holds several objects, and one edit is one undo step
+
+The Qt application's selection is a list with a primary: `m_selectedIds`, where `selectedId()` is
+`back()` — the object chosen last is the one a numeric field or a gizmo edits. This side held
+`Option<ObjectId>`, so arranging six parts was six presses of a tool and six presses to take
+back. F-13, and WP-07.
+
+- **`Plate::selection` is a `Vec<ObjectId>` and `selection()` is still `Option<ObjectId>`**, the
+  *last* one selected. That is deliberate: sixty call sites read "the selected object" and none
+  of them had to change, because with one thing selected the two questions have the same answer.
+  `selections()` and `is_selected()` are the new questions.
+- **Shift and Ctrl with a left press add or remove**, exactly as Qt's `selectObject(id, true)`
+  toggles; a plain press on something already selected keeps the whole selection, so a group can
+  be dragged by any part of it. `Ctrl+A` selects the plate. The same modifier on a row of the
+  object card does the same thing.
+- **A drag moves every selected object by the one delta** the grabbed one gets, and commits as
+  one command; each other object keeps its own start, so Escape during the drag puts them all
+  back.
+- **`Command::Batch` is the new undo primitive**: several commands, applied in order and reverted
+  in reverse, recorded as one entry with one label. Group delete, duplicate, nudge, auto-orient
+  and drag all build one. Arranging had been pushing one `SetPlacement` per object and its own
+  comment claimed a single press took it back — it did not; F-16 is fixed by the same primitive,
+  and `next_undo_label()` now says `arrange`.
+- **Selection is a press gesture.** A release only clears the selection when the press landed on
+  empty plate. The first version let the release decide again, so a Ctrl-press that removed an
+  object was immediately undone by the release that followed it — which a test caught, not a
+  reading.
+- **The object card says `N objects selected`** above its list while more than one is selected,
+  Qt's wording from `ObjectListPanel`, and every selected row is drawn in the accent colour.
+
+**Still differs.** Qt also has a **selection rectangle** (Shift-drag on empty plate, `banding` in
+`Viewport.qml`) and a **range select** in the object list (`selectRange`, Shift-click on a row).
+Neither exists here; Shift on empty plate still does nothing but release. And the gizmo still
+belongs to the primary alone, where Qt's move tool draws one trio for the whole selection.
+
+**Verified.** `cargo test --workspace` — 356 passed, 6 ignored (343 before; the 13 new tests are the
+nine in `document.rs` and four in the desktop crate). Cockpit, two Benchys (Benchy + `duplicate`),
+`select 1 2`: `/tmp/wp07-two-selected.png` shows both parts in the selected colour, the card
+reading `2 objects selected` over two accent rows and `X 250.0 Y 175.0 Z 0.0`;
+`/tmp/wp07-one-selected.png` at the same size shows the count line gone, one part tinted and the
+other neutral — the tint is the selection, not the object.

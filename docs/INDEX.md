@@ -91,6 +91,7 @@ D83 | The plates' furniture lies on the bed, as Qt's does | 2426
 D84 | Hygiene: no machine paths, a generated docs index, and CI | 2463
 D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2490
 D86 | The shell is a directory, and one file draws one region | 2515
+D87 | A selection holds several objects, and one edit is one undo step | 2549
 
 ## `docs/ARCHITECTURE.md`
 
@@ -134,7 +135,8 @@ DEVELOPMENT:482 | The plate's artwork (a bed picture)
 DEVELOPMENT:505 | Stepping a number
 DEVELOPMENT:520 | Reading one setting without a pointer
 DEVELOPMENT:538 | Auto-orienting a part
-DEVELOPMENT:554 | Opening a menu without a pointer
+DEVELOPMENT:554 | Selecting more than one object
+DEVELOPMENT:573 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 
