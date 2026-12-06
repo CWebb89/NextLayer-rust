@@ -116,7 +116,12 @@ fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<C
     // every wall: the deck's top surface under the cabin's wall, drawn as a dark line, and the cabin
     // reading as though it floated. So the foot sinks by exactly the chamfer's depth and the two
     // sections meet in a concave crease instead of enclosing air.
-    let squash = height * RIM_FRACTION;
+    // Twice the chamfer, not once: at exactly the chamfer's depth the foot *touches* the bead
+    // below along the line of its shoulder, and a touch is not an overlap — a hairline of air
+    // survives it, which is what still reads as a gap at the bottom of a wall. Twice puts the
+    // foot a chamfer deep inside the full-width band of the bead below, so the two sections
+    // share material the way two printed extrusions do.
+    let squash = 2.0 * height * RIM_FRACTION;
     let bottom = (mid_z - rise - squash).max(0.0);
     let flat = half * TOP_FLAT_FRACTION;
     // The corner arc: from the side (`half`, `shoulder`) to the flat crest (`flat`, `top`).
@@ -2168,10 +2173,10 @@ mod tests {
         // bead underneath, which is `RIM_FRACTION` of a layer deep. Stopping at the bottom leaves a
         // wedge of air all round it (see
         // `two_layers_meet_with_a_crease_and_no_air_between_them`).
-        let squash = (2.0 * rise) * RIM_FRACTION;
+        let squash = 2.0 * (2.0 * rise) * RIM_FRACTION;
         assert!(
             (low - (mid - rise - squash)).abs() < 1e-5,
-            "the foot must clear the layer bottom by the chamfer's depth: {low}"
+            "the foot must clear the layer bottom by twice the chamfer's depth: {low}"
         );
         assert!(
             high > 0.4 && low < 0.2,

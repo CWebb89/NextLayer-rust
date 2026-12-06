@@ -40,6 +40,14 @@ impl Shell {
 }
 
 impl Shell {
+    /// How tall the legend's row list may grow before it scrolls.
+    ///
+    /// Sixteen line types at one row each is 448 px, and the card also carries the totals: on a
+    /// 1058 px window that reached the footer, and on a shorter one it covered the model. The
+    /// list is bounded so the card always fits inside the 3D view, and scrolls for the rest —
+    /// which is what the reference's legend does.
+    pub(super) const LEGEND_LIST_HEIGHT: f32 = 300.0;
+
     /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
     pub(super) fn legend_length(mm: f64) -> String {
         if mm < 1000.0 {
@@ -182,6 +190,17 @@ impl Shell {
                     ),
             );
 
+            // The rows live in their own list, which scrolls when sixteen line types do not fit
+            // the viewport. The card is inside the 3D view, so it must never grow past it: the
+            // reference's legend is a bounded list you scroll, not a panel that covers the model.
+            let mut list = div()
+                .id("legend-list")
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .max_h(px(Self::LEGEND_LIST_HEIGHT))
+                .overflow_y_scroll()
+                .track_scroll(&self.legend_scroll);
             for entry in &stats {
                 let colour = nextlayer_render::scene::role_color(entry.role);
                 let rgb_colour = ((colour[0] * 255.0) as u32) << 16
@@ -210,8 +229,8 @@ impl Shell {
                 // reference's legend greys an unused line type. It is still pressable: hiding it
                 // costs nothing, and a row that cannot be pressed is one more thing that differs.
                 let used = entry.moves > 0;
-                card =
-                    card.child(
+                list =
+                    list.child(
                         div()
                             .id(format!("legend-role-{}", role.index()))
                             .h(px(Metrics::ROW_HEIGHT))
@@ -291,6 +310,7 @@ impl Shell {
                             ),
                     );
             }
+            card = card.child(list);
 
             // The totals, in Qt's rows. Cost is a dash because this application has no price
             // for a material; prepare time is the slice's own elapsed time, not a constant.

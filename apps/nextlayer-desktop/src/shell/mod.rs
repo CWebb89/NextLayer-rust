@@ -189,6 +189,8 @@ pub struct Shell {
     object_list_open: bool,
     renaming: Option<(ObjectId, crate::text_field::TextField)>,
     object_list_scroll: gpui::ScrollHandle,
+    /// The legend's row list, which scrolls when every line type does not fit the viewport.
+    legend_scroll: gpui::ScrollHandle,
     /// Qt's `ObjectSettingsDialog` (D99): what the selected object prints differently from the
     /// plate. Held by the shell because it is a few fields over the document, not a model.
     object_settings: object_settings::ObjectSettingsState,
@@ -371,6 +373,7 @@ impl Shell {
             object_list_open: false,
             renaming: None,
             object_list_scroll: gpui::ScrollHandle::new(),
+            legend_scroll: gpui::ScrollHandle::new(),
             object_settings: object_settings::ObjectSettingsState::default(),
             tooltip: crate::tooltip::Tooltip::new(),
             control: None,
@@ -889,6 +892,10 @@ impl Shell {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    // The viewport orbits on a left drag. A press on the slider is the slider's, not
+                    // the camera's: without this the layer handle turned the model and the layer did
+                    // not move.
+                    cx.stop_propagation();
                     let Some(bounds) = this.layer_track.get() else {
                         return;
                     };
@@ -918,6 +925,8 @@ impl Shell {
                 let Some(handle) = this.layer_drag else {
                     return;
                 };
+                // Same reason as the press: while a handle is held the drag is the slider's.
+                cx.stop_propagation();
                 let Some(bounds) = this.layer_track.get() else {
                     return;
                 };
