@@ -565,9 +565,9 @@ tools/nl-cockpit cmd "menu file"        # the header's File menu, with its keys
 tools/nl-cockpit shot /tmp/file.png --crop 230,30,420,400
 ```
 
-`Ctrl+O`, `Ctrl+S`, `Ctrl+E`, `Ctrl+N` and `Ctrl+Q` are the shell's; the viewport's own keys
-(`f`, `p`, `1`–`7`, the arrows, `Ctrl+Z` …) are still a `match` in `viewport_view.rs` and are
-listed in the table as documentation. `DECISIONS.md` D88 says which half is which and why.
+`Ctrl+O`, `Ctrl+S`, `Ctrl+E`, `Ctrl+N` and `Ctrl+Q` are the shell's; `f`, `p`, `1`–`7`, the
+arrows, `Ctrl+Z` and the rest are the viewport's. Both read the same table (D88, D89) — adding a
+key means adding a row, and nothing else.
 
 `?` is a shifted key, so a text field owns it as a character while one has the keyboard —
 `F1` is the same action and always works, which is why Qt binds both.

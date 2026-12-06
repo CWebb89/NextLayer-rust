@@ -17,6 +17,7 @@ small and verifiable, and never report a result you did not run.
 
 ```fish
 tools/nl-build gate        # fmt --check, clippy -D warnings, then the workspace tests
+tools/nl-build test        # tests alone: cargo nextest (every failure in one run) + doc tests
 ```
 
 **Iterating is plain `cargo`.** `tools/nl-build` spawns a `systemd-run` memory-capped scope and
@@ -35,6 +36,26 @@ Incremental `check`/`test` of one crate is not heavy and does not need the scope
 
 Before saying a change is done: the gate, plus a look at the window (below). A test that passes
 proves the model; the screenshot proves the look.
+
+## Language server (pi) — type-aware questions, not a substitute for the gate
+
+pi has no LSP of its own; `@gitawego/pi-lsp` is installed and runs `rust-analyzer` over a
+persistent per-project session, configured by `~/.pi/agent/pi-lsp.json`. Use it *before* grepping
+when the question is about types rather than text: `lsp_definition`, `lsp_references`,
+`lsp_hover`, `lsp_symbols`, `lsp_workspace_symbol`, `lsp_call_hierarchy`, `lsp_rename` (preview
+only, never `apply`) and `lsp_diagnostics` for one file.
+
+- **Paths must be absolute**, and a position is a **0-based line/character at a usage site** —
+the tools do not take a symbol name.
+- Its diagnostics are `cargo check` of the touched package (`check.workspace = false`), not
+clippy. It is feedback, never the verdict: `tools/nl-build gate` decides.
+- The first call after a session start pays the workspace load (~40 s measured on this crate set,
+warm `cargo check --workspace --all-targets` is 10 s), so batch questions into one call.
+
+`tools/nl-build test` uses `cargo nextest` when it is installed: process-per-test, and
+`--no-fail-fast` means one run lists every failing test instead of stopping at the first. It
+never runs doctests, so the script follows it with `cargo test --workspace --doc`; an invocation
+that passes libtest flags after `--` (`--ignored --nocapture`) falls back to plain `cargo test`.
 
 ## Driving and seeing the app — `tools/nl-cockpit`
 

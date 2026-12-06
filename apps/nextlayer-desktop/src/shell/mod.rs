@@ -476,12 +476,19 @@ impl Shell {
         if typing && action == Action::Shortcuts {
             return false;
         }
-        self.run_shortcut(action, window, cx);
-        true
+        self.run_shortcut(action, window, cx)
     }
 
     /// Does what one of the table's actions says, whichever way it was asked for.
-    fn run_shortcut(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// Returns whether the *shell* answers it: the viewport's rows come back false so the key
+    /// travels on to the viewport's own handler, which reads the same table (D89).
+    fn run_shortcut(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match action {
             Action::Open => self.open_file_dialog(window, cx),
             Action::SaveProject => {
@@ -497,8 +504,24 @@ impl Shell {
             }
             Action::Shortcuts => self.toggle_shortcuts(cx),
             Action::Quit => cx.quit(),
+            // The viewport answers these, from the same table. The shell only has to not
+            // swallow them.
+            Action::Frame
+            | Action::Projection
+            | Action::Preview
+            | Action::View(_)
+            | Action::StepLayers(_)
+            | Action::OnBed
+            | Action::Undo
+            | Action::Redo
+            | Action::Duplicate
+            | Action::Delete
+            | Action::Nudge(..)
+            | Action::SelectAll
+            | Action::Escape => return false,
         }
         cx.notify();
+        true
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<(), String> {

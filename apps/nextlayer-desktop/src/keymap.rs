@@ -13,7 +13,19 @@
 
 use gpui::Keystroke;
 
-/// What a shortcut does when the shell, rather than a panel, is the one answering.
+/// Which axis a nudge moves along.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NudgeAxis {
+    X,
+    Y,
+    Z,
+}
+
+/// What a shortcut does.
+///
+/// Two dispatchers read this: the shell answers its own variants and returns false for the
+/// viewport's, and the viewport does the reverse. Neither decides what a key means — the row
+/// does (D89).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// The `File` menu's `Open…`: a model or a project.
@@ -28,6 +40,33 @@ pub enum Action {
     Shortcuts,
     /// Quit.
     Quit,
+    // --- the viewport
+    /// Frame the selection, or the plate when nothing is selected.
+    Frame,
+    /// Perspective or orthographic.
+    Projection,
+    /// Show or hide the toolpath.
+    Preview,
+    /// One of the seven named views, by the digit that asks for it.
+    View(u8),
+    /// One layer less (`-1`) or more (`1`) in the preview.
+    StepLayers(i8),
+    /// Put every off-bed object back on the plate.
+    OnBed,
+    /// Undo the last edit.
+    Undo,
+    /// Redo it.
+    Redo,
+    /// Copy the selection.
+    Duplicate,
+    /// Remove the selection.
+    Delete,
+    /// Move the selection one snap step.
+    Nudge(NudgeAxis, i8),
+    /// Select everything on the plate.
+    SelectAll,
+    /// Cancel a drag, or clear the selection.
+    Escape,
 }
 
 /// One row of the table.
@@ -78,129 +117,129 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         keys: "f",
         label: "Frame the selection",
-        action: None,
+        action: Some(Action::Frame),
     },
     Shortcut {
         keys: "p",
         label: "Perspective or orthographic",
-        action: None,
+        action: Some(Action::Projection),
     },
     Shortcut {
         keys: "t",
         label: "Show or hide the toolpath",
-        action: None,
+        action: Some(Action::Preview),
     },
     Shortcut {
         keys: "1",
         label: "Isometric view",
-        action: None,
+        action: Some(Action::View(1)),
     },
     Shortcut {
         keys: "2",
         label: "Top view",
-        action: None,
+        action: Some(Action::View(2)),
     },
     Shortcut {
         keys: "3",
         label: "Bottom view",
-        action: None,
+        action: Some(Action::View(3)),
     },
     Shortcut {
         keys: "4",
         label: "Front view",
-        action: None,
+        action: Some(Action::View(4)),
     },
     Shortcut {
         keys: "5",
         label: "Back view",
-        action: None,
+        action: Some(Action::View(5)),
     },
     Shortcut {
         keys: "6",
         label: "Left view",
-        action: None,
+        action: Some(Action::View(6)),
     },
     Shortcut {
         keys: "7",
         label: "Right view",
-        action: None,
+        action: Some(Action::View(7)),
     },
     Shortcut {
         keys: "[",
         label: "One layer less in the preview",
-        action: None,
+        action: Some(Action::StepLayers(-1)),
     },
     Shortcut {
         keys: "]",
         label: "One layer more in the preview",
-        action: None,
+        action: Some(Action::StepLayers(1)),
     },
     Shortcut {
         keys: "b",
         label: "Put off-bed objects back on the plate",
-        action: None,
+        action: Some(Action::OnBed),
     },
     // --- editing
     Shortcut {
         keys: "ctrl-z",
         label: "Undo",
-        action: None,
+        action: Some(Action::Undo),
     },
     Shortcut {
         keys: "ctrl-shift-z",
         label: "Redo",
-        action: None,
+        action: Some(Action::Redo),
     },
     Shortcut {
         keys: "ctrl-d",
         label: "Duplicate the selection",
-        action: None,
+        action: Some(Action::Duplicate),
     },
     Shortcut {
         keys: "delete",
         label: "Delete the selection",
-        action: None,
+        action: Some(Action::Delete),
     },
     Shortcut {
         keys: "left",
         label: "Move the selection −X",
-        action: None,
+        action: Some(Action::Nudge(NudgeAxis::X, -1)),
     },
     Shortcut {
         keys: "right",
         label: "Move the selection +X",
-        action: None,
+        action: Some(Action::Nudge(NudgeAxis::X, 1)),
     },
     Shortcut {
         keys: "up",
         label: "Move the selection +Y",
-        action: None,
+        action: Some(Action::Nudge(NudgeAxis::Y, 1)),
     },
     Shortcut {
         keys: "down",
         label: "Move the selection −Y",
-        action: None,
+        action: Some(Action::Nudge(NudgeAxis::Y, -1)),
     },
     Shortcut {
         keys: "pageup",
         label: "Move the selection +Z",
-        action: None,
+        action: Some(Action::Nudge(NudgeAxis::Z, 1)),
     },
     Shortcut {
         keys: "pagedown",
         label: "Move the selection −Z",
-        action: None,
+        action: Some(Action::Nudge(NudgeAxis::Z, -1)),
     },
     // --- selecting
     Shortcut {
         keys: "ctrl-a",
         label: "Select everything on the plate",
-        action: None,
+        action: Some(Action::SelectAll),
     },
     Shortcut {
         keys: "escape",
         label: "Cancel a drag, or clear the selection",
-        action: None,
+        action: Some(Action::Escape),
     },
     // --- help, last because that is where a person looks for it
     Shortcut {
@@ -300,17 +339,18 @@ pub fn groups() -> Vec<(&'static str, Vec<&'static Shortcut>)> {
             Some(Action::Open | Action::SaveProject | Action::SaveGcode | Action::Quit) => "File",
             Some(Action::NewPlate) => "Plate",
             Some(Action::Shortcuts) => "Help",
-            None => match shortcut.keys {
-                "f" | "p" | "t" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "[" | "]" | "b" => {
-                    "View"
-                }
-                "ctrl-z" | "ctrl-shift-z" | "ctrl-d" | "delete" | "left" | "right" | "up"
-                | "down" | "pageup" | "pagedown" => "Edit",
-                _ => "Select",
-            },
+            Some(Action::Frame | Action::Projection | Action::Preview | Action::View(_)) => "View",
+            Some(Action::StepLayers(_) | Action::OnBed) => "View",
+            Some(
+                Action::Undo
+                | Action::Redo
+                | Action::Duplicate
+                | Action::Delete
+                | Action::Nudge(..),
+            ) => "Edit",
+            Some(Action::SelectAll | Action::Escape) => "Select",
+            None => "All",
         };
-        // Append to the section if one already exists, wherever it is: `Quit` is a `File` row
-        // that the table lists after `New plate`, and two `File` headings would read as a bug.
         match out.iter_mut().find(|(existing, _)| *existing == heading) {
             Some((_, rows)) => rows.push(shortcut),
             None => out.push((heading, vec![shortcut])),
@@ -346,14 +386,9 @@ mod tests {
             assert!(!shortcut.label.trim().is_empty(), "{shortcut:?}");
             let keystroke = Keystroke::parse(shortcut.keys)
                 .unwrap_or_else(|_| panic!("'{}' is not a keystroke", shortcut.keys));
-            // A row with an action is the shell's, and the handler must find it by the very
-            // keystroke the row is written with; a row without one belongs to a panel, and the
-            // shell must stay out of its way.
-            if shortcut.action.is_some() {
-                assert_eq!(action_for(&keystroke), shortcut.action, "{}", shortcut.keys);
-            } else {
-                assert_eq!(action_for(&keystroke), None, "{}", shortcut.keys);
-            }
+            // The table finds every row by the very keystroke it is written with: no row may be
+            // a key the lookup cannot produce, which is how a documented key becomes a dead one.
+            assert_eq!(action_for(&keystroke), shortcut.action, "{}", shortcut.keys);
         }
     }
 
@@ -367,8 +402,9 @@ mod tests {
         assert_eq!(action_for(&parse("ctrl-q")), Some(Action::Quit));
         assert_eq!(action_for(&parse("shift-/")), Some(Action::Shortcuts));
         assert_eq!(action_for(&parse("?")), Some(Action::Shortcuts));
-        // A viewport key is not the shell's business, and an unbound one is nobody's.
-        assert_eq!(action_for(&parse("f")), None);
+        // A viewport key is not the shell's business — the shell ignores it — but the table
+        // still answers it, because the window that lists it is drawn from the table.
+        assert_eq!(action_for(&parse("f")), Some(Action::Frame));
         assert_eq!(action_for(&parse("ctrl-shift-k")), None);
     }
 
@@ -395,6 +431,48 @@ mod tests {
         assert_eq!(display("shift-1"), "Shift+1");
         assert_eq!(display("f"), "F");
         assert_eq!(display("["), "[");
+    }
+
+    #[test]
+    fn the_two_dispatchers_never_claim_the_same_action() {
+        // The shell answers its variants, the viewport answers the rest; a key that both
+        // thought was theirs would act twice (D89).
+        let shell = [
+            Action::Open,
+            Action::SaveProject,
+            Action::SaveGcode,
+            Action::NewPlate,
+            Action::Shortcuts,
+            Action::Quit,
+        ];
+        let viewport = [
+            Action::Frame,
+            Action::Projection,
+            Action::Preview,
+            Action::View(1),
+            Action::StepLayers(-1),
+            Action::OnBed,
+            Action::Undo,
+            Action::Redo,
+            Action::Duplicate,
+            Action::Delete,
+            Action::Nudge(NudgeAxis::X, 1),
+            Action::SelectAll,
+            Action::Escape,
+        ];
+        for action in &shell {
+            assert!(!viewport.contains(action), "{action:?} is claimed twice");
+        }
+        // Every row has one owner or the other, and no row is orphaned.
+        for shortcut in SHORTCUTS {
+            let action = shortcut.action.expect("every row has an action now");
+            let theirs = shell.contains(&action)
+                || viewport.iter().any(|other| {
+                    // The digits are one variant with seven values, and `StepLayers` two.
+                    std::mem::discriminant(other) == std::mem::discriminant(&action)
+                });
+            assert!(theirs, "{action:?} belongs to nobody");
+        }
     }
 
     #[test]

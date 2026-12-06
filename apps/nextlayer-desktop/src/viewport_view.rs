@@ -31,6 +31,7 @@ use nextlayer_render::{PlateTexture, Renderer, Scene};
 use nextlayer_viewport::gizmo::{FreeDrag, Gizmo, GizmoDrag, GizmoHandle};
 use nextlayer_viewport::{Camera, Projection, Ray, ViewPreset, raycast_transformed};
 
+use crate::keymap::Action;
 use crate::model::{self, Opened};
 use crate::preview::ToolpathState;
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
@@ -1386,77 +1387,72 @@ impl ViewportView {
     /// `Ctrl+Shift+Z`/`Ctrl+Y` redo, arrow keys nudge the selection by the snap step,
     /// `B` puts every off-bed object back on the plate.
     fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let keystroke = &event.keystroke;
-        let key = keystroke.key.to_ascii_lowercase();
-        let modifiers = keystroke.modifiers;
-
-        if keystroke.key == "escape" {
-            if self.cancel_drag(cx) {
-                return true;
-            }
-            let had_selection = self.document.read(cx).selection().is_some();
-            if had_selection {
-                self.document.update(cx, |document, cx| {
-                    document.select(None);
-                    cx.notify();
-                });
-            }
-            return true;
-        }
-
-        if modifiers.control {
-            return match key.as_str() {
-                "z" if modifiers.shift => self.redo(cx),
-                "z" => self.undo(cx),
-                "y" => self.redo(cx),
-                "d" => self.duplicate_selection(cx),
-                "a" => self.select_everything(cx),
-                _ => false,
-            };
-        }
-
-        match keystroke.key.as_str() {
-            "delete" | "backspace" => self.delete_selection(cx),
-            "left" => self.nudge_selected(Axis::X, -self.snap_mm, cx),
-            "right" => self.nudge_selected(Axis::X, self.snap_mm, cx),
-            "up" => self.nudge_selected(Axis::Y, self.snap_mm, cx),
-            "down" => self.nudge_selected(Axis::Y, -self.snap_mm, cx),
-            "pageup" => self.nudge_selected(Axis::Z, self.snap_mm, cx),
-            "pagedown" => self.nudge_selected(Axis::Z, -self.snap_mm, cx),
-            _ => {
-                if let Some(preset) = ViewPreset::ALL
-                    .iter()
-                    .copied()
-                    .find(|preset| preset.digit().to_string() == key)
-                {
-                    self.apply_preset(preset);
+        // The action comes from the table (`keymap.rs`), which is also what the `?` window
+        // draws: a key the table does not list cannot do anything here, and a key it lists
+        // cannot be dead (D89). The shell has already had its turn with the same table.
+        let Some(action) = crate::keymap::action_for(&event.keystroke) else {
+            return false;
+        };
+        match action {
+            Action::Escape => {
+                // Escape is two gestures in one key: a drag in progress is the more specific
+                // thing to cancel, so it goes first.
+                if self.cancel_drag(cx) {
                     return true;
                 }
-                match key.as_str() {
-                    "f" => {
-                        self.frame_all(cx);
+                let had_selection = self.document.read(cx).selection().is_some();
+                if had_selection {
+                    self.document.update(cx, |document, cx| {
+                        document.select(None);
+                        cx.notify();
+                    });
+                }
+                true
+            }
+            Action::Frame => {
+                self.frame_all(cx);
+                true
+            }
+            Action::Projection => {
+                self.toggle_projection();
+                true
+            }
+            Action::Preview => self.toggle_preview(cx),
+            Action::View(digit) => {
+                let preset = ViewPreset::ALL
+                    .iter()
+                    .copied()
+                    .find(|preset| preset.digit().to_digit(10) == Some(u32::from(digit)));
+                match preset {
+                    Some(preset) => {
+                        self.apply_preset(preset);
                         true
                     }
-                    "p" => {
-                        self.toggle_projection();
-                        true
-                    }
-                    "t" => {
-                        self.toggle_preview(cx);
-                        true
-                    }
-                    "b" => self.place_on_bed(cx),
-                    "[" => {
-                        self.step_preview_layers(-1, cx);
-                        true
-                    }
-                    "]" => {
-                        self.step_preview_layers(1, cx);
-                        true
-                    }
-                    _ => false,
+                    None => false,
                 }
             }
+            Action::StepLayers(step) => self.step_preview_layers(step as i32, cx),
+            Action::OnBed => self.place_on_bed(cx),
+            Action::Undo => self.undo(cx),
+            Action::Redo => self.redo(cx),
+            Action::Duplicate => self.duplicate_selection(cx),
+            Action::Delete => self.delete_selection(cx),
+            Action::Nudge(axis, sign) => {
+                let axis = match axis {
+                    crate::keymap::NudgeAxis::X => Axis::X,
+                    crate::keymap::NudgeAxis::Y => Axis::Y,
+                    crate::keymap::NudgeAxis::Z => Axis::Z,
+                };
+                self.nudge_selected(axis, self.snap_mm * f32::from(sign), cx)
+            }
+            Action::SelectAll => self.select_everything(cx),
+            // The shell's, and it has already answered them.
+            Action::Open
+            | Action::SaveProject
+            | Action::SaveGcode
+            | Action::NewPlate
+            | Action::Shortcuts
+            | Action::Quit => false,
         }
     }
 

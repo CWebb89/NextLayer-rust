@@ -93,6 +93,7 @@ D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX l
 D86 | The shell is a directory, and one file draws one region | 2515
 D87 | A selection holds several objects, and one edit is one undo step | 2549
 D88 | One table of shortcuts, and the window drawn from it | 2591
+D89 | Both dispatchers read the one table | 2639
 
 ## `docs/ARCHITECTURE.md`
 

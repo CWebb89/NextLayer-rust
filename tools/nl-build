@@ -9,7 +9,8 @@
 #   tools/nl-build check            cargo check (workspace, all targets)
 #   tools/nl-build build            cargo build, debug
 #   tools/nl-build release          cargo build --release (what a slice wants)
-#   tools/nl-build test [args…]     cargo test --workspace, plus args
+#   tools/nl-build test [args…]     cargo nextest (all failures at once) + doc tests,
+#                                  or cargo test when nextest is absent or args use `--`
 #   tools/nl-build clippy           clippy with -D warnings
 #   tools/nl-build gate             fmt --check, clippy, then the tests: the whole gate
 #   tools/nl-build run [args…]      launch the app with args
@@ -27,6 +28,31 @@ scoped() {
 
 car() { scoped cargo "$@"; }
 
+# nextest runs every test in its own process and, with --no-fail-fast, reports every failure
+# in one run — which is the difference between an agent fixing a batch and an agent fixing
+# one test per turn. Two things it cannot do, both handled below:
+#   * doctests: nextest never runs them, so `cargo test --doc` follows it;
+#   * libtest flags after `--` (--ignored, --nocapture, filter words): those are cargo-test
+#     vocabulary, so an invocation that uses them falls back to plain `cargo test`.
+has_nextest() { command -v cargo-nextest >/dev/null 2>&1; }
+uses_libtest_args() {
+    for arg in "$@"; do
+        [ "$arg" = "--" ] && return 0
+    done
+    return 1
+}
+
+tests() {
+    if has_nextest && ! uses_libtest_args "$@"; then
+        car nextest run --workspace --all-targets --no-fail-fast \
+            --failure-output immediate-final "$@"
+        car test --workspace --doc
+    else
+        has_nextest || echo 'nextest not installed; plain cargo test (sudo pacman -S cargo-nextest)' >&2
+        car test --workspace "$@"
+    fi
+}
+
 verb="${1:-}"
 [ -n "$verb" ] || { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
 shift || true
@@ -35,7 +61,7 @@ case "$verb" in
     check)   car check --workspace --all-targets "$@" ;;
     build)   car build --workspace "$@" ;;
     release) car build --workspace --release "$@" ;;
-    test)    car test --workspace "$@" ;;
+    test)    tests "$@" ;;
     clippy)  car clippy --workspace --all-targets -- -D warnings "$@" ;;
     fmt)     cargo fmt "$@" ;;
     gate)
@@ -43,7 +69,7 @@ case "$verb" in
         echo "fmt ok"
         car clippy --workspace --all-targets -- -D warnings
         echo "clippy ok"
-        car test --workspace
+        tests
         ;;
     run)
         # Through cargo so the launch matches `cargo run`, and scoped so a slice cannot eat

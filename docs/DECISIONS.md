@@ -2635,3 +2635,26 @@ the whole window, `File` (4 rows), `Plate`, `View` (13), `Edit` (10), `Select` (
 `/tmp/wp06-file-menu.png` — `Open… Ctrl+O`, `Save project… Ctrl+S`, `Save G-code… Ctrl+E`,
 `Keyboard shortcuts ?`, `Theme: System (matugen)`, `Quit Ctrl+Q`. `F1` and `Escape` are tested
 through the harness as keys, not through the functions behind them.
+
+## D89 — Both dispatchers read the one table
+
+D88 gave the shell its keys from `keymap.rs` and left the viewport's on its own `match`, listed in
+the table as documentation. That is a list that can drift, which is what F-14 complained about in
+the first place. This closes it.
+
+- **`Action` now carries the viewport's verbs too** — `Frame`, `Projection`, `Preview`,
+  `View(digit)`, `StepLayers(±1)`, `OnBed`, `Undo`, `Redo`, `Duplicate`, `Delete`,
+  `Nudge(axis, sign)`, `SelectAll`, `Escape` — and `ViewportView::handle_key` is a lookup plus a
+  `match` on the action, no key string anywhere. A key the table does not list cannot do anything;
+  a key it lists cannot be dead.
+- **The two dispatchers split by variant, and say so.** `Shell::run_shortcut` returns whether the
+  *shell* answered; the viewport's rows come back `false` and the key travels on. A unit test
+  asserts the two sets are disjoint and that every row is claimed by one of them.
+- **Escape is still two gestures in one key**, and stays that way: a drag in progress is cancelled
+  before the selection is cleared. The row has the action; the viewport decides the order.
+- Behaviour is unchanged, which the viewport's own tests prove: they drive `p`, `f`, the digits,
+  the arrows, `Delete` and `Ctrl+Z` through the window and pass without being touched.
+
+**Verified.** `cargo test --workspace` — 365 passed, 6 ignored (364 before; one new test, the
+disjointness check). No capture: nothing about the window's look changed, and the `?` window's
+rows are the same rows it drew before.
