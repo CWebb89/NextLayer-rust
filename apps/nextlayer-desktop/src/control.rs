@@ -125,6 +125,16 @@ pub enum Command {
     Preview,
     /// Frame everything on the plate.
     Frame,
+    /// Puts the pointer's fill on one of the active plate's buttons: `hover add`, `hover none`.
+    ///
+    /// No pointer can be injected on this machine, so without this the hover fill could only be
+    /// trusted, not seen — the same reason `menu` and `search` exist.
+    Hover(String),
+    /// Turns the camera: `orbit DX DY` in degrees, as a middle-drag does. The only way to
+    /// photograph an orbit on this machine — nothing here can inject a pointer.
+    Orbit { dx: f32, dy: f32 },
+    /// Sits the camera at a named view: `view iso|top|bottom|front|back|left|right`.
+    View(String),
     /// Put every object back on the plate.
     PlaceOnBed,
     /// Shows or hides one line type in the preview legend, by its label.
@@ -302,6 +312,22 @@ impl Command {
             }
             "preview" => Command::Preview,
             "frame" => Command::Frame,
+            "orbit" => {
+                let (dx, dy) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "orbit wants <dx> <dy> in degrees".to_owned())?;
+                let parse = |text: &str, which: &str| {
+                    text.trim()
+                        .parse::<f32>()
+                        .map_err(|_| format!("orbit wants {which} in degrees, not '{text}'"))
+                };
+                Command::Orbit {
+                    dx: parse(dx, "dx")?,
+                    dy: parse(dy, "dy")?,
+                }
+            }
+            "view" => Command::View(need("view")?),
+            "hover" => Command::Hover(need("hover")?),
             "place-on-bed" => Command::PlaceOnBed,
             "legend" => Command::Legend(need("legend")?),
             "layers" => Command::Layers(need("layers")?),
@@ -367,6 +393,9 @@ impl Command {
             "plate N                   switch to plate N (1-based)",
             "preview                   back to the model",
             "frame                     frame the plate",
+            "view iso|top|bottom|front|back|left|right   sit the camera at a named view",
+            "orbit DX DY               turn the camera, in degrees, as a middle-drag does",
+            "hover add|none            put the pointer's fill on one of the plate's buttons",
             "place-on-bed              put every object on the plate",
             "legend ROLE               show or hide one line type in the preview legend",
             "layers A-B|all            the layer range the preview draws",

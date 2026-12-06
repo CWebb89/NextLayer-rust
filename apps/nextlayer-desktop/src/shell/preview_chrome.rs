@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// The views the corner card offers, in Qt's order: its `cameraBar` has these five and leaves
+/// bottom, back and rear to the number keys (D94).
+const CARD_VIEWS: [ViewPreset; 5] = [
+    ViewPreset::Isometric,
+    ViewPreset::Top,
+    ViewPreset::Front,
+    ViewPreset::Left,
+    ViewPreset::Right,
+];
+
+/// Qt's `Metrics.rowHeight - Metrics.sm`: a 40 px row with a 6 px card inset.
+const CAMERA_BUTTON: f32 = Metrics::ROW_HEIGHT - 6.0;
+
 impl Shell {
     /// A duration as a legend prints it: `3h25m`, `44m12s`, `7s` — no spaces, because the
     /// time column is narrow (`PreviewLegend.qml`'s own `clock`).
@@ -452,114 +465,165 @@ impl Shell {
 
 impl Shell {
     pub(super) fn view_buttons(&self, cx: &Context<Self>) -> impl IntoElement {
+        // Qt's camera cluster (`views/Viewport.qml`, `cameraBar`): a card in the corner holding
+        // an icon per view, a divider, then reset, fit and the projection toggle. It is a card
+        // and not a row of labels because the labels were never there — `ToolButton` carries an
+        // icon and puts the name, the shortcut and the reason in a tooltip (D94).
         let palette = Theme::current(cx).palette;
         let viewport = self.viewport.read(cx);
         let current = viewport.preset();
         let orthographic = viewport.projection_mode() == Projection::Orthographic;
-        let mut cluster = div()
-            .absolute()
-            .right(px(12.0))
-            .bottom(px(12.0))
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(px(6.0));
+        // `Metrics.hoverFill` / `selectedFill`: the surface text at 8%.
+        let tinted = |alpha: f32| {
+            let base = crate::theme::Palette::hover_tint(&palette, alpha);
+            rgb(base)
+        };
 
         let mut row: Vec<gpui::AnyElement> = Vec::new();
-        for preset in ViewPreset::ALL {
+        for preset in CARD_VIEWS {
             let active = current == Some(preset);
+            let Some(name) = preset.icon() else {
+                continue;
+            };
             row.push(
                 div()
-                    .id(format!("view-{}", preset.label()))
+                    .id(format!("view-{}", preset.name()))
                     .flex_none()
-                    .w(px(58.0))
-                    .h(px(34.0))
+                    .w(px(CAMERA_BUTTON))
+                    .h(px(CAMERA_BUTTON))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_full()
-                    .bg(rgb(if active {
-                        palette.primary
-                    } else {
-                        palette.surface_high
-                    }))
-                    .border_1()
-                    .border_color(rgb(palette.edge))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if active {
-                        palette.on_primary
-                    } else {
-                        palette.text_dim
-                    }))
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .when(active, |button| button.bg(tinted(0.08)))
+                    .hover(move |button| {
+                        if active {
+                            button
+                        } else {
+                            button.bg(tinted(0.08))
+                        }
+                    })
                     .cursor_pointer()
-                    .child(preset.label())
+                    .child(crate::icons::icon(
+                        name,
+                        18.0,
+                        if active {
+                            palette.primary
+                        } else {
+                            palette.text
+                        },
+                    ))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.viewport
                             .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
                     }))
                     .into_any_element(),
             );
-            if row.len() == 4 {
-                cluster = cluster.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(6.0))
-                        .children(std::mem::take(&mut row)),
-                );
-            }
-        }
-        if !row.is_empty() {
-            cluster = cluster.child(div().flex().flex_row().gap(px(6.0)).children(row));
         }
 
-        cluster.child(
+        // `Divider { vertical: true }` between the views and the three that act on the view.
+        row.push(
             div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(CAMERA_BUTTON - 12.0))
+                .bg(rgb(palette.edge))
+                .into_any_element(),
+        );
+        // Reset returns to the isometric view *and* reframes the plate, as `resetView` does.
+        row.push(
+            div()
+                .id("view-reset")
+                .flex_none()
+                .w(px(CAMERA_BUTTON))
+                .h(px(CAMERA_BUTTON))
                 .flex()
-                .flex_row()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .id("view-projection")
-                        .flex_none()
-                        .h(px(32.0))
-                        .px(px(10.0))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .bg(rgb(palette.surface_high))
-                        .border_1()
-                        .border_color(rgb(palette.edge))
-                        .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text_dim))
-                        .cursor_pointer()
-                        .child(if orthographic { "Ortho" } else { "Persp" })
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.viewport
-                                .update(cx, |viewport, cx| viewport.flip_projection(cx));
-                        })),
-                )
-                .child(
-                    div()
-                        .id("view-fit")
-                        .flex_none()
-                        .h(px(32.0))
-                        .px(px(10.0))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .bg(rgb(palette.surface_high))
-                        .border_1()
-                        .border_color(rgb(palette.edge))
-                        .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text_dim))
-                        .cursor_pointer()
-                        .child("Fit")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.viewport
-                                .update(cx, |viewport, cx| viewport.frame_all(cx));
-                        })),
-                ),
-        )
+                .items_center()
+                .justify_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .hover(|button| button.bg(tinted(0.08)))
+                .cursor_pointer()
+                .child(crate::icons::icon("restart_alt", 18.0, palette.text))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.viewport.update(cx, |viewport, cx| {
+                        viewport.use_preset(ViewPreset::Isometric, cx);
+                        viewport.frame_all(cx);
+                    });
+                }))
+                .into_any_element(),
+        );
+        row.push(
+            div()
+                .id("view-fit")
+                .flex_none()
+                .w(px(CAMERA_BUTTON))
+                .h(px(CAMERA_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .hover(|button| button.bg(tinted(0.08)))
+                .cursor_pointer()
+                .child(crate::icons::icon("zoom_out_map", 18.0, palette.text))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.viewport
+                        .update(cx, |viewport, cx| viewport.frame_all(cx));
+                }))
+                .into_any_element(),
+        );
+        row.push(
+            div()
+                .id("view-projection")
+                .flex_none()
+                .w(px(CAMERA_BUTTON))
+                .h(px(CAMERA_BUTTON))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .when(orthographic, |button| button.bg(tinted(0.08)))
+                .hover(move |button| {
+                    if orthographic {
+                        button
+                    } else {
+                        button.bg(tinted(0.08))
+                    }
+                })
+                .cursor_pointer()
+                .child(crate::icons::icon(
+                    "camera",
+                    18.0,
+                    if orthographic {
+                        palette.primary
+                    } else {
+                        palette.text
+                    },
+                ))
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.viewport
+                        .update(cx, |viewport, cx| viewport.flip_projection(cx));
+                }))
+                .into_any_element(),
+        );
+
+        div()
+            .absolute()
+            .right(px(Metrics::SPACING))
+            .bottom(px(Metrics::SPACING))
+            .flex()
+            .flex_row()
+            .items_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .px(px(6.0))
+                    .children(row),
+            )
     }
 }

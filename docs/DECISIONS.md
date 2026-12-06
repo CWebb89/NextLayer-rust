@@ -2722,3 +2722,210 @@ on this machine. That check is the next thing for this surface, before any more 
 **Verified.** `nl-cockpit shot /tmp/bed-after3.png` at 1595x1022: six dark rounded buttons with
 light glyphs in a column beside the plate, `Plate 1` in accent on its strip at the corner; the
 before frame is `/tmp/bed-now.png`. Gate: 365 passed, 8 skipped.
+
+## D92 — WP-04: the objects move on the GPU, and a drag frame is a matrix
+
+D90 made a drag frame cheaper and said plainly that it was not the fix. This is the fix: the
+transform leaves the CPU, and the vertices cross the bus once per mesh instead of once per frame.
+
+**What changed.**
+
+- `Object.mesh` is `Arc<ModelMesh>`. A mesh is tens of megabytes and never changes after it is
+  loaded, while a document is cloned for every slice snapshot; sharing it makes the clone a pointer
+  copy and gives the renderer an *identity* to hang a GPU buffer on. `Document::add`/`add_placed`
+  take `impl Into<Arc<ModelMesh>>`, so a caller with an owned mesh and a caller reusing a loaded one
+  (a duplicate, a test) both read plainly.
+- The objects left `Scene::mesh`. `Scene::objects` is a `Vec<ObjectDraw { mesh, model, tint }>`:
+  one `Arc` clone and one matrix per object per rebuild, and no vertex is touched. `Scene::mesh`
+  still holds the stage — plate, grid, chrome, toolpath beads — whose world positions are baked in
+  and whose model matrix is the identity.
+- `Renderer` keeps one vertex buffer per mesh, keyed by the `Arc`'s address. `MeshCache::plan`
+  decides reuse-or-upload and counts uploads; the entry holds the `Arc`, so the address cannot be
+  handed to a *different* mesh while it is cached and `Arc::ptr_eq` really does mean "the same
+  vertices". A slot whose mesh nothing else references is freed — `strong_count == 1` means the
+  document dropped it — and the next new mesh reuses that buffer.
+- The placement and colour go in a uniform: `model: mat4x4`, `normal: mat3x3` (inverse-transpose,
+  three 16-byte columns) and `tint: vec4`, 128 bytes. Objects are uploaded **white**, so the
+  selection and off-bed tints change the uniform and never a vertex buffer.
+
+**Two uniforms, one bind group, dynamic offsets — not a storage buffer indexed by instance.**
+Both work; the dynamic offset was chosen because it is the smaller change to a renderer that
+already had one bind group per concern, it needs no `BINDING_ARRAY`/storage-limit check on the
+devices this runs on, and it keeps the per-object record in `uniform` address space, which is where
+a matrix belongs. `min_uniform_buffer_offset_alignment` is 256 on these devices, so 128-byte
+records are padded to 256 and the buffer grows by powers of two (8 slots minimum = 2 KiB).
+
+**Measured** (`NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl cargo test -p nextlayer-desktop --
+benchy_scene_build --ignored --nocapture`, median of three runs, and the same command on the
+previous commit for the "before" column. At 0.01 ms the run-to-run spread of six runs was
+0.01–0.02 ms, which is timer noise; the before column was 7.2–7.5 ms best, 8.0–8.2 ms mean):
+
+| | before D92 | after D92 |
+| --- | --- | --- |
+| `build_scene`, best / mean | 7.5 / 8.2 ms | **0.01 / 0.01 ms** |
+| model vertices transformed per frame | 677,118 | **0** |
+| written per rebuild | 28 MiB | **59 KiB** (stage) + 256 B (placement) |
+| `push_mesh` (the CPU path, kept as the reference) | 7.3 ms | 7.3 ms, unused by the viewport |
+
+The 59 KiB is the stage geometry — plate, grid, axes, chrome — re-sent because the scene is rebuilt
+as a whole; it is unchanged between drag frames, so caching it would take the write to 256 B. Not
+done here: the same `upload_scene` carries a preview's 42 MB of beads, and a byte comparison
+cheap for the stage would be a 42 MB `memcmp` per slider tick. Left as a named follow-up rather
+than a guess.
+
+**Verified.** `the_gpu_path_puts_every_vertex_where_the_cpu_path_does` mirrors the shader on the
+CPU and compares it against `push_mesh` for a rotation and a non-uniform scale; `thirty_drag_frames
+_upload_one_mesh_once` drives the cache for 30 frames and requires one upload; `a_drag_moves_the
+_matrix_and_never_the_vertices` presses on the body and checks 30 mouse moves hand the renderer the
+same mesh pointer with a different matrix. A live capture across the change: the old code and the
+new code, same model, same window, parked pointer — `md5sum` gives **one hash for both files**
+(`42f0f5f0…`), and `ffmpeg -filter_complex "[0:v][1:v]psnr"` reports `average:inf`: the two frames
+are pixel-identical, not merely close. (A later restart of the same code differs from that frame in
+1069 samples of 5.83 M, each by 1 of 255 — dither, 85.5 dB — which is why the across-the-change pair
+is the one worth quoting.) Then `placement 250 250 0` and
+`rotate 0 0 30` through `nl-cockpit`: the model moves and turns, shading intact, and the preview
+after `slice` still draws every role colour; three duplicates at three X positions draw as three
+Benchys from one shared buffer. Gate: 374 passed, 8 skipped.
+
+**Still open (WP-04b, its own session).** Vertices are still three-per-triangle at 44 bytes with a
+flat normal per vertex. Indexed positions plus `u32` indices, and the flat normal from
+`cross(dpdx(world_pos), dpdy(world_pos))` in the fragment shader, would cut the Benchy's GPU memory
+from 29.8 MB to ~8 MB and remove a vertex attribute. It needs a handedness test against the current
+lit result, which is why it was not folded in here.
+
+## D93 — The buttons on the bed, again: the pictures are in the plane now
+
+The owner's report, the second time: "the bed button icons are still completely broken… they are
+standing up, not flat. Again look how next-layer/orca does it." D91 had got the *rectangles* right
+and left the glyphs upright over them, which is exactly what a sticker lying on a table looks like
+when the glyph is drawn by the window compositor instead of the scene. Looked at through a 6× crop:
+the pills were parallelograms in the bed plane and the glyph in each was upright on screen.
+
+**How the Qt application does it.** `components/BedQuad.qml`: every piece of chrome — the name, the
+number, each button — is a `Model { source: "#Rectangle" }` with a `Texture { sourceItem: … }`, i.e.
+the QML item rendered into a texture and mapped onto a quad **inside the bed plane**, `NoLighting`,
+blended, depth tested, `decalLift` 0.25 mm. What stays in the 2D overlay is only the hit area (a
+`Matrix4x4` with Heckbert's unit-square-to-quad homography). PrusaSlicer/Orca do the same thing with
+an embedded bitmap font.
+
+**Why not the cheap routes.** GPUI has no way to render an element into a texture, and
+`paint_glyph` takes no transform, so a 2D label cannot be sheared onto the plane; an
+element-transform is a 2×2 affine (`TransformationMatrix`) and a label still needs the glyphs. So
+the pictures are built from the font's own coverage masks — the same two faces the 2D labels used,
+the interface font for text and `Material Symbols Outlined` for the icons — by
+`apps/nextlayer-desktop/src/chrome_atlas.rs` (shaping through `WindowTextSystem::layout_line`,
+rasterising through `TextSystem::rasterize_glyph`), and the renderer draws them as quads in the
+plane (`Scene::push_decal`, `shaders/decal.wgsl`, a fourth pipeline: unlit, alpha blended, depth
+tested, **no depth write** so a glyph's transparent pixels cannot punch a hole in what is behind
+it).
+
+- **One atlas, one upload.** Each item is a block of 96 px (the name as wide as its strip's aspect,
+  so the letters are never stretched); blocks shelf-pack into one RGBA image, white with coverage
+  in alpha, which the decal shader tints with the vertex colour — the ink. Rebuilt when a name, the
+  plate list or the active plate changes, not when the model moves: `chrome uploaded` is compared
+  by key, like the bed artwork.
+- **The name's strip is measured, not guessed.** `text_aspect` shapes the name and returns
+  width/height; the strip is `1.3 ×` that (Qt's figure) and the picture is drawn at the strip's
+  shape. A very long name is clamped to the widest strip and the *quad* takes the clamped value
+  too, which is what keeps the two from disagreeing.
+- **The picture's top edge sits at the back.** `(u0, v0)` lands at the rectangle's larger `y`. That
+  is not a detail: with it the other way round the plate name came out mirrored, and with a
+  further flip upside down. `a_decal_lies_in_the_plane_the_right_way_up` pins all four corners.
+
+**A camera finding fell out of this, and it is the bigger one.** The plate's name could not be made
+to read left to right from the viewport's default camera, because that camera was on the **back**
+of the machine. Qt's `viewPresets.iso` is `[45, -45]` in a Y-up scene whose `z` is `-printer y`,
+which puts its eye at printer `(+x, -y)` — the operator's front-right. Ours was `(45°, 32°)` in a
+Z-up frame, i.e. `(+x, +y)`: behind the plate. `ViewPreset::Isometric` is now `(-45°, 32°)`, the
+pitch untouched, so the picture is the same *shape* as D56 measured and only its side changed. From
+the front the chrome reads the way Qt's does, the button column hangs on the right of the plate as
+it does there, and the glyphs are unmirrored.
+
+**Also fixed, found while looking.** `build_scene` returned the Stage-2 placeholder cube whenever the
+*active* plate had no objects, which with a second plate dropped that plate's bed, its objects and
+all of the chrome. It now asks whether *every* plate is empty.
+
+**Verified, by looking.** `tools/nl-cockpit shot` at 1902×1022 and 6× crops of the column and the
+name: `Plate 1` reads left to right lying on its strip, foreshortened with the plate; the six
+buttons are a plus, three dots, an open lock, four squares, two arrows and a bin, each flat in its
+pill, the bin dimmed because it cannot act on a one-plate document; with a second plate named
+`Voron intake` both plates carry their own name, column and number (`1` and `2`, the active one in
+accent), all depth tested. The startup line reports the atlas —
+`chrome atlas: 330x296 px, 7 picture(s), 10812 inked pixel(s)` — and
+`NEXTLAYER_DUMP_ATLAS=/tmp/atlas.raw` writes the pixels out for inspection. Gate: 379 passed,
+8 skipped (10 new: 4 atlas, 2 decal/scene, 1 decal stride, plus the tests the camera and the
+placeholder fix moved).
+
+**Still differs from Qt.** No hover state: Qt fills a button `accent` at 30% under the pointer and
+shows a tooltip after 500 ms; ours only changes the cursor. No border: Qt draws `edge` at 90%, and
+4 units of `accent` around a *locked* plate's lock. The atlas is rasterised at one size (96 px per
+item), so zooming well past the fit view softens the glyphs where Qt renders its items at 3× their
+layout size. The name's non-active ink is `textTertiary` in Qt and `text_muted` here — the same role
+under this palette, but not measured against it.
+
+## D94 — The buttons' glyphs vanished when the camera turned, and the camera card is Qt's
+
+Two reports in one: "when I rotate camera the button glyphs disappear", and "in the 3d viewport, the
+bottom right buttons like iso, top, bottom etc. — this is not how nextlayer is, it has a small panel
+with clickable options on it."
+
+### The disappearing glyphs were a depth fight between a pill and its own ink
+
+D93 drew each button as **two quads**: the pill, a mesh rectangle at 0.25 mm, and the glyph, a decal
+0.02 mm above it. The pill writes depth; the decal only tests against it. Two hundredths of a
+millimetre is below what a 24-bit depth buffer can resolve at this camera's near plane, so which of
+the two won was decided per pixel by rounding — and the glyphs lost on the far side of the plate
+where depth precision is worst. Reproduced before changing anything: `tools/nl-cockpit cmd "orbit
+150 10"` and a 4× crop showed six pills with no glyphs in them.
+
+Qt never had this bug because **a button is one picture**: `views/Viewport.qml`'s `actionContent` is
+a `Rectangle` *and* an `Icon` in one `Item`, rendered into one texture and mapped onto one quad. So:
+
+- `chrome_atlas.rs` paints each item in colour — fill, border, glyph — premultiplied, composited in
+  linear space and stored sRGB-encoded, because the atlas texture is `Rgba8UnormSrgb` and a
+  premultiplied byte in an sRGB texture is decoded as though the *result* were a colour of its own
+  (a translucent fill came out too bright, and reading a six-digit colour as `0xRRGGBBAA` painted
+  the ink cyan).
+- `Item` now says what the picture *is*: `Button { ligature, fill, border, units, ink }`,
+  `Number { … }`, `Name { text, strip, ink, … }`, and `Rounded` — a white rounded square the caller
+  tints, which is the hover fill.
+- The decal pass blends **premultiplied** and takes a `vec4` tint (`DecalVertex.color`), so one
+  shader serves a picture that carries its own colours (white tint) and a coverage block that does
+  not (`accent` at 30%).
+- The palette is in the atlas's key, so a scheme change repaints the fill and the ink.
+
+Colours are Qt's, from `actionContent` / `numberContent` / `nameContent`: button
+`surfaceContainerHighest` 82%, disabled `viewportBackground` 55%, border `edge` 90% at 1 unit of
+100 (4, accent, round the lock of a locked plate), ink `textPrimary` / `textSecondary` 40% disabled
+/ `accent` locked; number `accent` 90% with the background as its ink when active and
+`surfaceContainer` 85% ringed with `outlineVariant` otherwise; name `accent` when active,
+`textTertiary` otherwise, both on the `surfaceContainerHighest` strip.
+
+**The hover fill** is one tinted quad pushed after the pictures (`Item::Rounded`), because a rebuild
+of the atlas on every pointer move would be absurd. The hit areas — which exist for the click
+already — report the hover, and `hovered_chrome` is pinned by the control channel's `hover` command
+so the fill can be photographed on a machine where the pointer cannot be placed on a button. Pixel
+evidence rather than a claim: the add button's pill reads `43 36 33` at rest and `63 53 50` hovered,
+and `hovering_a_button_fills_it_in_the_plate` pins the quad, its 30% alpha and its warm tint.
+
+### The camera cluster is a card now, as Qt's is
+
+`views/Viewport.qml`'s `cameraBar`: a rounded card (`surfaceContainer` 92%, `edge` border, radius 8)
+holding five icon `ToolButton`s — iso `view_in_ar`, top `vertical_align_top`, front `crop_square`,
+left `border_left`, right `border_right` — then a vertical divider, then reset `restart_alt`, fit
+`zoom_out_map` and the projection toggle `camera`. 34 px each (`rowHeight - sm`). Bottom and back
+are not on the card; they stay on numbers 3 and 5, which is what Qt does. The old row of text
+buttons (`Iso Top Bottom Front Back Left Right | Persp Fit`) is gone — Qt has no labels there at
+all.
+
+Also new, and needed to check any of this: `view <name>`, `orbit DX DY` and `hover <action>` on the
+control channel. Without an orbit command the disappearing glyphs could not have been reproduced;
+without `hover` the fill could not have been seen.
+
+**Still differs from Qt.** No tooltips anywhere in the application yet — Qt's `ToolButton` shows the
+label, the shortcut and the reason after 450 ms, and its bed chrome does the same; the app has no
+tooltip component at all, which is a gap wider than this panel. The hover fill does not follow
+`danger` (Qt's bin turns `error` red under the pointer), and the lock's glyph is not `filled` when
+the plate is locked. The card is opaque where Qt's is 92% translucent. Reset here is "isometric, then
+frame" — Qt's `resetView` also resets pan and zoom to the plate fit, which has no separate control
+in this application yet.

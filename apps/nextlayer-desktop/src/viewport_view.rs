@@ -21,8 +21,9 @@ use std::path::Path;
 use gpui::{
     App, Bounds, Context, DevicePixels, Entity, FocusHandle, HitboxBehavior, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent, Styled, Subscription,
-    SurfaceSource, Window, canvas, div, prelude::FluentBuilder, px, rgb, size,
+    ParentElement, Pixels, Point, Render, ScrollDelta, ScrollWheelEvent,
+    StatefulInteractiveElement, Styled, Subscription, SurfaceSource, Window, canvas, div,
+    prelude::FluentBuilder, px, rgb, size,
 };
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
 use nextlayer_core::{Axis, Document, Object, ObjectId, Placement, PlateId};
@@ -107,6 +108,19 @@ fn rgb_components(colour: u32) -> [f32; 3] {
     ]
 }
 
+/// A colour and an opacity as the straight `0xRRGGBBAA` the chrome atlas paints with.
+///
+/// Qt writes these as `Colors.alpha(colour, 0.82)`; the atlas composites them the same way, so
+/// a translucent button fill is translucent *in the picture* rather than faded as a whole.
+fn painted(colour: u32, alpha: f32) -> u32 {
+    opaque(colour) & 0xffff_ff00 | (alpha.clamp(0.0, 1.0) * 255.0).round() as u32
+}
+
+/// A six-digit palette colour as the `0xRRGGBBAA` the chrome atlas paints with: opaque.
+fn opaque(colour: u32) -> u32 {
+    (colour & 0x00ff_ffff) << 8 | 0xff
+}
+
 /// `a` lightened toward `b` by `amount`, per channel.
 fn blend(a: [f32; 3], b: [f32; 3], amount: f32) -> [f32; 3] {
     let t = amount.clamp(0.0, 1.0);
@@ -144,7 +158,7 @@ pub enum PlateAction {
 
 impl PlateAction {
     /// The six slots, in Qt's order: the delete sits nearest the plate's back edge.
-    const ALL: [PlateAction; 6] = [
+    pub(crate) const ALL: [PlateAction; 6] = [
         PlateAction::Delete,
         PlateAction::Orient,
         PlateAction::Arrange,
@@ -154,7 +168,7 @@ impl PlateAction {
     ];
 
     /// The Material Symbols name, as Qt spells it.
-    fn icon(self, locked: bool) -> &'static str {
+    pub(crate) fn icon(self, locked: bool) -> &'static str {
         match self {
             PlateAction::Delete => "delete",
             PlateAction::Orient => "autorenew",
@@ -200,16 +214,17 @@ impl ChromeMetrics {
     }
 
     /// The name's strip, in bed-plane millimetres, for a plate at `origin`.
+    ///
+    /// `strip` is the text's own aspect times Qt's `1.3`, measured by
+    /// [`crate::chrome_atlas::text_aspect`]; before the pictures exist the character-count
+    /// estimate in [`ChromeMetrics::name_strip`] stands in, which is what D91 shipped.
     fn name_rect(
         &self,
         origin: (f32, f32),
         bed: nextlayer_core::Bed,
-        name: &str,
+        strip: f32,
     ) -> ([f32; 2], [f32; 2]) {
-        // Qt measures the name at a fixed reference size to get its aspect; a character count
-        // is the same estimate without a text layout in the render path.
-        let aspect = (name.chars().count() as f32 * 0.55).clamp(1.2, 6.0);
-        let width = self.name_height * aspect * 1.3;
+        let width = self.name_height * strip;
         // Qt's `nameLeft` is the plate's own left corner plus the gap, running rightwards: a
         // caption on the plate, with the space to its right free for the button column.
         let centre = [
@@ -217,6 +232,12 @@ impl ChromeMetrics {
             origin.1 + bed.depth_mm + self.gap_top + self.name_height * 0.5,
         ];
         (centre, [width, self.name_height])
+    }
+
+    /// The strip a name needs when it has not been measured: `1.3 x` a character-count
+    /// estimate, Qt's own fallback shape.
+    fn name_strip(&self, name: &str) -> f32 {
+        (name.chars().count() as f32 * 0.55).clamp(1.2, 6.0) * 1.3
     }
 
     /// One icon square of the column, in bed-plane millimetres.
@@ -278,6 +299,45 @@ struct Chrome {
 enum Drag {
     Orbit,
     Pan,
+}
+
+/// Which picture of the chrome atlas belongs to which piece of furniture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChromeSlot {
+    Name(PlateId),
+    Number(PlateId),
+    Icon(PlateId, PlateAction),
+    /// The rounded rectangle the pointer's button is tinted with. One picture serves every
+    /// button: they are all the same square (D94).
+    Hover,
+}
+
+/// The chrome's pictures, and the strip width each plate's name was measured at.
+///
+/// The strip is `1.3 x` the text's own aspect — Qt's figure — so the picture and the quad it is
+/// drawn onto have the same shape and the letters are not stretched (D93).
+struct ChromePictures {
+    atlas: crate::chrome_atlas::ChromeAtlas,
+    /// One entry per picture, in the order the pictures were asked for.
+    slots: Vec<ChromeSlot>,
+    /// Each plate's name strip, as width over height.
+    strips: Vec<(PlateId, f32)>,
+}
+
+impl ChromePictures {
+    /// Where in the atlas this piece of furniture's picture is.
+    fn uv(&self, slot: ChromeSlot) -> Option<[f32; 4]> {
+        let index = self.slots.iter().position(|entry| *entry == slot)?;
+        self.atlas.block(index).map(|block| block.uv)
+    }
+
+    /// The strip a plate's name is drawn on, width over height.
+    fn strip(&self, plate: PlateId) -> Option<f32> {
+        self.strips
+            .iter()
+            .find(|(id, _)| *id == plate)
+            .map(|(_, strip)| *strip)
+    }
 }
 
 /// How far the chrome on a plate sits above its face: Qt's `decalLift`, in millimetres. The
@@ -415,6 +475,22 @@ pub struct ViewportView {
     /// Whether the renderer currently holds the artwork. Re-uploading a few megabytes on
     /// every selection change would be wasted work.
     plate_uploaded: bool,
+    /// The chrome's pictures: the plate names, numbers and button glyphs, drawn flat on the
+    /// plate instead of floating over it (D93).
+    chrome: Option<ChromePictures>,
+    /// What the pictures were built from, so they are not rebuilt every frame.
+    chrome_key: String,
+    /// The key the GPU currently has. Empty until it has been sent once.
+    chrome_uploaded: String,
+    /// The chrome button under the pointer, so its fill can be painted in the plate (D94).
+    ///
+    /// Qt gets this from the `MouseArea` inside the button's own item; there is no pointer in
+    /// the scene here, so the 2D hit area — which already exists for the click — reports it.
+    hovered_chrome: Option<(PlateId, PlateAction)>,
+    /// Whether the control channel put [`Self::hovered_chrome`] there. The pointer's own
+    /// `hover: false` would otherwise wipe it the moment the cursor is anywhere else, which is
+    /// always, on a machine where the pointer cannot be placed on a button (D94).
+    hover_pinned: bool,
 }
 
 impl ViewportView {
@@ -475,6 +551,11 @@ impl ViewportView {
             adapter: None,
             plate_texture: artwork,
             plate_uploaded: false,
+            chrome: None,
+            chrome_key: String::new(),
+            chrome_uploaded: String::new(),
+            hovered_chrome: None,
+            hover_pinned: false,
         }
     }
 
@@ -714,9 +795,15 @@ impl ViewportView {
             return scene;
         }
 
-        if document.objects().is_empty() {
-            // Nothing imported yet: keep the Stage 2 test cube so the viewport is
-            // not an empty grid.
+        if document
+            .plates()
+            .iter()
+            .all(|plate| plate.objects().is_empty())
+        {
+            // Nothing imported anywhere: keep the Stage 2 test cube so the viewport is not an
+            // empty grid. An *empty active plate* is not this case — with a second plate that
+            // has a model on it, returning here would drop the other plate and all of the
+            // chrome with it.
             return Scene::reference_printed(bed.width_mm, bed.depth_mm, stage, printed);
         }
 
@@ -727,10 +814,6 @@ impl ViewportView {
         // `BedQuad`s, so the model can hide them rather than the other way round (D83).
         let chrome = ChromeMetrics::for_bed(bed);
         let palette = Theme::current(cx).palette;
-        // Qt paints each button `surfaceContainerHighest` at 82% over the plate and rounds it to
-        // 16 of its 100 units (D91). Lifting the bed's own colour instead made a pale pill that
-        // read as a hole with a blob in it, which is what the owner saw on the bed.
-        let chrome_fill = blend(stage.plate, palette.surface_container_highlight(), 0.82);
         // Qt's chrome is `visible: root.mode !== "preview"`: in preview the plate is the
         // subject and the buttons would be furniture over the print.
         let furniture = !self.preview.read(cx).show();
@@ -738,27 +821,72 @@ impl ViewportView {
         if furniture {
             for plate in document.plates() {
                 let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
-                let (name_centre, name_size) = chrome.name_rect(origin, bed, plate.name());
-                scene.push_plane_rect(
+                let (name_centre, name_size) = chrome.name_rect(
+                    origin,
+                    bed,
+                    self.chrome
+                        .as_ref()
+                        .and_then(|pictures| pictures.strip(plate.id()))
+                        .unwrap_or_else(|| chrome.name_strip(plate.name())),
+                );
+                // One picture: the strip and its caption together, as Qt's `nameContent` is
+                // (D94). Two decals — a rect and a glyph a fraction of a millimetre above it —
+                // is what made the chrome flicker as the camera turned.
+                self.push_chrome_decal(
+                    &mut scene,
+                    ChromeSlot::Name(plate.id()),
                     name_centre,
                     name_size,
-                    chrome.name_height * 0.18,
-                    CHROME_LIFT_MM,
-                    chrome_fill,
                 );
-                for slot in 0..PlateAction::ALL.len() {
+                for (slot, action) in PlateAction::ALL.into_iter().enumerate() {
                     let (centre, size) = chrome.icon_rect(origin, bed, slot);
-                    scene.push_plane_rect(
+                    // The pill, its border and its glyph in one picture, Qt's `actionContent`
+                    // (D94): separate quads fought each other for the depth buffer as the
+                    // camera turned, which is what made the glyphs disappear.
+                    self.push_chrome_decal(
+                        &mut scene,
+                        ChromeSlot::Icon(plate.id(), action),
                         centre,
                         size,
-                        size[0] * 0.16,
-                        CHROME_LIFT_MM,
-                        chrome_fill,
                     );
                 }
                 if many {
                     let (centre, size) = chrome.number_rect(origin, bed);
-                    scene.push_plane_rect(centre, size, size[0] * 0.5, CHROME_LIFT_MM, chrome_fill);
+                    self.push_chrome_decal(
+                        &mut scene,
+                        ChromeSlot::Number(plate.id()),
+                        centre,
+                        size,
+                    );
+                }
+            }
+            // The pointer's button, filled `accent` at 30%: a tinted rounded square over the
+            // picture, which is how Qt's `actionMouse.containsMouse` fill works — the same
+            // picture with one more rectangle in it, so it costs one quad here (D94).
+            if let Some((plate, action)) = self.hovered_chrome
+                && document.plates().iter().any(|entry| entry.id() == plate)
+            {
+                let origin = document.plate_offset(plate).unwrap_or((0.0, 0.0));
+                let slot = PlateAction::ALL
+                    .iter()
+                    .position(|entry| *entry == action)
+                    .unwrap_or(0);
+                let (centre, size) = chrome.icon_rect(origin, bed, slot);
+                if let Some(uv) = self
+                    .chrome
+                    .as_ref()
+                    .and_then(|pictures| pictures.uv(ChromeSlot::Hover))
+                {
+                    // Premultiplied, as the decal pipeline blends.
+                    let ink = rgb_components(palette.primary);
+                    let alpha = 0.30;
+                    scene.push_decal(
+                        centre,
+                        size,
+                        CHROME_LIFT_MM + 0.01,
+                        [ink[0] * alpha, ink[1] * alpha, ink[2] * alpha, alpha],
+                        uv,
+                    );
                 }
             }
         }
@@ -772,10 +900,9 @@ impl ViewportView {
             let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
             let shift = glam::Mat4::from_translation(glam::Vec3::new(origin.0, origin.1, 0.0));
             for object in plate.objects() {
-                scene.push_mesh(
-                    &object.mesh.positions,
-                    &object.mesh.normals,
-                    &(shift * object.transform()),
+                scene.push_object(
+                    std::sync::Arc::clone(&object.mesh),
+                    shift * object.transform(),
                     MODEL_COLOR,
                 );
             }
@@ -789,10 +916,12 @@ impl ViewportView {
             } else {
                 MODEL_COLOR
             };
-            scene.push_mesh(
-                &object.mesh.positions,
-                &object.mesh.normals,
-                &placement.matrix(),
+            // The mesh pointer is the identity the renderer keys its GPU buffer on, so a drag
+            // changes the matrix and the tint here and nothing is transformed or re-uploaded
+            // (D92).
+            scene.push_object(
+                std::sync::Arc::clone(&object.mesh),
+                placement.matrix(),
                 color,
             );
         }
@@ -844,6 +973,171 @@ impl ViewportView {
         })
     }
 
+    /// The atlas's view of the chrome, rebuilt when a name, the plate list or the active plate
+    /// changes. Cheap enough to do inside `render`, which is where it is called.
+    fn refresh_chrome(&mut self, window: &Window, cx: &App) {
+        let document = self.document.read(cx);
+        let palette = Theme::current(cx).palette;
+        let many = document.plates().len() > 1;
+        let plates_count = document.plates().len();
+        // Every plate's name, activeness, lock and which of its buttons can act: what the
+        // pictures are painted from, and therefore what a rebuild is keyed on. The palette is
+        // in the key too — a scheme change repaints the buttons' fill and their ink (D94).
+        let plates: Vec<(PlateId, String, bool, bool, Vec<bool>)> = document
+            .plates()
+            .iter()
+            .map(|plate| {
+                (
+                    plate.id(),
+                    plate.name().to_owned(),
+                    plate.id() == document.plate_id(),
+                    plate.locked(),
+                    PlateAction::ALL
+                        .into_iter()
+                        .map(|action| action.enabled(plates_count))
+                        .collect(),
+                )
+            })
+            .collect();
+        let key = format!("{many:?}{plates:?}{palette:?}");
+        if key == self.chrome_key {
+            return;
+        }
+        self.chrome_key = key;
+
+        let mut items = Vec::new();
+        let mut slots = Vec::new();
+        let mut strips = Vec::new();
+        for (index, (plate, name, active, locked, enabled)) in plates.iter().enumerate() {
+            // The strip is `1.3 x` the text's measured aspect, so the picture and the quad have
+            // one shape and the letters keep their proportions.
+            let strip = crate::chrome_atlas::clamp_strip(
+                crate::chrome_atlas::text_aspect(window, name, *active) * 1.3,
+            );
+            strips.push((*plate, strip));
+            items.push(crate::chrome_atlas::Item::Name {
+                text: name.clone(),
+                bold: *active,
+                aspect: strip,
+                // Qt's `Rectangle` behind the caption, painted `surfaceContainerHighest` at 82%.
+                strip: painted(palette.surface_high, 0.82),
+                ink: opaque(if *active {
+                    palette.primary
+                } else {
+                    palette.text_muted
+                }),
+            });
+            slots.push(ChromeSlot::Name(*plate));
+            if many {
+                items.push(crate::chrome_atlas::Item::Number {
+                    text: format!("{}", index + 1),
+                    // Qt: the active plate's badge is the accent filled solid, the others are
+                    // the container colour ringed with the outline.
+                    fill: if *active {
+                        painted(palette.primary, 0.9)
+                    } else {
+                        painted(palette.surface_container, 0.85)
+                    },
+                    border: painted(palette.edge, 0.9),
+                    units: if *active {
+                        0.0
+                    } else {
+                        crate::chrome_atlas::LOCKED_BORDER_UNITS
+                    },
+                    ink: opaque(if *active {
+                        palette.background
+                    } else {
+                        palette.text_dim
+                    }),
+                });
+                slots.push(ChromeSlot::Number(*plate));
+            }
+            for (slot, action) in PlateAction::ALL.into_iter().enumerate() {
+                let can_act = enabled[slot];
+                items.push(crate::chrome_atlas::Item::Button {
+                    ligature: action.icon(*locked).to_owned(),
+                    // Qt: `surfaceContainerHighest` at 82%, `viewportBackground` at 55% where
+                    // the button cannot act, and the accent fill under the pointer (which is a
+                    // separate tinted decal, so the picture keeps the resting fill).
+                    fill: if can_act {
+                        painted(palette.surface_high, 0.82)
+                    } else {
+                        painted(palette.background, 0.55)
+                    },
+                    border: if action == PlateAction::Lock && *locked {
+                        opaque(palette.primary)
+                    } else {
+                        painted(palette.edge, 0.9)
+                    },
+                    units: if action == PlateAction::Lock && *locked {
+                        crate::chrome_atlas::LOCKED_BORDER_UNITS
+                    } else {
+                        crate::chrome_atlas::BORDER_UNITS
+                    },
+                    ink: if !can_act {
+                        painted(palette.text_dim, 0.4)
+                    } else if action == PlateAction::Lock && *locked {
+                        opaque(palette.primary)
+                    } else {
+                        opaque(palette.text)
+                    },
+                });
+                slots.push(ChromeSlot::Icon(*plate, action));
+            }
+        }
+        // One white square for the hover fill; its colour comes from the vertex that draws it.
+        items.push(crate::chrome_atlas::Item::Rounded);
+        slots.push(ChromeSlot::Hover);
+        self.chrome = crate::chrome_atlas::build(window, &items).map(|atlas| ChromePictures {
+            atlas,
+            slots,
+            strips,
+        });
+        // One line, because a text system that rasterises nothing is a blank plate rather than
+        // an error, and that is worth saying out loud once instead of hunting a picture that
+        // never appears.
+        if let Some(path) = std::env::var_os("NEXTLAYER_DUMP_ATLAS")
+            && let Some(pictures) = self.chrome.as_ref()
+        {
+            let image = &pictures.atlas.image;
+            let _ = std::fs::write(path, &image.rgba);
+            eprintln!(
+                "chrome atlas: wrote {}x{} to the dump",
+                image.width, image.height
+            );
+        }
+        match self.chrome.as_ref() {
+            Some(pictures) => {
+                eprintln!(
+                    "chrome atlas: {}x{} px, {} picture(s), {} inked pixel(s)",
+                    pictures.atlas.image.width,
+                    pictures.atlas.image.height,
+                    pictures.atlas.blocks().len(),
+                    crate::chrome_atlas::inked_pixels(&pictures.atlas),
+                );
+            }
+            None => eprintln!("chrome atlas: none (the chrome falls back to 2D labels)"),
+        }
+    }
+
+    /// Lays one of the chrome's pictures on the plate, if the atlas has it.
+    ///
+    /// Asked for by slot rather than by index so the caller never has to know the atlas's
+    /// layout.
+    fn push_chrome_decal(
+        &self,
+        scene: &mut Scene,
+        slot: ChromeSlot,
+        centre: [f32; 2],
+        size: [f32; 2],
+    ) {
+        let Some(uv) = self.chrome.as_ref().and_then(|pictures| pictures.uv(slot)) else {
+            return;
+        };
+        // White: the picture carries its own ink, its fill and its border already.
+        scene.push_decal(centre, size, CHROME_LIFT_MM, [1.0, 1.0, 1.0, 1.0], uv);
+    }
+
     /// Everything drawn on a plate's plane, for the window's overlay: the plate's name, its
     /// six buttons and (once there is more than one plate) its number (D83).
     fn plate_chrome(&self, cx: &App) -> Vec<Chrome> {
@@ -860,7 +1154,12 @@ impl ViewportView {
         for plate in document.plates() {
             let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
             let active = plate.id() == document.plate_id();
-            let (centre, size) = metrics.name_rect(origin, bed, plate.name());
+            let strip = self
+                .chrome
+                .as_ref()
+                .and_then(|pictures| pictures.strip(plate.id()))
+                .unwrap_or_else(|| metrics.name_strip(plate.name()));
+            let (centre, size) = metrics.name_rect(origin, bed, strip);
             if let Some(spot) = self.spot(centre, size) {
                 chrome.push(Chrome {
                     plate: plate.id(),
@@ -1030,9 +1329,23 @@ impl ViewportView {
                     );
                     self.renderer = Some(renderer);
                     self.plate_uploaded = true;
+                    self.chrome_uploaded.clear();
                 }
             }
             self.scene_dirty = false;
+        }
+
+        // The chrome's atlas goes to the GPU when a name, the plate list or the active plate
+        // changed — not when the model does (D93).
+        if self.chrome_uploaded != self.chrome_key {
+            let image = self
+                .chrome
+                .as_ref()
+                .map(|pictures| pictures.atlas.image.clone());
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.set_chrome_texture(context.device(), context.queue(), image.as_ref());
+                self.chrome_uploaded = self.chrome_key.clone();
+            }
         }
 
         let target = self.target.as_ref()?;
@@ -1073,6 +1386,31 @@ impl ViewportView {
     }
 
     /// Turns perspective/orthographic over, for the same corner.
+    /// Puts the pointer's fill on a button, for the control channel: no pointer can be injected
+    /// here, so this is how the hover fill is photographed (D94).
+    pub fn set_hovered_chrome(
+        &mut self,
+        plate: PlateId,
+        action: Option<PlateAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = action.map(|action| (plate, action));
+        self.hover_pinned = action.is_some();
+        if self.hovered_chrome != next {
+            self.hovered_chrome = next;
+            self.scene_dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Turns the camera by hand: the control channel's way to photograph an orbit.
+    pub fn orbit_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        self.camera.orbit(dx, dy);
+        // A free orbit leaves whatever named view we were on, as a middle-drag does.
+        self.preset = None;
+        cx.notify();
+    }
+
     pub fn flip_projection(&mut self, cx: &mut Context<Self>) {
         self.toggle_projection();
         cx.notify();
@@ -1670,6 +2008,10 @@ impl Render for ViewportView {
             window.focus(&self.focus_handle, cx);
         }
 
+        // The chrome's pictures, before the overlay is laid out: the plate name's strip is as
+        // wide as the measured text, and the hit areas sit on top of it (D93).
+        self.refresh_chrome(window, cx);
+
         let palette = Theme::current(cx).palette;
         let weak = cx.weak_entity();
         let error = self.last_error.clone();
@@ -1816,10 +2158,19 @@ impl Render for ViewportView {
                             // one or the other.
                             return div().into_any_element();
                         }
-                        let text = match (&label, action) {
-                            (Some(text), None) => text.clone(),
-                            (None, Some(action)) => action.icon(chrome.locked).to_string(),
-                            _ => String::new(),
+                        // The picture of this item is drawn in the bed plane by the decal
+                        // pass, so what is left here is the click target — exactly Qt's split
+                        // between `BedQuad` (what you see) and the `Matrix4x4` item (what you
+                        // hit). The fallback keeps the labels when the atlas could not be
+                        // built at all (D93).
+                        let text = if self.chrome.is_some() {
+                            String::new()
+                        } else {
+                            match (&label, action) {
+                                (Some(text), None) => text.clone(),
+                                (None, Some(action)) => action.icon(chrome.locked).to_string(),
+                                _ => String::new(),
+                            }
                         };
                         div()
                             .id(gpui::ElementId::Name(
@@ -1840,17 +2191,13 @@ impl Render for ViewportView {
                                 height * 0.8
                             }))
                             .font_weight(gpui::FontWeight::BOLD)
-                            // The plate's own name is the accent while it is the active plate;
-                            // the icon hides behind the label branch below.
-                            // Qt paints an icon `textPrimary` and only the lock, while it is
-                            // locked, in `accent` (D91). Every glyph in the accent colour made
-                            // six buttons look like one highlighted control.
+                            // The plate's own name is the accent while it is the active plate,
+                            // and only the lock, while it is locked, is the accent among the
+                            // icons (D91). Matched by the picture's ink above.
                             .text_color(
                                 if (action.is_none() && chrome.active)
                                     || (action == Some(PlateAction::Lock) && chrome.locked)
                                 {
-                                    // The active plate's name, and the lock while it is locked:
-                                    // the two things Qt draws in `accent`.
                                     rgb(palette.primary)
                                 } else if chrome.enabled {
                                     rgb(palette.text)
@@ -1864,6 +2211,24 @@ impl Render for ViewportView {
                                     .cursor_pointer()
                             })
                             .when(action.is_none(), |item| item.cursor_pointer())
+                            // The pointer's button is filled `accent` at 30% in the plate: Qt
+                            // gets this from the `MouseArea` inside the button's own item,
+                            // and the hit area is the only thing here that sees a pointer
+                            // (D94).
+                            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                                let Some(action) = action else {
+                                    return;
+                                };
+                                if this.hover_pinned {
+                                    return;
+                                }
+                                let now = hovered.then_some((plate, action));
+                                if this.hovered_chrome != now {
+                                    this.hovered_chrome = now;
+                                    this.scene_dirty = true;
+                                    cx.notify();
+                                }
+                            }))
                             .child(text)
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -2414,11 +2779,13 @@ mod tests {
 
     // ---- the cost of a drag frame ----
 
-    /// What one drag frame costs to *build*: the scene the renderer is handed.
+    /// What one drag frame costs to *build*: the scene the renderer is handed, and the bytes
+    /// that scene makes the renderer send to the GPU.
     ///
-    /// A drag sets `scene_dirty` on every mouse move, so this runs at pointer rate. It was the
-    /// measurement behind D90 — `push_mesh` transforms every vertex of every object on the CPU,
-    /// which a `dev` build at opt-level 0 did at 62 ms for the Benchy's 677,118 vertices.
+    /// A drag sets `scene_dirty` on every mouse move, so this runs at pointer rate. Before
+    /// D92 it was 7.3 ms and 28 MiB a frame for the Benchy, because every vertex of every
+    /// object was transformed on the CPU and rewritten into one buffer (D90). Now the objects
+    /// are a list of meshes and matrices, and the traffic is the stage plus 128 bytes each.
     ///
     /// Run it with
     /// `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl cargo test -p nextlayer-desktop --
@@ -2438,16 +2805,41 @@ mod tests {
             let start = std::time::Instant::now();
             window.read(|view, cx| {
                 let scene = view.build_scene(1600.0, 900.0, cx);
-                std::hint::black_box(scene.mesh.len());
+                std::hint::black_box(scene.mesh.len() + scene.objects.len());
             });
             let elapsed = start.elapsed().as_secs_f64();
             total += elapsed;
             best = best.min(elapsed);
         }
         println!(
-            "build_scene: best {:.1} ms, mean {:.1} ms over {runs} frames",
+            "build_scene: best {:.2} ms, mean {:.2} ms over {runs} frames",
             best * 1000.0,
             total / runs as f64 * 1000.0
+        );
+
+        // The bus, per frame: what the scene makes the renderer write.
+        let (objects, model_vertices, traffic) = window.read(|view, cx| {
+            let scene = view.build_scene(1600.0, 900.0, cx);
+            let model_vertices: usize = scene
+                .objects
+                .iter()
+                .map(|draw| draw.mesh.positions.len())
+                .sum();
+            let objects = scene.objects.len();
+            (
+                objects,
+                model_vertices,
+                nextlayer_render::rebuild_bytes(&scene),
+            )
+        });
+        let before = traffic - (objects as u64 + 1) * 128
+            + model_vertices as u64 * std::mem::size_of::<nextlayer_render::MeshVertex>() as u64;
+        println!(
+            "drag frame: {objects} object(s), {model_vertices} model vertices; \
+             writes {} KiB now ({} B of it placement), wrote {} MiB before",
+            traffic / 1024,
+            (objects + 1) * 128,
+            before / (1024 * 1024)
         );
     }
 
@@ -2776,22 +3168,26 @@ mod tests {
             )
         });
 
-        // The plate, then the chrome lying on it, then the model: the chrome is drawn before
-        // the objects so the model can hide it (D83), so the model is the last `local.len()`
-        // vertices rather than everything after the plate.
-        assert!(
-            scene.mesh.len() >= PLATE_VERTICES + local.len(),
-            "the model is missing: {} vertices for {} of model",
-            scene.mesh.len(),
-            local.len()
+        // The object is one draw with a model matrix: the stage's plate and chrome are in
+        // `mesh`, the model is not (D92). What the shader receives has to be the committed
+        // placement, so the vertices land where the document says they do.
+        assert_eq!(
+            scene.objects.len(),
+            1,
+            "the model is missing from the scene"
         );
-        let model_start = scene.mesh.len() - local.len();
-        for (index, vertex) in scene.mesh[model_start..].iter().enumerate() {
-            let expected = transform.transform_point3(glam::Vec3::from(local[index]));
-            let drawn = glam::Vec3::from(vertex.position);
+        let drawn = &scene.objects[0];
+        assert!(
+            drawn.model.abs_diff_eq(transform, 1e-4),
+            "drawn by {:?}, document says {transform:?}",
+            drawn.model
+        );
+        for (index, vertex) in local.iter().enumerate() {
+            let expected = transform.transform_point3(glam::Vec3::from(*vertex));
+            let by_gpu = drawn.model.transform_point3(glam::Vec3::from(*vertex));
             assert!(
-                drawn.distance(expected) < 1e-3,
-                "vertex {index} drawn at {drawn:?}, document says {expected:?}"
+                by_gpu.distance(expected) < 1e-3,
+                "vertex {index} drawn at {by_gpu:?}, document says {expected:?}"
             );
         }
     }
@@ -2859,6 +3255,113 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_moves_the_matrix_and_never_the_vertices() {
+        // WP-04's contract: the renderer recognises a mesh by its pointer, so a drag must hand
+        // it the same `Arc` every frame and change only the model matrix. If this ever fails,
+        // the GPU buffer is re-uploaded at pointer rate again — 28 MiB a frame for a Benchy.
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+
+        let document_mesh =
+            window.read(|_, cx| std::sync::Arc::clone(&document.read(cx).objects()[0].mesh));
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let before = window.read(|view, cx| {
+            let scene = view.scene_for_test(width, height, cx);
+            (
+                scene.objects[0].model,
+                std::sync::Arc::as_ptr(&scene.objects[0].mesh),
+            )
+        });
+        assert_eq!(
+            before.1,
+            std::sync::Arc::as_ptr(&document_mesh),
+            "the scene should draw the document's own mesh, not a copy"
+        );
+
+        // Press on the body, away from the gizmo, and move thirty times without releasing.
+        let pixel = window
+            .read(|view, _| {
+                view.camera()
+                    .world_to_screen(glam::Vec3::new(160.0, 140.0, 0.0), width, height)
+            })
+            .expect("the press point should be on screen");
+        let from = point(px(pixel.x), px(pixel.y));
+        window.simulate_mouse_move(from);
+        window.simulate_mouse_down(from, MouseButton::Left);
+        for step in 1..=30 {
+            let to = point(px(pixel.x + step as f32 * 2.0), px(pixel.y + step as f32));
+            window.simulate_event(MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            });
+            let frame = window.read(|view, cx| {
+                let scene = view.scene_for_test(width, height, cx);
+                (
+                    scene.objects[0].model,
+                    std::sync::Arc::as_ptr(&scene.objects[0].mesh),
+                )
+            });
+            assert_eq!(
+                frame.1, before.1,
+                "move {step} handed the renderer a different mesh pointer"
+            );
+            assert_ne!(
+                frame.0, before.0,
+                "move {step} did not move the object's model matrix"
+            );
+        }
+    }
+
+    #[test]
+    fn hovering_a_button_fills_it_in_the_plate() {
+        // The pointer's button is tinted `accent` at 30% *in the bed plane*, as Qt's
+        // `actionMouse.containsMouse` fill is — one more quad over the picture, not a 2D
+        // overlay that would stand up off the plate (D94). No pointer can be placed on this
+        // machine, so the tint is driven the way the control channel drives it, and the check
+        // is the geometry: one picture's worth of vertices appears with that tint.
+        let (_dir, path) = write_corner_cube();
+        let (mut app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("the cube should load");
+        window.draw();
+        let plain = window.read(|view, cx| view.scene_for_test(800.0, 600.0, cx));
+        let plate = app.update_entity(&document, |document, _| document.plate_id());
+        window.update(|view, _window, cx| {
+            view.set_hovered_chrome(plate, Some(PlateAction::Add), cx);
+        });
+        window.draw();
+        let hovered = window.read(|view, cx| view.scene_for_test(800.0, 600.0, cx));
+        assert_eq!(
+            hovered.decals.len(),
+            plain.decals.len() + 6,
+            "the hover fill is one quad, and it was not drawn"
+        );
+        let tinted = &hovered.decals[hovered.decals.len() - 6];
+        assert!(
+            (tinted.color[3] - 0.30).abs() < 0.001,
+            "the fill should be 30% over the picture: {:?}",
+            tinted.color
+        );
+        assert!(
+            tinted.color[0] > tinted.color[1] && tinted.color[1] > tinted.color[2],
+            "the tint is the accent, warmest in red: {:?}",
+            tinted.color
+        );
+        // And a button that cannot act still fills: Qt does not gate the fill on `enabled`,
+        // only the click.
+        window.update(|view, _window, cx| {
+            view.set_hovered_chrome(plate, None, cx);
+        });
+        window.draw();
+        let again = window.read(|view, cx| view.scene_for_test(800.0, 600.0, cx));
+        assert_eq!(again.decals.len(), plain.decals.len());
+    }
+
+    #[test]
     fn a_second_plate_is_drawn_beside_the_first() {
         // Qt lays plates out four to a row with the active one at the origin (D80); the
         // viewport has to agree, bed by bed and object by object.
@@ -2882,6 +3385,11 @@ mod tests {
             two_plates.mesh.len() > single,
             "the second bed was not drawn: {} vertices, was {single}",
             two_plates.mesh.len()
+        );
+        assert_eq!(
+            two_plates.objects.len(),
+            2,
+            "both plates' cubes should be drawn, one draw each"
         );
 
         // The two beds are a bed-plus-40 mm apart, and the second plate is the active one,
@@ -3514,10 +4022,7 @@ mod tests {
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         assert!(
-            scene
-                .mesh
-                .iter()
-                .any(|vertex| vertex.color == OFF_BED_COLOR),
+            scene.objects.iter().any(|draw| draw.tint == OFF_BED_COLOR),
             "the off-bed object kept its normal colour"
         );
         window.read(|_, cx| assert!(!document.read(cx).objects_off_bed().is_empty()));

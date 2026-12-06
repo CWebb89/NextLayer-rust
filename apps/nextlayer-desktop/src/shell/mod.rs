@@ -1443,6 +1443,47 @@ impl Shell {
                     .update(cx, |viewport, cx| viewport.frame_all(cx));
                 "ok framed".to_owned()
             }
+            Command::Orbit { dx, dy } => {
+                self.viewport
+                    .update(cx, |viewport, cx| viewport.orbit_by(dx, dy, cx));
+                format!("ok orbited {dx} {dy}")
+            }
+            Command::Hover(name) => {
+                let action = if name.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    PlateAction::ALL
+                        .into_iter()
+                        .find(|action| action.icon(false).eq_ignore_ascii_case(&name))
+                };
+                if action.is_none() && !name.eq_ignore_ascii_case("none") {
+                    let names: Vec<&str> = PlateAction::ALL
+                        .iter()
+                        .map(|action| action.icon(false))
+                        .collect();
+                    return format!("no button '{name}' (try {})", names.join(", "));
+                }
+                let plate = self.document.read(cx).plate_id();
+                self.viewport.update(cx, |viewport, cx| {
+                    viewport.set_hovered_chrome(plate, action, cx)
+                });
+                match action {
+                    Some(action) => format!("ok hovering {}", action.icon(false)),
+                    None => "ok hovering nothing".to_owned(),
+                }
+            }
+            Command::View(name) => {
+                let Some(preset) = ViewPreset::ALL
+                    .into_iter()
+                    .find(|preset| preset.name().eq_ignore_ascii_case(&name))
+                else {
+                    let names: Vec<&str> = ViewPreset::ALL.iter().map(|p| p.name()).collect();
+                    return format!("no view '{name}' (try {})", names.join(", "));
+                };
+                self.viewport
+                    .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
+                format!("ok view {}", preset.name())
+            }
             Command::PlaceOnBed => {
                 let moved = self
                     .viewport

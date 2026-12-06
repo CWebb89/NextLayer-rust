@@ -79,6 +79,37 @@ impl ViewPreset {
         }
     }
 
+    /// The preset's name as the control channel and Qt spell it: `iso`, `top`, `bottom`,
+    /// `front`, `back`, `left`, `right` (Qt calls the last two `rear` and `left`, but its own
+    /// keyboard list is `iso, top, bottom, front, rear, left, right`; ours matches D93's
+    /// spelling).
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewPreset::Isometric => "iso",
+            ViewPreset::Top => "top",
+            ViewPreset::Bottom => "bottom",
+            ViewPreset::Front => "front",
+            ViewPreset::Back => "back",
+            ViewPreset::Left => "left",
+            ViewPreset::Right => "right",
+        }
+    }
+
+    /// Material Symbols ligature for the view, as Qt's camera cluster names them.
+    ///
+    /// Its card offers five views; the rest are reachable by their number key, which is why
+    /// this returns an icon for the ones that have a button and `None` for the others.
+    pub fn icon(self) -> Option<&'static str> {
+        match self {
+            ViewPreset::Isometric => Some("view_in_ar"),
+            ViewPreset::Top => Some("vertical_align_top"),
+            ViewPreset::Front => Some("crop_square"),
+            ViewPreset::Left => Some("border_left"),
+            ViewPreset::Right => Some("border_right"),
+            ViewPreset::Bottom | ViewPreset::Back => None,
+        }
+    }
+
     /// Number-key shortcut digit, matching `ALL`'s order.
     pub fn digit(self) -> char {
         match self {
@@ -96,7 +127,13 @@ impl ViewPreset {
     /// matching up vector.
     fn angles(self) -> (f32, f32) {
         match self {
-            ViewPreset::Isometric => (45.0, 32.0),
+            // Qt's `viewPresets.iso` is `[45, -45]` in a Y-up scene with scene z = -printer y,
+            // which puts its camera at printer **(+x, -y)** — the operator's front-right side.
+            // Ours was 45 too, and in a Z-up frame that is (+x, +y): the *back* of the machine.
+            // From behind, the plate's furniture reads mirrored, which is how D93 found it — a
+            // name on the bed can only read one way round. The pitch stays at this app's 32°;
+            // only the side is Qt's.
+            ViewPreset::Isometric => (-45.0, 32.0),
             ViewPreset::Top => (0.0, 90.0),
             ViewPreset::Bottom => (0.0, -90.0),
             ViewPreset::Front => (-90.0, 0.0),
@@ -528,6 +565,32 @@ fn sanitise_aspect(aspect: f32) -> f32 {
 mod tests {
     use super::*;
     use glam::Vec4;
+
+    #[test]
+    fn the_camera_card_has_an_icon_for_the_views_it_offers() {
+        // Qt's `cameraBar` carries five of the seven views and leaves bottom and rear to the
+        // number keys; a card that named a view with no glyph would draw the word instead
+        // (D94).
+        let with_icons: Vec<&str> = ViewPreset::ALL
+            .into_iter()
+            .filter_map(|preset| preset.icon())
+            .collect();
+        assert_eq!(
+            with_icons,
+            vec![
+                "view_in_ar",
+                "vertical_align_top",
+                "crop_square",
+                "border_left",
+                "border_right"
+            ]
+        );
+        assert_eq!(ViewPreset::Bottom.icon(), None);
+        assert_eq!(ViewPreset::Back.icon(), None);
+        for preset in ViewPreset::ALL {
+            assert!(!preset.name().is_empty() && !preset.name().contains(' '));
+        }
+    }
 
     const ASPECT: f32 = 16.0 / 9.0;
     const W: f32 = 1600.0;

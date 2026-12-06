@@ -171,6 +171,17 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// `Colors.hoverFill` — the surface text at `alpha`, for a card that tints what is under it.
+    pub fn hover_tint(palette: &Palette, alpha: f32) -> u32 {
+        let channel = |colour: u32, shift: u32| (colour >> shift) & 0xff;
+        let mix = |shift: u32| {
+            let text = channel(palette.text, shift) as f32;
+            let surface = channel(palette.surface, shift) as f32;
+            (surface + (text - surface) * alpha).round() as u32
+        };
+        (mix(16) << 16) | (mix(8) << 8) | mix(0)
+    }
+
     /// Builds a palette from three anchors — background, surface text and accent — and
     /// derives the rest, so five schemes cannot drift apart in how they are structured.
     fn new(background: u32, text: u32, primary: u32, success: u32, error: u32) -> Self {
@@ -242,11 +253,6 @@ impl Palette {
     }
 
     /// The dim text colour as components, for a caller mixing in linear space.
-    /// `surfaceContainerHighest` as shader floats: the fill Qt gives a button lying on the bed.
-    pub fn surface_container_highlight(&self) -> [f32; 3] {
-        rgb_components(self.surface_high)
-    }
-
     pub fn text_dim_components(&self) -> [f32; 3] {
         rgb_components(self.text_dim)
     }

@@ -13,6 +13,7 @@
 //! line opens either.
 
 mod app;
+mod chrome_atlas;
 mod control;
 mod icons;
 mod keymap;

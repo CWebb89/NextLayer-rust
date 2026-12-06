@@ -26,12 +26,12 @@ record of *why*; this is the record of *what*.
 | WP-01 Hygiene | **landed** | D84 (no machine paths, `tools/docs-index`, CI, README), D85 (AGPL-3.0-or-later) |
 | WP-02 Split `shell.rs` | **part landed**: the file is a directory | D86 — `shell/` with one file per region. Remaining: `components/range_slider.rs` (F-07), `commands.rs` for `execute` (F-06), `components/anchor.rs` (F-08), tests beside their code |
 | WP-03 `tools/nl-parity` | not started | — |
-| WP-04 Persistent GPU meshes | **the next thing** | F-09 measured: 62 ms/frame bought back to 7.3 ms by D90's profile fix and buffer reuse; the GPU transform itself is still open |
+| WP-04 Persistent GPU meshes | **landed** (D92); WP-04b open | objects are an `Arc<ModelMesh>` per object plus a 128-byte uniform, uploaded once: `build_scene` 7.5 → 0.01 ms and 28 MiB → 59 KiB + 256 B per drag frame. Left: indexed vertices and the normal from screen-space derivatives (WP-04b), and caching the stage geometry so a rebuild writes 256 B and not 59 KiB |
 | WP-05 Instanced toolpath | not started | F-10 |
 | WP-06 One keymap | **landed** | D88 (the table, the shell's keys, the `?` window), D89 (the viewport reads the same table). F-14's "hard-coded match" is gone; the two *key choices* (`P` vs Qt's `O`, `T` vs `Space`) are still the owner's call, as OD-2/OD-3 are |
 | WP-07 Multi-selection | **landed**, minus the rectangle | D87 (F-13, and F-16 by the same `Command::Batch`) |
 | WP-08 Undo granularity and slice cancel | F-16 landed with WP-07; **F-17 is blocked on the engine** | HFW's `slice_using_with_progress` cancels between objects only, so a one-object plate cannot be cancelled mid-slice — that needs an HR-n, not app work |
-| WP-09 Parity stages | 9a–9d landed; 9e (tool rail) not started | most of Qt's 13 tools cannot be driven yet; D91 records what the bed chrome still differs in |
+| WP-09 Parity stages | 9a–9d landed; 9e (tool rail) not started | most of Qt's 13 tools cannot be driven yet. The bed chrome is one picture per button now (D94: fill, border and glyph in one quad, hover fill tinted in the plane) and the camera cluster is Qt's corner card. Still open there: tooltips (none in the application yet), a `danger` hover, the `filled` lock glyph, and one rasterisation size |
 | WP-10 Beyond Qt | not started | — |
 
 ## Rules for every WP

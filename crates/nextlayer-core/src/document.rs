@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The document: the objects on the plate, the selection, and the undo history.
 
+use std::sync::Arc;
+
 use glam::{Mat4, Vec3};
 
 use crate::bed::Bed;
@@ -44,7 +46,13 @@ pub struct Object {
     /// File name, shown in the objects list and the status bar.
     pub name: String,
     /// Flat-shaded triangles in the model's own space, millimetres.
-    pub mesh: ModelMesh,
+    ///
+    /// Shared, not owned: a mesh is tens of megabytes for a detailed model and it never
+    /// changes once it is loaded, while a document is cloned on every slice snapshot and
+    /// rebuilt on every undo. `Arc` makes those a pointer copy, and it gives the renderer an
+    /// identity to hang a GPU buffer on — the same pointer means the same vertices, so the
+    /// buffer is uploaded once instead of once per frame (D92, WP-04).
+    pub mesh: Arc<ModelMesh>,
     /// The one transform. Renderer, picking, panels and HFW all use it.
     pub placement: Placement,
 }
@@ -541,7 +549,7 @@ impl Document {
                 plate.objects.push(Object {
                     id,
                     name: object.name,
-                    mesh: object.mesh,
+                    mesh: Arc::new(object.mesh),
                     placement: if object.placement.is_valid() {
                         object.placement
                     } else {
@@ -787,7 +795,11 @@ impl Document {
     }
 
     /// Adds a model as a new object and returns its id. Not selected yet.
-    pub fn add(&mut self, name: impl Into<String>, mesh: ModelMesh) -> ObjectId {
+    ///
+    /// The mesh is taken by anything that turns into an `Arc<ModelMesh>`, so a caller with an
+    /// owned mesh and a caller reusing an already-loaded one (a duplicate, a test) both read
+    /// plainly and neither copies the vertices.
+    pub fn add(&mut self, name: impl Into<String>, mesh: impl Into<Arc<ModelMesh>>) -> ObjectId {
         self.add_placed(name, mesh, Placement::IDENTITY)
     }
 
@@ -799,7 +811,7 @@ impl Document {
     pub fn add_placed(
         &mut self,
         name: impl Into<String>,
-        mesh: ModelMesh,
+        mesh: impl Into<Arc<ModelMesh>>,
         placement: Placement,
     ) -> ObjectId {
         // A locked plate refuses new objects, as Qt's `refuseOnLockedPlate` does at every
@@ -812,7 +824,7 @@ impl Document {
         let object = Object {
             id,
             name: name.into(),
-            mesh,
+            mesh: mesh.into(),
             // An invalid placement would poison every later transform; identity is the
             // honest fallback and the caller's bug to see in the status bar.
             placement: if placement.is_valid() {

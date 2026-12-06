@@ -9,6 +9,19 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 
+// One object's placement and colour, read through a dynamic offset: the same buffer holds an
+// entry per object drawn, and the stage's entry is the identity matrix. This is what a drag
+// frame changes — 128 bytes — instead of the vertices themselves (D92).
+struct Model {
+    model: mat4x4<f32>,
+    // Inverse-transpose of `model`'s linear part: three columns, each padded to 16 bytes.
+    normal: mat3x3<f32>,
+    // Multiplies the vertex colour. `w` is padding.
+    tint: vec4<f32>,
+};
+
+@group(2) @binding(0) var<uniform> object: Model;
+
 // The plate's artwork. A vertex with no UVs never samples it: see `NO_UV` in scene.rs,
 // whose -1 lands here as a negative `u`.
 @group(1) @binding(0) var plate_artwork: texture_2d<f32>;
@@ -31,9 +44,10 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = globals.view_proj * vec4<f32>(input.position, 1.0);
-    output.normal = input.normal;
-    output.color = input.color;
+    let world = object.model * vec4<f32>(input.position, 1.0);
+    output.clip_position = globals.view_proj * world;
+    output.normal = object.normal * input.normal;
+    output.color = input.color * object.tint.rgb;
     output.uv = input.uv;
     return output;
 }

@@ -5,9 +5,11 @@
 //! Everything is generated here rather than shipped as an asset so the numbers are
 //! visible and testable. Sizes are millimetres, Z is up, and the bed sits on Z = 0.
 
+use std::sync::Arc;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
-use nextlayer_core::{Toolpath, ToolpathMove, ToolpathRole};
+use nextlayer_core::{ModelMesh, Toolpath, ToolpathMove, ToolpathRole};
 
 /// Grid spacing in millimetres. Every fifth line is drawn brighter.
 pub const GRID_MM: f32 = 10.0;
@@ -126,6 +128,71 @@ pub struct LineVertex {
     pub color: [f32; 3],
 }
 
+/// A vertex of a picture lying on the plate: its position in the plane and where it samples.
+///
+/// This is how the Qt application draws the plate's chrome — a quad in the bed plane textured
+/// with the item that would otherwise be a 2D overlay (`BedQuad.qml`). A quad in the scene
+/// foreshortens with the plane and is hidden by a model standing in front of it, which is what
+/// an overlay cannot do (D93).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct DecalVertex {
+    pub position: [f32; 3],
+    /// Multiplies the picture, **premultiplied**: `[r, g, b, a]` with the colour already scaled
+    /// by its own alpha. White leaves a picture as the atlas painted it; `[accent, 0.3]` tints a
+    /// white coverage block into a hover fill.
+    pub color: [f32; 4],
+    /// Where this corner samples the atlas, in 0..=1.
+    pub uv: [f32; 2],
+}
+
+/// One object to draw: its mesh, where it stands, and the colour it is drawn in.
+///
+/// The mesh is shared by pointer rather than copied into the vertex list. The renderer keys
+/// its GPU copy on that pointer, so the vertices cross the bus once however many times the
+/// scene is rebuilt, and a drag changes only `model` and `tint` (D92).
+#[derive(Clone, Debug)]
+pub struct ObjectDraw {
+    /// The vertices, in the model's own space.
+    pub mesh: Arc<ModelMesh>,
+    /// Model space to world space.
+    pub model: Mat4,
+    /// Multiplied into the vertex colour: the model's own tone, the selection tint, or the
+    /// off-bed warning. Uploaded vertices are white, so changing this never re-uploads one.
+    pub tint: [f32; 3],
+}
+
+impl ObjectDraw {
+    pub fn new(mesh: impl Into<Arc<ModelMesh>>, model: Mat4, tint: [f32; 3]) -> Self {
+        Self {
+            mesh: mesh.into(),
+            model,
+            tint,
+        }
+    }
+
+    /// The matrix the normals are transformed by, in the shader.
+    ///
+    /// The inverse-transpose of the linear part: with a plain multiply, a non-uniformly
+    /// scaled model is lit as if it were a different shape.
+    pub fn normal_matrix(&self) -> Mat3 {
+        normal_matrix(&self.model)
+    }
+}
+
+/// Inverse-transpose of a transform's linear part, with identity for a degenerate one.
+///
+/// One definition, used by the CPU path ([`Scene::push_mesh`]) and the GPU path
+/// ([`ObjectDraw::normal_matrix`]) so the two cannot drift apart.
+fn normal_matrix(transform: &Mat4) -> Mat3 {
+    let linear = Mat3::from_mat4(*transform);
+    if linear.determinant().abs() < 1e-9 {
+        Mat3::IDENTITY
+    } else {
+        linear.inverse().transpose()
+    }
+}
+
 /// The stage geometry for a plate: bed outline, grid and axes.
 ///
 /// Coordinates are the printer's: the plate spans `0..width` x `0..depth` with its
@@ -138,9 +205,15 @@ pub struct LineVertex {
 /// translate gizmo stays visible even when it sits inside the model.
 #[derive(Debug)]
 pub struct Scene {
+    /// Geometry whose world position is baked in: the plate, the grid, the plate chrome and
+    /// the toolpath beads. Drawn with an identity model matrix.
     pub mesh: Vec<MeshVertex>,
     pub lines: Vec<LineVertex>,
     pub overlay: Vec<LineVertex>,
+    /// The objects, each with its own GPU buffer and its own model matrix (D92).
+    pub objects: Vec<ObjectDraw>,
+    /// Pictures lying on the plate — its name, its number, the glyphs on its buttons (D93).
+    pub decals: Vec<DecalVertex>,
     /// The colours the stage (bed, grid, axes) is drawn with. Taken from the interface
     /// palette, so the canvas belongs to the same scheme as the panels beside it.
     colors: StageColors,
@@ -218,6 +291,8 @@ impl Default for Scene {
             mesh: Vec::new(),
             lines: Vec::new(),
             overlay: Vec::new(),
+            objects: Vec::new(),
+            decals: Vec::new(),
             colors: StageColors::DARK,
             printed: false,
         }
@@ -328,6 +403,12 @@ impl Scene {
     }
 
     /// Appends a placed model to the mesh, for plates with several objects.
+    ///
+    /// This is the CPU path: it transforms every vertex here and now. It is kept as the
+    /// reference the GPU path is checked against, and for geometry that is not an object (the
+    /// Stage 2 test cube). An object on a plate goes through [`Scene::push_object`] instead,
+    /// because a drag rebuilds the scene on every mouse move and transforming a Benchy's
+    /// 677,118 vertices costs 7.3 ms a frame (D90, D92).
     pub fn push_mesh(
         &mut self,
         positions: &[[f32; 3]],
@@ -335,15 +416,7 @@ impl Scene {
         transform: &Mat4,
         color: [f32; 3],
     ) {
-        // Normals need the inverse-transpose of the linear part: with a plain
-        // multiply, a non-uniformly scaled model is lit as if it were a different
-        // shape.
-        let linear = Mat3::from_mat4(*transform);
-        let normal_matrix = if linear.determinant().abs() < 1e-9 {
-            Mat3::IDENTITY
-        } else {
-            linear.inverse().transpose()
-        };
+        let normal_matrix = normal_matrix(transform);
 
         self.mesh.reserve(positions.len());
         for (position, normal) in positions.iter().zip(normals) {
@@ -354,6 +427,47 @@ impl Scene {
                     .to_array(),
                 color,
                 uv: NO_UV,
+            });
+        }
+    }
+
+    /// Adds an object to draw, without touching its vertices.    ///
+    /// One `Arc` clone and one matrix per object per frame instead of one transform per
+    /// vertex (D92).
+    pub fn push_object(&mut self, mesh: impl Into<Arc<ModelMesh>>, model: Mat4, tint: [f32; 3]) {
+        self.objects.push(ObjectDraw::new(mesh, model, tint));
+    }
+
+    /// Lays a picture on the plate: `uv` is the part of the chrome atlas to show, and the
+    /// rectangle is in bed-plane millimetres.
+    ///
+    /// `v0` is the picture's **top** row and it lands at the rectangle's smaller `y`, the way
+    /// Qt's unflipped `BedQuad` texture does: the chrome reads the right way up with the bed
+    /// seen from the front. Nothing here is rotated or billboarded — the quad is in the plane,
+    /// so it foreshortens with the plate (D93).
+    pub fn push_decal(
+        &mut self,
+        centre_mm: [f32; 2],
+        size_mm: [f32; 2],
+        lift_mm: f32,
+        color: [f32; 4],
+        uv: [f32; 4],
+    ) {
+        let (cx, cy) = (centre_mm[0], centre_mm[1]);
+        let (half_x, half_y) = (size_mm[0] * 0.5, size_mm[1] * 0.5);
+        let [u0, v0, u1, v1] = uv;
+        let corners = [
+            ([cx - half_x, cy - half_y, lift_mm], [u0, v1]),
+            ([cx + half_x, cy - half_y, lift_mm], [u1, v1]),
+            ([cx + half_x, cy + half_y, lift_mm], [u1, v0]),
+            ([cx - half_x, cy + half_y, lift_mm], [u0, v0]),
+        ];
+        for index in [0, 1, 2, 0, 2, 3] {
+            let (position, uv) = corners[index];
+            self.decals.push(DecalVertex {
+                position,
+                color,
+                uv,
             });
         }
     }
@@ -1072,6 +1186,93 @@ mod tests {
         assert_eq!(scene.mesh.len(), PLATE_VERTICES + 6);
         assert_eq!(scene.mesh[PLATE_VERTICES + 3].position, [50.0, 0.0, 0.0]);
         assert_eq!(scene.mesh[PLATE_VERTICES + 3].color, [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_decal_lies_in_the_plane_the_right_way_up() {
+        // A picture on the bed is a physical thing: its top edge is away from the reader, the
+        // way a note on a table is written. Getting this backwards is not a subtle bug — the
+        // plate's name came out mirrored, and then upside down, before it was looked at from
+        // the viewport's own camera (D93).
+        let mut scene = Scene::stage(220.0, 220.0);
+        scene.push_decal(
+            [100.0, 100.0],
+            [10.0, 4.0],
+            0.3,
+            [1.0; 4],
+            [0.0, 0.0, 1.0, 1.0],
+        );
+        assert_eq!(scene.decals.len(), 6, "a quad is two triangles");
+        let at = |uv: [f32; 2]| {
+            scene
+                .decals
+                .iter()
+                .find(|vertex| vertex.uv == uv)
+                .map(|vertex| vertex.position)
+                .expect("that corner is there")
+        };
+        // (u0, v0) is the picture's top-left, and it lands at the larger y: its top is away
+        // from the reader, its start at the smaller x.
+        assert_eq!(at([0.0, 0.0]), [95.0, 102.0, 0.3]);
+        assert_eq!(at([1.0, 0.0]), [105.0, 102.0, 0.3]);
+        assert_eq!(at([0.0, 1.0]), [95.0, 98.0, 0.3]);
+        assert_eq!(at([1.0, 1.0]), [105.0, 98.0, 0.3]);
+    }
+
+    #[test]
+    fn the_gpu_path_puts_every_vertex_where_the_cpu_path_does() {
+        // The shader does `model * position` and `normal * normal`; `Camera`'s maths knows
+        // nothing about either. This test mirrors the shader line for line on the CPU and
+        // compares it with the per-vertex path it replaces, so the GPU transform cannot drift
+        // from the transform the document, the picking and HFW use (D92). A rotation and a
+        // non-uniform scale, because that is where a normal matrix is not the model matrix.
+        let positions = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [0.0, 0.0, 30.0],
+        ];
+        let normals = vec![
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.6, 0.0, 0.8],
+        ];
+        let transform = Mat4::from_rotation_translation(
+            glam::Quat::from_rotation_y(0.4),
+            Vec3::new(12.0, 7.0, 0.0),
+        ) * Mat4::from_scale(Vec3::new(1.0, 1.0, 2.5));
+
+        let mut cpu = Scene::stage(220.0, 220.0);
+        cpu.push_mesh(&positions, &normals, &transform, [1.0; 3]);
+
+        let mesh = std::sync::Arc::new(ModelMesh {
+            positions: positions.clone(),
+            normals: normals.clone(),
+            ..ModelMesh::default()
+        });
+        let mut gpu = Scene::stage(220.0, 220.0);
+        gpu.push_object(mesh, transform, [1.0; 3]);
+        assert_eq!(cpu.mesh.len(), PLATE_VERTICES + positions.len());
+        assert_eq!(gpu.objects.len(), 1);
+
+        let draw = &gpu.objects[0];
+        let normal_matrix = draw.normal_matrix();
+        for (index, (position, normal)) in positions.iter().zip(&normals).enumerate() {
+            let expected = cpu.mesh[PLATE_VERTICES + index];
+            let drawn = draw.model.transform_point3(Vec3::from(*position));
+            assert!(
+                drawn.distance(Vec3::from(expected.position)) < 1e-4,
+                "vertex {index} at {drawn:?} on the GPU, {:?} on the CPU",
+                expected.position
+            );
+            let by_gpu = (normal_matrix * Vec3::from(*normal)).normalize_or_zero();
+            let by_cpu = Vec3::from(expected.normal);
+            assert!(
+                by_gpu.distance(by_cpu) < 1e-4,
+                "normal {index} is {by_gpu:?} on the GPU, {by_cpu:?} on the CPU"
+            );
+        }
     }
 
     #[test]

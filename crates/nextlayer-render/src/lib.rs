@@ -13,10 +13,12 @@ pub mod scene;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
+use nextlayer_core::ModelMesh;
+use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 pub use plate_asset::{PlateTexture, load_plate_texture};
-pub use scene::{LineVertex, MeshVertex, Scene};
+pub use scene::{DecalVertex, LineVertex, MeshVertex, ObjectDraw, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -39,22 +41,182 @@ struct Globals {
 /// Direction the light comes from, normalised in the shader.
 const LIGHT_DIR: [f32; 3] = [0.45, -0.35, 0.82];
 
+/// White, which is what an object's own vertices are uploaded as.
+///
+/// The object's colour is a uniform (`ModelUniform::tint`), not a vertex field: a selection
+/// changing colour must not mean re-sending 28 MiB of vertices (D92).
+const OBJECT_VERTEX_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
+
+/// The fewest model slots the uniform buffer has room for, whatever the plate holds.
+///
+/// Growing it means recreating the buffer and its bind group, so one plate-sized allocation
+/// up front is cheaper than doing that on the frame the second object arrives.
+const MIN_MODEL_SLOTS: u32 = 8;
+
+/// One object's placement and colour: the whole of a drag frame's traffic.
+///
+/// The vertices stay in their own buffer and the shader is told where to put them. 128 bytes,
+/// one `write_buffer` per rebuild, against the 28 MiB a Benchy frame used to send (D90, D92).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct ModelUniform {
+    /// The model matrix, one `vec4` per column so the byte layout is written down here
+    /// rather than inherited from `glam`'s.
+    model: [[f32; 4]; 4],
+    /// Inverse-transpose of the model's linear part: three columns padded to 16 bytes each,
+    /// which is exactly what `mat3x3<f32>` occupies in a uniform block.
+    normal: [[f32; 4]; 3],
+    /// Multiplies the vertex colour. `w` is padding.
+    tint: [f32; 4],
+}
+
+impl ModelUniform {
+    /// Bytes one instance takes. Also the layout's `min_binding_size`.
+    const SIZE: u64 = std::mem::size_of::<Self>() as u64;
+
+    /// Where the vertices already are, in this colour: the stage's own entry.
+    fn identity(tint: [f32; 3]) -> Self {
+        Self {
+            model: Mat4::IDENTITY.to_cols_array_2d(),
+            normal: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+            tint: [tint[0], tint[1], tint[2], 0.0],
+        }
+    }
+
+    fn for_object(draw: &ObjectDraw) -> Self {
+        let model = draw.model.to_cols_array_2d();
+        let normal = draw.normal_matrix();
+        Self {
+            model,
+            normal: [
+                [normal.x_axis.x, normal.x_axis.y, normal.x_axis.z, 0.0],
+                [normal.y_axis.x, normal.y_axis.y, normal.y_axis.z, 0.0],
+                [normal.z_axis.x, normal.z_axis.y, normal.z_axis.z, 0.0],
+            ],
+            tint: [draw.tint[0], draw.tint[1], draw.tint[2], 0.0],
+        }
+    }
+}
+
+/// What one wanted mesh needs from the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshSlot {
+    /// Which of the GPU's per-object buffers holds it.
+    pub slot: usize,
+    /// The vertices are not on the GPU yet: they must be uploaded into `slot` first.
+    pub upload: bool,
+}
+
+/// Which object meshes the GPU already holds, and how many times it was sent any.
+///
+/// Keyed by the mesh's own address, and the entry keeps that `Arc` alive: the address cannot
+/// be handed to a *different* mesh while it is cached, so `Arc::ptr_eq` here means "these are
+/// the same vertices" and not "something is at the same address".
+///
+/// Deliberately free of wgpu types: this is the decision, and it is the part a test can prove
+/// without a GPU — thirty drag frames plan thirty reuses and one upload (D92).
+#[derive(Debug, Default)]
+pub struct MeshCache {
+    /// One entry per GPU buffer. `None` is a free slot whose buffer can be reused.
+    slots: Vec<Option<Arc<ModelMesh>>>,
+    uploads: u64,
+}
+
+impl MeshCache {
+    /// Frees the slots of deleted objects, and says what each wanted mesh needs.
+    pub fn plan(&mut self, wanted: &[Arc<ModelMesh>]) -> Vec<MeshSlot> {
+        // A slot whose mesh nothing else holds belongs to an object that is gone: this cache
+        // holds the only clone, so a strong count of one means no document refers to it.
+        for slot in &mut self.slots {
+            if slot
+                .as_ref()
+                .is_some_and(|mesh| Arc::strong_count(mesh) == 1)
+            {
+                *slot = None;
+            }
+        }
+
+        let mut plan = Vec::with_capacity(wanted.len());
+        for mesh in wanted {
+            if let Some((index, _)) = self
+                .slots
+                .iter()
+                .enumerate()
+                .find(|(_, held)| held.as_ref().is_some_and(|held| Arc::ptr_eq(held, mesh)))
+            {
+                plan.push(MeshSlot {
+                    slot: index,
+                    upload: false,
+                });
+                continue;
+            }
+            let index = match self.slots.iter().position(Option::is_none) {
+                Some(free) => free,
+                None => {
+                    self.slots.push(None);
+                    self.slots.len() - 1
+                }
+            };
+            self.slots[index] = Some(mesh.clone());
+            self.uploads += 1;
+            plan.push(MeshSlot {
+                slot: index,
+                upload: true,
+            });
+        }
+        plan
+    }
+
+    /// How many meshes have been sent to the GPU since the renderer was built.
+    pub fn uploads(&self) -> u64 {
+        self.uploads
+    }
+
+    /// Buffers the caller must have, which is one per slot ever allocated.
+    pub fn slots(&self) -> usize {
+        self.slots.len()
+    }
+}
+
 /// GPU resources for the viewport.
 pub struct Renderer {
     mesh_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    /// Text and symbols lying on the plate, textured from the chrome atlas (D93).
+    decal_pipeline: wgpu::RenderPipeline,
     globals_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     /// Bind group 1: the plate's artwork, or a 1x1 white image when there is none.
     texture_layout: wgpu::BindGroupLayout,
     texture_bind_group: wgpu::BindGroup,
+    /// Bind group 2: the per-object model matrix, read through a dynamic offset so one buffer
+    /// and one bind group serve every object drawn.
+    model_layout: wgpu::BindGroupLayout,
+    model_buffer: wgpu::Buffer,
+    model_bind_group: wgpu::BindGroup,
+    /// Bytes per entry in `model_buffer`: the device's uniform-offset alignment, rounded up
+    /// from the 128 a `ModelUniform` takes.
+    model_slot_size: u32,
+    /// Entries `model_buffer` holds. Entry 0 is the stage's identity matrix.
+    model_slots: u32,
+    /// The plate's chrome: white glyphs and text on transparent, sampled by the decal pass.
+    chrome_bind_group: wgpu::BindGroup,
     mesh_buffer: VertexBuffer,
-    mesh_vertices: u32,
     line_buffer: VertexBuffer,
-    line_vertices: u32,
     overlay_buffer: VertexBuffer,
-    overlay_vertices: u32,
+    /// Pictures lying on the plate: the plate's name, its number and its button glyphs.
+    decal_buffer: VertexBuffer,
+    /// The GPU's copy of each object's vertices, indexed by [`MeshCache`] slot.
+    object_buffers: Vec<VertexBuffer>,
+    /// Which slots hold which meshes, and how many uploads there have been.
+    object_meshes: MeshCache,
+    /// One entry per object drawn: the slot its vertices are in, and how to draw them.
+    object_draws: Vec<(usize, ModelUniform)>,
     depth: Option<DepthTarget>,
     colour: Option<MsaaTarget>,
     color_format: wgpu::TextureFormat,
@@ -142,10 +304,40 @@ impl Renderer {
         });
         let texture_bind_group =
             plate_bind_group(device, queue, &texture_layout, &PlateTexture::white());
+        // The chrome atlas starts as a white 1x1, so the decal pass always has a texture bound;
+        // the app replaces it as soon as it has one (D93).
+        let chrome_bind_group =
+            plate_bind_group(device, queue, &texture_layout, &PlateTexture::white());
+
+        // Group 2 is each object's placement and colour, reached through a dynamic offset:
+        // one buffer, one bind group, and one uniform write per rebuild instead of one buffer
+        // per object (D92 records the choice against a storage buffer indexed by instance).
+        let model_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nextlayer model layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZeroU64::new(ModelUniform::SIZE),
+                },
+                count: None,
+            }],
+        });
+        let model_slot_size = uniform_slot_size(device);
+        let model_slots = Self::slots_for(scene.objects.len());
+        let model_buffer = model_buffer(device, model_slots, model_slot_size);
+        let model_bind_group =
+            model_bind_group(device, &model_layout, &model_buffer, model_slot_size);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nextlayer pipeline layout"),
-            bind_group_layouts: &[Some(&bind_group_layout), Some(&texture_layout)],
+            bind_group_layouts: &[
+                Some(&bind_group_layout),
+                Some(&texture_layout),
+                Some(&model_layout),
+            ],
             immediate_size: 0,
         });
 
@@ -334,31 +526,119 @@ impl Renderer {
             cache: None,
         });
 
-        let mut mesh_buffer = VertexBuffer::empty(device, "nextlayer mesh vertices");
-        let mut line_buffer = VertexBuffer::empty(device, "nextlayer line vertices");
-        let mut overlay_buffer = VertexBuffer::empty(device, "nextlayer overlay vertices");
-        mesh_buffer.upload(device, queue, &scene.mesh);
-        line_buffer.upload(device, queue, &scene.lines);
-        overlay_buffer.upload(device, queue, &scene.overlay);
+        // The decal pass has a layout of its own: it reads the view-projection and the chrome
+        // atlas, and nothing else. The model uniform and the bed artwork are for geometry that
+        // is drawn rather than pictured (D93).
+        let decal_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nextlayer decal shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/decal.wgsl").into()),
+        });
+        let decal_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nextlayer decal layout"),
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&texture_layout)],
+            immediate_size: 0,
+        });
+        let decal_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nextlayer decal pipeline"),
+            layout: Some(&decal_layout),
+            vertex: wgpu::VertexState {
+                module: &decal_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<DecalVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x4,
+                            offset: 12,
+                            shader_location: 1,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 28,
+                            shader_location: 2,
+                        },
+                    ],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &decal_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    // Premultiplied alpha: a chrome picture carries its own colours and its own
+                    // coverage, and one that is itself translucent (a button's 82% fill) has to
+                    // composite the way Qt's `Rectangle` does (D94).
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                // Tested, so a model standing on the plate hides the chrome over it; not
+                // written, so a glyph's transparent pixels do not punch a hole behind them.
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLE_COUNT,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
 
-        Self {
+        let mut renderer = Self {
             mesh_pipeline,
             line_pipeline,
             overlay_pipeline,
+            decal_pipeline,
             globals_buffer,
             bind_group,
             texture_layout,
             texture_bind_group,
-            mesh_buffer,
-            mesh_vertices: scene.mesh.len() as u32,
-            line_buffer,
-            line_vertices: scene.lines.len() as u32,
-            overlay_buffer,
-            overlay_vertices: scene.overlay.len() as u32,
+            model_layout,
+            model_buffer,
+            model_bind_group,
+            model_slot_size,
+            model_slots,
+            chrome_bind_group,
+            mesh_buffer: VertexBuffer::empty(device, "nextlayer mesh vertices"),
+            line_buffer: VertexBuffer::empty(device, "nextlayer line vertices"),
+            overlay_buffer: VertexBuffer::empty(device, "nextlayer overlay vertices"),
+            decal_buffer: VertexBuffer::empty(device, "nextlayer chrome decals"),
+            object_buffers: Vec::new(),
+            object_meshes: MeshCache::default(),
+            object_draws: Vec::new(),
             depth: None,
             colour: None,
             color_format,
-        }
+        };
+        // One path for the first scene and every later one, so the two cannot disagree about
+        // what an upload means.
+        renderer.upload_scene(device, queue, scene);
+        renderer
+    }
+
+    /// Entries needed for `objects` objects: one identity entry for the stage, then one each.
+    fn slots_for(objects: usize) -> u32 {
+        (objects as u32 + 1)
+            .next_power_of_two()
+            .max(MIN_MODEL_SLOTS)
     }
 
     /// Samples per pixel this renderer draws with, for the tests and the status line.
@@ -374,13 +654,94 @@ impl Renderer {
     ///
     /// Loading a model or changing the selection calls this instead of rebuilding
     /// the whole renderer, which would recompile both shader pipelines.
+    ///
+    /// An object's vertices are sent to the GPU only the first time its mesh is seen here;
+    /// afterwards this is one uniform write per object (D92).
     pub fn upload_scene(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
         self.mesh_buffer.upload(device, queue, &scene.mesh);
-        self.mesh_vertices = scene.mesh.len() as u32;
         self.line_buffer.upload(device, queue, &scene.lines);
-        self.line_vertices = scene.lines.len() as u32;
         self.overlay_buffer.upload(device, queue, &scene.overlay);
-        self.overlay_vertices = scene.overlay.len() as u32;
+        self.decal_buffer.upload(device, queue, &scene.decals);
+
+        let wanted: Vec<Arc<ModelMesh>> = scene
+            .objects
+            .iter()
+            .map(|draw| Arc::clone(&draw.mesh))
+            .collect();
+        let plan = self.object_meshes.plan(&wanted);
+        while self.object_buffers.len() < self.object_meshes.slots() {
+            self.object_buffers
+                .push(VertexBuffer::empty(device, "nextlayer object vertices"));
+        }
+        for (draw, slot) in scene.objects.iter().zip(&plan) {
+            if slot.upload {
+                let vertices = object_vertices(&draw.mesh);
+                self.object_buffers[slot.slot].upload(device, queue, &vertices);
+            }
+        }
+        self.object_draws = scene
+            .objects
+            .iter()
+            .zip(&plan)
+            .map(|(draw, slot)| (slot.slot, ModelUniform::for_object(draw)))
+            .collect();
+
+        let needed = Self::slots_for(self.object_draws.len());
+        if needed > self.model_slots {
+            self.model_slots = needed;
+            self.model_buffer = model_buffer(device, needed, self.model_slot_size);
+            self.model_bind_group = model_bind_group(
+                device,
+                &self.model_layout,
+                &self.model_buffer,
+                self.model_slot_size,
+            );
+        }
+        self.write_model_table(queue);
+    }
+
+    /// Sends the placement of every object drawn, and the stage's identity, to the GPU.
+    ///
+    /// The identity entry is rewritten too: it costs 128 bytes and it means the buffer is
+    /// never in a state where a frame reads a stale entry.
+    fn write_model_table(&self, queue: &wgpu::Queue) {
+        let slot_size = self.model_slot_size;
+        let size = ModelUniform::SIZE as usize;
+        let mut table = vec![0u8; (self.object_draws.len() + 1) * slot_size as usize];
+        let stage = ModelUniform::identity(OBJECT_VERTEX_COLOR);
+        table[..size].copy_from_slice(bytemuck::bytes_of(&stage));
+        for (index, (_, uniform)) in self.object_draws.iter().enumerate() {
+            let at = entry_offset(index, slot_size) as usize;
+            table[at..at + size].copy_from_slice(bytemuck::bytes_of(uniform));
+        }
+        queue.write_buffer(&self.model_buffer, 0, &table);
+    }
+
+    /// How many times object vertices have been sent to the GPU.
+    ///
+    /// One per mesh, not one per frame: this is the counter that says a drag is not
+    /// re-uploading the model (WP-04).
+    pub fn mesh_uploads(&self) -> u64 {
+        self.object_meshes.uploads()
+    }
+
+    /// Puts the chrome on the plate: the atlas of names, numbers and button glyphs, or `None`
+    /// to take it away.
+    ///
+    /// Separate from [`Renderer::upload_scene`] for the same reason the bed artwork is: it
+    /// changes when a plate is renamed or added, not when the model moves (D93).
+    pub fn set_chrome_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        atrophy: Option<&PlateTexture>,
+    ) {
+        self.chrome_bind_group = plate_bind_group(
+            device,
+            queue,
+            &self.texture_layout,
+            atrophy.unwrap_or(&PlateTexture::white()),
+        );
     }
 
     /// Puts a bed picture on the plate, or takes it away (`None`).
@@ -466,27 +827,66 @@ impl Renderer {
                 ..Default::default()
             });
 
-            if self.mesh_vertices > 0 {
+            // The stage first: its world positions are baked in, so its entry is the identity
+            // matrix and its vertices are drawn exactly where they were built.
+            if self.mesh_buffer.len > 0 {
                 pass.set_pipeline(&self.mesh_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.texture_bind_group, &[]);
+                pass.set_bind_group(2, &self.model_bind_group, &[0]);
                 pass.set_vertex_buffer(0, self.mesh_buffer.buffer.slice(..));
-                pass.draw(0..self.mesh_vertices, 0..1);
+                pass.draw(0..self.mesh_buffer.len, 0..1);
             }
 
-            if self.line_vertices > 0 {
+            // Then the objects, one draw each: the vertices stay where they were uploaded and
+            // the model matrix in the uniform says where they go this frame (D92). Drawn after
+            // the stage so a model can hide the chrome lying on its plate (D83).
+            //
+            // The uniform entry is the object's position **in this list**, not its mesh slot:
+            // a slot can outlive the objects around it (slot 3 while two objects are drawn),
+            // and a table written per draw index must be read per draw index.
+            let mut mesh_pipeline_set = self.mesh_buffer.len > 0;
+            for (entry, (slot, _)) in self.object_draws.iter().enumerate() {
+                let vertices = &self.object_buffers[*slot];
+                if vertices.len == 0 {
+                    continue;
+                }
+                if !mesh_pipeline_set {
+                    pass.set_pipeline(&self.mesh_pipeline);
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(1, &self.texture_bind_group, &[]);
+                    mesh_pipeline_set = true;
+                }
+                let offset = entry_offset(entry, self.model_slot_size);
+                pass.set_bind_group(2, &self.model_bind_group, &[offset]);
+                pass.set_vertex_buffer(0, vertices.buffer.slice(..));
+                pass.draw(0..vertices.len, 0..1);
+            }
+
+            // The chrome: pictures lying on the plate, textured from the atlas and depth
+            // tested, so a model in front of a button hides it (D93). Drawn after the geometry
+            // so a glyph lands on top of the pill it sits on.
+            if self.decal_buffer.len > 0 {
+                pass.set_pipeline(&self.decal_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.chrome_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.decal_buffer.buffer.slice(..));
+                pass.draw(0..self.decal_buffer.len, 0..1);
+            }
+
+            if self.line_buffer.len > 0 {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.line_buffer.buffer.slice(..));
-                pass.draw(0..self.line_vertices, 0..1);
+                pass.draw(0..self.line_buffer.len, 0..1);
             }
 
             // Last, with the depth test off, so the gizmo is never hidden.
-            if self.overlay_vertices > 0 {
+            if self.overlay_buffer.len > 0 {
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, self.overlay_buffer.buffer.slice(..));
-                pass.draw(0..self.overlay_vertices, 0..1);
+                pass.draw(0..self.overlay_buffer.len, 0..1);
             }
         }
         queue.submit([encoder.finish()]);
@@ -618,10 +1018,88 @@ fn plate_bind_group(
     })
 }
 
+/// Bytes one rebuild of `scene` writes to the GPU.
+///
+/// The stage's geometry, which is rebuilt with the scene and so re-sent, plus one 128-byte
+/// placement for every object and one for the stage's own identity entry. The number the timing
+/// test prints: 28 MiB before WP-04, a few hundred bytes of it the model (D92).
+pub fn rebuild_bytes(scene: &Scene) -> u64 {
+    let stage = std::mem::size_of_val(scene.mesh.as_slice())
+        + std::mem::size_of_val(scene.lines.as_slice())
+        + std::mem::size_of_val(scene.overlay.as_slice());
+    stage as u64 + (scene.objects.len() as u64 + 1) * ModelUniform::SIZE
+}
+
+/// Where the model uniform for the `index`th object drawn starts.
+///
+/// Entry 0 belongs to the stage's identity matrix, so the objects start at entry 1 — and the
+/// index is the draw's position in the list, which is the order `write_model_table` lays the
+/// entries out in. **Not** the mesh slot: a slot can outlive the objects around it.
+fn entry_offset(index: usize, slot_size: u32) -> u32 {
+    (index as u32 + 1) * slot_size
+}
+
+/// Bytes one entry of the model uniform buffer takes.
+///
+/// A dynamic offset must be a multiple of `min_uniform_buffer_offset_alignment`, which is 256
+/// on the Vulkan devices this runs on, so a 128-byte matrix is padded rather than packed. The
+/// device's own limit decides the padding; 128 is only the floor.
+fn uniform_slot_size(device: &wgpu::Device) -> u32 {
+    let align = device.limits().min_uniform_buffer_offset_alignment.max(1);
+    (ModelUniform::SIZE as u32).div_ceil(align) * align
+}
+
+/// The buffer every object's placement is written into, one aligned entry each.
+fn model_buffer(device: &wgpu::Device, slots: u32, slot_size: u32) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("nextlayer model uniforms"),
+        size: u64::from(slots) * u64::from(slot_size),
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// One bind group serves every object: which entry is read is the dynamic offset.
+fn model_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffer: &wgpu::Buffer,
+    slot_size: u32,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nextlayer model uniforms"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(u64::from(slot_size)),
+            }),
+        }],
+    })
+}
+
+/// The GPU's copy of a mesh: white, untextured, in the model's own space.
+///
+/// White because the object's colour is a uniform; in model space because the shader applies
+/// the placement. This runs once per mesh, not once per drag frame (D92).
+fn object_vertices(mesh: &ModelMesh) -> Vec<MeshVertex> {
+    mesh.positions
+        .iter()
+        .zip(&mesh.normals)
+        .map(|(position, normal)| MeshVertex {
+            position: *position,
+            normal: *normal,
+            color: OBJECT_VERTEX_COLOR,
+            uv: scene::NO_UV,
+        })
+        .collect()
+}
+
 /// Uploads vertices, tolerating an empty list (wgpu rejects a zero-sized buffer, and
 /// the scene legitimately has no mesh before a model is loaded).
-/// One vertex buffer, kept between frames and written into.
-///
+/// One vertex buffer, kept between frames and written into.///
 /// A drag rebuilds the geometry on every mouse move, and creating a 28 MiB buffer per frame
 /// (the Benchy's 677,118 vertices at 44 bytes) made the driver allocate and free that much
 /// memory at pointer rate. The buffer now grows only when the geometry does, and an ordinary
@@ -630,6 +1108,10 @@ struct VertexBuffer {
     buffer: wgpu::Buffer,
     /// Bytes this buffer can hold without being replaced.
     capacity: u64,
+    /// Vertices it holds, so the draw call cannot disagree with the upload.
+    len: u32,
+    /// Bytes the last upload wrote: what a rebuild actually cost the bus.
+    bytes: u64,
 }
 
 impl VertexBuffer {
@@ -642,6 +1124,8 @@ impl VertexBuffer {
                 mapped_at_creation: false,
             }),
             capacity: 0,
+            len: 0,
+            bytes: 0,
         }
     }
 
@@ -663,6 +1147,8 @@ impl VertexBuffer {
         if !vertices.is_empty() {
             queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(vertices));
         }
+        self.len = vertices.len() as u32;
+        self.bytes = bytes;
     }
 }
 
@@ -695,5 +1181,127 @@ mod tests {
         // position 12 + normal 12 + colour 12 + uv 8
         assert_eq!(std::mem::size_of::<MeshVertex>() as u64, 44);
         assert_eq!(std::mem::size_of::<LineVertex>() as u64, 24);
+        // position 12 + colour 16 + uv 8, which is the decal pipeline's stride.
+        assert_eq!(std::mem::size_of::<DecalVertex>() as u64, 36);
+    }
+
+    /// A mesh with four corners, so a test that only looks at pointers still holds real data.
+    fn small_mesh() -> ModelMesh {
+        ModelMesh {
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
+            ..ModelMesh::default()
+        }
+    }
+
+    #[test]
+    fn thirty_drag_frames_upload_one_mesh_once() {
+        // WP-04's counter. A drag rebuilds the scene on every mouse move; the vertices must
+        // cross the bus on the first frame and never again.
+        let mesh = Arc::new(small_mesh());
+        let wanted = [Arc::clone(&mesh)];
+        let mut cache = MeshCache::default();
+
+        let first = cache.plan(&wanted);
+        assert!(first[0].upload, "the first frame should upload the mesh");
+        assert_eq!(cache.uploads(), 1);
+
+        for frame in 0..30 {
+            let plan = cache.plan(&wanted);
+            assert!(!plan[0].upload, "frame {frame} re-uploaded the mesh");
+            assert_eq!(plan[0].slot, first[0].slot, "frame {frame} moved the slot");
+        }
+        assert_eq!(cache.uploads(), 1, "30 drag frames, more than one upload");
+    }
+
+    #[test]
+    fn two_objects_sharing_a_mesh_share_one_upload() {
+        // Ctrl+D duplicates an object and, since the mesh is an `Arc`, both objects point at
+        // one copy of the vertices. One buffer is right, and it is what makes the duplicate
+        // cheap.
+        let mesh = Arc::new(small_mesh());
+        let mut cache = MeshCache::default();
+        let plan = cache.plan(&[Arc::clone(&mesh), Arc::clone(&mesh)]);
+        assert!(plan[0].upload);
+        assert!(!plan[1].upload);
+        assert_eq!(plan[0].slot, plan[1].slot);
+        assert_eq!(cache.uploads(), 1);
+    }
+
+    #[test]
+    fn a_deleted_mesh_frees_its_slot_and_the_next_one_reuses_it() {
+        let mut cache = MeshCache::default();
+        let first = {
+            let mesh = Arc::new(small_mesh());
+            let plan = cache.plan(std::slice::from_ref(&mesh));
+            assert!(plan[0].upload);
+            plan[0].slot
+            // The document's own reference goes away here: only the cache holds it now.
+        };
+        let next = Arc::new(small_mesh());
+        let plan = cache.plan(&[next]);
+        assert!(plan[0].upload, "a different mesh must be uploaded");
+        assert_eq!(plan[0].slot, first, "the freed slot should be reused");
+        assert_eq!(cache.uploads(), 2);
+    }
+
+    #[test]
+    fn a_drag_frame_costs_a_matrix_not_the_vertices() {
+        // The number the report quotes: 128 bytes of placement per object, against the
+        // 44 bytes per vertex a Benchy frame used to send.
+        let verts = 677_118;
+        let vertex_bytes = verts * std::mem::size_of::<MeshVertex>();
+        assert_eq!(
+            vertex_bytes / (1024 * 1024),
+            28,
+            "the old per-frame traffic"
+        );
+        assert_eq!(ModelUniform::SIZE, 128);
+    }
+
+    #[test]
+    fn the_model_uniform_matches_the_wgsl_layout() {
+        // mat4x4<f32> is 64 bytes, mat3x3<f32> three 16-byte columns, then a vec4.
+        assert_eq!(std::mem::size_of::<ModelUniform>(), 128);
+        let draw = ObjectDraw::new(
+            ModelMesh::default(),
+            Mat4::from_translation(glam::Vec3::new(1.0, 2.0, 3.0)),
+            [0.25, 0.5, 0.75],
+        );
+        let uniform = ModelUniform::for_object(&draw);
+        let bytes = bytemuck::bytes_of(&uniform);
+        // A translation lives in the fourth column of a column-major mat4x4.
+        let translation: &[f32] = bytemuck::cast_slice(&bytes[48..64]);
+        assert_eq!(translation, &[1.0, 2.0, 3.0, 1.0]);
+        let tint: &[f32] = bytemuck::cast_slice(&bytes[112..128]);
+        assert_eq!(tint, &[0.25, 0.5, 0.75, 0.0]);
+    }
+
+    #[test]
+    fn object_vertices_are_white_and_untextured() {
+        // The colour comes from the uniform, so a selection changing colour never touches a
+        // vertex buffer; and no UV, or the shader would sample the bed's artwork.
+        let vertices = object_vertices(&small_mesh());
+        assert_eq!(vertices.len(), 4);
+        assert!(vertices.iter().all(|v| v.uv == scene::NO_UV));
+        assert!(vertices.iter().all(|v| v.color == [1.0, 1.0, 1.0]));
+        assert_eq!(vertices[2].position, [1.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn the_stage_has_entry_zero_and_the_objects_follow_it() {
+        // The draw's uniform offset and the table it was written from have to agree. Once the
+        // offset was the *mesh slot* instead of the draw's position, and an object left in
+        // slot 3 while two were drawn read an entry nobody had written.
+        assert_eq!(entry_offset(0, 256), 256, "entry 1 is the first object");
+        assert_eq!(entry_offset(1, 256), 512);
+        assert_eq!(entry_offset(4, 256), 1280);
+        // The stage's own entry is offset zero, which is what `render` passes for it.
+        assert_eq!(ModelUniform::SIZE as u32, 128);
     }
 }

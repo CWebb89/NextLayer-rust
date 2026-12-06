@@ -553,24 +553,76 @@ overhang area (faces pointing down past 45°, minus the one it stands on), then 
 
 ## Is a drag slow? Measure it, do not guess
 
-A drag rebuilds the whole scene on every mouse move, so the cost is in `Scene::push_mesh` — one
-CPU transform per vertex — not in the window.
+A drag rebuilds the scene on every mouse move. Since D92 the objects are not transformed there at
+all — each one is a mesh on the GPU and a model matrix in a uniform — so the frame is the stage plus
+one 128-byte write per object. Before changing anything, run the two commands below: the first says
+what the per-vertex CPU path still costs (it is kept as the reference the GPU path is tested
+against), the second says whether the *scene build* is the problem at all.
 
 ```fish
 # the per-vertex loop on the owner's fixture: dev build, then release
 cargo test -p nextlayer-render -- one_benchy --ignored --nocapture
 cargo test -p nextlayer-render --release -- one_benchy --ignored --nocapture
 
-# the frame the renderer is handed, all of it: the stage, the plate's furniture and the model
+# the frame the renderer is handed, all of it: the stage, the plate's furniture and the objects
 NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
     cargo test -p nextlayer-desktop -- benchy_scene_build --ignored --nocapture
 ```
 
 `push_mesh` was 62.0 ms in a `dev` build and 7.6 ms in `--release` — the difference was
 `opt-level`, because `[profile.dev.package."*"]` covers dependencies and not this workspace's own
-libraries. `D90` names the two crates that are now optimised in a dev build too. If a drag gets slow
-again, run the two commands above before changing anything: the number says whether it is the
-transform, the upload, or the window.
+libraries. `D90` names the two crates that are now optimised in a dev build too. After D92 the same
+test prints **7.3 ms** (it measures a function the viewport no longer calls) while `build_scene`
+prints **best 0.01 ms, mean 0.01 ms** and reports what one rebuild writes — 59 KiB of stage and 256
+bytes of placement, against 28 MiB before.
+
+If a drag gets slow again, those two numbers say where: tens of milliseconds in `build_scene` means
+geometry is being rebuilt, a growing `mesh_uploads` count means the renderer is losing a mesh's
+identity (`Renderer::mesh_uploads`, and `MeshCache::plan` decides it).
+
+## The buttons on the bed
+
+The plate's chrome is drawn **in the plate plane**, as the Qt application draws it: the name, the
+number and the six button glyphs are rasterised into one atlas (`apps/nextlayer-desktop/src/
+chrome_atlas.rs`) and laid on the bed as textured quads, so they foreshorten with the plate and a
+model standing in front of them hides them (D93).
+
+```fish
+tools/nl-cockpit cmd "plate add"            # a second plate brings its number too
+tools/nl-cockpit cmd "rename-plate Voron intake"
+tools/nl-cockpit shot /tmp/bed.png --crop 1400,540,260,260   # the button column
+ffmpeg -i /tmp/bed.png -vf "crop=260:260:1400:540,scale=1040:1040" -y /tmp/bed-6x.png
+```
+
+The startup log says what the pictures cost — `chrome atlas: <w>x<h> px, <n> picture(s), <k> inked
+pixel(s)` — and a zero there means the text system rasterised nothing, which is a blank plate
+rather than an error. `NEXTLAYER_DUMP_ATLAS=/tmp/atlas.raw tools/nl-cockpit start …` writes the
+pixels out; `ffmpeg -f rawvideo -pix_fmt rgba -s <w>x<h> -i /tmp/atlas.raw -vf
+"alphaextract,negate" atlas.png` shows them, and is how the block order was last checked.
+
+The picture's **top edge is at the back** of the plate: a caption on a table is written with its
+top away from the reader. That is what `a_decal_lies_in_the_plane_the_right_way_up` pins, and what
+the name reading backwards looked like when it was the other way round.
+
+## Turning the camera, and the chrome's hover
+
+Nothing here can inject a pointer, so the camera and the bed chrome's hover state are driven from
+the control channel:
+
+```fish
+tools/nl-cockpit cmd "view top"          # iso|top|bottom|front|back|left|right
+tools/nl-cockpit cmd "orbit 150 10"      # degrees, as a middle-drag
+tools/nl-cockpit cmd "hover add"         # the pointer's fill on one of the plate's buttons
+tools/nl-cockpit cmd "hover none"
+```
+
+`orbit` is how the bug in D94 was found: at `orbit 150 10` the far side of the plate lost every
+button glyph, because each button was then two quads a fiftieth of a millimetre apart and the depth
+buffer decided which survived. **Turn the camera before believing a decal**, and photograph the far
+side as well as the near one.
+
+`hover` pins the fill instead of waiting for a pointer, and `hover none` releases it. A screenshot
+straight after a command can still be the *previous* frame — take two, or wait a second.
 
 ## The keyboard, and the list of it
 
