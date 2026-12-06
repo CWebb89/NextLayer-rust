@@ -2106,6 +2106,17 @@ impl Shell {
                 cx.notify();
                 "ok preview".to_owned()
             }
+            Command::Mode(preview) => {
+                if self.preview.read(cx).toolpath().is_none() {
+                    return "error nothing sliced yet".to_owned();
+                }
+                if self.preview.read(cx).show() != preview {
+                    self.viewport
+                        .update(cx, |viewport, cx| viewport.toggle_preview(cx));
+                }
+                cx.notify();
+                format!("ok {} shown", if preview { "preview" } else { "model" })
+            }
             Command::Slice => {
                 self.slice.update(cx, |slice, cx| slice.start(cx));
                 "ok slicing".to_owned()

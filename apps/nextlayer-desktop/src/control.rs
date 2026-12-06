@@ -154,6 +154,11 @@ pub enum Command {
     CloseGuard(String),
     /// Back to the model.
     Preview,
+    /// Which of the two the viewport shows: `true` for the toolpath, `false` for the models.
+    ///
+    /// The header's `Model | Preview` switch is a click, and nothing on this machine can inject
+    /// one, so a capture of the preview could not be reproduced by a script (D113).
+    Mode(bool),
     /// Frame everything on the plate.
     Frame,
     /// Puts the pointer on a control: its fill *and* its tooltip, after Qt's 450 ms delay.
@@ -360,6 +365,11 @@ impl Command {
                 Command::Scale { factor }
             }
             "preview" => Command::Preview,
+            "mode" => match rest {
+                "model" => Command::Mode(false),
+                "preview" => Command::Mode(true),
+                other => return Err(format!("mode wants 'model' or 'preview', not '{other}'")),
+            },
             "frame" => Command::Frame,
             "orbit" => {
                 let (dx, dy) = rest
@@ -534,6 +544,7 @@ impl Command {
             "plate add                 add an empty plate and switch to it",
             "plate N                   switch to plate N (1-based)",
             "preview                   back to the model",
+            "mode model|preview        which of the two the viewport draws",
             "frame                     frame the plate",
             "view iso|top|bottom|front|back|left|right   sit the camera at a named view",
             "zoom LINES                wheel lines: positive moves the eye closer",
@@ -676,6 +687,15 @@ mod tests {
     #[test]
     fn the_verbs_parse_with_their_arguments() {
         assert_eq!(Command::parse("slice"), Ok(Command::Slice));
+        // Which of the two the viewport draws: the header's switch is a click, and a capture of
+        // the preview has to be reproducible from a script (D113).
+        assert_eq!(Command::parse("mode preview"), Ok(Command::Mode(true)));
+        assert_eq!(Command::parse("mode model"), Ok(Command::Mode(false)));
+        assert!(
+            Command::parse("mode both")
+                .unwrap_err()
+                .contains("mode wants")
+        );
         assert_eq!(
             Command::parse("open /tmp/parts/3DBenchy.stl"),
             Ok(Command::Open("/tmp/parts/3DBenchy.stl".to_owned()))

@@ -116,6 +116,7 @@ D109 | Every line type the reference lists, and two it cannot | 4081
 D110 | The preview carries path identity, so it cannot mitre two loops together | 4126
 D111 | The bead's section gets a flat foot | 4139
 D112 | The preview's mesh is the next piece of work, and it is the only one | 4174
+D113 | The bead is an oval with real normals, mitred without narrowing, under the reference's light | 4241
 
 ## `docs/ARCHITECTURE.md`
 

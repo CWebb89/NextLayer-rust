@@ -34,7 +34,7 @@ const BEAD_CAP_MIN_MM: f32 = 0.001;
 /// width: along the foot of every wall, and wherever a wall starts on a horizontal surface, that
 /// left a groove whose floor was the layer below — which reads as a wall floating on nothing.
 /// Overlapping sections meet in a concave crease instead, which is what the reference shows.
-pub const BEAD_BULGE: f32 = 1.4;
+pub const BEAD_BULGE: f32 = 1.06;
 
 /// How much wider than its extruded width a bead is drawn, as a fraction of that width, each
 /// side (D105).
@@ -58,8 +58,14 @@ pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
 /// section up as a tooth — so the chain breaks and both ends get a flat lid instead.
 pub const FOLD_COS: f32 = -0.17;
 
-/// The corners of a bead's section (D111).
-pub const BEAD_CORNERS: usize = 6;
+/// The corners of a bead's section (D112, D113): a rounded rectangle in ten points — two on the flat
+/// foot, two at the top of the vertical sides, two interior points on each corner arc, and two at
+/// the ends of the flat crest.
+///
+/// Six was the same outline with the arcs cut down to one straight chamfer each, and at preview
+/// scale a 0.4 × 0.2 mm bead is 26 × 9 pixels: three flat faces with three normals *is* the bead,
+/// which is why a wall read as a stack of plates.
+pub const BEAD_CORNERS: usize = 2 + 2 + 2 * (3 - 1) + 2;
 
 /// How close two bead ends must be to count as one joint, in millimetres. Fine enough that ends
 /// meant to coincide always do, coarse enough that float noise in a G-code coordinate cannot split
@@ -72,57 +78,104 @@ fn direction(bead: &ToolpathMove) -> Option<Vec3> {
     (flat.length_squared() > 1e-12).then(|| flat.normalize())
 }
 
-/// One ring of a bead's section: a **rounded rectangle** — a flat foot at the layer's bottom,
-/// vertical sides, and a rounded crown that meets the layer above in a crease (D111).
+/// One corner of a bead's section: where it is, and which way the surface faces there.
+#[derive(Clone, Copy, Debug)]
+pub struct Corner {
+    pub position: Vec3,
+    pub normal: Vec3,
+}
+
+/// One ring of a bead's section: a **rounded rectangle** `BEAD_CORNERS` points round — a flat
+/// foot, vertical sides, arc corners and a flat crest — with real arc normals, so the shading
+/// sweeps across the bead instead of stepping between faces (D112, D113).
 ///
-/// The ellipse this replaces tapered to a *point* at both ends of the layer, and a point is not
-/// what a printed bead looks like where it meets the layer below: a wall standing on a horizontal
-/// surface left a wedge of air along its whole foot, which reads as the wall floating above the
-/// surface — "the bottom of the cabin is floating, like it is missing a layer". A flat foot sits
-/// *in* the layer below instead.
-fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<(Vec3, Vec3)> {
+/// The foot is the part that must not be a point. A section that tapers to a point at the layer's
+/// bottom leaves a wedge of air along the foot of every wall that starts on a surface — the cabin
+/// standing on the deck — and a wedge of air reads as the wall floating in mid air, which is what
+/// happened when this was an oval (D111 fixed it once; D113 broke it again and this restores it).
+///
+/// The crest is flat for [`TOP_FLAT_FRACTION`] of the bead's half-width, because a printed bead is
+/// flattened where the nozzle passed: the flat top of one layer meets the flat foot of the next and
+/// the groove between them is a thin re-entrant line, which is the crease the reference shows. A
+/// section with no flat part — the oval this replaces — dives to the centreline at every layer and
+/// the wall reads as a stack of cones.
+///
+/// The widest extent is the vertical sides, a *band* rather than a line, so the crease is where the
+/// upper bead's foot overhangs the lower bead's chamfer, and not a place where the section is a
+/// knife edge.
+fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<Corner> {
     let across = Vec3::new(-along.y, along.x, 0.0);
     let bottom = mid_z - rise;
     let top = mid_z + rise;
-    let shoulder = bottom + 2.0 * rise * (1.0 - CROWN_FRACTION);
-    let crown = half * CROWN_WIDTH_FRACTION;
-    let corners = [
-        (-half, bottom),
-        (-half, shoulder),
-        (-crown, top),
-        (crown, top),
-        (half, shoulder),
-        (half, bottom),
-    ];
+    let height = (top - bottom).max(1e-6);
+    let shoulder = top - height * RIM_FRACTION;
+    let flat = half * TOP_FLAT_FRACTION;
+    // The corner arc: from the side (`half`, `shoulder`) to the flat crest (`flat`, `top`).
+    let (radius_x, radius_y) = ((half - flat).max(1e-6), (top - shoulder).max(1e-6));
+    // Two interior points per corner, and `BEAD_CORNERS - 6` must stay 4.
+    const ARC_STEPS: usize = 3;
+    let place = |across_mm: f32, z: f32, normal_across: f32, normal_up: f32| {
+        let position = Vec3::new(
+            center.x + across.x * across_mm,
+            center.y + across.y * across_mm,
+            z,
+        );
+        let normal = (across * normal_across + Vec3::Z * normal_up).normalize_or_zero();
+        Corner { position, normal }
+    };
+    let mut corners = Vec::with_capacity(BEAD_CORNERS);
+    // Up the right side, over the crest, down the left side; the closing segment is the flat foot.
+    corners.push(place(half, bottom, 1.0, -1.0));
+    corners.push(place(half, shoulder, 1.0, 0.0));
+    for step in 1..ARC_STEPS {
+        let phi = std::f32::consts::FRAC_PI_2 * step as f32 / ARC_STEPS as f32;
+        let (sin, cos) = phi.sin_cos();
+        corners.push(place(
+            flat + radius_x * cos,
+            shoulder + radius_y * sin,
+            cos / radius_x,
+            sin / radius_y,
+        ));
+    }
+    corners.push(place(flat, top, 0.0, 1.0));
+    corners.push(place(-flat, top, 0.0, 1.0));
+    for step in (1..ARC_STEPS).rev() {
+        let phi = std::f32::consts::FRAC_PI_2 * step as f32 / ARC_STEPS as f32;
+        let (sin, cos) = phi.sin_cos();
+        corners.push(place(
+            -flat - radius_x * cos,
+            shoulder + radius_y * sin,
+            -cos / radius_x,
+            sin / radius_y,
+        ));
+    }
+    corners.push(place(-half, shoulder, -1.0, 0.0));
+    corners.push(place(-half, bottom, -1.0, -1.0));
     corners
-        .iter()
-        .map(|(across_mm, z)| {
-            let position = Vec3::new(
-                center.x + across.x * across_mm,
-                center.y + across.y * across_mm,
-                *z,
-            );
-            // The normal leans out on the sides and straight up on the crown, so the shading
-            // sweeps the way the reference's does.
-            let outward = (across_mm / half).clamp(-1.0, 1.0);
-            let lift = ((*z - bottom) / (top - bottom).max(1e-6)).clamp(0.0, 1.0);
-            let normal = (across * outward * (1.0 - lift) + Vec3::Z * lift).normalize_or_zero();
-            (position, normal)
-        })
-        .collect()
 }
 
-/// How much of the bead's height the rounded crown takes, as a fraction of the layer's height
-/// (D111). A third leaves the sides straight where a wall meets another wall or a surface, and
-/// rounds only the face that catches the light.
-pub const CROWN_FRACTION: f32 = 0.35;
+/// How much of the section's height the corner arc takes: a third leaves the sides straight where
+/// one bead meets the next across a wall, and rounds only the part that catches the light (D113).
+pub const RIM_FRACTION: f32 = 0.34;
 
-/// The crown's flat top, as a fraction of the bead's printed half-width.
-pub const CROWN_WIDTH_FRACTION: f32 = 0.6;
+/// The crest's flat width, as a fraction of the bead's half-width. The reference's own bead is a
+/// flattened profile, and it is the flat that keeps the groove between two layers thin.
+pub const TOP_FLAT_FRACTION: f32 = 0.55;
 
-/// The vertices one *chain* contributes: one quad per segment of the section per bead, plus a lid of
-/// `BEAD_CORNERS - 2` triangles at each end of the chain (D107).
-pub const BEAD_VERTICES: usize = BEAD_CORNERS * 6 + 2 * (BEAD_CORNERS - 2) * 3;
+/// The vertices one bead contributes: one quad per segment of the section (D107).
+pub const BEAD_VERTICES: usize = BEAD_CORNERS * 6;
+
+/// The vertices one lid contributes: the section fanned shut, `BEAD_CORNERS - 2` triangles.
+pub const LID_VERTICES: usize = (BEAD_CORNERS - 2) * 3;
+
+/// The vertices one chain contributes: its beads' facets plus a lid at each end.
+pub fn chain_vertices(beads: usize) -> usize {
+    beads * BEAD_VERTICES + 2 * LID_VERTICES
+}
+
+/// How far a mitre may stretch the section, as a cap on `1 / cos(θ/2)`. A joint sharper than this
+/// has doubled back and belongs on separate chains ([`FOLD_COS`]) anyway.
+pub const MITRE_STRETCH_MAX: f32 = 2.5;
 
 /// How far above the bed the axes are drawn, in millimetres.
 ///
@@ -679,13 +732,21 @@ impl Scene {
     }
 
     /// Draws the beads that pass the view's filters, **grouped into chains**: beads that continue
-    /// end to end with the same role become one swept tube (D107).
+    /// end to end along one path of one layer become one swept tube (D107, D110).
+    ///
+    /// `NEXTLAYER_DIAG_CHAINS=1` prints how the chains came out — how many, how long, and how many
+    /// joints were refused and why. That is the measurement D112 asked for before the section's
+    /// facet count could be chosen: on the Benchy at 0.2 mm it is ~10 600 chains over 74 000 beads,
+    /// 6 141 of the breaks being path boundaries and the rest folds and gaps.
     fn push_chains<'a>(
         &mut self,
         toolpath: &Toolpath,
         beads: impl Iterator<Item = &'a ToolpathMove>,
     ) {
         let mut chain: Vec<&ToolpathMove> = Vec::new();
+        let diag = std::env::var_os("NEXTLAYER_DIAG_CHAINS").is_some();
+        let mut stats = [0usize; 6];
+        let mut lengths: Vec<usize> = Vec::new();
         for bead in beads {
             // A bead with no direction has no section to sweep: it would be a disc lying on the
             // plate, which is the black speck this used to draw.
@@ -706,11 +767,16 @@ impl Scene {
                 // The plan says where a path starts and stops. Joining across that boundary
                 // mitres two different loops through a point they happen to share, which on a
                 // wall is a tab standing out of the surface (D110).
-                if previous.role != bead.role
-                    || previous.layer != bead.layer
-                    || previous.path != bead.path
-                    || previous.end.distance(bead.start) >= JOIN_MM
-                {
+                if previous.role != bead.role {
+                    return false;
+                }
+                if previous.layer != bead.layer {
+                    return false;
+                }
+                if previous.path != bead.path {
+                    return false;
+                }
+                if previous.end.distance(bead.start) >= JOIN_MM {
                     return false;
                 }
                 // A fold is not a joint. Where the plan doubles back on itself — which it does at
@@ -723,14 +789,55 @@ impl Scene {
                 };
                 before.dot(after) > FOLD_COS
             });
+            if diag {
+                if continues {
+                    stats[0] += 1;
+                } else if let Some(previous) = chain.last() {
+                    let reason = if previous.role != bead.role {
+                        1
+                    } else if previous.layer != bead.layer {
+                        2
+                    } else if previous.path != bead.path {
+                        3
+                    } else if previous.end.distance(bead.start) >= JOIN_MM {
+                        4
+                    } else {
+                        5
+                    };
+                    stats[reason] += 1;
+                }
+            }
             if !continues && !chain.is_empty() {
+                if diag {
+                    lengths.push(chain.len());
+                }
                 self.push_chain(toolpath, &chain);
                 chain.clear();
             }
             chain.push(bead);
         }
         if !chain.is_empty() {
+            if diag {
+                lengths.push(chain.len());
+            }
             self.push_chain(toolpath, &chain);
+        }
+        if diag {
+            lengths.sort_unstable();
+            eprintln!(
+                "chains: {} chains, joined {}, breaks role {} layer {} path {} gap {} fold {}; \
+                 len min {} median {} max {}",
+                lengths.len(),
+                stats[0],
+                stats[1],
+                stats[2],
+                stats[3],
+                stats[4],
+                stats[5],
+                lengths.first().copied().unwrap_or(0),
+                lengths.get(lengths.len() / 2).copied().unwrap_or(0),
+                lengths.last().copied().unwrap_or(0),
+            );
         }
     }
 
@@ -772,7 +879,7 @@ impl Scene {
         let closed = count > 2 && beads[0].start.distance(beads[count - 1].end) < JOIN_MM;
 
         // One ring per vertex: the two ends, plus the joint between each pair of beads.
-        let mut rings: Vec<Vec<(Vec3, Vec3)>> = Vec::with_capacity(count + 1);
+        let mut rings: Vec<Vec<Corner>> = Vec::with_capacity(count + 1);
         let mut along = Vec3::X;
         for index in 0..=count {
             let point = if index == 0 {
@@ -792,9 +899,17 @@ impl Scene {
                 direction(beads[index - 1])
             };
             let outgoing = beads.get(index).and_then(|bead| direction(bead));
+            // A mitre's ring is turned across the **bisector** of the two directions, so a ring of
+            // the bead's own width would be narrower than the bead by `cos(θ/2)` each side — the
+            // wall would pinch at every joint, and on a contour with hundreds of short segments
+            // that reads as a line of notches rather than as rope (D112). The section is stretched
+            // by `1/cos(θ/2)` to put the width back where the bead actually is.
+            let mut stretch = 1.0;
             if let Some(step) = match (incoming, outgoing) {
                 (Some(coming), Some(going)) => {
                     let bisector = coming + going;
+                    // `|d1 + d2| / 2` is `cos(θ/2)` for two unit directions.
+                    stretch = 1.0 / (0.5 * bisector.length()).max(1.0 / MITRE_STRETCH_MAX);
                     Some(if bisector.length_squared() <= 1e-6 {
                         going
                     } else {
@@ -812,7 +927,7 @@ impl Scene {
             } else {
                 half_of(beads[index - 1].width_end_mm)
             };
-            rings.push(section(point, half, along, mid_z, rise));
+            rings.push(section(point, half * stretch, along, mid_z, rise));
             if closed && index == count {
                 rings[count] = rings[0].clone();
             }
@@ -831,7 +946,11 @@ impl Scene {
                 );
             }
         }
-        // Lids only where the chain ends: an open end is a lens-shaped hole.
+        // A lid only where a chain ends. Measured (D112): compiling the lids out changed nothing
+        // but one bead on the whole Benchy at 0.2 mm — the renderer draws both sides of a surface
+        // (`cull_mode: None`), so an open end shows the tube's own far side, not a hole. They are
+        // kept because the alternative is a hole the moment backface culling is turned on, and
+        // `BEAD_CORNERS` is now the one thing that decides what they cost.
         if !closed {
             let head = rings.first().expect("one ring per vertex").clone();
             let tail = rings.last().expect("one ring per vertex").clone();
@@ -844,11 +963,11 @@ impl Scene {
     }
 
     /// A flat face across a ring, welded shut and facing `normal`.
-    fn push_lid(&mut self, ring: &[(Vec3, Vec3)], normal: Vec3, color: [f32; 3]) {
+    fn push_lid(&mut self, ring: &[Corner], normal: Vec3, color: [f32; 3]) {
         for corner in 1..BEAD_CORNERS - 1 {
-            for (position, _) in [ring[0], ring[corner], ring[corner + 1]] {
+            for point in [ring[0], ring[corner], ring[corner + 1]] {
                 self.mesh.push(MeshVertex {
-                    position: position.to_array(),
+                    position: point.position.to_array(),
                     normal: normal.to_array(),
                     color,
                     uv: NO_UV,
@@ -856,21 +975,13 @@ impl Scene {
             }
         }
     }
-    /// Appends two triangles for a quad whose four corners carry their own normals, so a domed
-    /// surface shades smoothly instead of showing its facets.
-    #[allow(clippy::too_many_arguments)]
-    fn push_quad_shaded(
-        &mut self,
-        a: (Vec3, Vec3),
-        b: (Vec3, Vec3),
-        c: (Vec3, Vec3),
-        d: (Vec3, Vec3),
-        color: [f32; 3],
-    ) {
-        for (position, normal) in [a, b, c, a, c, d] {
+    /// Appends two triangles for a quad whose four corners carry their own normals and their own
+    /// baked sky, so a domed surface shades smoothly instead of showing its facets.
+    fn push_quad_shaded(&mut self, a: Corner, b: Corner, c: Corner, d: Corner, color: [f32; 3]) {
+        for point in [a, b, c, a, c, d] {
             self.mesh.push(MeshVertex {
-                position: position.to_array(),
-                normal: normal.to_array(),
+                position: point.position.to_array(),
+                normal: point.normal.to_array(),
                 color,
                 uv: NO_UV,
             });
@@ -1543,116 +1654,173 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_bead_is_a_rounded_rectangle_so_the_print_reads_as_lines() {
-        // D105. Solid-fill beads tile exactly (measured: the perpendicular gap between adjacent
-        // top-surface beads is -0.000 mm), so beads drawn as full-width boxes with flat tops make
-        // one slab. A half-ellipse with per-vertex normals gives every bead a highlight over its
-        // crest and a valley between neighbours — the line a print shows — and the valley floor
-        // is closed by drawing the bead a hair wider than its extrusion.
-        let mut toolpath = Toolpath::default();
-        toolpath.moves.push(ToolpathMove {
-            start: Vec3::new(0.0, 0.0, 0.2),
-            end: Vec3::new(10.0, 0.0, 0.2),
+    /// A toolpath of one layer holding `moves`, so a test can look at what a chain becomes.
+    fn toolpath_of(moves: Vec<ToolpathMove>) -> Toolpath {
+        let count = moves.len() as u32;
+        let mut toolpath = Toolpath {
+            moves,
+            layers: Vec::new(),
+        };
+        toolpath.layers.push(ToolpathLayer {
+            print_z: 0.2,
+            bottom_z: 0.0,
+            first_move: 0,
+            move_count: count,
+        });
+        toolpath
+    }
+
+    fn straight(start: Vec3, end: Vec3) -> ToolpathMove {
+        ToolpathMove {
+            start,
+            end,
             width_start_mm: 0.4,
             width_end_mm: 0.4,
             role: ToolpathRole::TopSolid,
             layer: 0,
             path: 0,
-        });
-        toolpath.layers.push(ToolpathLayer {
-            print_z: 0.2,
-            bottom_z: 0.0,
-            first_move: 0,
-            move_count: 1,
-        });
+        }
+    }
+
+    #[test]
+    fn a_bead_has_a_flat_foot_so_a_wall_does_not_float() {
+        // D111, D113. The section's foot is the part that must not be a point: an oval tapers to
+        // one, and a point under a wall that starts on a surface leaves a wedge of air along the
+        // whole foot — the cabin standing on the deck read as floating in mid air. The foot is a
+        // flat face at the layer's bottom, a hair below it, so it sits *in* the layer below.
+        let toolpath = toolpath_of(vec![straight(
+            Vec3::new(0.0, 0.0, 0.2),
+            Vec3::new(10.0, 0.0, 0.2),
+        )]);
         let mut scene = Scene::default();
         scene.push_toolpath(&toolpath, 1);
         let bead: Vec<&MeshVertex> = scene.mesh.iter().collect();
         assert_eq!(
             bead.len(),
-            BEAD_VERTICES,
-            "one quad per facet plus a lid at each end"
+            BEAD_VERTICES + 2 * LID_VERTICES,
+            "one quad per facet, plus a lid at each end of the chain"
         );
 
-        // The section: a crown above the layer top, a flat foot below the layer bottom, and
-        // vertical sides between — taller than its layer, so the layers either side interpenetrate
-        // it (D106) and its foot sits inside the layer below instead of tapering to a point (D111).
+        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let foot = bead
+            .iter()
+            .map(|vertex| vertex.position[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            foot < 0.2 - 0.201,
+            "the foot must reach below the layer's bottom, into the layer below: {foot}"
+        );
+        // Every vertex on that bottom line spans the bead's whole width: the foot is a `flat` face,
+        // not a point. This is the measurement that was missing when the oval shipped.
+        let mut on_the_foot: Vec<f32> = bead
+            .iter()
+            .filter(|vertex| (vertex.position[2] - foot).abs() < 1e-4)
+            .map(|vertex| vertex.position[1])
+            .collect();
+        on_the_foot.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert!(
+            (on_the_foot.first().copied().unwrap_or(0.0) + half).abs() < 1e-4
+                && (on_the_foot.last().copied().unwrap_or(0.0) - half).abs() < 1e-4,
+            "the foot must be as wide as the bead: {on_the_foot:?}"
+        );
+
+        // The crest is a *flat* strip too, and it clears the layer's top by half of `BEAD_BULGE`'s
+        // excess, so the layer above's own flat foot sinks into it (D106).
         let crest = bead
             .iter()
             .map(|vertex| vertex.position[2])
             .fold(f32::NEG_INFINITY, f32::max);
-        let expected_crest = 0.2 + 0.5 * 0.201 * (BEAD_BULGE - 1.0);
+        let expected_top = 0.2 + 0.5 * 0.201 * (BEAD_BULGE - 1.0);
         assert!(
-            (crest - expected_crest).abs() < 1e-4,
-            "the crest must sit above the layer top: {crest}"
+            (crest - expected_top).abs() < 1e-4,
+            "the crest must sit above the layer top: {crest} vs {expected_top}"
         );
-        let crest_y: Vec<f32> = bead
+        let on_the_crest: Vec<f32> = bead
             .iter()
             .filter(|vertex| (vertex.position[2] - crest).abs() < 1e-4)
             .map(|vertex| vertex.position[1])
             .collect();
-        // The crown is a flat strip of `CROWN_WIDTH_FRACTION` of the width, not a line: a printed
-        // bead is flattened where the nozzle passed, and a knife-edge crest is what left a wedge of
-        // air under a wall standing on a surface (D111).
-        let crown_half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION) * CROWN_WIDTH_FRACTION;
+        let crest_width = on_the_crest
+            .iter()
+            .cloned()
+            .fold(f32::NEG_INFINITY, f32::max);
         assert!(
-            crest_y.iter().all(|y| y.abs() <= crown_half + 1e-4),
-            "the crown must be a narrow strip on the axis: {crest_y:?}"
+            (crest_width - half * TOP_FLAT_FRACTION).abs() < 1e-4,
+            "the crest's flat runs to `TOP_FLAT_FRACTION` of the half-width: {on_the_crest:?}"
         );
-        assert!(
-            crest_y.iter().any(|y| y.abs() > crown_half * 0.5),
-            "a crest with no width is a knife edge: {crest_y:?}"
-        );
-        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
-        let across: Vec<f32> = bead.iter().map(|vertex| vertex.position[1]).collect();
-        let low = across.iter().cloned().fold(f32::INFINITY, f32::min);
-        let high = across.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            (low - -half).abs() < 1e-4 && (high - half).abs() < 1e-4,
-            "{low}..{high}"
-        );
-        // The widest line is at mid-height, not at the layer's bottom: measured on the vertices
-        // that carry it.
-        let widest: Vec<f32> = bead
+
+        // The widest extent is a *band* — the vertical sides — and not a single line. A section
+        // widest at one height is the oval again, and an oval's crease is where it dives to the
+        // centreline, which reads as a stack of cones.
+        let mut widest: Vec<f32> = bead
             .iter()
             .filter(|vertex| (vertex.position[1] - half).abs() < 1e-4)
             .map(|vertex| vertex.position[2])
             .collect();
-        // The sides are vertical, so the widest extent is reached at two heights — the foot and the
-        // shoulder where the crown starts. A section that was widest at a single height was the
-        // ellipse of D105, whose pointed foot is what made a standing wall look like it floated.
-        let mut heights = widest.clone();
-        heights.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        heights.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-        assert!(
-            heights.len() >= 2,
-            "the sides must be vertical, so the widest extent is a band: {widest:?}"
-        );
+        widest.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        widest.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        assert_eq!(widest.len(), 2, "the widest extent is a band: {widest:?}");
 
-        // The normals sweep: straight up at the crest, sideways at the widest line, straight down
-        // at the foot — where the layer below's own crest meets it, so the crease between two
-        // layers is a line and not a hole.
+        // The normals sweep: up over the flat crest, sideways down the sides, down under the foot.
         let normals: Vec<[f32; 3]> = bead.iter().map(|vertex| vertex.normal).collect();
         assert!(
-            normals.iter().any(|normal| normal[2] > 0.95),
+            normals.iter().any(|normal| normal[2] > 0.99),
             "the crest must face straight up"
         );
         assert!(
-            normals.iter().any(|normal| normal[1].abs() > 0.9),
-            "the widest line must face sideways"
-        );
-        // The foot is a *flat* strip whose normal points down into the layer below; the sides face
-        // sideways; the crown faces up. That is the whole point of the shape (D111).
-        assert!(
-            normals.iter().all(|normal| normal[2] > -0.95),
-            "no part of a section faces straight down: its foot is flat, not a point"
+            normals.iter().any(|normal| normal[1].abs() > 0.99),
+            "the sides must face sideways"
         );
         // Two beads side by side overlap: the drawn width exceeds the extrusion on each side, so
         // the valley between them is closed rather than open to the layer below.
         assert!(
             half > 0.4 * 0.5,
             "the bead must be wider than its extrusion"
+        );
+    }
+
+    #[test]
+    fn a_mitre_does_not_narrow_the_bead() {
+        // D112. The ring at a joint is turned across the bisector of the two beads, so a ring of
+        // the bead's own width would be narrower than the bead by `cos(θ/2)` each side: every bend
+        // in a contour would pinch the wall, and a contour is hundreds of short segments. The
+        // section is stretched by `1/cos(θ/2)` to put the width back.
+        let joint = Vec3::new(2.0, 0.0, 0.2);
+        let toolpath = toolpath_of(vec![
+            straight(Vec3::new(0.0, 0.0, 0.2), joint),
+            straight(joint, Vec3::new(2.0, 2.0, 0.2)),
+        ]);
+        let mut scene = Scene::default();
+        scene.push_toolpath(&toolpath, 1);
+        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+
+        // Both beads are one chain here, so the rings are: the chain's head, the joint, its tail.
+        // A bead's quads are pushed corner by corner, six vertices each, and the joint's ring is
+        // the one every quad's second corner comes from.
+        let joint_ring: Vec<Vec3> = (0..BEAD_CORNERS)
+            .map(|corner| Vec3::from(scene.mesh[corner * 6 + 1].position))
+            .collect();
+        // The bead's width across *its own* direction: the first bead runs along X, so this is the
+        // spread in Y. Without the stretch the joint would pinch to `half·cos(45°)`.
+        let across = joint_ring
+            .iter()
+            .map(|position| position.y.abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            (across - half).abs() < 2e-3,
+            "the bead must stay {half} wide across its own direction, not {across}"
+        );
+        // The other half of the same fact: the ring reaches `half·√2` along the bisector, which is
+        // what makes the bead meet its neighbour at the mitre instead of falling short of it.
+        let across_ring = Vec3::new(-1.0, 1.0, 0.0).normalize();
+        let along_bisector = joint_ring
+            .iter()
+            .map(|position| (position - joint).dot(across_ring).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            (along_bisector - half * std::f32::consts::SQRT_2).abs() < 2e-3,
+            "the mitre must reach half·√2 = {} along the bisector, not {along_bisector}",
+            half * std::f32::consts::SQRT_2
         );
     }
 
@@ -1814,7 +1982,12 @@ mod tests {
         let mut scene = Scene::default();
         scene.push_toolpath(&two_beads(), 10);
         let per_bead = BEAD_VERTICES;
-        assert_eq!(scene.mesh.len(), 2 * per_bead, "two solid beads");
+        assert_eq!(
+            scene.mesh.len(),
+            2 * BEAD_VERTICES + 4 * LID_VERTICES,
+            "two beads, each its facets, and a lid at each end of each — they are different roles, \
+             so they are different chains"
+        );
 
         // The first bead lies along X at y = 10 with a 0.4 mm width: its base corners straddle
         // that line by half the printed width.
@@ -1831,10 +2004,8 @@ mod tests {
         // The second is 0.8 mm wide, so twice the spread — the whole point of drawing beads
         // instead of lines.
         let half = 0.8 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
-        let ys: Vec<f32> = scene.mesh[per_bead..]
-            .iter()
-            .map(|v| v.position[1])
-            .collect();
+        let second = per_bead + 2 * LID_VERTICES;
+        let ys: Vec<f32> = scene.mesh[second..].iter().map(|v| v.position[1]).collect();
         let low = ys.iter().cloned().fold(f32::INFINITY, f32::min);
         let high = ys.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         assert!((low - (20.0 - half)).abs() < 1e-4, "{low}");
@@ -1995,7 +2166,7 @@ mod tests {
         );
         assert_eq!(
             drawn.len(),
-            BEAD_VERTICES,
+            chain_vertices(1),
             "one bead is one quad per facet and a lid at each end"
         );
     }
@@ -2006,9 +2177,9 @@ mod tests {
         scene.push_toolpath(&two_beads(), 10);
         assert_eq!(scene.mesh[0].color, role_color(ToolpathRole::OuterWall));
         assert_eq!(
-            scene.mesh[BEAD_VERTICES].color,
+            scene.mesh[BEAD_VERTICES + 2 * LID_VERTICES].color,
             role_color(ToolpathRole::Sparse),
-            "the second bead's faces start after the first bead's facets"
+            "the second bead's faces start after the first bead's facets and the chain's head lid"
         );
         assert_ne!(
             role_color(ToolpathRole::OuterWall),
@@ -2022,7 +2193,11 @@ mod tests {
         scene.push_toolpath(&two_beads(), 0);
         assert!(scene.mesh.is_empty(), "zero layers shows nothing");
         scene.push_toolpath(&two_beads(), 1);
-        assert_eq!(scene.mesh.len(), 2 * BEAD_VERTICES, "two beads");
+        assert_eq!(
+            scene.mesh.len(),
+            2 * BEAD_VERTICES + 4 * LID_VERTICES,
+            "two beads"
+        );
     }
 
     #[test]

@@ -1468,8 +1468,11 @@ impl ViewportView {
             context.queue(),
             target.view(),
             [width, height],
-            projection,
-            clear,
+            nextlayer_render::Frame {
+                view_projection: projection,
+                eye: self.camera.eye(),
+                clear,
+            },
         );
 
         Some(SurfaceSource::Texture {
@@ -4239,10 +4242,14 @@ mod tests {
             .read(|view, _| view.canvas_size())
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
-        // Eight beads (a lidded barrel each) and no model mesh in sight.
+        // Eight beads (an oval each, and a lid at each end of every chain) and no model mesh in
+        // sight.
         assert_eq!(
             scene.mesh.len(),
-            PLATE_VERTICES + 8 * nextlayer_render::scene::BEAD_VERTICES
+            PLATE_VERTICES
+                + 8 * nextlayer_render::scene::BEAD_VERTICES
+                + 8 * 2 * nextlayer_render::scene::LID_VERTICES,
+            "eight beads, each its own path and so its own chain, a lid at each end"
         );
         let colour = scene.mesh[PLATE_VERTICES].color;
         assert_eq!(
@@ -4277,8 +4284,10 @@ mod tests {
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         assert_eq!(
             scene.mesh.len(),
-            PLATE_VERTICES + 2 * 2 * nextlayer_render::scene::BEAD_VERTICES,
-            "two layers of two beads, on the plate"
+            PLATE_VERTICES
+                + 2 * 2 * nextlayer_render::scene::BEAD_VERTICES
+                + 2 * 2 * 2 * nextlayer_render::scene::LID_VERTICES,
+            "two layers of two beads, on the plate, a lid at each end of each"
         );
 
         window.simulate_keystroke("]");

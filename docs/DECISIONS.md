@@ -4237,3 +4237,107 @@ role. `docs/BUGS.md` carries it.
 cannot be compared with the next one. `ydotool` (DEVELOPMENT.md) is what makes a *pointer* available —
 a click, a scroll, a drag — when the text channel is not enough; it is in `extra` and `/dev/uinput` is
 already writable on this machine.
+
+## D113 — The bead is an oval with real normals, mitred without narrowing, under the reference's light
+
+D112 named this as the one task. The owner's evidence: at 0.2 mm the beads read as "flat plates with
+square ends" standing out of the wall, and the whole surface as stacked plates rather than rope. Three
+things were wrong, and each was fixed against a measurement or a picture, not a guess.
+
+### The section had three flat faces, and they were all a reader ever saw
+
+`BEAD_CORNERS` was 6: a flat top 1.2 mm wide, a straight chamfer each side, and vertical sides below.
+A 0.4 × 0.2 mm bead is 26 × 9 pixels at preview range, so three flat faces with three normals *is* the
+bead — a plate with a highlight. The **outline was right and its facets were wrong**: the reference's
+own bead is a flattened profile too. The section is now that rounded rectangle in **ten points**
+(`BEAD_CORNERS = 10`) — a flat foot, vertical sides, two interior points on each corner arc and the
+flat crest — with a real arc normal at every corner, `(cos φ / rx, sin φ / ry)` normalised, so the
+shading sweeps across the bead instead of stepping between faces.
+
+Two attempts at an *oval* were made and thrown away, and the second one shipped as a regression the
+owner found within minutes: **an oval has no flat foot.** Its bottom is a point, so every wall that
+starts on a surface — the cabin on the deck — has a wedge of air along its whole foot, and the wall
+reads as floating in mid air (`~/pictures/screenshots/screenshot-2026-12-06_13-32-27.png`). The flat
+foot is not a detail; it is the one part of the section a reader sees where a wall meets a surface, and
+it was D111's whole point. There is now a test that measures it — every vertex on the section's bottom
+line spans the bead's whole width — because "the foot is flat" was asserted by prose and not by
+geometry for one build.
+
+`BEAD_BULGE` went from 1.4 to **1.06**. 1.4 was D106's answer to a groove that opened onto the layer
+below, but it also buried the top 40 % of every bead inside the one above: what stayed visible was the
+part of each section that was widest, which is a band of *side*, not of crown. At 1.06 consecutive
+sections still interpenetrate — the crest clears the layer top by 0.006 mm and the foot reaches as far
+below its bottom — and what shows is the bead's own profile: flat crest, chamfered shoulder, straight
+side. The upper bead's flat foot then sinks into the lower bead's crest, so the groove between two
+layers is a *thin re-entrant line* rather than a V that dives to the centreline (which is what an oval
+draws, and it reads as a stack of cones — D104's failure, repeated by D113's first attempt).
+
+### A mitre narrowed the bead, so every turn pinched the wall
+
+The ring at a joint lies across the **bisector** of the two beads, so a ring of the bead's own width
+projects onto each bead's own direction at `half · cos(θ/2)`. Every joint was therefore narrower than
+the bead by that much; on a contour of hundreds of short segments it is a row of notches. The section
+is now stretched by `1 / cos(θ/2)`, capped at `MITRE_STRETCH_MAX = 2.5` (a sharper turn than that is a
+fold, and a fold breaks the chain instead). Two tests pin it: at a 90° joint the bead is still exactly
+its own width across its own direction, and the ring reaches `half·√2` along the bisector.
+
+### The light rig was ours; the reference's was in the Qt application all along
+
+`src/qt/src/GcodeView.cpp` `toolpathLights()` is the reference's own rig: a key from
+`(-0.30, 0.22, -0.93)` with ambient 0.45, diffuse 0.48, specular 0.05 and shininess 20, and a fill
+from `(0.62, 0.30, -0.72)` at diffuse 0.18. Ours was one light from `(0.45, -0.35, 0.82)` plus
+`0.32 + 0.55·N·L + 0.18·sky`. The numbers are the owner's, not libvgcode's, so nothing here is copied
+from AGPL source. `Globals` gained the eye and `mesh.wgsl` a Phong term, which is what gives a crest its
+highlight; `Frame { view_projection, eye, clear }` is how the camera reaches the renderer.
+
+### The lids are not the tabs — measured, by compiling them out
+
+`NEXTLAYER_DIAG_CHAINS` was the other half of that question: on the Benchy at 0.2 mm the renderer
+draws **72 086 beads in 10 656 chains**, and 6 141 of the 10 655 breaks are path boundaries (correct,
+D110), 2 531 folds and 1 238 gaps. The suspect test D112 left open was "the tabs are the lids"; it was
+re-run with the lid emission **compiled out**, not gated on an environment variable, and the two frames
+differ only in one bead: `psnr average 44.03 dB` over the wall crop. The lids stay (they cost 24
+vertices a piece and `cull_mode: None` makes them invisible until culling is turned on), but they are
+not the defect and never were.
+
+### Cost, measured
+
+`BEAD_CORNERS 6 → 10` with the lids kept: 72 086 × 60 vertices × 44 B plus 10 656 × 2 × 24 × 44 B is
+**213 MB of toolpath geometry**, against 126 MB before (×1.70). The application's resident set is
+**243 MiB** with the Benchy sliced and drawn. The way to get it back is the indexed draw already named
+in D92 (WP-04b): a tube's rings are shared between neighbouring quads, and 4 vertices + 6 indices per
+quad is a third of 6 vertices. Not done here.
+
+### Verification
+
+- **Gate 431 passed, 16 skipped.** New: `a_bead_has_a_flat_foot_so_a_wall_does_not_float` (the foot's
+  every vertex spans the bead's whole width and reaches below the layer's bottom; the crest is a flat
+  `TOP_FLAT_FRACTION` of the half-width above the layer's top; the widest extent is a *band*, not a
+  line; normals up, sideways and down) and `a_mitre_does_not_narrow_the_bead` (the joint ring's width
+  across each bead and along the bisector). Rewritten: every vertex count in the renderer's tests,
+  which were written for six corners.
+- Captures, 0.2 mm, all roles, `tools/nl-cockpit camera` quoted beside each:
+  - `/tmp/final-iso36.png` — `yaw -45 pitch 32 distance 36 target 207.5,175,24`, whole print.
+  - `/tmp/final-close20b.png` — the same camera at `distance 20`, the bow at 0.015 mm/pixel.
+  - **The cabin's foot, layers 1-86**: `/tmp/cabin-after.png` and `/tmp/cabin-after36.png`
+    (`yaw -45 pitch 32 distance 36 target 207.5,175,24`, `layers 1-86`), against the owner's
+    `/tmp/cabin-before2.png` cropped from `screenshot-2026-12-06_13-32-27.png`: the wall's foot now
+    meets the deck's surface with a crease, where before there was a dark void under the whole wall.
+  - `/tmp/cmp2.png` — ours above, the Qt application's renderer drawing **the same G-code** below, at a
+    comparable scale and crop. The two now read as the same kind of image: bands with thin dark creases.
+  - `/tmp/base-zoom2.png` is the before: flat plates with a bright edge and a hard dark line.
+  - `/tmp/final-model.png` — the Model screen, because the rig is shared; the model still looks right.
+- The control channel gained `mode model|preview`, because the header's switch is a click and nothing
+  here can inject one: a capture of the preview could not be made reproducible without it.
+
+### Still differs, and whose bug each one is
+
+1. **The staircase.** HFW's wall contours arrive with sharp steps (HFW `docs/BUGS.md`, "Wall contours
+   arrive staircased"; the reviewer's C-06 counts 52 joints over 60° on layer 100). Our tubes turn at
+   each step and the turn rounds, which shows as a rounded tooth where the reference draws a flat facet.
+   The renderer is drawing the plan it was given; the contour is the engine's.
+2. **A plate per layer at the seam.** HFW's seam reversal (C-07, HFW `docs/BUGS.md`) puts a 0.22 mm
+   out-and-back bead on every layer at the same place. Drawn honestly it is a pancake, and a column of
+   them reads as teeth up the hull.
+3. **No ambient occlusion.** The reference's crease is a contact shadow; ours is the shading's own
+   falloff. A screen-space pass is the honest way, and it is not this session's work.

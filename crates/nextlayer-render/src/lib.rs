@@ -36,10 +36,40 @@ const SAMPLE_COUNT: u32 = 4;
 struct Globals {
     view_proj: [[f32; 4]; 4],
     light_dir: [f32; 4],
+    /// Where the eye is, for the specular term. `w` is padding.
+    eye: [f32; 4],
 }
 
-/// Direction the light comes from, normalised in the shader.
-const LIGHT_DIR: [f32; 3] = [0.45, -0.35, 0.82];
+/// The direction the key light travels, normalised in the shader.
+///
+/// These are the Qt application's own numbers for the toolpath's rig — `GcodeView.cpp`
+/// `toolpathLights()`: a key from `(-0.30, 0.22, -0.93)` with ambient 0.45, diffuse 0.48,
+/// specular 0.05 and shininess 20, and a fill from `(0.62, 0.30, -0.72)` at diffuse 0.18. They
+/// replaced a single light with a `0.32 + 0.55·N·L + 0.18·sky` rig of our own: the preview's
+/// crease went from a hard bright/dark edge to a shaded valley, which is what the reference looks
+/// like (D113).
+const KEY_LIGHT: [f32; 3] = [-0.30, 0.22, -0.93];
+
+/// What the key light leaves in shadow: the world is never black.
+pub const AMBIENT: f32 = 0.45;
+/// The key light's diffuse weight. The fill light's (0.18) and the shader's other constants live in
+/// `shaders/mesh.wgsl`, beside the code that uses them.
+pub const KEY_DIFFUSE: f32 = 0.48;
+/// The key light's highlight: small, and only the toolpath's beads really show it.
+pub const SPECULAR: f32 = 0.05;
+pub const SHININESS: f32 = 20.0;
+
+/// One frame's camera, as the renderer needs it.
+///
+/// `clear` is the colour behind everything, in the same 0..=1 scale wgpu uses: it comes from the
+/// palette rather than from a constant, because the canvas behind the plate is part of the
+/// application's look. `eye` is the camera's position, for the toolpath's highlight.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub view_projection: Mat4,
+    pub eye: glam::Vec3,
+    pub clear: [f32; 3],
+}
 
 /// White, which is what an object's own vertices are uploaded as.
 ///
@@ -247,7 +277,8 @@ impl Renderer {
     ) -> Self {
         let globals = Globals {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            light_dir: [LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2], 0.0],
+            light_dir: [KEY_LIGHT[0], KEY_LIGHT[1], KEY_LIGHT[2], 0.0],
+            eye: [0.0, 0.0, 0.0, 0.0],
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("nextlayer globals"),
@@ -778,16 +809,21 @@ impl Renderer {
         queue: &wgpu::Queue,
         view: &wgpu::TextureView,
         size: [u32; 2],
-        view_projection: Mat4,
-        clear: [f32; 3],
+        frame: Frame,
     ) {
+        let Frame {
+            view_projection,
+            eye,
+            clear,
+        } = frame;
         let width = size[0].max(1);
         let height = size[1].max(1);
         self.ensure_targets(device, width, height);
 
         let globals = Globals {
             view_proj: view_projection.to_cols_array_2d(),
-            light_dir: [LIGHT_DIR[0], LIGHT_DIR[1], LIGHT_DIR[2], 0.0],
+            light_dir: [KEY_LIGHT[0], KEY_LIGHT[1], KEY_LIGHT[2], 0.0],
+            eye: [eye.x, eye.y, eye.z, 0.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
 
@@ -1172,8 +1208,11 @@ mod tests {
 
     #[test]
     fn globals_match_the_wgsl_uniform_layout() {
-        // mat4x4<f32> is 64 bytes, then a vec4; both 16-byte aligned.
-        assert_eq!(std::mem::size_of::<Globals>(), 80);
+        // mat4x4<f32> is 64 bytes, then a vec4 for the key light and a vec4 for the eye; every one
+        // of them is 16-byte aligned, so the struct is 96. `mesh.wgsl` declares all three; the
+        // line and decal shaders declare only the first two, which is a smaller struct over the
+        // same buffer and therefore legal.
+        assert_eq!(std::mem::size_of::<Globals>(), 96);
     }
 
     #[test]
