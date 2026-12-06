@@ -206,6 +206,10 @@ impl Shell {
                 };
                 let role = entry.role;
                 let label = role.label();
+                // A role this print did not use keeps its row but reads as absent, the way the
+                // reference's legend greys an unused line type. It is still pressable: hiding it
+                // costs nothing, and a row that cannot be pressed is one more thing that differs.
+                let used = entry.moves > 0;
                 card =
                     card.child(
                         div()
@@ -216,7 +220,13 @@ impl Shell {
                             .items_center()
                             .gap(px(8.0))
                             .cursor_pointer()
-                            .opacity(if entry.visible { 1.0 } else { 0.42 })
+                            .opacity(if !used {
+                                0.5
+                            } else if entry.visible {
+                                1.0
+                            } else {
+                                0.42
+                            })
                             .hover(|style| style.bg(rgb(palette.surface_high)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 let hidden = !this.preview.read(cx).role_visible(role);
@@ -240,7 +250,9 @@ impl Shell {
                                     .text_ellipsis()
                                     .whitespace_nowrap()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(if entry.visible {
+                                    .text_color(rgb(if !used {
+                                        palette.text_dim
+                                    } else if entry.visible {
                                         palette.text
                                     } else {
                                         palette.text_muted

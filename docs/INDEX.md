@@ -122,6 +122,7 @@ D115 | A thin wall gets the beads PrusaSlicer gives it, and the ladder says so w
 D116 | The next wall step is not a mode switch, and the measurement says why | 4435
 D117 | A wall between whole beads is beads, not the same bead twice (HFW) | 4474
 D118 | The bead's foot sinks through the chamfer below it, so a wall does not float | 4495
+D119 | The legend is the reference's table of line types, and the plan carries the ones it was missing | 4530
 
 ## `docs/ARCHITECTURE.md`
 

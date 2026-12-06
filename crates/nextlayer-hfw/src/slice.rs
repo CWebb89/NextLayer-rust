@@ -386,6 +386,13 @@ impl Profile {
         }
         let mut settings = Settings::new(config.wall_width.max(0.1), 2);
         settings.apply_printer(&config);
+        // Measure overhang on every slice, whatever the profile says about dynamic speeds and fans.
+        // apply_printer only asks for it when the profile would act on the number, and then the plan
+        // carries no unsupported share at all — so the preview could not colour an Overhang wall,
+        // which is a role both references have and the Benchy has plenty of. The measurement is one
+        // coverage test per layer, and the slice already draws that line for its first-layer and
+        // bridge decisions.
+        settings.measure_overhang = true;
         Ok(Self { config, settings })
     }
 
@@ -796,7 +803,13 @@ pub fn slice_document_with_progress(
     } else {
         config.bottom_layers
     };
-    let toolpath = crate::toolpath::toolpath_from_job(&job, bottom_layers);
+    // The skirt is the writer's own generator, given the first layer and the profile the file is
+    // written with, so the preview's Skirt row is the skirt the file prints (D119).
+    let skirt = match job.layers.first() {
+        Some(first) => hfw_gcode::skirt_paths(first, 0.0, 0.0, &config),
+        None => Vec::new(),
+    };
+    let toolpath = crate::toolpath::toolpath_from_job_with_skirt(&job, bottom_layers, &skirt);
     Ok(SliceResult {
         layers: job.layers.len(),
         toolpath,

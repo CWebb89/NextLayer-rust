@@ -21,6 +21,21 @@ use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
 /// them as ordinary solid infill, and a preview that calls them that loses the one role the
 /// reference colours differently (D109). Zero means "do not split them".
 pub fn toolpath_from_job(job: &Job, bottom_layers: usize) -> Toolpath {
+    toolpath_from_job_with_skirt(job, bottom_layers, &[])
+}
+
+/// The same toolpath with the first layer's adhesion skirt in it.
+///
+/// The skirt is printed by the G-code writer from the profile — `skirt_loops`, `skirt_distance`,
+/// `min_skirt_length` — and the writer's own paths never reached the plan, so the preview had no
+/// `Skirt` row where PrusaSlicer's and Orca's both do. The paths come from
+/// `hfw_gcode::skirt_paths`, the function the writer itself calls, so this is not a second
+/// generator that could disagree with the file.
+pub fn toolpath_from_job_with_skirt(
+    job: &Job,
+    bottom_layers: usize,
+    skirt: &[hfw_gcode::Path],
+) -> Toolpath {
     let mut moves = Vec::new();
     let mut layers = Vec::with_capacity(job.layers.len());
 
@@ -28,6 +43,7 @@ pub fn toolpath_from_job(job: &Job, bottom_layers: usize) -> Toolpath {
         let first_move = moves.len() as u32;
         let z = layer.print_z as f32;
         let underside = index < bottom_layers;
+        let skirt_here: &[hfw_gcode::Path] = if index == 0 { skirt } else { &[] };
         for (path_index, path) in layer.paths.iter().enumerate() {
             push_path(
                 &mut moves,
@@ -36,6 +52,17 @@ pub fn toolpath_from_job(job: &Job, bottom_layers: usize) -> Toolpath {
                 index as u32,
                 path_index as u32,
                 underside,
+            );
+        }
+        // The skirt is printed before anything else on the first layer, so it is drawn first too:
+        // its index is past the plan's own paths, and its rank in the file is negative.
+        for (offset, path) in skirt_here.iter().enumerate() {
+            push_skirt(
+                &mut moves,
+                path,
+                z,
+                index as u32,
+                (layer.paths.len() + offset) as u32,
             );
         }
         layers.push(ToolpathLayer {
@@ -47,6 +74,47 @@ pub fn toolpath_from_job(job: &Job, bottom_layers: usize) -> Toolpath {
     }
 
     Toolpath { layers, moves }
+}
+
+/// Appends one of the writer's own paths — the skirt — with its role.
+fn push_skirt(
+    moves: &mut Vec<ToolpathMove>,
+    path: &hfw_gcode::Path,
+    z: f32,
+    layer: u32,
+    index_in_layer: u32,
+) {
+    let count = path.pts.len();
+    if count < 2 {
+        return;
+    }
+    let width_at = |index: usize| -> f32 {
+        path.width
+            .get(index)
+            .or_else(|| path.width.last())
+            .copied()
+            .unwrap_or(0.0)
+            .max(0.0) as f32
+    };
+    let segments = if path.closed { count } else { count - 1 };
+    for index in 0..segments {
+        let next = (index + 1) % count;
+        let start = path.pts[index];
+        let end = path.pts[next];
+        let (width_start_mm, width_end_mm) = (width_at(index), width_at(next));
+        if width_start_mm <= 0.0 && width_end_mm <= 0.0 {
+            continue;
+        }
+        moves.push(ToolpathMove {
+            start: glam::Vec3::new(start.x as f32, start.y as f32, z),
+            end: glam::Vec3::new(end.x as f32, end.y as f32, z),
+            width_start_mm,
+            width_end_mm,
+            role: ToolpathRole::Skirt,
+            layer,
+            path: index_in_layer,
+        });
+    }
 }
 
 /// Appends one polyline's segments, respecting per-vertex widths.

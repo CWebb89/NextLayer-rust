@@ -4526,3 +4526,37 @@ layer below's shoulder, so a section that stops at its own layer fails the test.
 
 `tools/nl-build gate`: **432 passed, 16 skipped**.
 
+
+## D119 — The legend is the reference's table of line types, and the plan carries the ones it was missing
+
+Reported: *"the feature type legend doesn't show as many features in the model as next-layer or orca"*.
+Measured first, on the Benchy at Voron 0.2: the card listed **8** rows while the plan had beads in 8 roles; the
+reference's legend is a fixed table of line types — Qt's `kRoleNames`, one row per `GCodeExtrusionRole`, 16 of
+them (`~/dev/NextLayer/src/qt/src/PreviewData.cpp`) — so a row that only appears once a feature is used makes
+the plan look poorer than the same model elsewhere. Two of those rows could never appear at all:
+
+- **Overhang wall.** `role_of` colours a perimeter as an overhang when HFW measured half its length over air,
+  but `Settings::apply_printer` only asks for that measurement when the profile sets *both*
+  `overhangs` and a dynamic overhang or fan speed (`crates/engine/src/lib.rs:268`). The Voron 0.2 preset sets
+  neither, so `Line::overhang` was 0 on every path and the row stayed empty. The slice now sets
+  `measure_overhang = true` whatever the profile does with the number: it is one coverage test per layer, and
+  the plan needs it to say what hangs over air. Measured: **Overhang wall 0.3 %, 338 mm, 30 mg** on the Benchy.
+- **Skirt.** The skirt was generated *by the G-code writer* (`skirt_paths`) from the profile and never reached
+  the plan, so the preview could not draw it. HFW `d47f68e` makes that function public and this application
+  calls the same one the writer calls (`toolpath_from_job_with_skirt`), so the picture and the file cannot
+  disagree. On the Voron 0.2 preset the row still reads 0 mm — that preset sets `skirts: 0` and
+  `brim_type: no_brim`, and so does Orca; on a profile with a skirt the row fills.
+
+The card now renders **every** role in `ToolpathRole::ALL` — the reference's own order — with the unused ones
+dimmed and still pressable, which is what Qt's and Orca's legends do. `/tmp/roles3-full.png`, camera
+`yaw -45 pitch 32 distance 20` framed at Voron 0.2, 0.2 mm: 16 rows, 9 of them carrying bead, totals 3.42 m
+and 9.06 g. `the_legend_lists_what_each_line_type_lays_down` now asserts one row per role in that order.
+
+**What is still short of the reference, named rather than hidden.** `Internal bridge` has a row and no
+producer: HFW does not tell a bridge over infill from a bridge over air, so the row stays empty until it
+classifies them. `Wipe tower` is not in the table at all — this engine has no wipe tower, and a row for a
+feature the engine cannot print is a legend entry that lies. `Support`, `Support interface`, `Ironing` and
+`Brim` are rows that fill when the profile asks for them; the Voron 0.2 preset asks for none of the four.
+
+`tools/nl-build gate`: **432 passed, 16 skipped**. HFW pin moved to `d47f68e`.
+

@@ -312,7 +312,12 @@ impl ToolpathState {
     }
 
     /// What each line type contributes, in `ToolpathRole::ALL` order, for a legend that
-    /// lists only the roles this slice actually used.
+    /// Every role the reference's legend lists, in its order, with what this slice laid down.
+    ///
+    /// A role the print did not use keeps its row at zero rather than vanishing: Qt's legend is a
+    /// fixed table of line types (its own `kRoleNames`, one row per `GCodeExtrusionRole`), and a
+    /// row that appears only when it is used makes a plan look as though it has fewer features
+    /// than the same model in PrusaSlicer or Orca. The card greys the empty ones.
     ///
     /// Volume is the beads' own geometry — length × mean width × the layer's height — not
     /// the G-code's `E` values, so the legend and the preview cannot disagree about what is
@@ -322,11 +327,10 @@ impl ToolpathState {
         let Some(toolpath) = self.toolpath.as_ref() else {
             return Vec::new();
         };
-        let mut stats: Vec<RoleStats> = toolpath
-            .roles_used()
-            .into_iter()
+        let mut stats: Vec<RoleStats> = ToolpathRole::ALL
+            .iter()
             .map(|role| RoleStats {
-                role,
+                role: *role,
                 length_mm: 0.0,
                 volume_mm3: 0.0,
                 moves: 0,
@@ -560,10 +564,12 @@ mod tests {
         let stats = state.role_stats();
         assert_eq!(
             stats.iter().map(|entry| entry.role).collect::<Vec<_>>(),
-            vec![ToolpathRole::OuterWall, ToolpathRole::Sparse],
-            "the rows keep the role order the rest of the application uses"
+            ToolpathRole::ALL.to_vec(),
+            "every role the reference lists keeps its row, in the reference's order"
         );
-        let wall = stats[0];
+        // The rows with no bead in them are the ones this print did not use, at zero.
+        assert_eq!(stats.iter().filter(|entry| entry.moves > 0).count(), 2);
+        let wall = stats[ToolpathRole::OuterWall.index()];
         assert!((wall.length_mm - 10.0).abs() < 1e-4, "{wall:?}");
         assert!(
             (wall.volume_mm3 - 10.0 * 0.45 * 0.2).abs() < 1e-3,
@@ -582,8 +588,9 @@ mod tests {
         assert!(!state.role_visible(ToolpathRole::OuterWall));
         assert!(!state.visible_roles()[ToolpathRole::OuterWall.index()]);
         let stats = state.role_stats();
-        assert_eq!(stats[0].moves, 2, "the numbers do not change when hidden");
-        assert!(!stats[0].visible, "the row is drawn dimmed");
+        let row = stats[ToolpathRole::OuterWall.index()];
+        assert_eq!(row.moves, 2, "the numbers do not change when hidden");
+        assert!(!row.visible, "the row is drawn dimmed");
 
         // A fresh preview shows everything again: a new slice is a new picture.
         state.set(toolpath(2));
