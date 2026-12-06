@@ -15,24 +15,39 @@ that makes HFW worse than libslic3r and say what it cost.
   tree clean. D113's bead (rounded rectangle in ten points, flat foot, mitre stretched by `1/cos(θ/2)`,
   the reference's light rig) and D114's pin bump are both committed.
 
-## DONE since this brief was written: the loop with no room
+## DONE since this brief was written: the loop with no room, and the strip laid twice
 
-HFW `4a22916` is the pin and it does what this brief asked: a loop whose two sides are closer than an
-eighth of its bead is not emitted, its strip goes to the gap pass, and the hull's 2.0 mm wall gets five
-centre lines where PrusaSlicer puts five (measured in D115 and HFW `docs/BUGS.md`). Leave that alone.
+HFW `4a22916` (a loop whose two sides are closer than an eighth of its bead is not emitted; its strip
+goes to the gap pass, and the hull's 2.0 mm wall gets five centre lines where PrusaSlicer puts five) and
+`5757356` (a strip one bead wide on a wall's midline is one strand, not one from each side: 158 % of a
+1.2 mm bar's material → 99.6 %). Both measured, both pinned by tests. Leave them alone.
 
-## The one piece of work now: a wall *between* whole-bead widths, where the ladder cannot re-space
+## The one piece of work now: an exact medial-axis wall, because a mode switch is not enough
 
-The ladder's offsets are fixed at `0.5 w + k·w`, so a 1.4 mm wall gets two loops where three beads fit
-and covers 14 % more than the wall holds. libslic3r chooses the count from the measured thickness and
-spreads the beads. HFW already has the generator that does that — `Mode::Field`, beads traced from a
-distance field, variable width — and it covers every bar from 0.46 to 2.4 mm within 1 %
-(`crates/walls/tests/field_beads.rs`, `what_each_mode_covers_on_a_bar`).
+D115 asked for the medial-axis generator to become the engine's wall mode. D116 measured it and it is not
+ready: better material ratios (torus 1.0027 against 1.0151) but its wall paths are iso-lines of a
+distance field sampled on a 0.2 mm grid, and on the Benchy's tapered bow they are 0.1–0.2 mm steps with
+slivers between them, where an offset of the true polygon is smooth. The −6.7 % of filament on the Benchy
+is those slivers.
 
-So: make `Mode::Field` the engine's wall mode (it is `Mode::Hfw` today, `crates/engine/src/lib.rs`),
-measure what that does to slice time (it scales with the area under the layer, not the boundary — the
-Benchy is the test) and to the preview, and fix what it gets wrong: it over-covers a 1.0 mm bar (45.10
-mm² against 40.00).
+So the work is the construction the references use, not a switch: **an exact medial-axis decomposition**.
+Skeleton branches of the layer, each with its own measured width (from the two nearest boundary points),
+each bead an *offset of the polygon* along its branch rather than a level set on a grid. HFW already has
+the pieces: `crates/walls/src/poly.rs` (offsets, gap pass, `without_folds_within`), `beads.rs` (the
+section measurement and the level-set tracer to compare against), `crates/kernel/src/geom.rs` (segments,
+`SegIndex`, `RegionIndex`).
+
+Acceptance, all measurable on this machine:
+
+1. The eleven bars in `crates/walls/tests/field_beads.rs` (`what_each_mode_covers_on_a_bar`) must cover
+   their own area within 2 %. Today the ladder misses 1.4 mm (+14 %) and 0.46 mm (+73 %).
+2. The Benchy's z = 10.8 outer wall must be as smooth as `--mode hfw`'s: same order of vertex count, no
+   0.1 mm steps (`hfw ~/downloads/3DBenchy.stl --z 10.8 --mode hfw --svg /tmp/a.svg` against the new
+   mode, then `rsvg-convert -z 6` and look).
+3. Material ratios no worse than today's: cube 1.0070, sphere 1.0037, torus 1.0151.
+4. Slice CPU on the Benchy (240 layers, `profiles/voron_klipper.cfg`) within 10 % of 8.50 s.
+
+Until it meets all four, `Mode::Hfw` stays the default: a hole in a wall is worse than an extra bead.
 
 The measurement it replaces, kept for the record:
 
