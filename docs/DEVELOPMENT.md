@@ -153,6 +153,22 @@ tools/nl-cockpit reset                       # the reference's R
 `orbit` and `pan` take **pixels**, not degrees, so a script can reproduce a gesture exactly as a
 hand would make it — `camera` after the drag is what turns that into an assertion.
 
+**Pointer injection, for the things a text channel cannot do.** `ydotool` is in `extra` and
+`/dev/uinput` is already writable by the user here, so a click or a scroll can be real:
+
+```fish
+sudo pacman -S ydotool              # once; there is no daemon package to enable
+ydotoold &                          # or a user service: it creates the uinput device
+ydotool mousemove -a 960 520        # absolute move, screen pixels
+ydotool click 0xC0                  # 0xC0 left, 0xC1 right, 0xC2 middle
+ydotool click 0xC0:1                # hold left (":1" down, ":0" up) — a drag is move, down, move, up
+ydotool mousemove -w 40 0           # relative move
+ydotool scroll 0 -1                 # one notch down
+```
+
+`wtype` types text (`wtype "hello"`) and does no pointer; `dotool` is an AUR alternative that needs
+no daemon. Hyprland's own bridge has no pointer dispatch in this build, so an injector is the way.
+
 **The window gets a workspace of its own.** Tiling squashes it beside the terminal and `grim`
 photographs whatever is on top, so `start` picks a free workspace on the focused monitor, launches
 there and puts the desktop back; `shot` raises that workspace, captures and restores. Nothing else

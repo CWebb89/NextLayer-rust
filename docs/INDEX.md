@@ -115,6 +115,7 @@ D108 | The camera takes the reference's buttons, and the cockpit gets a workspac
 D109 | Every line type the reference lists, and two it cannot | 4081
 D110 | The preview carries path identity, so it cannot mitre two loops together | 4126
 D111 | The bead's section gets a flat foot | 4139
+D112 | The preview's mesh is the next piece of work, and it is the only one | 4174
 
 ## `docs/ARCHITECTURE.md`
 
@@ -138,38 +139,38 @@ DEVELOPMENT:32 | Checks that belong to every change
 DEVELOPMENT:55 | Slicing by hand
 DEVELOPMENT:86 | The look, and matugen
 DEVELOPMENT:108 | Driving the window, and photographing it
-DEVELOPMENT:179 | Timing a slice
-DEVELOPMENT:193 | Where the presets come from
-DEVELOPMENT:253 | Moving a model
-DEVELOPMENT:261 | Where things are on screen
-DEVELOPMENT:268 | Changing a setting
-DEVELOPMENT:296 | Opening and saving from the window
-DEVELOPMENT:306 | The object drawer
-DEVELOPMENT:326 | Looking at a slice
-DEVELOPMENT:382 | The transform card and its tools
-DEVELOPMENT:405 | What a project remembers
-DEVELOPMENT:424 | What one object prints differently
-DEVELOPMENT:454 | Unsaved work: the close guard
-DEVELOPMENT:486 | Saving and reopening a plate
-DEVELOPMENT:520 | Manual verification (what "it works" looks like)
-DEVELOPMENT:589 | Machine-specific traps
-DEVELOPMENT:615 | Capturing for review
-DEVELOPMENT:636 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:650 | Speckles on the toolpath
-DEVELOPMENT:657 | Saving fails with "No such file or directory"
-DEVELOPMENT:664 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:671 | Troubleshooting
-DEVELOPMENT:681 | Known state
-DEVELOPMENT:697 | The plate's artwork (a bed picture)
-DEVELOPMENT:720 | Stepping a number
-DEVELOPMENT:735 | Reading one setting without a pointer
-DEVELOPMENT:753 | Auto-orienting a part
-DEVELOPMENT:769 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:798 | The buttons on the bed
-DEVELOPMENT:822 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:852 | The keyboard, and the list of it
-DEVELOPMENT:873 | Selecting more than one object
-DEVELOPMENT:892 | Opening a menu without a pointer
+DEVELOPMENT:195 | Timing a slice
+DEVELOPMENT:209 | Where the presets come from
+DEVELOPMENT:269 | Moving a model
+DEVELOPMENT:277 | Where things are on screen
+DEVELOPMENT:284 | Changing a setting
+DEVELOPMENT:312 | Opening and saving from the window
+DEVELOPMENT:322 | The object drawer
+DEVELOPMENT:342 | Looking at a slice
+DEVELOPMENT:398 | The transform card and its tools
+DEVELOPMENT:421 | What a project remembers
+DEVELOPMENT:440 | What one object prints differently
+DEVELOPMENT:470 | Unsaved work: the close guard
+DEVELOPMENT:502 | Saving and reopening a plate
+DEVELOPMENT:536 | Manual verification (what "it works" looks like)
+DEVELOPMENT:605 | Machine-specific traps
+DEVELOPMENT:631 | Capturing for review
+DEVELOPMENT:652 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:666 | Speckles on the toolpath
+DEVELOPMENT:673 | Saving fails with "No such file or directory"
+DEVELOPMENT:680 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:687 | Troubleshooting
+DEVELOPMENT:697 | Known state
+DEVELOPMENT:713 | The plate's artwork (a bed picture)
+DEVELOPMENT:736 | Stepping a number
+DEVELOPMENT:751 | Reading one setting without a pointer
+DEVELOPMENT:769 | Auto-orienting a part
+DEVELOPMENT:785 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:814 | The buttons on the bed
+DEVELOPMENT:838 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:868 | The keyboard, and the list of it
+DEVELOPMENT:889 | Selecting more than one object
+DEVELOPMENT:908 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 

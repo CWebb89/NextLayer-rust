@@ -4170,3 +4170,66 @@ a single stub (the diagnostic that prints a path's points is in `crates/nextlaye
 and look at the local shape. That will say whether the plan has a per-bead excursion or whether the
 sweep's ring orientation is wrong at a joint — and it is now cheap, because the cockpit can aim the
 camera and the legend can isolate the role.
+
+## D112 — The preview's mesh is the next piece of work, and it is the only one
+
+The owner's words: "the renderer of the model does not look good at all… this needs to be fixed before
+anything… the model needs to look as good, if not better than orca/prusa when sliced." Two captures
+carry the evidence (`~/pictures/screenshots/`, layer 54 and layer 240 of the Benchy at 0.2 mm, 240
+layers, all roles on): the beads read as **flat plates with square ends**, the ends stand *out* of the
+wall like tabs, and the whole surface has a stepped, plate-like look rather than stacked rounded rope.
+
+That is the whole remaining task. Everything else in this repository is behind it.
+
+### What has been established, so the next session does not repeat it
+
+Measured, not guessed:
+
+- **The plan's contours are not the cause.** `resolution` raised to 0.12 mm and then 0.25 mm changes
+  nothing (`/tmp/res012-zoom.png`, `/tmp/res025-zoom.png`).
+- **The seam reversal is not the cause of the tabs.** HFW's `bcf9850` drops out-and-back slivers and
+  collapsed rings (0.10 m of filament on the Benchy); the tabs remain.
+- **Lids are not obviously the cause**, but the test that says so is suspect: the no-lid build was
+  pixel-identical, which is more likely a *failed* test than a real null result — `nl-cockpit start`
+  spawns the app itself, and an env var passed to the tool may not reach it. **Re-run it with the lid
+  emission compiled out**, not gated on `std::env::var`.
+- **Two different loops that share a point are handled now** (D110): chains are swept per plan path, so
+  a 165° mitre across a coincidence of unrelated loops cannot happen.
+- **The section is a rounded rectangle with a flat foot** (D111), which fixed the wedge of air under a
+  wall that stands on a surface (the cabin's "missing layer").
+- **The cabin's floor is in the plan**: `wall_loops_per_layer` shows the deck's top surface inside the
+  cabin's footprint on layers 39-41 and the cabin hollow above, which is what the Benchy's cabin is.
+
+### The shape of the fix
+
+The reference renderer builds a **quad strip per extrusion with a mitred cap at each end**, and its
+beads read as rope because the strip follows the path *continuously* — there is no per-bead geometry at
+all. Ours sweeps a section per *path*, which is close, but the four things to get right are:
+
+1. **One tube per path, mitred, no per-bead ends.** Already D107/D110; verify no lid survives inside a
+   path, and that a lid is drawn only at a true chain end.
+2. **The crossing direction must be the bisector at a joint and the perpendicular at an end**, with the
+   section *stretched* by `1/cos(θ/2)` so a mitre does not narrow the bead.
+3. **A section with enough facets to read as round** — six corners is a rounded rectangle; eight to ten
+   is rope. Measure the vertex cost before choosing (74 k beads × 6 quads × 44 B was 117 MB).
+4. **Shading**: per-vertex normals across the section (D105) plus ambient occlusion along the creases.
+   The reference's preview is mostly AO: it is what makes stacked layers read as material.
+
+### How to look at it, now that the camera is scriptable
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit cmd "preset process Voron 0.2"
+tools/nl-cockpit cmd slice
+tools/nl-cockpit cmd "select 1"
+tools/nl-cockpit view top && tools/nl-cockpit frame && tools/nl-cockpit pan -368 0   # centre the bow
+tools/nl-cockpit view iso && tools/nl-cockpit zoom 9
+tools/nl-cockpit camera            # yaw -45 pitch 32 distance …
+tools/nl-cockpit cmd roles         # which line types are on
+tools/nl-cockpit shot /tmp/look.png
+```
+
+`tools/nl-cockpit camera` + `cmd roles` are what make a view *reproducible*: a capture without them
+cannot be compared with the next one. `ydotool` (DEVELOPMENT.md) is what makes a *pointer* available —
+a click, a scroll, a drag — when the text channel is not enough; it is in `extra` and `/dev/uinput` is
+already writable on this machine.
