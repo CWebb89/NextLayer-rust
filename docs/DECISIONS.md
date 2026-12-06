@@ -4077,3 +4077,96 @@ the planner emitted.
 - **A left drag cannot be injected.** The channel drives the camera the way a drag does, but a real
   press-move-release sequence is only exercised by the tests; there is no pointer injection on this
   machine (D95's reason too).
+
+## D109 — Every line type the reference lists, and two it cannot
+
+The owner asked for the reference's feature list in the legend: "the feature types on next-layer have
+way more options than this rust version, add them". Qt's list is the engine's own
+`GCodeExtrusionRole`, seventeen entries, and the colours are `FeatureColors.hpp`'s. Ours had thirteen.
+
+`ToolpathRole` now has sixteen, in the reference's order (which is also its legend's order):
+
+| reference name | ours | where it comes from |
+| --- | --- | --- |
+| Skirt / Brim | `Skirt`, `Brim` | HFW's two adhesion kinds |
+| Bridge infill / Bridge | `Bridge` | `Kind::Bridge`, `Kind::BridgeAnchor` |
+| Internal bridge infill / Internal bridge | `InternalBridge` | **never emitted** — see below |
+| Support material / Support | `Support` | `Kind::Support` |
+| Support material interface / Support interface | `SupportInterface` | `Kind::SupportInterface` |
+| External perimeter / Outer wall | `OuterWall` | `Kind::Side(0)` |
+| Perimeter / Inner wall | `InnerWall` | `Kind::Side(n)`, n > 0 |
+| **Overhang perimeter / Overhang wall** | `Overhang` | `Kind::Side(0)` whose measured `overhang` share is ≥ 0.5 |
+| Gap fill / Gap infill | `GapFill` | `Kind::Middle` — HFW has always written its G-code label as `Gap infill` |
+| Solid infill / Internal solid infill | `Solid` | `Kind::Solid` |
+| **Bottom surface** | `BottomSurface` | `Kind::Solid` on the profile's first `bottom_layers` layers |
+| Top solid infill / Top surface | `TopSolid` | `Kind::TopSolid` |
+| Internal infill / Sparse infill | `Sparse` | `Kind::Infill` |
+| Ironing | `Ironing` | `Kind::Ironing` |
+| Wipe tower / Prime tower | `Custom` | **never emitted** — HFW has no wipe tower |
+| Custom | `Custom` | the plate's own strokes |
+
+Two are new information rather than a rename, and both come from data the plan already carried:
+
+- **Overhang wall** is `Line::overhang` — the share of a path the engine measured as unsupported —
+  which until now only fed speeds and fans. Half or more makes it the reference's overhang perimeter.
+- **Bottom surface** needed the profile's own `bottom_layers` (widened by
+  `bottom_solid_min_thickness`, as HFW's infill pass does), passed into `toolpath_from_job`.
+
+Two rows are **deliberately not emitted**, because a legend entry that can never light up is a lie:
+`Internal bridge` (HFW does not tell a bridge over infill from a bridge over air) and a wipe tower
+(HFW has none). They keep their variants so a stored table or a future planner has the name, and the
+legend lists only the roles the slice used (`roles_used`), which is what the reference does too.
+
+Also renamed, to stop the labels disagreeing with the G-code: `Thin wall` → `Gap fill` (HFW writes
+`Gap infill`), `Solid infill` → `Internal solid infill` (the reference's own wording).
+
+The colours are `FeatureColors.hpp`'s, one per row: overhang `#ff3ea5`, gap fill `#ffb3c1`, bottom
+surface `#2f6bff`, internal bridge `#7fd8e0`.
+
+## D110 — The preview carries path identity, so it cannot mitre two loops together
+
+Two different loops can share a point — the Benchy's stern does exactly that at 0.2 mm — and the
+renderer used to decide "these two beads are one path" from geometry alone: if one ended where the
+next began, they were joined and mitred. A 165° mitre across a coincidence of two *unrelated* loops
+draws a flat plate standing out of the wall, and on an aligned seam that plate appears in the same
+place on every layer, which reads as a column of blocks.
+
+`ToolpathMove` now carries `path: u32` — which of its layer's paths the bead belongs to, filled by the
+converter from HFW's own path list. A chain is swept per path, and a path is closed when *its own*
+ends meet. Four bytes a bead; the guessing (a 0.01 mm joint grid, and the fold test) stays only as a
+belt-and-braces check.
+
+## D111 — The bead's section gets a flat foot
+
+The ellipse of D105 tapered to a *point* at both ends of the layer. Where a wall stands on a
+horizontal surface — the cabin on the deck — that leaves a wedge of air along the wall's whole foot,
+and the wall reads as floating above the surface: "the bottom of the cabin is floating, like it is
+missing a layer".
+
+The section is now a rounded rectangle: a **flat foot** at the layer's bottom, vertical sides, and a
+crown that takes [`CROWN_FRACTION`] of the height with a flat top [`CROWN_WIDTH_FRACTION`] of the
+bead's half-width. Six corners, so 36 vertices a bead instead of 24. The layers either side still
+interpenetrate it (`BEAD_BULGE`), so the crease between layers is kept; what is gone is the point.
+
+**What was measured before the drawing was blamed**, with `wall_loops_per_layer` (a new by-hand
+diagnostic) on layers 39-46: the deck's `Top surface` lies *inside* the cabin's footprint on layers
+39, 40 and 41 (87, 85 and 84 beads), and from layer 42 the cabin is walls only — a hollow interior,
+which is what the Benchy's cabin is. **There is no missing layer in the plan**; the crevice was the
+section's pointed foot.
+
+### What is still wrong, and what has been ruled out
+
+The wall's *bumps* are not contour noise and not the seam reversal:
+
+- `resolution` raised to 0.12 mm and then 0.25 mm changes nothing — the stubs stay (measured: three
+  slices, `/tmp/res012-zoom.png`, `/tmp/res025-zoom.png`), so they are not Douglas-Peucker-scale
+  wobble in the contour.
+- HFW's collapsed-ring and sliver passes (`bcf9850`) remove 0.10 m of filament and leave the stubs.
+- With only `Outer wall` visible the stubs are still there, one per bead, along the wall's crest, and
+  they are *orange* — so they are outer-wall geometry, not a neighbour poking through.
+
+The next step is the one experiment that has not been run: dump one layer's outer-wall vertices around
+a single stub (the diagnostic that prints a path's points is in `crates/nextlayer-hfw/src/toolpath.rs`)
+and look at the local shape. That will say whether the plan has a per-bead excursion or whether the
+sweep's ring orientation is wrong at a joint — and it is now cheap, because the cockpit can aim the
+camera and the legend can isolate the role.

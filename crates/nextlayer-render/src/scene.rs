@@ -58,6 +58,9 @@ pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
 /// section up as a tooth — so the chain breaks and both ends get a flat lid instead.
 pub const FOLD_COS: f32 = -0.17;
 
+/// The corners of a bead's section (D111).
+pub const BEAD_CORNERS: usize = 6;
+
 /// How close two bead ends must be to count as one joint, in millimetres. Fine enough that ends
 /// meant to coincide always do, coarse enough that float noise in a G-code coordinate cannot split
 /// a chain in two.
@@ -69,49 +72,57 @@ fn direction(bead: &ToolpathMove) -> Option<Vec3> {
     (flat.length_squared() > 1e-12).then(|| flat.normalize())
 }
 
-/// One ring of a bead's section: [`FACETS`] points round an ellipse centred on the layer's
-/// mid-height, [`BEAD_BULGE`] tall, `half` wide, lying across `along`.
+/// One ring of a bead's section: a **rounded rectangle** — a flat foot at the layer's bottom,
+/// vertical sides, and a rounded crown that meets the layer above in a crease (D111).
 ///
-/// For (x, z) = (a·cos θ, b·sin θ) the outward normal is proportional to (cos θ / a, sin θ / b), so
-/// the shading sweeps from sideways at the widest line to straight up at the crest — the gradient
-/// the reference has across each layer line.
+/// The ellipse this replaces tapered to a *point* at both ends of the layer, and a point is not
+/// what a printed bead looks like where it meets the layer below: a wall standing on a horizontal
+/// surface left a wedge of air along its whole foot, which reads as the wall floating above the
+/// surface — "the bottom of the cabin is floating, like it is missing a layer". A flat foot sits
+/// *in* the layer below instead.
 fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<(Vec3, Vec3)> {
     let across = Vec3::new(-along.y, along.x, 0.0);
-    (0..FACETS)
-        .map(|corner| {
-            let angle = std::f32::consts::TAU * corner as f32 / FACETS as f32;
-            let (sin, cos) = angle.sin_cos();
+    let bottom = mid_z - rise;
+    let top = mid_z + rise;
+    let shoulder = bottom + 2.0 * rise * (1.0 - CROWN_FRACTION);
+    let crown = half * CROWN_WIDTH_FRACTION;
+    let corners = [
+        (-half, bottom),
+        (-half, shoulder),
+        (-crown, top),
+        (crown, top),
+        (half, shoulder),
+        (half, bottom),
+    ];
+    corners
+        .iter()
+        .map(|(across_mm, z)| {
             let position = Vec3::new(
-                center.x + across.x * half * cos,
-                center.y + across.y * half * cos,
-                mid_z + rise * sin,
+                center.x + across.x * across_mm,
+                center.y + across.y * across_mm,
+                *z,
             );
-            let normal =
-                (across * (cos / half) + Vec3::new(0.0, 0.0, sin / rise)).normalize_or_zero();
+            // The normal leans out on the sides and straight up on the crown, so the shading
+            // sweeps the way the reference's does.
+            let outward = (across_mm / half).clamp(-1.0, 1.0);
+            let lift = ((*z - bottom) / (top - bottom).max(1e-6)).clamp(0.0, 1.0);
+            let normal = (across * outward * (1.0 - lift) + Vec3::Z * lift).normalize_or_zero();
             (position, normal)
         })
         .collect()
 }
 
-/// How many facets go round a bead's elliptical cross-section (D105).
-///
-/// The reference (OrcaSlicer's preview, `libvgcode`, captured at 2 mm across) shows each layer line
-/// as a rounded bulge with a smooth gradient across it and a crease where two layers meet. The
-/// trapezoid of D102 could not give that gradient — its flanks were 0.06 mm wide against a 0.2 mm
-/// layer, a rounding error at preview scale — and a *half*-ellipse put the bead's widest point at
-/// the layer's bottom, so a wall read as a stack of upward cones. A full ellipse centred on the
-/// layer's mid-height, [`BEAD_BULGE`] tall, puts the widest point where the reference has it and
-/// lets consecutive layers interpenetrate instead of meeting along a line of no width.
-///
-/// Four facets is the fewest that keeps a vertex on the crest and on the widest line, and with
-/// *per-vertex* normals the shading is smooth whatever the facet count — a facet count changes the
-/// silhouette, not the shading.
-pub const FACETS: usize = 4;
+/// How much of the bead's height the rounded crown takes, as a fraction of the layer's height
+/// (D111). A third leaves the sides straight where a wall meets another wall or a surface, and
+/// rounds only the face that catches the light.
+pub const CROWN_FRACTION: f32 = 0.35;
 
-/// The vertices one *chain* contributes: [`FACETS`] quads per bead, plus a lid of `FACETS - 2`
-/// triangles at each end of the chain (D107). A chain of `n` beads is `n × FACETS × 6 + 2 ×
-/// (FACETS - 2) × 3`; one bead alone is [`BEAD_VERTICES`].
-pub const BEAD_VERTICES: usize = FACETS * 6 + 2 * (FACETS - 2) * 3;
+/// The crown's flat top, as a fraction of the bead's printed half-width.
+pub const CROWN_WIDTH_FRACTION: f32 = 0.6;
+
+/// The vertices one *chain* contributes: one quad per segment of the section per bead, plus a lid of
+/// `BEAD_CORNERS - 2` triangles at each end of the chain (D107).
+pub const BEAD_VERTICES: usize = BEAD_CORNERS * 6 + 2 * (BEAD_CORNERS - 2) * 3;
 
 /// How far above the bed the axes are drawn, in millimetres.
 ///
@@ -169,17 +180,24 @@ pub fn role_color(role: ToolpathRole) -> [f32; 3] {
     match role {
         // External perimeter / Outer wall.
         ToolpathRole::OuterWall => hex(0xff6a00),
-        // Perimeter / Inner wall — and `Thin`, which this engine emits as its own role and which
-        // the reference app has no row for: it is a wall, so it wears the perimeter's amber.
-        ToolpathRole::InnerWall | ToolpathRole::Thin => hex(0xffd400),
+        // Perimeter / Inner wall.
+        ToolpathRole::InnerWall => hex(0xffd400),
+        // Overhang perimeter / Overhang wall.
+        ToolpathRole::Overhang => hex(0xff3ea5),
+        // Gap fill / Gap infill: narrower than a bead, so it wears a paler pink than the walls it
+        // fills between, which is the reference's own choice.
+        ToolpathRole::GapFill => hex(0xffb3c1),
         // Internal infill / Sparse infill.
         ToolpathRole::Sparse => hex(0x7b4bff),
         // Solid infill / Internal solid infill.
         ToolpathRole::Solid => hex(0xc04bff),
         // Top solid infill / Top surface: the bright mint a finished part shows.
         ToolpathRole::TopSolid => hex(0x00e6a8),
-        // Bridge infill.
+        // Bottom surface: blue, the one colour the reference gives a skin that faces away.
+        ToolpathRole::BottomSurface => hex(0x2f6bff),
+        // Bridge infill, and the internal bridge (paler: it spans infill, not air).
         ToolpathRole::Bridge => hex(0x00c2d1),
+        ToolpathRole::InternalBridge => hex(0x7fd8e0),
         // Support material, and its interface.
         ToolpathRole::Support => hex(0x3bb143),
         ToolpathRole::SupportInterface => hex(0xa4de4a),
@@ -685,8 +703,12 @@ impl Scene {
             }
             let _ = along;
             let continues = chain.last().is_some_and(|previous: &&ToolpathMove| {
+                // The plan says where a path starts and stops. Joining across that boundary
+                // mitres two different loops through a point they happen to share, which on a
+                // wall is a tab standing out of the surface (D110).
                 if previous.role != bead.role
                     || previous.layer != bead.layer
+                    || previous.path != bead.path
                     || previous.end.distance(bead.start) >= JOIN_MM
                 {
                     return false;
@@ -745,6 +767,8 @@ impl Scene {
         let half_of = |width: f32| (width * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION)).max(1e-3);
         let color = role_color(first.role);
         let count = beads.len();
+        // A path is closed when its own last end meets its own first start; the plan has already
+        // said which paths are loops, so this is a check rather than a guess.
         let closed = count > 2 && beads[0].start.distance(beads[count - 1].end) < JOIN_MM;
 
         // One ring per vertex: the two ends, plus the joint between each pair of beads.
@@ -796,8 +820,8 @@ impl Scene {
 
         // The tube's wall: one quad per facet, between consecutive rings.
         for pair in rings.windows(2) {
-            for corner in 0..FACETS {
-                let next = (corner + 1) % FACETS;
+            for corner in 0..BEAD_CORNERS {
+                let next = (corner + 1) % BEAD_CORNERS;
                 self.push_quad_shaded(
                     pair[0][corner],
                     pair[1][corner],
@@ -821,7 +845,7 @@ impl Scene {
 
     /// A flat face across a ring, welded shut and facing `normal`.
     fn push_lid(&mut self, ring: &[(Vec3, Vec3)], normal: Vec3, color: [f32; 3]) {
-        for corner in 1..FACETS - 1 {
+        for corner in 1..BEAD_CORNERS - 1 {
             for (position, _) in [ring[0], ring[corner], ring[corner + 1]] {
                 self.mesh.push(MeshVertex {
                     position: position.to_array(),
@@ -1520,7 +1544,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bead_is_a_barrel_so_the_print_reads_as_lines() {
+    fn a_bead_is_a_rounded_rectangle_so_the_print_reads_as_lines() {
         // D105. Solid-fill beads tile exactly (measured: the perpendicular gap between adjacent
         // top-surface beads is -0.000 mm), so beads drawn as full-width boxes with flat tops make
         // one slab. A half-ellipse with per-vertex normals gives every bead a highlight over its
@@ -1534,6 +1558,7 @@ mod tests {
             width_end_mm: 0.4,
             role: ToolpathRole::TopSolid,
             layer: 0,
+            path: 0,
         });
         toolpath.layers.push(ToolpathLayer {
             print_z: 0.2,
@@ -1550,9 +1575,9 @@ mod tests {
             "one quad per facet plus a lid at each end"
         );
 
-        // The section: a crest on the axis *above* the layer top, the widest line on the axis's
-        // flanks at mid-height, and a foot below the layer's bottom — taller than its layer, so
-        // the layers either side interpenetrate it (D106).
+        // The section: a crown above the layer top, a flat foot below the layer bottom, and
+        // vertical sides between — taller than its layer, so the layers either side interpenetrate
+        // it (D106) and its foot sits inside the layer below instead of tapering to a point (D111).
         let crest = bead
             .iter()
             .map(|vertex| vertex.position[2])
@@ -1567,9 +1592,17 @@ mod tests {
             .filter(|vertex| (vertex.position[2] - crest).abs() < 1e-4)
             .map(|vertex| vertex.position[1])
             .collect();
+        // The crown is a flat strip of `CROWN_WIDTH_FRACTION` of the width, not a line: a printed
+        // bead is flattened where the nozzle passed, and a knife-edge crest is what left a wedge of
+        // air under a wall standing on a surface (D111).
+        let crown_half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION) * CROWN_WIDTH_FRACTION;
         assert!(
-            crest_y.iter().all(|y| y.abs() < 1e-4),
-            "the crest is a line on the axis, not a flat top: {crest_y:?}"
+            crest_y.iter().all(|y| y.abs() <= crown_half + 1e-4),
+            "the crown must be a narrow strip on the axis: {crest_y:?}"
+        );
+        assert!(
+            crest_y.iter().any(|y| y.abs() > crown_half * 0.5),
+            "a crest with no width is a knife edge: {crest_y:?}"
         );
         let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
         let across: Vec<f32> = bead.iter().map(|vertex| vertex.position[1]).collect();
@@ -1586,9 +1619,15 @@ mod tests {
             .filter(|vertex| (vertex.position[1] - half).abs() < 1e-4)
             .map(|vertex| vertex.position[2])
             .collect();
+        // The sides are vertical, so the widest extent is reached at two heights — the foot and the
+        // shoulder where the crown starts. A section that was widest at a single height was the
+        // ellipse of D105, whose pointed foot is what made a standing wall look like it floated.
+        let mut heights = widest.clone();
+        heights.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        heights.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
         assert!(
-            widest.iter().all(|z| *z > 0.05 && *z < 0.15),
-            "the widest line must be at mid-height, not at either layer boundary: {widest:?}"
+            heights.len() >= 2,
+            "the sides must be vertical, so the widest extent is a band: {widest:?}"
         );
 
         // The normals sweep: straight up at the crest, sideways at the widest line, straight down
@@ -1603,9 +1642,11 @@ mod tests {
             normals.iter().any(|normal| normal[1].abs() > 0.9),
             "the widest line must face sideways"
         );
+        // The foot is a *flat* strip whose normal points down into the layer below; the sides face
+        // sideways; the crown faces up. That is the whole point of the shape (D111).
         assert!(
-            normals.iter().any(|normal| normal[2] < -0.95),
-            "the foot must face straight down, into the layer below"
+            normals.iter().all(|normal| normal[2] > -0.95),
+            "no part of a section faces straight down: its foot is flat, not a point"
         );
         // Two beads side by side overlap: the drawn width exceeds the extrusion on each side, so
         // the valley between them is closed rather than open to the layer below.
@@ -1753,6 +1794,7 @@ mod tests {
                     width_end_mm: 0.4,
                     role: ToolpathRole::OuterWall,
                     layer: 0,
+                    path: 0,
                 },
                 ToolpathMove {
                     start: Vec3::new(10.0, 20.0, 0.2),
@@ -1761,6 +1803,7 @@ mod tests {
                     width_end_mm: 0.8,
                     role: ToolpathRole::Sparse,
                     layer: 0,
+                    path: 0,
                 },
             ],
         }
@@ -1811,6 +1854,7 @@ mod tests {
             width_end_mm: 0.45,
             role: ToolpathRole::OuterWall,
             layer: 0,
+            path: 0,
         };
         let layer = ToolpathLayer {
             print_z: 0.2,
@@ -1866,6 +1910,7 @@ mod tests {
                 width_end_mm: 0.45,
                 role: ToolpathRole::OuterWall,
                 layer: 0,
+                path: 0,
             }],
         };
         scene.push_toolpath(&toolpath, 10);
@@ -1918,6 +1963,7 @@ mod tests {
                     width_end_mm: 0.45,
                     role,
                     layer: 0,
+                    path: 0,
                 });
             }
             Toolpath {
@@ -1995,6 +2041,7 @@ mod tests {
                 width_end_mm: 0.4,
                 role: ToolpathRole::Solid,
                 layer: 0,
+                path: 0,
             }],
         };
         let mut scene = Scene::default();

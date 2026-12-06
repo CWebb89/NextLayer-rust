@@ -16,15 +16,27 @@ use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
 ///
 /// One bead per segment, a closed path contributing its closing segment too, so the
 /// preview shows the loop the printer will actually close.
-pub fn toolpath_from_job(job: &Job) -> Toolpath {
+///
+/// `bottom_layers` is how many of the lowest layers are solid skin on the underside: HFW plans
+/// them as ordinary solid infill, and a preview that calls them that loses the one role the
+/// reference colours differently (D109). Zero means "do not split them".
+pub fn toolpath_from_job(job: &Job, bottom_layers: usize) -> Toolpath {
     let mut moves = Vec::new();
     let mut layers = Vec::with_capacity(job.layers.len());
 
     for (index, layer) in job.layers.iter().enumerate() {
         let first_move = moves.len() as u32;
         let z = layer.print_z as f32;
-        for path in &layer.paths {
-            push_path(&mut moves, path, z, index as u32);
+        let underside = index < bottom_layers;
+        for (path_index, path) in layer.paths.iter().enumerate() {
+            push_path(
+                &mut moves,
+                path,
+                z,
+                index as u32,
+                path_index as u32,
+                underside,
+            );
         }
         layers.push(ToolpathLayer {
             print_z: z,
@@ -38,11 +50,18 @@ pub fn toolpath_from_job(job: &Job) -> Toolpath {
 }
 
 /// Appends one polyline's segments, respecting per-vertex widths.
-fn push_path(moves: &mut Vec<ToolpathMove>, path: &HfwPath, z: f32, layer: u32) {
+fn push_path(
+    moves: &mut Vec<ToolpathMove>,
+    path: &HfwPath,
+    z: f32,
+    layer: u32,
+    index_in_layer: u32,
+    underside: bool,
+) {
     if path.pts.len() < 2 {
         return;
     }
-    let role = role_of(path);
+    let role = role_of(path, underside);
     let width_at = |index: usize| -> f32 {
         // HFW fills one width per vertex. A short list would be a bug in the plan;
         // falling back to the last known value keeps the preview drawing instead of
@@ -75,12 +94,35 @@ fn push_path(moves: &mut Vec<ToolpathMove>, path: &HfwPath, z: f32, layer: u32) 
             width_end_mm,
             role,
             layer,
+            path: index_in_layer,
         });
     }
 }
 
 /// The preview role for a path, using HFW's own classifier.
-fn role_of(path: &HfwPath) -> ToolpathRole {
+///
+/// Two of the reference's roles are refinements of HFW's classes rather than classes of their
+/// own, and both are read from data the plan already carries (D109):
+///
+/// * an **overhang wall** is a perimeter with air under it — `Line::overhang` is the share of the
+///   path the engine measured as unsupported, so half or more makes it the reference's
+///   `Overhang wall`;
+/// * a **bottom surface** is solid skin on the lowest layers, which HFW plans as plain solid.
+///
+/// `Internal bridge` and `Wipe tower` are deliberately absent: HFW does not tell a bridge over
+/// infill from a bridge over air, and it has no wipe tower, so a row for either would be a legend
+/// entry that can never light up.
+fn role_of(path: &HfwPath, underside: bool) -> ToolpathRole {
+    if matches!(hfw_gcode::feature_of(path.kind), hfw_gcode::Feature::Solid) && underside {
+        return ToolpathRole::BottomSurface;
+    }
+    if matches!(
+        hfw_gcode::feature_of(path.kind),
+        hfw_gcode::Feature::Outer | hfw_gcode::Feature::Inner
+    ) && path.overhang >= 0.5
+    {
+        return ToolpathRole::Overhang;
+    }
     match hfw_gcode::feature_of(path.kind) {
         hfw_gcode::Feature::Skirt => ToolpathRole::Skirt,
         hfw_gcode::Feature::Brim => ToolpathRole::Brim,
@@ -89,7 +131,9 @@ fn role_of(path: &HfwPath) -> ToolpathRole {
         hfw_gcode::Feature::SupportInterface => ToolpathRole::SupportInterface,
         hfw_gcode::Feature::Outer => ToolpathRole::OuterWall,
         hfw_gcode::Feature::Inner => ToolpathRole::InnerWall,
-        hfw_gcode::Feature::Thin => ToolpathRole::Thin,
+        // HFW calls the medial-axis strand "thin" and writes its G-code label as `Gap infill`:
+        // one role, and the reference's name for it is Gap fill (D109).
+        hfw_gcode::Feature::Thin => ToolpathRole::GapFill,
         hfw_gcode::Feature::Solid => ToolpathRole::Solid,
         hfw_gcode::Feature::TopSolid => ToolpathRole::TopSolid,
         hfw_gcode::Feature::Sparse => ToolpathRole::Sparse,
@@ -148,16 +192,19 @@ mod tests {
 
     #[test]
     fn an_open_path_becomes_one_bead_per_segment() {
-        let toolpath = toolpath_from_job(&job(vec![layer(
+        let toolpath = toolpath_from_job(
+            &job(vec![layer(
+                0,
+                0.2,
+                vec![path(
+                    &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)],
+                    0.45,
+                    false,
+                    PathKind::Side(0),
+                )],
+            )]),
             0,
-            0.2,
-            vec![path(
-                &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)],
-                0.45,
-                false,
-                PathKind::Side(0),
-            )],
-        )]));
+        );
         assert_eq!(toolpath.move_count(), 2);
         assert_eq!(toolpath.layers.len(), 1);
         assert_eq!(toolpath.moves[0].role, ToolpathRole::OuterWall);
@@ -168,16 +215,19 @@ mod tests {
 
     #[test]
     fn a_closed_path_contributes_its_closing_segment() {
-        let toolpath = toolpath_from_job(&job(vec![layer(
+        let toolpath = toolpath_from_job(
+            &job(vec![layer(
+                0,
+                0.2,
+                vec![path(
+                    &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+                    0.5,
+                    true,
+                    PathKind::Side(1),
+                )],
+            )]),
             0,
-            0.2,
-            vec![path(
-                &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
-                0.5,
-                true,
-                PathKind::Side(1),
-            )],
-        )]));
+        );
         assert_eq!(toolpath.move_count(), 4, "a square loop is four beads");
         assert_eq!(toolpath.moves[3].end, toolpath.moves[0].start);
         assert_eq!(toolpath.moves[0].role, ToolpathRole::InnerWall);
@@ -187,33 +237,36 @@ mod tests {
     fn widths_are_kept_per_end_because_beads_taper() {
         let mut tapered = path(&[(0.0, 0.0), (10.0, 0.0)], 0.4, false, PathKind::Infill);
         tapered.width = vec![0.3, 0.8];
-        let toolpath = toolpath_from_job(&job(vec![layer(0, 0.2, vec![tapered])]));
+        let toolpath = toolpath_from_job(&job(vec![layer(0, 0.2, vec![tapered])]), 0);
         assert!((toolpath.moves[0].width_start_mm - 0.3).abs() < 1e-5);
         assert!((toolpath.moves[0].width_end_mm - 0.8).abs() < 1e-5);
     }
 
     #[test]
     fn the_layer_table_matches_the_planned_layers() {
-        let toolpath = toolpath_from_job(&job(vec![
-            layer(
-                0,
-                0.2,
-                vec![path(
-                    &[(0.0, 0.0), (10.0, 0.0)],
-                    0.45,
-                    false,
-                    PathKind::Side(0),
-                )],
-            ),
-            layer(
-                1,
-                0.4,
-                vec![
-                    path(&[(0.0, 0.0), (10.0, 0.0)], 0.45, false, PathKind::Side(0)),
-                    path(&[(0.0, 5.0), (10.0, 5.0)], 0.45, false, PathKind::Infill),
-                ],
-            ),
-        ]));
+        let toolpath = toolpath_from_job(
+            &job(vec![
+                layer(
+                    0,
+                    0.2,
+                    vec![path(
+                        &[(0.0, 0.0), (10.0, 0.0)],
+                        0.45,
+                        false,
+                        PathKind::Side(0),
+                    )],
+                ),
+                layer(
+                    1,
+                    0.4,
+                    vec![
+                        path(&[(0.0, 0.0), (10.0, 0.0)], 0.45, false, PathKind::Side(0)),
+                        path(&[(0.0, 5.0), (10.0, 5.0)], 0.45, false, PathKind::Infill),
+                    ],
+                ),
+            ]),
+            0,
+        );
         assert_eq!(toolpath.layer_count(), 2);
         assert_eq!(toolpath.layers[0].move_count, 1);
         assert_eq!(toolpath.layers[1].first_move, 1);
@@ -233,7 +286,7 @@ mod tests {
     fn zero_width_segments_are_not_drawn() {
         let mut invisible = path(&[(0.0, 0.0), (10.0, 0.0)], 0.0, false, PathKind::Infill);
         invisible.width = vec![0.0, 0.0];
-        let toolpath = toolpath_from_job(&job(vec![layer(0, 0.2, vec![invisible])]));
+        let toolpath = toolpath_from_job(&job(vec![layer(0, 0.2, vec![invisible])]), 0);
         assert_eq!(
             toolpath.move_count(),
             0,
@@ -250,7 +303,7 @@ mod tests {
             PathKind::Infill,
         );
         short.width = vec![0.4];
-        let toolpath = toolpath_from_job(&job(vec![layer(0, 0.2, vec![short])]));
+        let toolpath = toolpath_from_job(&job(vec![layer(0, 0.2, vec![short])]), 0);
         assert_eq!(toolpath.move_count(), 2);
         assert!((toolpath.moves[1].width_end_mm - 0.4).abs() < 1e-5);
     }
@@ -606,7 +659,7 @@ mod diagnose_benchy {
         println!("layer {layer_index}: {total} beads, {short} shorter than two widths");
         // Thin-wall beads are the other candidate for a spur: print every one of them.
         for bead in toolpath.moves.iter().filter(|bead| {
-            bead.layer == layer_index && bead.role == nextlayer_core::ToolpathRole::Thin
+            bead.layer == layer_index && bead.role == nextlayer_core::ToolpathRole::GapFill
         }) {
             println!(
                 "  THIN ({:.2},{:.2}) -> ({:.2},{:.2}) len {:.2} w {:.2}",
@@ -616,6 +669,95 @@ mod diagnose_benchy {
                 bead.end.y,
                 (bead.end - bead.start).length(),
                 bead.max_width_mm()
+            );
+        }
+    }
+
+    /// Every wall loop on each of a run of layers, with its count and bounding box.
+    ///
+    /// A stack with a layer missing shows up as a loop that is there, there, gone, there; a wall
+    /// whose layer was planned at the wrong size shows up as a box that jumps.
+    ///
+    /// `NEXTLAYER_DIAG_LAYERS` is `first:last` (default `30:60`).
+    #[test]
+    #[ignore]
+    fn wall_loops_per_layer() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let range = std::env::var("NEXTLAYER_DIAG_LAYERS").unwrap_or_else(|_| "30:60".to_owned());
+        let (first, last) = range.split_once(':').expect("first:last");
+        let first: u32 = first.parse().expect("first layer");
+        let last: u32 = last.parse().expect("last layer");
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let moves = &result.toolpath.moves;
+        for layer in first..=last {
+            let beads: Vec<&nextlayer_core::ToolpathMove> = moves
+                .iter()
+                .filter(|bead| bead.layer == layer)
+                .filter(|bead| {
+                    matches!(
+                        bead.role,
+                        nextlayer_core::ToolpathRole::OuterWall
+                            | nextlayer_core::ToolpathRole::InnerWall
+                    )
+                })
+                .collect();
+            // One box per path, in path order, so the same loop can be followed layer to layer.
+            let mut boxes: Vec<(u32, usize, [f32; 4])> = Vec::new();
+            for bead in &beads {
+                let point = [bead.start.x, bead.start.y];
+                match boxes.last_mut() {
+                    Some((path, count, bounds)) if *path == bead.path => {
+                        *count += 1;
+                        bounds[0] = bounds[0].min(point[0]);
+                        bounds[1] = bounds[1].min(point[1]);
+                        bounds[2] = bounds[2].max(point[0]);
+                        bounds[3] = bounds[3].max(point[1]);
+                    }
+                    _ => boxes.push((bead.path, 1, [point[0], point[1], point[0], point[1]])),
+                }
+            }
+            let summary: Vec<String> = boxes
+                .iter()
+                .map(|(path, count, b)| {
+                    format!(
+                        "p{path}:{count}@{:.0},{:.0}-{:.0},{:.0}",
+                        b[0], b[1], b[2], b[3]
+                    )
+                })
+                .collect();
+            // What is *inside* the cabin's footprint on this layer, by role: a floor that is
+            // missing shows up here as a layer with walls and nothing between them.
+            let mut inside: std::collections::BTreeMap<&str, usize> =
+                std::collections::BTreeMap::new();
+            for bead in moves.iter().filter(|bead| bead.layer == layer) {
+                if bead.start.x > 74.0
+                    && bead.start.x < 106.0
+                    && bead.start.y > 89.0
+                    && bead.start.y < 111.0
+                {
+                    *inside.entry(bead.role.label()).or_default() += 1;
+                }
+            }
+            println!("  inside {layer:3}: {inside:?}");
+            println!(
+                "layer {layer:3}: {} wall beads, {} loops | {}",
+                beads.len(),
+                boxes.len(),
+                summary.join("  ")
             );
         }
     }
@@ -695,6 +837,20 @@ mod diagnose_benchy {
             buckets[2],
             buckets[3]
         );
+        // The short ones, in order: a duplicated point is a zero-length bead, and a tab is a short
+        // bead standing across the wall.
+        let shortest = 12;
+        let mut shorts: Vec<(f32, &nextlayer_core::ToolpathMove)> = beads
+            .iter()
+            .map(|bead| ((bead.end - bead.start).length(), *bead))
+            .collect();
+        shorts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for (length, bead) in shorts.iter().take(shortest) {
+            println!(
+                "  short {length:.3} ({:7.3},{:7.3}) -> ({:7.3},{:7.3})",
+                bead.start.x, bead.start.y, bead.end.x, bead.end.y
+            );
+        }
         println!(
             "  sharpest: {:?}",
             worst

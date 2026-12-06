@@ -112,6 +112,9 @@ D104 | The preview in the reference's palette, and what the bead is not yet | 37
 D105 | The bead is a lidded barrel, and the reference was measured, not guessed | 3810
 D106 | The section is taller than its layer, and a bead stops at its own ends | 3892
 D108 | The camera takes the reference's buttons, and the cockpit gets a workspace | 3966
+D109 | Every line type the reference lists, and two it cannot | 4081
+D110 | The preview carries path identity, so it cannot mitre two loops together | 4126
+D111 | The bead's section gets a flat foot | 4139
 
 ## `docs/ARCHITECTURE.md`
 

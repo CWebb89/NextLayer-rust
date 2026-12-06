@@ -370,6 +370,7 @@ mod tests {
                 width_end_mm: 0.45,
                 role: ToolpathRole::OuterWall,
                 layer: index as u32,
+                path: 0,
             });
             table.push(ToolpathLayer {
                 print_z: z,
@@ -460,6 +461,7 @@ mod tests {
             width_end_mm: 0.45,
             role: ToolpathRole::OuterWall,
             layer: 1,
+            path: 0,
         });
         if let Some(layer) = toolpath.layers.get_mut(1) {
             layer.move_count = 2;
@@ -551,6 +553,7 @@ mod tests {
             width_end_mm: 0.45,
             role: ToolpathRole::Sparse,
             layer: 0,
+            path: 0,
         });
         state.set(toolpath);
 

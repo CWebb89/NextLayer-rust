@@ -20,12 +20,23 @@ pub enum ToolpathRole {
     Skirt,
     Brim,
     Bridge,
+    /// A bridge whose far side is supported: Orca's `Internal Bridge`, Qt's
+    /// `Internal bridge infill`.
+    InternalBridge,
     Support,
     SupportInterface,
     OuterWall,
     InnerWall,
-    Thin,
+    /// A wall with air under it: Qt's `Overhang wall`, Orca's `Overhang perimeter`.
+    Overhang,
+    /// The medial-axis strand a gap too narrow for a bead is filled with: Qt's `Gap fill`,
+    /// Orca's `Gap infill`. HFW's writer labels it `Gap infill` and always has.
+    GapFill,
+    /// Solid skin inside the part.
     Solid,
+    /// Solid skin on the underside: the first layers, where the part meets the plate or an
+    /// overhang's underside.
+    BottomSurface,
     TopSolid,
     Sparse,
     Ironing,
@@ -33,17 +44,22 @@ pub enum ToolpathRole {
 }
 
 impl ToolpathRole {
-    /// Every role, in the order HFW indexes them.
-    pub const ALL: [ToolpathRole; 13] = [
+    /// Every role, in the order the reference lists them (Qt's `FeatureColors.hpp`, which is
+    /// also the order of its legend and of Orca's), with the two it has no row for kept where
+    /// they fall.
+    pub const ALL: [ToolpathRole; 16] = [
         ToolpathRole::Skirt,
         ToolpathRole::Brim,
         ToolpathRole::Bridge,
+        ToolpathRole::InternalBridge,
         ToolpathRole::Support,
         ToolpathRole::SupportInterface,
         ToolpathRole::OuterWall,
         ToolpathRole::InnerWall,
-        ToolpathRole::Thin,
+        ToolpathRole::Overhang,
+        ToolpathRole::GapFill,
         ToolpathRole::Solid,
+        ToolpathRole::BottomSurface,
         ToolpathRole::TopSolid,
         ToolpathRole::Sparse,
         ToolpathRole::Ironing,
@@ -72,12 +88,15 @@ impl ToolpathRole {
             ToolpathRole::Skirt => "Skirt",
             ToolpathRole::Brim => "Brim",
             ToolpathRole::Bridge => "Bridge",
+            ToolpathRole::InternalBridge => "Internal bridge",
             ToolpathRole::Support => "Support",
             ToolpathRole::SupportInterface => "Support interface",
             ToolpathRole::OuterWall => "Outer wall",
             ToolpathRole::InnerWall => "Inner wall",
-            ToolpathRole::Thin => "Thin wall",
-            ToolpathRole::Solid => "Solid infill",
+            ToolpathRole::Overhang => "Overhang wall",
+            ToolpathRole::GapFill => "Gap fill",
+            ToolpathRole::Solid => "Internal solid infill",
+            ToolpathRole::BottomSurface => "Bottom surface",
             ToolpathRole::TopSolid => "Top surface",
             ToolpathRole::Sparse => "Sparse infill",
             ToolpathRole::Ironing => "Ironing",
@@ -92,8 +111,10 @@ impl ToolpathRole {
             self,
             ToolpathRole::OuterWall
                 | ToolpathRole::InnerWall
-                | ToolpathRole::Thin
+                | ToolpathRole::Overhang
+                | ToolpathRole::GapFill
                 | ToolpathRole::Solid
+                | ToolpathRole::BottomSurface
                 | ToolpathRole::TopSolid
         )
     }
@@ -111,6 +132,13 @@ pub struct ToolpathMove {
     pub role: ToolpathRole,
     /// Index into [`Toolpath::layers`].
     pub layer: u32,
+    /// Which of its layer's paths this bead belongs to.
+    ///
+    /// A layer is a list of paths — wall loops, fill lines, strands — and a path is what a
+    /// renderer may sweep as **one** tube and close as one loop. Geometry alone cannot say:
+    /// two different loops can meet at a point, and a preview that joined them there would put
+    /// a mitre across the join, which on a wall is a tab standing out of the surface (D110).
+    pub path: u32,
 }
 
 impl ToolpathMove {
@@ -233,7 +261,7 @@ impl Toolpath {
 
     /// Which roles actually appear, for a legend that does not list empty categories.
     pub fn roles_used(&self) -> Vec<ToolpathRole> {
-        let mut seen = [false; 13];
+        let mut seen = [false; ToolpathRole::ALL.len()];
         for bead in &self.moves {
             seen[bead.role.index()] = true;
         }
@@ -257,6 +285,7 @@ mod tests {
             width_end_mm: 0.45,
             role,
             layer,
+            path: 0,
         }
     }
 
@@ -282,8 +311,12 @@ mod tests {
     #[test]
     fn roles_keep_hfws_order_and_have_readable_labels() {
         assert_eq!(ToolpathRole::Skirt.index(), 0);
-        assert_eq!(ToolpathRole::OuterWall.index(), 5);
-        assert_eq!(ToolpathRole::Sparse.index(), 10);
+        // The order is the reference's legend order, which is what makes a legend that lists
+        // roles in `ALL` order read like its own (D109).
+        assert_eq!(ToolpathRole::OuterWall.index(), 6);
+        assert_eq!(ToolpathRole::Overhang.index(), 8);
+        assert_eq!(ToolpathRole::BottomSurface.index(), 11);
+        assert_eq!(ToolpathRole::Sparse.index(), 13);
         for role in ToolpathRole::ALL {
             assert_eq!(ToolpathRole::from_index(role.index()), role);
             assert!(!role.label().is_empty());
@@ -374,6 +407,7 @@ mod tests {
                 width_end_mm: 2.0,
                 role: ToolpathRole::Solid,
                 layer: 0,
+                path: 0,
             }],
         };
         let (min, max) = toolpath.bounds().expect("one bead has bounds");

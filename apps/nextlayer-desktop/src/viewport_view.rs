@@ -4211,6 +4211,7 @@ mod tests {
                     width_end_mm: 0.45,
                     role: ToolpathRole::OuterWall,
                     layer,
+                    path: step,
                 });
             }
             layers.push(ToolpathLayer {
@@ -4239,7 +4240,10 @@ mod tests {
             .expect("canvas size");
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         // Eight beads (a lidded barrel each) and no model mesh in sight.
-        assert_eq!(scene.mesh.len(), PLATE_VERTICES + 8 * 36);
+        assert_eq!(
+            scene.mesh.len(),
+            PLATE_VERTICES + 8 * nextlayer_render::scene::BEAD_VERTICES
+        );
         let colour = scene.mesh[PLATE_VERTICES].color;
         assert_eq!(
             colour,
@@ -4273,7 +4277,7 @@ mod tests {
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         assert_eq!(
             scene.mesh.len(),
-            PLATE_VERTICES + 2 * 2 * 36,
+            PLATE_VERTICES + 2 * 2 * nextlayer_render::scene::BEAD_VERTICES,
             "two layers of two beads, on the plate"
         );
 

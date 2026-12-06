@@ -786,7 +786,17 @@ pub fn slice_document_with_progress(
     let report = hfw_gcode::verify(&written.text, &config);
     // The preview comes from the same job the file was written from, so the picture
     // and the G-code cannot describe different plans.
-    let toolpath = crate::toolpath::toolpath_from_job(&job);
+    // How many layers are solid skin on the underside, so the preview can call them the role the
+    // reference does (D109). The count is the profile's own, and the minimum thickness widens it
+    // the same way HFW's infill pass does.
+    let bottom_layers = if config.bottom_solid_min_thickness > 0.0 && config.layer_height > 0.0 {
+        config
+            .bottom_layers
+            .max((config.bottom_solid_min_thickness / config.layer_height).ceil() as usize)
+    } else {
+        config.bottom_layers
+    };
+    let toolpath = crate::toolpath::toolpath_from_job(&job, bottom_layers);
     Ok(SliceResult {
         layers: job.layers.len(),
         toolpath,
@@ -881,7 +891,7 @@ mod timing {
         let verified = started.elapsed();
 
         let started = std::time::Instant::now();
-        let toolpath = crate::toolpath::toolpath_from_job(&job);
+        let toolpath = crate::toolpath::toolpath_from_job(&job, 0);
         let converted = started.elapsed();
 
         eprintln!(

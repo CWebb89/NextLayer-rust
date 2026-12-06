@@ -3078,6 +3078,7 @@ mod tests {
                         width_end_mm: 0.45,
                         role: ToolpathRole::OuterWall,
                         layer: 0,
+                        path: 0,
                     }],
                 });
                 cx.notify();
