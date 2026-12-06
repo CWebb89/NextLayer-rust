@@ -4341,3 +4341,51 @@ quad is a third of 6 vertices. Not done here.
    them reads as teeth up the hull.
 3. **No ambient occlusion.** The reference's crease is a contact shadow; ours is the shading's own
    falloff. A screen-space pass is the honest way, and it is not this session's work.
+
+## D114 — The bar is libslic3r, and here is the first place HFW loses to it
+
+**The owner's standard, stated plainly:** HFW must be better than **libslic3r** — the engine behind
+PrusaSlicer and OrcaSlicer — and NextLayer-Rust must be better than the applications around it. Not
+"comparable", not "good enough for a preview": better. Everything below is measured against that, and
+a place where the reference engine does the right thing and HFW does not is a defect, not a design
+choice, not a decision to defer.
+
+### What moved this session: HFW `ea3505c` is the pin, and no bead is laid where there is no material
+
+`/tmp` forensics are in HFW `docs/BUGS.md`; in one paragraph: a **fold** is a run of a layer's ring
+that leaves a point and comes back to it with nothing between, and one 3.12 mm long was in the plan of
+every layer — the run `(-6.0628,-6.1133) -> (-2.9444,-6.2866) -> (-6.0619,-6.1127)`, its two ends
+**1.1 µm** apart. It appeared at exactly one loop offset (`-0.99` and `-1.01` mm are clean), which is
+what a collapse landing on the shape's own scale looks like. `without_spikes` could only see a fold one
+vertex deep; `without_folds` removes a run whose ends land within `MIN_SEGMENT_MM` and whose strip is
+thinner than that on average (`2 · |area| / length`) — a property, so a notch, a slit or a tapering
+spike survives and a fold does not.
+
+Measured, Benchy at 0.2 mm, 240 layers, `profiles/voron_klipper.cfg`: filament **3439.3 → 3433.4 mm**,
+the feather gone from the plan, slice CPU **8.94 → 9.36 s** (median of 5 `getrusage` runs, +4.7 %).
+
+The brief this session ran on said the planner "amplifies corners 3.4×", 24 in the section against 82
+in the plan. **It does not.** The plan is *three loops* of that section: 29 + 34 + 14 = 77 after the
+fix, and every one of those is the model's own corner moved out by its loop's offset, which
+`where_the_corners_are` prints with coordinates. Three loops of a section with 24 drawable corners is
+~72 corners by construction. That is the fourth time a turn count has been read as a defect in this
+project; a count of corners without their places cannot tell a planner's bug from a Benchy's cabin.
+
+### What is left, and it is not a decision: a thin wall gets its beads like libslic3r does
+
+The remaining 180° turns in the plan (loop 2, at `(-6.0628,-6.1133)` and `(-6.0618,6.1123)`) are the
+ends of a *tapering* spike of the eroded region — real geometry, 0.42 mm wide where it starts — so the
+fold rule must leave them. But they point at the real gap between HFW and libslic3r:
+
+| | a 2.0 mm wall, three perimeters requested |
+| --- | --- |
+| PrusaSlicer | **five** centre lines across it, ~0.42 mm apart (`prusa-slicer --export-gcode --perimeters 3 --layer-height 0.2 ~/downloads/3DBenchy.stl`; crossings of `y=109.304` on its `Z=10.8` layer at `x` = 70.238, 70.655, 71.089, 71.499, 71.938) |
+| HFW | **six**, with the third loop from each side on the same line — one bead of material printed twice, in the middle of the wall |
+
+libslic3r decides how many beads a wall holds and spreads them; HFW's ladder asks for a fixed 0.2,
+0.6, 1.0 mm and emits the collapse. By the standard at the top of this entry that is HFW's defect, and
+the next session's work: **a loop that has no room is not a perimeter — the ladder stops and the strip
+becomes a gap.** The instruments are already in HFW (`crates/engine/tests/wall_turns.rs`:
+`a_wall_that_is_exactly_twice_the_offset_has_no_room` prints each eroded ring's strip width,
+`a_fold_is_a_coincidence_of_one_offset` shows the knife edge, `where_the_corners_are` says where every
+sharp turn is), and `~/dev/HFW/docs/BUGS.md` carries both entries.

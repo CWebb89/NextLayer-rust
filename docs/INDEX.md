@@ -117,6 +117,7 @@ D110 | The preview carries path identity, so it cannot mitre two loops together 
 D111 | The bead's section gets a flat foot | 4139
 D112 | The preview's mesh is the next piece of work, and it is the only one | 4174
 D113 | The bead is an oval with real normals, mitred without narrowing, under the reference's light | 4241
+D114 | The bar is libslic3r, and here is the first place HFW loses to it | 4345
 
 ## `docs/ARCHITECTURE.md`
 
