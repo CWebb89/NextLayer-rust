@@ -394,6 +394,12 @@ impl Plate {
 pub struct LoadedPlate {
     pub name: String,
     pub locked: bool,
+    /// The bed this plate was laid out on, when the file says (D97).
+    ///
+    /// `None` is a file from before the bed was saved: the plate then takes the bed the document
+    /// already has, which is the printer profile the window is showing — the same bed those
+    /// files were written from.
+    pub bed: Option<Bed>,
     pub objects: Vec<LoadedObject>,
 }
 
@@ -428,6 +434,14 @@ pub struct Document {
     /// says whether the plate still matches what was sliced, without holding a lock
     /// on the document for the length of a slice.
     revision: u64,
+    /// Bumped by a change that alters the **project file** but not what a slice produces —
+    /// a plate's name, today. Kept apart from `revision` so that renaming a plate cannot
+    /// make a slice result stale, and counted together with it by [`Document::modified`]
+    /// (D96).
+    metadata: u64,
+    /// `(revision, metadata)` as they were when the project file was last written. A new
+    /// document is `(0, 0)` — an empty plate nobody has touched is not unsaved work.
+    saved: (u64, u64),
 }
 
 impl Default for Document {
@@ -444,6 +458,8 @@ impl Default for Document {
             next_id: 1,
             next_plate_id: PlateId::FIRST.get(),
             revision: 0,
+            metadata: 0,
+            saved: (0, 0),
         }
     }
 }
@@ -526,6 +542,14 @@ impl Document {
         if plates.is_empty() {
             return false;
         }
+        // The bed an old file falls back to: the one this document already has, read before the
+        // list is replaced. Reading it after would always find the default 220 mm, because the
+        // plates are cleared first — a file written on a 350 mm bed used to reopen on a 220 mm
+        // one, with every object off the plate.
+        let fallback_bed = self
+            .plates
+            .first()
+            .map_or_else(Bed::default, |plate| plate.bed);
         self.plates.clear();
         self.undo.clear();
         self.redo.clear();
@@ -538,10 +562,7 @@ impl Document {
                 loaded.name.trim().to_string()
             };
             let mut plate = Plate::new(id, &name);
-            plate.bed = self
-                .plates
-                .first()
-                .map_or_else(Bed::default, |plate| plate.bed);
+            plate.bed = loaded.bed.unwrap_or(fallback_bed);
             plate.locked = loaded.locked;
             for object in loaded.objects {
                 let id = ObjectId(self.next_id);
@@ -572,13 +593,18 @@ impl Document {
 
     /// Renames a plate. Returns whether the name changed.
     ///
-    /// Metadata, not an edit: it does not bump the revision, because it cannot change what a
-    /// slice produces and a rename that marked the result stale would be a lie.
+    /// Metadata, not an edit: it does not bump the `revision`, because it cannot change what a
+    /// slice produces and a rename that marked the result stale would be a lie. It does bump
+    /// `metadata`, because the name is in the project file and a rename is unsaved work (D96).
     pub fn rename_plate(&mut self, id: PlateId, name: &str) -> bool {
-        match self.plates.iter_mut().find(|plate| plate.id() == id) {
+        let renamed = match self.plates.iter_mut().find(|plate| plate.id() == id) {
             Some(plate) => plate.set_name(name),
             None => false,
+        };
+        if renamed {
+            self.metadata = self.metadata.wrapping_add(1);
         }
+        renamed
     }
 
     /// Copies a plate's objects onto a new plate after the last one, and switches to it.
@@ -726,7 +752,8 @@ impl Document {
     /// contents — and an empty name is refused rather than stored, because a nameless plate
     /// is unclickable.
     pub fn set_plate_name(&mut self, name: &str) -> bool {
-        self.plate_mut().set_name(name)
+        let id = self.plate_id();
+        self.rename_plate(id, name)
     }
 
     /// The plate the objects sit on: size and origin come from the printer profile.
@@ -1246,6 +1273,34 @@ impl Document {
         self.revision
     }
 
+    /// The two counters as one stamp: what a project file written right now would record.
+    ///
+    /// Exposed so a caller that saves a **clone** — which the panel does, so the write cannot
+    /// race an edit — can mark the save with the clone's stamp rather than the live document's.
+    pub fn save_stamp(&self) -> (u64, u64) {
+        (self.revision, self.metadata)
+    }
+
+    /// Whether the project file on disk still matches this document (D96).
+    ///
+    /// The close guard asks this and nothing else, so it has to be exactly "the file would
+    /// differ": an edit, a lock, a bed, a plate added or removed, a plate switched (the active
+    /// index is in the file), or a rename — and *not* a slice, which writes nothing.
+    pub fn modified(&self) -> bool {
+        self.save_stamp() != self.saved
+    }
+
+    /// Records that the document as it stands is what the project file holds.
+    pub fn mark_saved(&mut self) {
+        self.saved = self.save_stamp();
+    }
+
+    /// Records a save of the state `stamp` describes, which may be older than the document:
+    /// an edit made while the file was being written stays unsaved.
+    pub fn mark_saved_at(&mut self, stamp: (u64, u64)) {
+        self.saved = stamp;
+    }
+
     /// Records a command and applies it, dropping any redo history.
     fn apply(&mut self, command: Command) {
         self.redo.clear();
@@ -1366,6 +1421,108 @@ mod plate_tests {
             "a name does not make a slice stale"
         );
         assert_eq!(document.undo_depth(), 0, "a rename is not an edit");
+        assert!(
+            document.modified(),
+            "a rename still has to be saved, and it is in the project file"
+        );
+    }
+
+    #[test]
+    fn a_document_knows_whether_the_file_on_disk_still_matches_it() {
+        // The close guard's whole input is this answer (D96), so it has to mean exactly "the
+        // project file would differ": an empty new document is not unsaved work, an edit is,
+        // and saving settles it — until the next edit.
+        let mut document = Document::new();
+        assert!(
+            !document.modified(),
+            "an untouched empty plate must not ask to be saved"
+        );
+
+        document.load_plates(vec![LoadedPlate {
+            name: "Plate 1".to_string(),
+            locked: false,
+            bed: None,
+            objects: Vec::new(),
+        }]);
+        assert!(document.modified(), "opening a project is not yet a save");
+
+        document.mark_saved();
+        assert!(!document.modified());
+
+        // A lock is in the file.
+        let plate = document.plate_id();
+        assert!(document.set_plate_locked(plate, true));
+        assert!(document.modified(), "a lock is part of the project file");
+        document.mark_saved();
+
+        // A rename is in the file too, and it is the one change that is *not* a revision.
+        let revision = document.revision();
+        assert!(document.set_plate_name("left"));
+        assert_eq!(document.revision(), revision, "a slice is still good");
+        assert!(document.modified(), "but the file no longer matches");
+    }
+
+    #[test]
+    fn a_loaded_plate_takes_the_files_bed_or_keeps_the_one_the_window_has() {
+        // D97's two halves. A file that records a bed keeps it; a file from before the bed was
+        // saved falls back to the bed this document already had — the profile's — instead of the
+        // 220 mm default, which is what a 350 mm project used to reopen on.
+        let mut document = Document::new();
+        document.set_bed(Bed::new(350.0, 350.0));
+        assert_eq!(document.bed().width_mm, 350.0);
+
+        document.load_plates(vec![LoadedPlate {
+            name: "Plate 1".to_string(),
+            locked: false,
+            bed: None,
+            objects: Vec::new(),
+        }]);
+        assert_eq!(
+            document.bed().width_mm,
+            350.0,
+            "an old file keeps the bed the window is showing, not the default"
+        );
+
+        document.load_plates(vec![
+            LoadedPlate {
+                name: "Big".to_string(),
+                locked: false,
+                bed: Some(Bed::new(350.0, 350.0)),
+                objects: Vec::new(),
+            },
+            LoadedPlate {
+                name: "Small".to_string(),
+                locked: false,
+                bed: Some(Bed::new(120.0, 120.0)),
+                objects: Vec::new(),
+            },
+        ]);
+        assert_eq!(document.plates()[0].bed().width_mm, 350.0);
+        assert_eq!(
+            document.plates()[1].bed().width_mm,
+            120.0,
+            "each plate carries the bed it was saved on"
+        );
+    }
+
+    #[test]
+    fn a_save_marks_the_state_it_wrote_not_the_state_that_is_there_now() {
+        // The panel writes a *clone*, so an edit made while the file is being written must
+        // stay unsaved. Marking with the live document's stamp instead of the clone's would
+        // quietly lose that edit.
+        let mut document = Document::new();
+        document.load_plates(vec![LoadedPlate {
+            name: "Plate 1".to_string(),
+            locked: false,
+            bed: None,
+            objects: Vec::new(),
+        }]);
+        let written = document.save_stamp();
+        document.set_plate_name("renamed while the zip was being written");
+        document.mark_saved_at(written);
+        assert!(document.modified(), "the edit is newer than the file");
+        document.mark_saved();
+        assert!(!document.modified());
     }
 
     #[test]

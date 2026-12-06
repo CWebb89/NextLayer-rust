@@ -679,6 +679,7 @@ impl ViewportView {
                     .map(|plate| nextlayer_core::LoadedPlate {
                         name: plate.name,
                         locked: plate.locked,
+                        bed: plate.bed,
                         objects: plate
                             .objects
                             .into_iter()

@@ -3055,3 +3055,183 @@ including_the_reason_it_is_off`, `a_pinned_hint_is_keyed_by_its_own_plate`) — 
 - Out of scope and still open, as recorded here rather than folded in: the `danger` hover (Qt's bin
   turns `error` red under the pointer), the `filled` lock glyph while a plate is locked, a second
   atlas rasterisation size, and the tool rail proper (9e).
+
+## D96 — The close guard: the application asks before it throws work away
+
+The gap was the worst kind: nothing in this application knew whether the document matched its file.
+`grep -rn "dirty\|unsaved" apps/nextlayer-desktop/src` found nothing but `scene_dirty` (a GPU
+buffer), `Command::Quit` called `cx.quit()` outright, `Ctrl+Q` did the same, and the compositor's
+close went straight through. Opening a Benchy, editing it and closing the window lost the work
+without a word.
+
+Qt asks. Read from the reference before writing anything:
+
+- `PlateDocument.modified` is the flag (`unsavedChanges` in `qml/main.qml:115`).
+- `src/main.cpp:140–172` is a `CloseGuard` event filter on the window: if `allowClose` is set the
+  close goes through; if the document is not modified it goes through; **a second close request
+  while the question is on screen is an answer — discard** ("without this a window with unsaved
+  work could only be closed by a pointer on the right pixel, which no script has").
+- `qml/main.qml:2415–2530` is the card: "Save this plate before closing?", the object count and the
+  file it would be written to, "Nothing is saved until you say so. Closing without saving loses
+  this plate.", and **Save and close `S` / Discard `D` / Cancel `Esc`**. Its keys are handled by the
+  card itself (`main.qml:1077–1125`), not by the shortcut table.
+- `saveThenClose` writes to the project's own path, or opens the save dialog first when there is
+  none, and closes only if the save succeeded.
+
+### What this built
+
+- **`Document::{save_stamp, modified, mark_saved, mark_saved_at}`.** `modified()` is exactly "the
+  project file would differ", which needed a second counter: a rename changes the file but must not
+  make a slice result stale, so `metadata` moves for a rename while `revision` keeps its meaning
+  (D82's staleness rule). `mark_saved_at(stamp)` exists because the panel saves a **clone** of the
+  document — an edit made while the zip is being written stays unsaved, which
+  `a_save_marks_the_state_it_wrote_not_the_state_that_is_there_now` pins.
+- **`SlicePanel::save_project_path` marks the save** with the clone's stamp, exposes
+  `saved_project()` and takes `note_project(path)` for a project that was *opened*. It now takes
+  `&mut App`, because marking is a write to the document.
+- **`Shell::close_requested`**, installed once per window through
+  `Window::on_window_should_close` (gpui-ce 0.3.0, `src/window.rs:8742`; the Wayland backend turns
+  `xdg_toplevel::Event::Close` into that callback and keeps the window when it answers `false` —
+  `gpui_ce_linux-0.3.0/src/linux/wayland/window.rs:1353`). Answers: allowed → let it go; the card
+  is up → that is the discard; the document is clean → let it go; otherwise raise the card and
+  return `false`.
+- **`apps/nextlayer-desktop/src/shell/close_guard.rs`** — the card, its own `S`/`D`/`Esc` handler,
+  and the three answers. It is the last child of the window's tree, takes the keyboard while it is
+  up (or `Esc` would reach the viewport and only clear the selection), and hands it back on cancel.
+- **`close_now` → `window.remove_window()`** rather than `cx.quit()`: removing the window is the
+  path a real close takes, it quits by `QuitMode::LastWindowClosed`, and it drops the shell — and
+  with it the control server.
+- **Quitting is closing.** `Ctrl+Q` and the channel's `quit` both call `close_requested`, so a
+  script that quits a dirty window meets the card instead of a silent loss.
+- **What starts unsaved.** The bed and profile come from this machine, so the plate the preset
+  library sets up is marked saved before any file is opened; an **imported model** is unsaved work
+  from the first frame; a **project** opened at launch or through `open` is marked saved
+  (`note_opened`, gated on `nextlayer_hfw::project::is_container` so a bare 3MF mesh is not
+  mistaken for one).
+- **The channel:** `close-guard save|discard|cancel`, `state` gains `modified yes|no` and
+  `close-guard open|shut`, and `quit` answers `ok shown close guard` when there is a question.
+
+### Two bugs the verification caught, both in the harness rather than the card
+
+1. **`quit` destroyed the channel it was answered on.** The control loop used to `return` after a
+   `quit`, which dropped `ControlServer` and unlinked its socket; with a guard in the way the app
+   then sat there, card on screen, and every later command answered `error the window is not
+   listening (nl-cockpit start)` — measured. The loop now lives as long as the window.
+2. **A control command does not redraw by itself.** `close_now` was set and never acted on: the
+   frame that removes the window never happened, so a clean `quit` answered `ok quitting` and left
+   the window up. Measured, then fixed with `cx.notify()` on that path.
+
+### Verification (`tools/nl-cockpit` + the compositor)
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl     # an import: already unsaved
+tools/nl-cockpit cmd quit                                  # → ok shown close guard
+tools/nl-cockpit state                                     # modified yes / close-guard open
+tools/nl-cockpit cmd "close-guard cancel"                  # → ok cancelled, close-guard shut
+hyprctl dispatch 'hl.dsp.focus({window="^(nextlayer-rust)$"})'
+hyprctl dispatch 'hl.dsp.window.close()'                   # the platform path, not the channel
+tools/nl-cockpit state                                     # close-guard open, window still up
+tools/nl-cockpit cmd "close-guard discard"                 # → ok discarded, process gone
+```
+
+- The compositor's close really does reach the guard: after `hl.dsp.window.close()` the window was
+  still there with `close-guard open`, and `/tmp/screenshot-2026-12-06_close-guard.png` is the card
+  over the dimmed window.
+- **Save and close**, with a file: `save-project /tmp/guard-test.3mf` → `modified no`; a rotate →
+  `modified yes`; `quit` → card reading "1 object on the plate, last saved to /tmp/guard-test.3mf."
+  (`/tmp/screenshot-2026-12-06_close-guard-saved-path.png`); `close-guard save` → `ok saved and
+  closing`, the file's mtime moved `02:53:18 → 02:53:20`, and the process was gone
+  (`nl-cockpit status` → not running).
+- A **project** opened at launch is clean: `start --file /tmp/guard-test.3mf` → `modified no`, and
+  `quit` closed without a card.
+- A clean, empty window: `quit` → `ok quitting`, process gone.
+- Gate **396 passed, 8 skipped** (was 390): `modified()`/`mark_saved_at` in the core, the panel's
+  save-stamp test, the guard's own three shell tests.
+
+### Still differs from Qt
+
+- **The card's keys are wired but not photographed.** `S`, `D` and `Escape` are handled by the card
+  (as Qt's are), but nothing on this machine can inject a keystroke into a running window, so the
+  tested path is the control channel's `close-guard`. The keys are covered by the same three
+  answers the channel calls.
+- **"Save and close" with no file yet** opens the native save dialog and closes on the frame the
+  save lands (`close_when_saved`). That path cannot be driven headlessly — the dialog is GTK's —
+  so it is reasoned from the code plus the known-path run above, and is the one part of this
+  decision without a capture.
+- Qt's card is a `Popup` with `dim: true` and a `ResizeGrip`; this is a full-window overlay at 50%
+  black with a fixed 560 px card. Qt also puts a tooltip on its three buttons; D95's hints are
+  attached to the rail, the camera card and the plate, not to this card, which prints the key in
+  the label instead (`Save and close  S`).
+- Qt's `PlateDocument.modified` is set by hand in its C++; this derives it from two counters, so a
+  future edit that changes the file without moving either counter would be missed. The counters are
+  the seam to extend, and the bed (still not in the project file) is the next one that will need it.
+
+## D97 — The bed is in the project file
+
+D96 gave the application a way to ask "would the file differ?". It could not see the bed: the
+manifest held `{name, locked}` per plate and nothing else, so a project saved on a 350 mm printer
+reopened onto whatever bed the **current profile** had. Open the file after choosing a Voron 0.2 and
+every object from the 350 bed was outside a 120 mm plate — silently, and with `modified()` reporting
+`no`, so the close guard would not even warn.
+
+There was also a latent bug underneath: `Document::load_plates` cleared the plate list and *then*
+read `self.plates.first()` for the bed to copy, which is always `None` after the clear — so every
+opened project took `Bed::default()`, 220 mm, whatever profile the window showed.
+
+### What changed
+
+- **Manifest version 2** (`crates/nextlayer-hfw/src/project.rs`): each `ManifestPlate` gains
+  `bed { width_mm, depth_mm, margin_mm }` — the whole of `nextlayer_core::Bed`, because a plate that
+  came back 2 mm wider would move the "on the plate" line the drags and the placement maths use.
+  `version` is now read rather than ignored: a file with a higher version than this build knows is
+  refused with the two numbers in the message instead of opening halfway.
+- **Version 1 still opens.** `bed` is `#[serde(default)]`, so an old file says `None` — "the file
+  never recorded a bed" — and the document falls back to the bed it already had, which is the
+  printer profile the window is showing. That is exactly the behaviour version 1 files were written
+  under, so nothing is guessed.
+- **`ProjectPlate` and `LoadedPlate` carry `Option<Bed>`.** A bare HFW project (`open_project`, what
+  every save before D82 wrote) has no bed either, and says `None` rather than inventing one.
+- **`load_plates` reads the fallback bed before it clears the list**, which is the fix for the
+  220 mm bug: an old project now reopens on the profile's bed, not the default.
+
+### The payoff, with D96
+
+The bed is now part of "the file would differ": switching the printer on a saved project reports
+`modified yes`, and saving settles it. Measured with the cockpit on a project saved on a 350 mm bed:
+
+```
+tools/nl-cockpit cmd "preset machine Voron 0.2"      # the profile is now a 120 mm machine
+tools/nl-cockpit state                               # bed 120x120
+tools/nl-cockpit cmd "open /tmp/bed-350.3mf"
+tools/nl-cockpit state                               # machine Voron 0.2 · bed 350x350 · modified no
+```
+
+and the capture `/tmp/screenshot-2026-12-06_bed-from-file.png` is that state: the sidebar says
+**Voron 0.2**, the plate on screen is the 350 mm one the file recorded, with its Benchy on it. Then
+
+```
+tools/nl-cockpit cmd "preset machine Voron 1.8"      # bed 250x250 → modified yes
+tools/nl-cockpit cmd "save-project /tmp/bed-350.3mf" # → modified no
+```
+
+Four new tests: `every_plate_keeps_its_own_bed_across_save_and_reopen` (two plates on different
+beds, reopened against a *different* profile, both beds come from the file),
+`a_version_1_manifest_still_opens_and_has_no_bed_to_offer` (a hand-rewritten v1 manifest),
+`a_manifest_from_the_future_is_refused_by_version`, and
+`a_loaded_plate_takes_the_files_bed_or_keeps_the_one_the_window_has`. Gate **400 passed, 8 skipped**
+(was 396).
+
+### Still differs from Qt
+
+- **The bed is per plate, and Qt's is per printer.** Qt's `PlateDocument::documentMetadata`
+  (`~/dev/NextLayer/src/qt/src/PlateDocument.cpp:3323–3337`) writes the plate list as
+  `{name, locked}` — no bed, exactly like our version 1 — because Qt takes a plate's size from the
+  printer profile. This application keeps one `Bed` per plate in the document (D83's chrome metrics
+  read it, D91's `Chrome` carries it), so what goes in the file is what the document has. A project
+  written by Qt therefore still takes the profile's bed here, which is right for it.
+- **The printer, process and filament are still not in our file, and in Qt's they are** — the same
+  function writes a `print_setup` block of the three names, so a Qt project reopens on the machine
+  it was set up for even if the panel is showing another. Ours carries the *beds* but not the
+  names, so opening a project on a different profile keeps the plates and slices with the wrong
+  printer. That is the next gap, and a bigger one than a number: the panel's three selections, not
+  one field.

@@ -279,6 +279,38 @@ Z steps of 0.3 mm in the file (first layer 0.2, the profile's own first-layer he
   `xdg-desktop-portal-gtk` and `xdg-desktop-portal-hyprland`. Without a portal the app
   reports "the file dialog is not available" and the command line keeps working.
 
+## Unsaved work: the close guard
+
+Closing the window — its close button, the compositor, `Ctrl+Q`, or a script's `quit` — asks first
+when the document differs from its file, because on this machine a question is the cheapest thing
+there is and a lost plate is not (D96). The card is Qt's: **Save and close `S`**, **Discard `D`**,
+**Cancel `Esc`**, and asking a second time while the card is up is itself an answer — discard.
+
+Nothing here can press a button or send a keystroke, so the card is answered through the control
+channel:
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl   # an import is unsaved work at once
+tools/nl-cockpit cmd quit                                # ok shown close guard
+tools/nl-cockpit state | grep -E "modified|close-guard"   # modified yes / close-guard open
+tools/nl-cockpit cmd "close-guard cancel"                # back to work
+tools/nl-cockpit cmd "close-guard save"                  # writes the project's own file, then closes
+tools/nl-cockpit cmd "close-guard discard"               # throws it away and closes
+```
+
+The compositor's close is a *different* path and worth checking separately, because it is the one a
+person actually uses — it goes through `Window::on_window_should_close`, not through a command:
+
+```fish
+hyprctl dispatch 'hl.dsp.focus({window="^(nextlayer-rust)$"})'
+hyprctl dispatch 'hl.dsp.window.close()'
+tools/nl-cockpit state | grep close-guard                # open, and the window is still there
+```
+
+`modified yes|no` in `state` is `Document::modified()`: the file would differ. A fresh window is
+`no` (the bed came from the profile, not from a file); an imported model is `yes`; a project opened
+from disk is `no`.
+
 ## Saving and reopening a plate
 
 1. Import something and move it: `./run.sh ~/dev/HFW/fixtures/cone.stl`, drag it, rotate
@@ -294,6 +326,17 @@ Z steps of 0.3 mm in the file (first layer 0.2, the profile's own first-layer he
 
 HFW's project format keeps geometry in the object's own frame and the placement
 beside it, so a reopened object is still editable rather than baked.
+
+A project also carries **each plate's bed** (D97): a file saved on a 350 mm printer reopens on
+350 mm even if the panel is showing a Voron 0.2, and switching the printer afterwards counts as
+unsaved work. Files written before D97 have no bed and take the profile's, which is what they
+were saved from.
+
+```fish
+python3 -c "import zipfile,json;print(json.loads(zipfile.ZipFile('/tmp/p.3mf').read('meta.json')))"
+# {'version': 2, 'active': 0, 'plates': [{'name': 'Plate 1', 'locked': False,
+#   'bed': {'width_mm': 350.0, 'depth_mm': 350.0, 'margin_mm': 2.0}}]}
+```
 
 Headless alternative, for the same code path without the window:
 

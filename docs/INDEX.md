@@ -100,6 +100,8 @@ D92 | WP-04: the objects move on the GPU, and a drag frame is a matrix | 2726
 D93 | The buttons on the bed, again: the pictures are in the plane now | 2796
 D94 | The buttons' glyphs vanished when the camera turned, and the camera card is Qt's | 2866
 D95 | Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs | 2933
+D96 | The close guard: the application asks before it throws work away | 3059
+D97 | The bed is in the project file | 3169
 
 ## `docs/ARCHITECTURE.md`
 
@@ -129,26 +131,27 @@ DEVELOPMENT:229 | Moving a model
 DEVELOPMENT:237 | Where things are on screen
 DEVELOPMENT:244 | Changing a setting
 DEVELOPMENT:272 | Opening and saving from the window
-DEVELOPMENT:282 | Saving and reopening a plate
-DEVELOPMENT:305 | Manual verification (what "it works" looks like)
-DEVELOPMENT:374 | Machine-specific traps
-DEVELOPMENT:400 | Capturing for review
-DEVELOPMENT:421 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:435 | Speckles on the toolpath
-DEVELOPMENT:442 | Saving fails with "No such file or directory"
-DEVELOPMENT:449 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:456 | Troubleshooting
-DEVELOPMENT:466 | Known state
-DEVELOPMENT:482 | The plate's artwork (a bed picture)
-DEVELOPMENT:505 | Stepping a number
-DEVELOPMENT:520 | Reading one setting without a pointer
-DEVELOPMENT:538 | Auto-orienting a part
-DEVELOPMENT:554 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:583 | The buttons on the bed
-DEVELOPMENT:607 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:637 | The keyboard, and the list of it
-DEVELOPMENT:658 | Selecting more than one object
-DEVELOPMENT:677 | Opening a menu without a pointer
+DEVELOPMENT:282 | Unsaved work: the close guard
+DEVELOPMENT:314 | Saving and reopening a plate
+DEVELOPMENT:348 | Manual verification (what "it works" looks like)
+DEVELOPMENT:417 | Machine-specific traps
+DEVELOPMENT:443 | Capturing for review
+DEVELOPMENT:464 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:478 | Speckles on the toolpath
+DEVELOPMENT:485 | Saving fails with "No such file or directory"
+DEVELOPMENT:492 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:499 | Troubleshooting
+DEVELOPMENT:509 | Known state
+DEVELOPMENT:525 | The plate's artwork (a bed picture)
+DEVELOPMENT:548 | Stepping a number
+DEVELOPMENT:563 | Reading one setting without a pointer
+DEVELOPMENT:581 | Auto-orienting a part
+DEVELOPMENT:597 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:626 | The buttons on the bed
+DEVELOPMENT:650 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:680 | The keyboard, and the list of it
+DEVELOPMENT:701 | Selecting more than one object
+DEVELOPMENT:720 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 
@@ -169,20 +172,20 @@ HARVEST:116 | The engine already has more than the Qt app used
 
 NEXT-PHASE:7 | Session prompt (paste into Pi, change only the WP id)
 NEXT-PHASE:19 | Status — what of this document has landed
-NEXT-PHASE:38 | Rules for every WP
-NEXT-PHASE:51 | Findings (evidence the WPs act on)
-NEXT-PHASE:77 | Owner decisions (agent must ask, not choose)
-NEXT-PHASE:83 | WP-01 Hygiene — S
-NEXT-PHASE:95 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
-NEXT-PHASE:107 | WP-03 `tools/nl-parity` — M
-NEXT-PHASE:118 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
-NEXT-PHASE:132 | WP-05 Instanced toolpath renderer — L (F-10)
-NEXT-PHASE:145 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
-NEXT-PHASE:155 | WP-07 Multi-selection — M (F-13)
-NEXT-PHASE:165 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
-NEXT-PHASE:172 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
-NEXT-PHASE:178 | WP-10 Beyond Qt — pick one per session, in this order
-NEXT-PHASE:191 | HFW requests index
+NEXT-PHASE:40 | Rules for every WP
+NEXT-PHASE:53 | Findings (evidence the WPs act on)
+NEXT-PHASE:80 | Owner decisions (agent must ask, not choose)
+NEXT-PHASE:86 | WP-01 Hygiene — S
+NEXT-PHASE:98 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
+NEXT-PHASE:110 | WP-03 `tools/nl-parity` — M
+NEXT-PHASE:121 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
+NEXT-PHASE:135 | WP-05 Instanced toolpath renderer — L (F-10)
+NEXT-PHASE:148 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
+NEXT-PHASE:158 | WP-07 Multi-selection — M (F-13)
+NEXT-PHASE:168 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
+NEXT-PHASE:175 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
+NEXT-PHASE:181 | WP-10 Beyond Qt — pick one per session, in this order
+NEXT-PHASE:194 | HFW requests index
 
 ## `docs/PARITY-PLAN.md`
 

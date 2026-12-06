@@ -10,6 +10,7 @@
 //! drawing of each region lives in the module named after it. The split mirrors
 //! the Qt application's `views/` and `components/` (WP-02).
 
+mod close_guard;
 mod footer;
 mod header;
 mod menus;
@@ -94,6 +95,27 @@ pub struct Shell {
     /// Whether the shortcuts window is open (`?`), which is drawn from the one key table
     /// (`keymap::SHORTCUTS`) the key handler also reads (D88).
     shortcuts_open: bool,
+    /// Whether the close guard is up — Qt's `closeGuardOpen`, the "Save this plate before
+    /// closing?" card — and whether it has been given the keyboard yet. `render` is the only
+    /// place with a `Window`, so opening it anywhere else sets the flag (D96).
+    close_guard_open: bool,
+    close_guard_needs_focus: bool,
+    /// Set once the guard's answer is "let it close", so a second close request in flight does
+    /// not ask the same question twice.
+    close_allowed: bool,
+    /// Set when "Save and close" had to open a file dialog: the window closes on the frame the
+    /// document stops being modified, which is exactly what a completed save does (D96).
+    close_when_saved: bool,
+    /// Set by the control channel's `close-guard save`: the save dialog needs a `Window`, and
+    /// `render` is the only place that has one.
+    close_guard_wants_save: bool,
+    /// The question is answered and the window is to go: `render` removes it. That is the path a
+    /// real close takes, and it is the one that drops the shell — and with it the control
+    /// server, whose socket would otherwise outlive the window (D96).
+    close_now: bool,
+    close_guard_focus: gpui::FocusHandle,
+    /// `on_window_should_close` is installed once per window.
+    close_guard_hooked: bool,
     /// Whether the window still needs the keyboard, the way `name_prompt_needs_focus` works:
     /// `render` is the only place with a `Window`.
     shortcuts_needs_focus: bool,
@@ -253,6 +275,12 @@ impl Shell {
                 cx.notify();
             });
 
+        // The bed and the profile came from this machine, not from a file, so the plate the
+        // library just set up is not unsaved work. Everything after this point is: a model
+        // imported onto it is a project nobody has written yet, which is the case the close
+        // guard exists for (D96). A project opened below marks itself saved in `note_opened`.
+        document.update(cx, |document, _| document.mark_saved());
+
         // The file is opened after the preset library has set the plate, so a model is
         // placed on the bed it will actually be printed on: a Voron 0.2 is 120 mm and the
         // default document plate is 220, so the other order put the model off the plate
@@ -266,6 +294,15 @@ impl Shell {
                     eprintln!("nextlayer: {message}");
                 }
             });
+            // A project opened at launch is what the file on disk holds, and it is the file
+            // "save and close" writes back to — the same rule as `open_path` (D96).
+            if nextlayer_hfw::project::is_container(&path) {
+                document.update(cx, |document, cx| {
+                    document.mark_saved();
+                    cx.notify();
+                });
+                slice.update(cx, |slice, _| slice.note_project(&path));
+            }
         }
 
         Self {
@@ -297,6 +334,14 @@ impl Shell {
             moves_track: Default::default(),
             moves_drag: None,
             gcode_collapsed: false,
+            close_guard_open: false,
+            close_guard_needs_focus: false,
+            close_allowed: false,
+            close_when_saved: false,
+            close_guard_wants_save: false,
+            close_now: false,
+            close_guard_focus: cx.focus_handle(),
+            close_guard_hooked: false,
             shortcuts_open: false,
             shortcuts_needs_focus: false,
             shortcuts_release_focus: false,
@@ -436,14 +481,15 @@ impl Shell {
                     .detach();
                     continue;
                 }
-                let quit = command == Command::Quit;
+                // `quit` used to end this loop, which dropped the server and unlinked its
+                // socket. That was fine while quitting was unconditional; now it can open the
+                // close guard instead, and a client that can no longer connect could not answer
+                // the question it was just asked (D96). The loop lives as long as the window:
+                // when the window goes, the shell — and with it this server — is dropped.
                 let answer = shell
                     .update(cx, |shell, cx| shell.execute(command, cx))
                     .unwrap_or_else(|_| "error the window is gone".to_owned());
                 request.reply(answer);
-                if quit {
-                    return;
-                }
             }
         })
         .detach();
@@ -580,7 +626,14 @@ impl Shell {
                 self.add_plate(cx);
             }
             Action::Shortcuts => self.toggle_shortcuts(cx),
-            Action::Quit => cx.quit(),
+            // Quitting is closing, so it asks the same question (`Command::Quit` too): a
+            // script that quits a dirty window gets the card, not a silent loss (D96).
+            Action::Quit => {
+                if self.close_requested(cx) {
+                    self.close_allowed = true;
+                    self.close_now = true;
+                }
+            }
             // The viewport answers these, from the same table. The shell only has to not
             // swallow them.
             Action::Frame
@@ -605,6 +658,9 @@ impl Shell {
         let result = self
             .viewport
             .update(cx, |viewport, cx| viewport.load_model(&path, cx));
+        if result.is_ok() {
+            self.note_opened(&path, cx);
+        }
         match result {
             Ok(_) => {
                 self.notice = Some(format!(
@@ -1164,6 +1220,39 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending(cx);
         self.start_control(cx);
+        // Qt's `CloseGuard` event filter (`src/main.cpp`): the platform asks before the window
+        // goes, and the answer is the document's own `modified()` (D96). Installed once — gpui
+        // sets the window's single close handler — and asked on every close request after.
+        if !self.close_guard_hooked {
+            self.close_guard_hooked = true;
+            let shell = cx.weak_entity();
+            window.on_window_should_close(cx, move |_window, app| {
+                shell
+                    .update(app, |shell, cx| shell.close_requested(cx))
+                    .unwrap_or(true)
+            });
+        }
+        if self.close_guard_open && self.close_guard_needs_focus {
+            // The card takes the keyboard, or Escape would reach the viewport and clear the
+            // selection instead of cancelling the question.
+            self.close_guard_needs_focus = false;
+            window.focus(&self.close_guard_focus, cx);
+        }
+        if self.close_guard_wants_save {
+            self.close_guard_wants_save = false;
+            self.save_and_close(window, cx);
+        }
+        if self.close_when_saved && !self.document.read(cx).modified() {
+            // "Save and close" with nowhere to write: the dialog saved, so the question is
+            // answered. Cancelled or failed saves leave the document modified and the window
+            // up, which is what Qt does too.
+            self.close_when_saved = false;
+            self.close_now = true;
+        }
+        if self.close_now && !self.close_guard_open {
+            self.close_now = false;
+            window.remove_window();
+        }
         // The prompt asks for the keyboard where a `Window` is in hand: everywhere else
         // (a menu row, a control verb) only sets the flag.
         if self.name_prompt_open && self.name_prompt_needs_focus {
@@ -1265,6 +1354,10 @@ impl Render for Shell {
             // A window-level modal, as Qt's `ShortcutMapDialog` is: centred over the whole
             // window rather than over the viewport, which at a narrow size it would not fit.
             .child(self.shortcuts_window(cx))
+            // Qt's close guard is a modal over everything, and the last thing in the tree for
+            // the same reason the shortcut list is: nothing may paint over a question about
+            // losing work (D96).
+            .child(self.close_guard(cx))
     }
 }
 
@@ -1943,11 +2036,66 @@ impl Shell {
                     Err(reason) => format!("error {reason}"),
                 }
             }
+            Command::CloseGuard(answer) => {
+                if !self.close_guard_open {
+                    return "error the close guard is not open".to_owned();
+                }
+                match answer.to_ascii_lowercase().as_str() {
+                    "cancel" => {
+                        self.cancel_close_guard(cx);
+                        "ok cancelled".to_owned()
+                    }
+                    "discard" => {
+                        self.discard_and_close(cx);
+                        "ok discarded".to_owned()
+                    }
+                    "save" => {
+                        // A known file is written here and now, so the answer means the file;
+                        // with nowhere to write, the dialog needs a `Window` and the next frame
+                        // opens it.
+                        if self.slice.read(cx).saved_project().is_some() {
+                            if self.save_project_and_close(cx) {
+                                "ok saved and closing".to_owned()
+                            } else {
+                                "error could not save: see the status line".to_owned()
+                            }
+                        } else {
+                            self.close_guard_wants_save = true;
+                            cx.notify();
+                            "ok opening the save dialog".to_owned()
+                        }
+                    }
+                    other => format!("no close-guard answer '{other}' (try save, discard, cancel)"),
+                }
+            }
             Command::Quit => {
-                cx.quit();
-                "ok quitting".to_owned()
+                if self.close_requested(cx) {
+                    self.close_allowed = true;
+                    self.close_now = true;
+                    // The window goes on the next frame, where a `Window` is in hand — a
+                    // command sent from the control task does not redraw by itself.
+                    cx.notify();
+                    return "ok quitting".to_owned();
+                }
+                "ok shown close guard".to_owned()
             }
         }
+    }
+
+    /// A file that opened: if it was a **project**, it is now what the file on disk holds, and it
+    /// is the file "save and close" writes back to (D96).
+    ///
+    /// A model is not a project: importing a Benchy is unsaved work from the first frame, which is
+    /// what the close guard is for.
+    fn note_opened(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if !nextlayer_hfw::project::is_container(path) {
+            return;
+        }
+        self.document.update(cx, |document, cx| {
+            document.mark_saved();
+            cx.notify();
+        });
+        self.slice.update(cx, |slice, _| slice.note_project(path));
     }
 
     /// The move tool's name, for the control channel.
@@ -1961,7 +2109,7 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nmodified {}\nclose-guard {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
@@ -1991,6 +2139,12 @@ impl Shell {
                 .read(cx)
                 .summary()
                 .unwrap_or_else(|| "none".to_owned()),
+            if document.modified() { "yes" } else { "no" },
+            if self.close_guard_open {
+                "open"
+            } else {
+                "shut"
+            },
         )
     }
 
@@ -2889,6 +3043,98 @@ mod tests {
             );
             assert!(shell.execute(Command::Help, cx).contains("slice"));
         });
+    }
+
+    #[test]
+    fn closing_asks_before_it_throws_away_unsaved_work() {
+        // D96, and Qt's `CloseGuard` filter: a clean document closes; a document that differs
+        // from its file raises the card and the window stays; a second request while the card is
+        // up is the answer — discard — because a question only a pointer can answer is a question
+        // a script cannot get past.
+        let (mut _app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert!(
+                !shell.document.read(cx).modified(),
+                "an empty new document is not unsaved work"
+            );
+            assert!(shell.close_requested(cx), "nothing to lose: let it close");
+
+            shell.document.update(cx, |document, _| {
+                document.set_plate_name("work in progress");
+            });
+            assert!(shell.document.read(cx).modified());
+            assert!(
+                !shell.close_requested(cx),
+                "unsaved work must not close silently"
+            );
+            assert!(shell.close_guard_is_open(), "the card should be up");
+
+            // Cancelling leaves the work where it was, and asks again next time.
+            shell.cancel_close_guard(cx);
+            assert!(!shell.close_guard_is_open());
+            assert!(
+                !shell.close_requested(cx),
+                "the question was cancelled, not answered"
+            );
+
+            // Asked again, and answered by the *same* request channel: discard.
+            assert!(
+                shell.close_requested(cx),
+                "a second request while the card is up is an answer"
+            );
+            assert!(!shell.close_guard_is_open(), "the card is answered");
+            assert!(shell.close_allowed, "the window may go");
+        });
+    }
+
+    #[test]
+    fn quitting_by_key_or_by_channel_meets_the_close_guard() {
+        // A script's `quit` is a close: if it went straight to `cx.quit()` the card would be
+        // something only a person with a pointer could ever see (D96).
+        let (mut _app, mut window) = open_shell();
+        let answer = window.update(|shell, _window, cx| {
+            shell.document.update(cx, |document, _| {
+                document.set_plate_name("unsaved");
+            });
+            shell.execute(Command::Quit, cx)
+        });
+        assert_eq!(answer, "ok shown close guard");
+        assert!(window.read(|shell, _| shell.close_guard_is_open()));
+
+        // The card's own answers are on the channel too, because nothing here can click a
+        // dialog button or send it a key.
+        let answer = window.update(|shell, _window, cx| {
+            shell.execute(Command::CloseGuard("nonsense".to_owned()), cx)
+        });
+        assert!(answer.starts_with("no close-guard answer"), "{answer}");
+        let answer = window.update(|shell, _window, cx| {
+            shell.execute(Command::CloseGuard("cancel".to_owned()), cx)
+        });
+        assert_eq!(answer, "ok cancelled");
+        let answer = window.update(|shell, _window, cx| {
+            shell.execute(Command::CloseGuard("cancel".to_owned()), cx)
+        });
+        assert_eq!(answer, "error the close guard is not open");
+    }
+
+    #[test]
+    fn an_imported_model_is_unsaved_work_from_the_first_frame() {
+        // The other half of `note_opened`: a project that was opened *is* on disk and closes
+        // quietly, but a model dropped onto the plate is not a project at all.
+        let (mut _app, mut window) = open_shell();
+        let path =
+            std::env::temp_dir().join(format!("nextlayer-note-opened-{}.3mf", std::process::id()));
+        // A path that is not a zip is not a container; `is_container` says so rather than the
+        // extension, which is the same sniffing the open path does.
+        std::fs::write(&path, b"not a zip").unwrap();
+        window.update(|shell, _window, cx| {
+            shell.note_opened(&path, cx);
+            assert!(
+                shell.slice.read(cx).saved_project().is_none(),
+                "a model does not become the project to write back to"
+            );
+        });
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -1349,24 +1349,42 @@ impl SlicePanel {
     }
 
     /// Saves the plate to an exact path, which is what the dialog and the tests share.
-    pub fn save_project_path(&mut self, path: &Path, cx: &App) -> Result<PathBuf, String> {
+    pub fn save_project_path(&mut self, path: &Path, cx: &mut App) -> Result<PathBuf, String> {
         let Ok(profile) = self.profile.clone() else {
             return Err("no profile: cannot write a project yet".to_string());
         };
         let document = self.document.read(cx).clone();
+        let written = document.save_stamp();
         // Every plate goes into the file, with its name and its lock (D82): a project that
         // dropped the plates nobody was looking at would be a save that loses work.
         save_document(&document, profile.settings(), path).map_err(|error| error.to_string())?;
+        // What was written is the clone's stamp, not the live document's: an edit made while
+        // the zip was being written is still unsaved (D96).
+        self.document
+            .update(cx, |document, _| document.mark_saved_at(written));
         self.saved_project = Some(path.to_path_buf());
         self.save_error = None;
         Ok(path.to_path_buf())
+    }
+
+    /// Where this document was last written, for the close guard's question and the status
+    /// line. `None` until it has been saved once, which is what makes "save and close" open a
+    /// file dialog instead of writing over a file that does not exist (D96).
+    pub fn saved_project(&self) -> Option<&Path> {
+        self.saved_project.as_deref()
+    }
+
+    /// Notes a project that was *opened* rather than saved: the path the close guard and the
+    /// status line name, so "save and close" writes back to the file it came from.
+    pub fn note_project(&mut self, path: &Path) {
+        self.saved_project = Some(path.to_path_buf());
     }
 
     /// Saves the plate into a directory under its model's name. The dialog supplies an
     /// exact path; this is the seam the tests use and the fallback when a caller has a
     /// directory rather than a file name.
     #[cfg(test)]
-    pub fn save_project_to(&mut self, dir: &Path, cx: &App) -> Result<PathBuf, String> {
+    pub fn save_project_to(&mut self, dir: &Path, cx: &mut App) -> Result<PathBuf, String> {
         let stem = self.first_object_name(cx);
         let path = project_path(dir, &stem);
         self.save_project_path(&path, cx)
@@ -3003,6 +3021,47 @@ mod tests {
     }
 
     #[test]
+    fn a_save_settles_the_unsaved_work_the_close_guard_asks_about() {
+        // D96's input, at the seam that writes the file: the document must stop being
+        // "modified" once its own content is on disk, and go back to modified the moment
+        // something that is in the file changes again.
+        let mut app = TestApp::new();
+        let document = document_with_two_plates(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document.clone());
+
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-modified-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("modified.3mf");
+
+        assert!(
+            app.update_entity(&document, |document, _| document.modified()),
+            "the fixture was never saved"
+        );
+        window.update(|panel, _window, cx| panel.save_project_path(&path, cx).expect("the save"));
+        assert!(
+            !app.update_entity(&document, |document, _| document.modified()),
+            "the file holds exactly what the document says"
+        );
+
+        // A rename is not a revision, but it is in the file, so it is unsaved work again.
+        app.update_entity(&document, |document, _| {
+            document.set_plate_name("renamed after the save");
+        });
+        assert!(
+            app.update_entity(&document, |document, _| document.modified()),
+            "the name in the file is now the old one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn two_plates_with_a_lock_survive_save_and_reopen() {
         // Stage 10's done-when (D82): a two-plate project saves, reopens with both plates and
         // their locks, and keeps each plate's objects on that plate.
@@ -3049,6 +3108,7 @@ mod tests {
             .map(|plate| nextlayer_core::LoadedPlate {
                 name: plate.name,
                 locked: plate.locked,
+                bed: plate.bed,
                 objects: plate
                     .objects
                     .into_iter()

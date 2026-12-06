@@ -121,6 +121,12 @@ pub enum Command {
     /// Puts text in the settings page's search box: the way to photograph or read a
     /// particular row without a pointer.
     Search(String),
+    /// Answers the close guard the way its own keys do: `close-guard save|discard|cancel`.
+    ///
+    /// The card is the one question a person meets because a *script* or the compositor asked the
+    /// window to close, and a button that can only be hit with a pointer cannot be answered from
+    /// here — the same reason `hover` and `menu` exist (D96).
+    CloseGuard(String),
     /// Back to the model.
     Preview,
     /// Frame everything on the plate.
@@ -330,6 +336,7 @@ impl Command {
             }
             "view" => Command::View(need("view")?),
             "hover" => Command::Hover(need("hover")?),
+            "close-guard" => Command::CloseGuard(need("close-guard")?),
             "place-on-bed" => Command::PlaceOnBed,
             "legend" => Command::Legend(need("legend")?),
             "layers" => Command::Layers(need("layers")?),
@@ -410,7 +417,8 @@ impl Command {
             "moves A-B|all             the moves of the cut layer the preview draws",
             "bed                       the plate's size",
             "theme                     the colour scheme",
-            "quit                      close the window",
+            "close-guard save|discard|cancel   answer the \"save before closing?\" card",
+            "quit                      close the window (asks first when there is unsaved work)",
         ]
         .join("\n")
     }
