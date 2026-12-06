@@ -119,6 +119,7 @@ D112 | The preview's mesh is the next piece of work, and it is the only one | 41
 D113 | The bead is an oval with real normals, mitred without narrowing, under the reference's light | 4241
 D114 | The bar is libslic3r, and here is the first place HFW loses to it | 4345
 D115 | A thin wall gets the beads PrusaSlicer gives it, and the ladder says so where it cannot | 4393
+D116 | The next wall step is not a mode switch, and the measurement says why | 4435
 
 ## `docs/ARCHITECTURE.md`
 

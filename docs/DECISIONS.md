@@ -4431,3 +4431,42 @@ re-spaced, while libslic3r chooses the bead count from the measured thickness an
 to 2.4 mm within 1 % (`crates/walls/tests/field_beads.rs`, `what_each_mode_covers_on_a_bar`). Making it
 the engine's wall mode, and measuring the slice time and the preview it produces, is the work that
 follows. It is not a decision to take: it is the next thing the standard asks for.
+
+## D116 — The next wall step is not a mode switch, and the measurement says why
+
+D115 named the next work: a wall *between* whole-bead widths, where the ladder cannot re-space. The
+plan of record was to make HFW's medial-axis generator (`--mode field`) the engine's wall mode, because
+it covers every bar from 0.46 to 2.4 mm within 1 % where the ladder does not. **Measured, that plan is
+wrong, and this decision records why** — it is a decision not to do a thing, which is the kind that has
+to be written down or it gets attempted again.
+
+| | ladder + gap pass (`hfw`, the engine's mode) | medial axis (`field`) |
+| --- | --- | --- |
+| material ratio cube / sphere / torus | 1.0070 / 1.0037 / 1.0151 | **1.0062 / 1.0022 / 1.0027** |
+| Benchy filament, 240 layers at 0.2 mm | 3613.7 mm | 3371.5 mm (−6.7 %) |
+| slice CPU, median of 5 runs | **8.50 s** | 9.26 s |
+| a 1.0 mm bar, which holds 40.0 mm² | 32.2 mm² (81 %) | 45.1 mm² (113 %) |
+| path vertices on the Benchy's z = 10.8 layer | **526** | 757 |
+
+The ratios favour the field generator and one bar out of eleven favours it strongly. Its **paths** do
+not: they are iso-lines of a distance field sampled on a 0.2 mm grid, so on the Benchy's tapered bow the
+outer wall is a chain of 0.1–0.2 mm steps with slivers of nothing between them, where an offset of the
+true polygon is smooth (rendered side by side at 6× from the same layer: `/tmp/layer-hfw.png`,
+`/tmp/layer-field.png`, bow crops `/tmp/bow-hfw.png`, `/tmp/bow-field.png`). The −6.7 % of filament is
+those slivers, not economy. Setting every cell's width to the nominal one does not remove the steps, so
+the grid is the cause, not the width bookkeeping.
+
+**So `Mode::Hfw` stays the engine's wall mode.** What the field generator measures — how wide a section
+is, and therefore how many beads it holds — is still the right input, and the step that is missing is an
+exact medial-axis decomposition with polygon offsets per branch (Arachne's own construction). That is a
+piece of work in its own right, not a mode switch, and it is what `docs/NEXT-SESSION.md` now asks for.
+
+**What landed instead**, in HFW `5757356`, is the defect the bar table found while measuring: a wall
+exactly three beads wide leaves a strip one bead wide on its midline, and the gap pass walked it from
+both sides and laid the same strand twice — 158 % of the bar's material, 99.6 % now. The Benchy barely
+notices (3613.7 mm), which is the point: it was a narrow defect, found by measuring, fixed and pinned by a
+test that fails without the fix.
+
+Captured for this decision: `/tmp/wall-l108b.png` (layer 108 from above, camera `yaw 0 pitch 90
+distance 20`, over the bow) — the hull's bead lines and the cabin's walls are countable, and the app's
+prepare time reads 3713 ms.
