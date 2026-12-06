@@ -2587,3 +2587,51 @@ nine in `document.rs` and four in the desktop crate). Cockpit, two Benchys (Benc
 reading `2 objects selected` over two accent rows and `X 250.0 Y 175.0 Z 0.0`;
 `/tmp/wp07-one-selected.png` at the same size shows the count line gone, one part tinted and the
 other neutral — the tint is the selection, not the object.
+
+## D88 — One table of shortcuts, and the window drawn from it
+
+F-14: key handling was a hard-coded `match` with no list a person could read, and the list and
+the keys were free to disagree. Qt solves this with one `shortcutList` that drives both its key
+dispatch and its `ShortcutMapDialog`. This is the shell's half of that.
+
+- **`apps/nextlayer-desktop/src/keymap.rs` is the table.** A row is a keystroke, a sentence
+  saying what it does, and an action when the shell is the one answering. Three readers and no
+  fourth: `Shell::handle_shortcut` (dispatch), the `File` menu (each row's key on the right, as
+  Qt's `fileMenu` does — `keymap::keys_for`), and the `?` window (`keymap::groups`).
+- **The shell answers exactly six keys**: `Ctrl+O` open, `Ctrl+S` save the project, `Ctrl+E`
+  save the G-code, `Ctrl+N` new plate, `Ctrl+Q` quit, `?`/`F1` this list. They were only
+  reachable through the `File` menu before; the menu and the keystroke now go through the same
+  `run_shortcut`, so they cannot diverge.
+- **What is deliberately not here: the viewport's keys.** `f`, `p`, `1`–`7`, `[`/`]`, `b`, the
+  arrows, `Ctrl+Z`/`Ctrl+Y`/`Ctrl+D`, `Delete`, `Escape` stay a `match` in `viewport_view.rs`,
+  because several of them are stateful (Escape cancels a drag *before* it clears a selection;
+  the arrows need the snap step). They are listed in the table — so the window is complete —
+  with no action, and the shell stays out of their way: a row with an action is dispatched, a
+  row without one is documentation and `handle_shortcut` returns false for it. Folding them in
+  is the rest of WP-06.
+- **Matching is on the spelling both sides produce, not on the struct.** A real keystroke
+  carries `key_char` (the character it would type) and a parsed row does not, so comparing the
+  structs made every letter key miss. `?` is Shift and the slash key on this keyboard and the
+  character itself from a harness, so the one row accepts both spellings.
+- **The window is a modal and takes the keyboard** while it is open — Escape must close it, not
+  reach the viewport and clear the selection — and gives it back to the viewport when it shuts,
+  or the second `?` would arrive nowhere. Closing it from a text field's key is not possible
+  for the same reason Qt binds `F1` as well: `?` is a character first.
+- **It is one column of 22 px rows, not two columns.** Two columns were tried and photographed
+  and the labels crowded into the keys; one column at 22 px fits all 31 rows in a 1080-high
+  window, which is the point of the window — seeing every key at once.
+
+**Still differs.** Qt's dialog is **filterable** (a search field over the same table) and it
+sorts by group; there is no filter here. And Qt binds `O` for orthographic and `Space` for the
+preview where this side has `P` and `T` — the table lists what this side actually does, and
+changing those two is the owner's call, the same kind of call as OD-2 and OD-3, not the agent's.
+
+**Verified.** `cargo test --workspace` — 364 passed, 6 ignored (356 before; the eight new tests
+are six in `keymap.rs` and two in `shell/mod.rs`, one of which drives `F1`, Shift+`/` and
+`Escape` as keys through the harness).
+`tools/nl-cockpit cmd shortcuts` then `shot`: `/tmp/wp06-shortcuts.png` — the window centred over
+the whole window, `File` (4 rows), `Plate`, `View` (13), `Edit` (10), `Select` (2), `Help` (`?`,
+`f1`), every row visible, no ellipsis. `tools/nl-cockpit cmd "menu file"` then `shot`:
+`/tmp/wp06-file-menu.png` — `Open… Ctrl+O`, `Save project… Ctrl+S`, `Save G-code… Ctrl+E`,
+`Keyboard shortcuts ?`, `Theme: System (matugen)`, `Quit Ctrl+Q`. `F1` and `Escape` are tested
+through the harness as keys, not through the functions behind them.

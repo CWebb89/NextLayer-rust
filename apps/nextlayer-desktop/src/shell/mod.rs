@@ -15,16 +15,17 @@ mod header;
 mod menus;
 mod plate_toolbar;
 mod preview_chrome;
+mod shortcuts;
 mod sidebar;
 mod tool_rail;
 
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions, Render,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px,
-    relative, rgb,
+    App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
+    Render, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
+    px, relative, rgb,
 };
 
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
@@ -34,6 +35,7 @@ use nextlayer_viewport::{Projection, ViewPreset};
 
 use crate::control::{Command, ControlServer};
 use crate::icons;
+use crate::keymap::{self, Action};
 use crate::name_prompt::{NamePrompt, NamePromptEvent};
 use crate::preset_card::{PresetCard, PresetCardEvent};
 use crate::preview::{LayerMode, ToolpathState};
@@ -68,6 +70,18 @@ pub struct Shell {
     settings_open: bool,
     /// Whether the `File` menu is open, and where the button that opens it sits.
     file_menu: bool,
+    /// Whether the shortcuts window is open (`?`), which is drawn from the one key table
+    /// (`keymap::SHORTCUTS`) the key handler also reads (D88).
+    shortcuts_open: bool,
+    /// Whether the window still needs the keyboard, the way `name_prompt_needs_focus` works:
+    /// `render` is the only place with a `Window`.
+    shortcuts_needs_focus: bool,
+    /// Set when it shuts, so the keyboard goes back to the viewport on the next frame.
+    shortcuts_release_focus: bool,
+    shortcuts_focus: gpui::FocusHandle,
+    /// The shortcut list's own scroll, so a window shorter than the table scrolls instead of
+    /// hiding its last rows.
+    shortcuts_scroll: gpui::ScrollHandle,
     file_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Qt's `textPrompt`, opened by `Rename plate…` and by nothing else yet.
     name_prompt: Entity<NamePrompt>,
@@ -259,6 +273,11 @@ impl Shell {
             moves_track: Default::default(),
             moves_drag: None,
             gcode_collapsed: false,
+            shortcuts_open: false,
+            shortcuts_needs_focus: false,
+            shortcuts_release_focus: false,
+            shortcuts_focus: cx.focus_handle(),
+            shortcuts_scroll: gpui::ScrollHandle::new(),
             control: None,
             control_polling: false,
             tool_move: false,
@@ -437,6 +456,51 @@ impl Shell {
 
     /// Opens one path as a model or a project. Returns the engine's message on failure
     /// and keeps it for the status bar.
+    /// Answers a keystroke the shell owns, and says whether it did.
+    ///
+    /// The table is `keymap::SHORTCUTS`: this function looks an action up, it never decides
+    /// what a key means. Everything the viewport owns is left alone — those keys arrive here
+    /// too, on the way up from the focused element, and a false answer lets them pass (D88).
+    fn handle_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // A text field owns the keyboard: `?` is a character before it is a shortcut. The
+        // modifier keys are not affected — Ctrl+S in a name prompt still saves.
+        let typing = self.name_prompt_open || self.preset_card_open;
+        let Some(action) = keymap::action_for(&event.keystroke) else {
+            return false;
+        };
+        if typing && action == Action::Shortcuts {
+            return false;
+        }
+        self.run_shortcut(action, window, cx);
+        true
+    }
+
+    /// Does what one of the table's actions says, whichever way it was asked for.
+    fn run_shortcut(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Open => self.open_file_dialog(window, cx),
+            Action::SaveProject => {
+                self.slice
+                    .update(cx, |slice, cx| slice.save_project_dialog(window, cx));
+            }
+            Action::SaveGcode => {
+                self.slice
+                    .update(cx, |slice, cx| slice.save_gcode_dialog(window, cx));
+            }
+            Action::NewPlate => {
+                self.add_plate(cx);
+            }
+            Action::Shortcuts => self.toggle_shortcuts(cx),
+            Action::Quit => cx.quit(),
+        }
+        cx.notify();
+    }
+
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<(), String> {
         let result = self
             .viewport
@@ -1007,6 +1071,17 @@ impl Render for Shell {
             self.name_prompt
                 .update(cx, |prompt, cx| prompt.focus(window, cx));
         }
+        if self.shortcuts_open && self.shortcuts_needs_focus {
+            // The window takes the keyboard so Escape closes it rather than reaching the
+            // viewport, where it would clear the selection.
+            self.shortcuts_needs_focus = false;
+            window.focus(&self.shortcuts_focus, cx);
+        }
+        if self.shortcuts_release_focus {
+            self.shortcuts_release_focus = false;
+            self.viewport
+                .update(cx, |viewport, cx| viewport.take_focus(window, cx));
+        }
         let theme = Theme::current(cx);
         div()
             .size_full()
@@ -1016,6 +1091,14 @@ impl Render for Shell {
             .bg(rgb(theme.palette.background))
             .text_color(rgb(theme.palette.text))
             .text_size(px(TypeScale::SMALL))
+            // Keys the shell owns are answered here, on the way up from whatever has the
+            // keyboard. The viewport's own keys are answered below this and never reach the
+            // table, which is why a false answer from `handle_shortcut` has to be a no-op.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.handle_shortcut(event, window, cx) {
+                    cx.notify();
+                }
+            }))
             .child(self.header(cx))
             .child(
                 div()
@@ -1079,6 +1162,9 @@ impl Render for Shell {
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
             .child(self.split_popup(cx))
+            // A window-level modal, as Qt's `ShortcutMapDialog` is: centred over the whole
+            // window rather than over the viewport, which at a narrow size it would not fit.
+            .child(self.shortcuts_window(cx))
     }
 }
 
@@ -1174,6 +1260,14 @@ impl Shell {
                     cx.notify();
                 });
                 format!("ok selected {}", indices.len())
+            }
+            Command::Shortcuts => {
+                self.toggle_shortcuts(cx);
+                if self.shortcuts_open {
+                    "ok shortcuts open".to_owned()
+                } else {
+                    "ok shortcuts closed".to_owned()
+                }
             }
             Command::SelectAll => {
                 self.viewport.update(cx, |viewport, cx| {
@@ -1490,6 +1584,15 @@ impl Shell {
             }
             Command::Menu(name) => {
                 self.file_menu = false;
+                // `menu file` is the header's own menu: it hangs under the `≡ File` button,
+                // whose bounds `render` measures, so opening it by text works the same way
+                // (nothing here can click it).
+                if name == "file" {
+                    self.split_menu = None;
+                    self.file_menu = true;
+                    cx.notify();
+                    return "ok file menu".to_owned();
+                }
                 self.split_menu = match name.as_str() {
                     // The selector opens the list of plates; Qt's options menu hangs off its
                     // bottom row, which is why the list has that row at all.
@@ -2392,6 +2495,65 @@ mod tests {
             Some(SplitMenu::Export),
             "the other chevron swaps the open menu rather than leaving both"
         );
+    }
+
+    #[test]
+    fn the_key_table_opens_and_shuts_the_help_window() {
+        // One table, two readers: the key handler and this window. The control verb is the
+        // third reader, and it exists because nothing here can press F1 (D88).
+        let (_app, mut window) = open_shell();
+        let answer = window.update(|shell, _window, cx| {
+            assert!(!shell.shortcuts_is_open());
+            shell.execute(Command::Shortcuts, cx)
+        });
+        assert_eq!(answer, "ok shortcuts open");
+        assert!(window.read(|shell, _| shell.shortcuts_is_open()));
+
+        let answer = window.update(|shell, _window, cx| shell.execute(Command::Shortcuts, cx));
+        assert_eq!(answer, "ok shortcuts closed");
+        assert!(!window.read(|shell, _| shell.shortcuts_is_open()));
+    }
+
+    #[test]
+    fn f1_opens_the_help_window_and_escape_shuts_it() {
+        // The binding itself, not the function behind it: a table nothing dispatches would
+        // pass the test above and leave the keyboard dead.
+        let (_app, mut window) = open_shell();
+        window.simulate_keystroke("f1");
+        assert!(
+            window.read(|shell, _| shell.shortcuts_is_open()),
+            "F1 did not reach the shell's key handler"
+        );
+        window.simulate_keystroke("escape");
+        assert!(
+            !window.read(|shell, _| shell.shortcuts_is_open()),
+            "Escape did not shut the window"
+        );
+
+        // Closing gave the keyboard back to the viewport; that happens on the next frame.
+        window.draw();
+
+        // Back to the keyboard: the same key that opened it first must still work.
+        window.simulate_keystroke("f1");
+        assert!(
+            window.read(|shell, _| shell.shortcuts_is_open()),
+            "F1 stopped working once the window had been shut once"
+        );
+        window.simulate_keystroke("escape");
+        window.draw();
+
+        // `?` is the same action: Shift and the slash key, which is how Qt binds it too.
+        window.simulate_keystroke("shift-/");
+        assert!(
+            window.read(|shell, _| shell.shortcuts_is_open()),
+            "Shift+/ did not reach the shell's key handler"
+        );
+        window.simulate_keystroke("escape");
+
+        // And the control verb spells it the way a script does.
+        let parsed = Command::parse("shortcuts").expect("shortcuts parses");
+        let answer = window.update(|shell, _window, cx| shell.execute(parsed, cx));
+        assert_eq!(answer, "ok shortcuts open");
     }
 
     #[test]

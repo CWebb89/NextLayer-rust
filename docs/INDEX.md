@@ -92,6 +92,7 @@ D84 | Hygiene: no machine paths, a generated docs index, and CI | 2463
 D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2490
 D86 | The shell is a directory, and one file draws one region | 2515
 D87 | A selection holds several objects, and one edit is one undo step | 2549
+D88 | One table of shortcuts, and the window drawn from it | 2591
 
 ## `docs/ARCHITECTURE.md`
 
@@ -135,15 +136,16 @@ DEVELOPMENT:482 | The plate's artwork (a bed picture)
 DEVELOPMENT:505 | Stepping a number
 DEVELOPMENT:520 | Reading one setting without a pointer
 DEVELOPMENT:538 | Auto-orienting a part
-DEVELOPMENT:554 | Selecting more than one object
-DEVELOPMENT:573 | Opening a menu without a pointer
+DEVELOPMENT:554 | The keyboard, and the list of it
+DEVELOPMENT:575 | Selecting more than one object
+DEVELOPMENT:594 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 
 FEATURES:34 | Foundations (brief stages 0–6)
 FEATURES:57 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:92 | Application behaviour (brief stage 7)
-FEATURES:106 | What this inventory says to do next
+FEATURES:93 | Application behaviour (brief stage 7)
+FEATURES:107 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

@@ -1481,6 +1481,12 @@ impl ViewportView {
         self.move_tool
     }
 
+    /// Gives the viewport the keyboard, which is where it belongs once a dialog closes: the
+    /// viewport is the surface a person is aiming at (D88).
+    pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
     /// Shows or hides the toolpath preview (`T`).
     pub fn toggle_preview(&mut self, cx: &mut Context<Self>) -> bool {
         let has_preview = self.preview.read(cx).toolpath().is_some();

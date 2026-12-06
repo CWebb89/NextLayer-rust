@@ -95,6 +95,8 @@ pub enum Command {
     Duplicate,
     /// Opens the rename prompt, as `Rename plate…` in the plate options does.
     RenamePrompt,
+    /// Opens or shuts the shortcuts window, as `?` and `F1` do (D88).
+    Shortcuts,
     /// Locks or unlocks the active plate: `plate-lock on|off|toggle`.
     PlateLock(String),
     /// Copies the active plate (its objects included) onto a new one.
@@ -222,6 +224,7 @@ impl Command {
             "preset-card" => Command::PresetCard(need("preset-card")?),
             "preset-editor" => Command::PresetEditor(need("preset-editor")?),
             "overrides" => Command::Overrides,
+            "shortcuts" => Command::Shortcuts,
             "objects" => Command::Objects,
             "select" => {
                 if rest == "all" {
@@ -324,6 +327,7 @@ impl Command {
         [
             "state                     one line per fact about the window",
             "open PATH                 open a model or a project",
+            "shortcuts                 open or shut the keyboard shortcut list",
             "objects                   the objects on the plate, one per line",
             "select N                  select object N (1-based)",
             "select N M …              select several: the last one is the primary",
@@ -355,6 +359,7 @@ impl Command {
             "rotate X Y Z              turn the selection, in degrees",
             "arrange                   lay the plate out so nothing overlaps",
             "duplicate                 copy the selection",
+            "menu file                 the header's File menu",
             "menu plate|slice|export|none   open a menu of the strip over the viewport",
             "menu plate-options        the plate's own actions",
             "rename-plate NAME         rename the plate",

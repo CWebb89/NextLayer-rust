@@ -142,12 +142,33 @@ impl Shell {
             return popup;
         };
         let theme_label = format!("Theme: {}", Theme::current(cx).scheme.label());
-        let items: Vec<(&'static str, String)> = vec![
-            ("file-open", "Open…".to_owned()),
-            ("file-save-project", "Save project…".to_owned()),
-            ("file-save-gcode", "Save G-code…".to_owned()),
-            ("file-theme", theme_label),
-            ("file-quit", "Quit".to_owned()),
+        // Each row shows its key on the right, as Qt's `fileMenu` does, and the key comes from
+        // the one table the handler reads — so the menu cannot offer a shortcut that does
+        // nothing (D88).
+        let keys = |action: Action| {
+            keymap::keys_for(action)
+                .map(keymap::display)
+                .unwrap_or_default()
+        };
+        let items: Vec<(&'static str, String, String)> = vec![
+            ("file-open", "Open…".to_owned(), keys(Action::Open)),
+            (
+                "file-save-project",
+                "Save project…".to_owned(),
+                keys(Action::SaveProject),
+            ),
+            (
+                "file-save-gcode",
+                "Save G-code…".to_owned(),
+                keys(Action::SaveGcode),
+            ),
+            (
+                "file-shortcuts",
+                keymap::TITLE.to_owned(),
+                keys(Action::Shortcuts),
+            ),
+            ("file-theme", theme_label, String::new()),
+            ("file-quit", "Quit".to_owned(), keys(Action::Quit)),
         ];
         let mut list = div()
             .flex()
@@ -158,19 +179,27 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge))
             .py(px(4.0));
-        for (id, label) in items {
+        for (id, label, keys) in items {
             list = list.child(
                 div()
                     .id(id)
                     .h(px(Metrics::ROW_HEIGHT))
                     .px(px(Metrics::CONTROL_PADDING_X))
                     .flex()
+                    .flex_row()
                     .items_center()
+                    .gap(px(Metrics::SPACING))
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.text))
                     .hover(|style| style.bg(rgb(palette.surface_container)))
                     .cursor_pointer()
-                    .child(label)
+                    .child(div().flex_1().child(label))
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_muted))
+                            .child(keys),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.file_menu = false;
                         match id {
@@ -185,6 +214,7 @@ impl Shell {
                                     slice.save_gcode_dialog(window, cx);
                                 });
                             }
+                            "file-shortcuts" => this.toggle_shortcuts(cx),
                             "file-theme" => this.cycle_theme(cx),
                             "file-quit" => cx.quit(),
                             _ => {}

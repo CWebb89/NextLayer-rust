@@ -551,6 +551,27 @@ failure, it is why pressing the button does not add an empty undo step. The scor
 overhang area (faces pointing down past 45°, minus the one it stands on), then the height;
 `DECISIONS.md` D62 says why height alone is the wrong rule.
 
+## The keyboard, and the list of it
+
+Every shortcut the application has is one row in `apps/nextlayer-desktop/src/keymap.rs`. The
+shell's key handler looks its action up there, the `File` menu shows each row's key from there,
+and the `?` window draws the whole table from there — so the menu cannot offer a key that does
+nothing, and the help cannot describe a key that does not exist:
+
+```fish
+tools/nl-cockpit cmd shortcuts          # the window, as `?` and F1 open it
+tools/nl-cockpit shot /tmp/keys.png --crop 520,40,560,620
+tools/nl-cockpit cmd "menu file"        # the header's File menu, with its keys
+tools/nl-cockpit shot /tmp/file.png --crop 230,30,420,400
+```
+
+`Ctrl+O`, `Ctrl+S`, `Ctrl+E`, `Ctrl+N` and `Ctrl+Q` are the shell's; the viewport's own keys
+(`f`, `p`, `1`–`7`, the arrows, `Ctrl+Z` …) are still a `match` in `viewport_view.rs` and are
+listed in the table as documentation. `DECISIONS.md` D88 says which half is which and why.
+
+`?` is a shifted key, so a text field owns it as a character while one has the keyboard —
+`F1` is the same action and always works, which is why Qt binds both.
+
 ## Selecting more than one object
 
 A selection holds several objects, as Qt's does: **Shift or Ctrl** with a left press adds the

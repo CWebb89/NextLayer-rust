@@ -86,6 +86,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Layer slider: range, mode chip, two handles | implemented | right-edge 132 px column (D76): `RANGE / ALL / 1 LAYER` chip, accent segment between the handles, `Layer N` + cut height beside the upper knob; the renderer draws the band. No marker ticks: there is no layer-marker model yet |
 | Moves slider: the cut layer's moves | implemented | bottom track `Move 40-120 / 371` (D77): two handles over the cut layer's moves, press or drag the nearer one; the renderer draws only that span of that layer. No per-move ticks (a texture at 371 moves) |
 | G-code window | implemented | 330 px card under the legend (D78): numbered lines from the cut layer's `;LAYER_CHANGE`, boxed, footer `layer 60 · line 35683 of 70939`. The box marks the layer's marker, not the current move — HFW's result has no move→line map |
+| Keyboard: one table, the keys, and the list of them | implemented | `keymap.rs` is the table: `Ctrl+O/S/E/N/Q`, `?`/`F1`, and the `File` menu shows each key from it; the `?` window draws it whole (D88). The viewport's own keys are still its own `match` and are listed, not dispatched, from the table. No filter field yet (Qt's dialog has one) |
 | Top/bottom view legend | not started | — |
 | Home and Device screens | intentionally excluded for now | they exist in Qt; not scheduled until the Model screen is at parity |
 
