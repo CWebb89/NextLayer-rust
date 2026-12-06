@@ -4389,3 +4389,45 @@ becomes a gap.** The instruments are already in HFW (`crates/engine/tests/wall_t
 `a_wall_that_is_exactly_twice_the_offset_has_no_room` prints each eroded ring's strip width,
 `a_fold_is_a_coincidence_of_one_offset` shows the knife edge, `where_the_corners_are` says where every
 sharp turn is), and `~/dev/HFW/docs/BUGS.md` carries both entries.
+
+## D115 — A thin wall gets the beads PrusaSlicer gives it, and the ladder says so where it cannot
+
+D114 set the bar: HFW better than libslic3r, and this repository better than the applications around it.
+This is the first piece of work done to that bar, and it landed in **HFW `4a22916`**, which this
+application is now pinned to.
+
+**The defect.** The Benchy's hull is a shell **exactly 2.000 mm** thick. The wall ladder asks for loops
+at 0.2, 0.6 and **1.0** mm from each surface, and the third loop from one side and the third from the
+other are the same line: the erosion at 1.0 mm returns a strip **1.2 µm wide over 107 mm** of the hull's
+perimeter, so the loop path runs out along one side of it and back along the other, and the bead in the
+middle of the wall is **printed twice**. PrusaSlicer, asked for three perimeters on the same model, puts
+**five** centre lines across that wall (measured: the crossings of `y=109.304` on its `Z=10.8` layer sit
+~0.42 mm apart); HFW put **six**.
+
+**The fix**, all in HFW: the ladder runs each loop's path through the kernel's fold rule with the *bead's*
+width as the distance, so a loop whose two sides are closer than an eighth of its bead is not emitted and
+its strip goes to the gap pass; the band a bead covers is computed as the difference between the path
+grown and shrunk by half its width, with every ring wound the same way, which is right on the inside of a
+hole as well as the outside of a shape; and the gap pass's ray reaches one step past the widest bead so a
+strip *exactly* one bead wide — precisely what dropping a loop leaves — is found. HFW `docs/BUGS.md` has
+the measurement, the commands and the numbers.
+
+**What it did to this application**: nothing in its code, and a better plan underneath it. The Benchy's
+filament went **3439.3 → 3615.5 mm** (+5.1 %) because strips the old bookkeeping claimed but never
+printed are printed now; the slice's CPU went **8.94 → 8.54 s**; the app's own prepare time reads
+**5202 ms → 3691 ms**. The material ratios re-measured: cube 1.0070, sphere 1.0041 → **1.0037**, torus
+1.0107 → **1.0151** (the torus moves the other way for the same reason — a filled strip is not an
+over-extrusion but the ratio cannot tell them apart, and a hole in a wall is worse).
+
+Captures, 0.2 mm, Voron 2.4 350, `tools/nl-cockpit camera` quoted: `/tmp/thin-wall-close.png`,
+`yaw -45 pitch 32 distance 20 target 175,175,24` — the beads read as rope, unchanged in character from
+D113's frame, which is what a wall-placement change should look like at that distance.
+
+**What is still not parity, and it is the next work.** A bar a *whole* number of beads thick now comes
+out right, but one between those widths does not: at 1.4 mm the ladder keeps two loops where three beads
+fit and covers 14 % more than the bar holds, because its offsets are fixed at `0.5 w + k·w` and cannot be
+re-spaced, while libslic3r chooses the bead count from the measured thickness and spreads them. HFW's
+`Mode::Field` — beads traced from a distance field, variable width — already covers every bar from 0.46
+to 2.4 mm within 1 % (`crates/walls/tests/field_beads.rs`, `what_each_mode_covers_on_a_bar`). Making it
+the engine's wall mode, and measuring the slice time and the preview it produces, is the work that
+follows. It is not a decision to take: it is the next thing the standard asks for.
