@@ -45,8 +45,10 @@ when the question is about types rather than text: `lsp_definition`, `lsp_refere
 `lsp_hover`, `lsp_symbols`, `lsp_workspace_symbol`, `lsp_call_hierarchy`, `lsp_rename` (preview
 only, never `apply`) and `lsp_diagnostics` for one file.
 
-- **Paths must be absolute**, and a position is a **0-based line/character at a usage site** —
-the tools do not take a symbol name.
+- A position is a **0-based line/character at a usage site** — the tools do not take a symbol
+name. Absolute and relative paths both work; the **first call of a session may answer `file not
+found`** while rust-analyzer is still loading — retry it (or pass `wait: "full"` to
+`lsp_diagnostics`) before concluding a path form is wrong.
 - Its diagnostics are `cargo check` of the touched package (`check.workspace = false`), not
 clippy. It is feedback, never the verdict: `tools/nl-build gate` decides.
 - The first call after a session start pays the workspace load (~40 s measured on this crate set,
