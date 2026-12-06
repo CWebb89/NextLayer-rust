@@ -406,6 +406,216 @@ mod diagnose_benchy {
         }
     }
 
+    /// How a layer's loops close: the distance from a chain's last end back to its first start,
+    /// and the angle between the two, per role.
+    ///
+    /// A perimeter that closes should land back on its own start. A tab sticking out of a wall is
+    /// what an overshooting close looks like in a preview, and with an aligned seam it happens at
+    /// the same place on every layer, which is how it reads as a bump.
+    #[test]
+    #[ignore]
+    fn how_loops_close() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(46);
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let beads: Vec<&nextlayer_core::ToolpathMove> = result
+            .toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer == layer_index)
+            .filter(|bead| {
+                matches!(
+                    bead.role,
+                    nextlayer_core::ToolpathRole::OuterWall
+                        | nextlayer_core::ToolpathRole::InnerWall
+                )
+            })
+            .collect();
+        // Walk the beads in order and start a new chain wherever an end does not continue.
+        let mut chains: Vec<(usize, usize)> = Vec::new();
+        let mut start = 0;
+        for index in 1..=beads.len() {
+            let breaks =
+                index == beads.len() || beads[index].start.distance(beads[index - 1].end) > 0.01;
+            if breaks {
+                chains.push((start, index));
+                start = index;
+            }
+        }
+        let mut worst: Vec<(f32, f32, usize)> = Vec::new();
+        for (from, to) in chains.iter().copied() {
+            let first = beads[from];
+            let last = beads[to - 1];
+            let gap = last.end.distance(first.start);
+            let turn = (last.end - last.start)
+                .normalize_or_zero()
+                .dot((first.end - first.start).normalize_or_zero());
+            worst.push((gap, turn, to - from));
+        }
+        // A spike: consecutive beads that turn by more than 100 degrees. On a smooth curve the
+        // turn between two 0.4 mm chords is a couple of degrees, so a reversal is a defect.
+        let mut spikes = 0;
+        for pair in beads.windows(2) {
+            if pair[1].start.distance(pair[0].end) > 0.01 {
+                continue;
+            }
+            let before = (pair[0].end - pair[0].start).normalize_or_zero();
+            let after = (pair[1].end - pair[1].start).normalize_or_zero();
+            let turn = before.dot(after).clamp(-1.0, 1.0).acos().to_degrees();
+            if turn > 100.0 {
+                spikes += 1;
+                if spikes <= 12 {
+                    println!(
+                        "  SPIKE {turn:.0} deg at ({:.2},{:.2}) -> ({:.2},{:.2}) then ({:.2},{:.2})",
+                        pair[0].start.x,
+                        pair[0].start.y,
+                        pair[0].end.x,
+                        pair[0].end.y,
+                        pair[1].end.x,
+                        pair[1].end.y
+                    );
+                }
+            }
+        }
+        println!("  {spikes} spikes over 100 degrees");
+        worst.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        println!("layer {layer_index}: {} chains", chains.len());
+        for (gap, turn, length) in worst.iter().take(12) {
+            println!("  close gap {gap:.3} mm, last-vs-first direction {turn:+.2}, {length} beads");
+        }
+    }
+
+    /// Beads per layer, and per role, to find a layer the plan left empty or short.
+    ///
+    /// The owner reported "the bottom of the cabin is floating, like it is missing a layer", which
+    /// is either a plan with a gap at one height or a drawing that hides one.
+    #[test]
+    #[ignore]
+    fn beads_per_layer() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let toolpath = &result.toolpath;
+        let mut counts = vec![0usize; toolpath.layer_count()];
+        for bead in &toolpath.moves {
+            if let Some(slot) = counts.get_mut(bead.layer as usize) {
+                *slot += 1;
+            }
+        }
+        let median = {
+            let mut sorted = counts.clone();
+            sorted.sort_unstable();
+            sorted[sorted.len() / 2]
+        };
+        println!("median {median} beads per layer");
+        for (index, count) in counts.iter().enumerate() {
+            if *count < median / 2 {
+                println!("  layer {index} has only {count} beads");
+            }
+        }
+    }
+
+    /// Beads of one layer that are shorter than a bead is wide, with their coordinates: the
+    /// owner's report of "little bumps on the outer walls at the front curves" has to be settled as
+    /// plan or drawing, and a bump that is a *run of short beads* is in the plan.
+    ///
+    /// `NEXTLAYER_DIAG_LAYER` picks the layer (46 by default).
+    #[test]
+    #[ignore]
+    fn short_beads_on_one_layer() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(46);
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let toolpath = &result.toolpath;
+        let mut short = 0;
+        let mut total = 0;
+        for bead in toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer == layer_index)
+        {
+            total += 1;
+            let length = (bead.end - bead.start).length();
+            if length < bead.max_width_mm() * 2.0 {
+                short += 1;
+                if short <= 24 {
+                    println!(
+                        "  {:12} len {:.2} ({:.2},{:.2}) -> ({:.2},{:.2}) w {:.2}",
+                        bead.role.label(),
+                        length,
+                        bead.start.x,
+                        bead.start.y,
+                        bead.end.x,
+                        bead.end.y,
+                        bead.max_width_mm()
+                    );
+                }
+            }
+        }
+        println!("layer {layer_index}: {total} beads, {short} shorter than two widths");
+        // Thin-wall beads are the other candidate for a spur: print every one of them.
+        for bead in toolpath.moves.iter().filter(|bead| {
+            bead.layer == layer_index && bead.role == nextlayer_core::ToolpathRole::Thin
+        }) {
+            println!(
+                "  THIN ({:.2},{:.2}) -> ({:.2},{:.2}) len {:.2} w {:.2}",
+                bead.start.x,
+                bead.start.y,
+                bead.end.x,
+                bead.end.y,
+                (bead.end - bead.start).length(),
+                bead.max_width_mm()
+            );
+        }
+    }
+
     /// What roles one layer really holds.
     ///
     /// A preview that shows wall-coloured bars across a filled top surface is either a plan with

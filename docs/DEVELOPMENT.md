@@ -314,12 +314,15 @@ tools/nl-cockpit cmd "zoom 20"            # wheel lines: positive closer (D102)
 tools/nl-cockpit shot /tmp/preview.png
 ```
 
-Each bead is drawn as a **lidded barrel** — an ellipse spanning the layer's height, widest at
-mid-height, `1 %` wider than its extrusion each side, lidded at both ends — in the reference's own
-palette, and reaches past an end only where another bead of its role also ends (D102, D105). If a preview looks like plastic blocks rather than lines, that is the number to check first:
+Each bead is drawn as a **lidded barrel** — an ellipse centred on the layer's mid-height and 40 %
+taller than the layer, widest at mid-height, `1 %` wider than its extrusion each side, lidded at both
+ends, and stopping exactly where the plan says (D105, D106) — in the reference's own palette. If a preview looks like plastic blocks rather than lines, that is the number to check first:
 `cargo test -p nextlayer-hfw do_beads_tile -- --ignored --nocapture` reports the gaps per role, and
 `roles_on_the_top_layer` prints what one layer's plan actually holds — a bar drawn across a filled
-surface is either a wall in the plan or the layer below showing through.
+surface is either a wall in the plan or the layer below showing through. When a *preview* looks wrong,
+the order that settles it is: does the plan hold the geometry (`roles_on_the_top_layer`,
+`how_loops_close`, `beads_per_layer`), and only then is it the drawing. Both of D106's defects turned
+out to be the drawing, but that was measured first.
 
 The **reference picture** for the preview is the Qt application, captured live (the headless `--smoke
 --shot` under eglfs does not initialise its G-code view; the same command on Wayland does):

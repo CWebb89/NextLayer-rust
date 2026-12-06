@@ -3888,3 +3888,77 @@ D100's instanced toolpath (F-10 in the plan) worth doing rather than theoretical
    role, so our aligned seam shows as bare lids.
 3. **The 56 minutes against the reference's 40**: a slicing-side difference (speeds, infill pattern),
    not a look one, and out of scope here.
+
+## D106 — The section is taller than its layer, and a bead stops at its own ends
+
+The owner photographed two more defects in D105's preview and named both precisely: "where the cabin
+of the benchy is, the bottom of it is floating and looks like it's missing a layer", and "at the front
+of the boat on the curves it looks like little bumps in the outer walls". Both were the drawing, and
+both are fixed here.
+
+### The section was exactly one layer tall, which is one layer too short
+
+D105's ellipse spanned `[layer bottom, layer top]` and tapered to a line at both boundaries. Two
+beads of consecutive layers therefore met along a **line**, and a line has no width:
+
+- along the foot of every wall there was a groove whose floor was the layer below,
+- and where a wall starts on a horizontal surface — the cabin on the deck — the groove was open on
+  both sides, so the surface simply stopped one taper above the deck.
+
+That reads as "the bottom of the cabin is floating", and no amount of shading hides it, because there
+is nothing there to shade. A printed bead is *taller* than its layer — the nozzle presses it into the
+one below — so the section now is ([`BEAD_BULGE`] = 1.4):
+
+- centred on the layer's mid-height,
+- rising `0.2 × layer height` above the layer's top and the same below its bottom,
+- so consecutive layers **interpenetrate** and meet in a concave crease instead of along a line.
+
+Cost: nothing. The vertex count is unchanged (24 + 12 per bead), because the section is the same
+ellipse, only taller.
+
+### A bead no longer reaches past its own ends
+
+`BEAD_CAP_FRACTION = 0.5` made every bead at a bend reach half a width past the vertex, to hide the
+notch two *rectangles* leave on the outside of a turn. With a lidded elliptical section the notch is
+closed by the lid, and the extension had no job left — it only ever showed as a tab sticking out of
+the outside of a curve, which is what the owner saw on the bow. Where the chords are shortest the tabs
+came closest together, which is why a smooth hull read as a beaded edge.
+
+So the extension, `Joints`, and their test are gone; a test now asserts that a bead's widest line
+reaches past its own end only by its own half width.
+
+### What the plan was doing, checked rather than assumed
+
+The bumps could have been the plan, so it was measured before the drawing was blamed:
+
+```fish
+NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl NEXTLAYER_DIAG_LAYER=46 \
+    cargo test -p nextlayer-hfw how_loops_close -- --ignored --nocapture
+```
+
+- **Every wall chain closes exactly** — gap `0.000 mm` from a chain's last end back to its first
+  start, on all six of layer 46's chains.
+- **Two beads reverse**, both at `x ≈ 71.8`, the stern's own face: an 8.6 mm bead down the side
+  followed by a 0.22 mm bead back up it (165° and 158°). That is a seam-closing overlap, and it is
+  recorded in HFW's `docs/BUGS.md` rather than papered over here — a preview draws it as a bump, and
+  it is material in the wrong place.
+- `beads_per_layer` finds no empty layer: the median is 274 beads and the smallest layers are the
+  chimney's, so "a missing layer" was never a hole in the plan.
+
+### Verification
+
+- **Gate 427 passed, 13 skipped** (three are the by-hand diagnostics added for this).
+- Captures, 0.2 mm, whole model, all layers: `/tmp/check-frame.png` (framed) and
+  `/tmp/check-cabin2.png` — the cabin's foot meets the deck without a groove; the hull's bow curve is
+  smooth. `/tmp/fix-layer46-crop.png` is the single-layer view, where a wall's foot and the fill
+  beside it are now flush.
+- The before is `/tmp/ours-02-lid.png` from D105: the same view, with a dark line under the cabin and
+  a beaded edge on the bow.
+
+### Still open
+
+1. **The seam's reversal at the stern** (HFW `docs/BUGS.md`, "A perimeter can reverse direction at the
+   seam"): two beads per layer, once per layer, in one place.
+2. **The step along the top of a wall** where it meets a lower fill — visible at the deck's rim in
+   `/tmp/check-cabin2.png`. That is the top solid's own height difference, not the section.
+3. **Ambient occlusion**, still the last difference in mood from the reference.
