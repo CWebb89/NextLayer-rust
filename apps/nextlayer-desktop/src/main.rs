@@ -27,6 +27,7 @@ mod shell;
 mod slice_panel;
 mod text_field;
 mod theme;
+mod tooltip;
 mod transform_panel;
 mod viewport_view;
 

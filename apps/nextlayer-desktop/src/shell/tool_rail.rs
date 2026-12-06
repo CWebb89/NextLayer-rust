@@ -10,20 +10,20 @@ impl Shell {
     /// version draws the ones that work against the engine and the document today, because
     /// a button that does nothing is not a roadmap. Groups are separated the same way, and
     /// every button says what it did in the toast below it.
-    pub(super) fn tool_rail(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn tool_rail(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let has_objects = !self.document.read(cx).objects().is_empty();
         let has_preview = self.preview.read(cx).toolpath().is_some();
         let showing = self.preview.read(cx).show();
-        let (surface, accent, on_accent, text) = (
-            palette.surface_high,
-            palette.primary,
-            palette.on_primary,
-            palette.text_dim,
-        );
+        // Qt's own hint for each control, with the shortcut read out of the key table rather than
+        // copied from Qt's string (D95). `Fit plate` and the toolpath toggle are Qt's camera-card
+        // and Space hints, on the rail's buttons for the same two actions.
+        let fit_hint = keymap::hint("Fit plate", Action::Frame);
+        let preview_hint = keymap::hint("Show or hide the toolpath", Action::Preview);
 
-        let button = |id: &'static str, name: &'static str, active: bool| {
-            icons::rail_button(id, name, active, surface, accent, on_accent, text)
+        let button = |id: &'static str, name: &'static str, hint: &str, active: bool| {
+            icons::rail_button(id, name, hint, active, &palette, &self.tooltip, window, cx)
+                .into_any_element()
         };
         let divider = || div().h(px(1.0)).mx(px(9.0)).bg(rgb(palette.edge));
 
@@ -45,7 +45,12 @@ impl Shell {
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.toggle_move_tool(cx);
                     }))
-                    .child(button("rail-move", "open_with", self.tool_move)),
+                    .child(button(
+                        "rail-move",
+                        "open_with",
+                        "Move — drag the model on the bed, or centre it at X/Y",
+                        self.tool_move,
+                    )),
             )
             .child(divider())
             .child(
@@ -62,7 +67,12 @@ impl Shell {
                         });
                         cx.notify();
                     }))
-                    .child(button("rail-bed", "vertical_align_bottom", false)),
+                    .child(button(
+                        "rail-bed",
+                        "vertical_align_bottom",
+                        "Drop the object onto the bed",
+                        false,
+                    )),
             )
             .when(has_objects, |rail| {
                 // Qt's rail: `autorenew`, "Auto-orient the selection: lowest, least-supported
@@ -85,7 +95,12 @@ impl Shell {
                             });
                             cx.notify();
                         }))
-                        .child(button("rail-orient", "autorenew", false)),
+                        .child(button(
+                            "rail-orient",
+                            "autorenew",
+                            "Auto-orient the selection: lowest, least-supported pose",
+                            false,
+                        )),
                 )
             })
             .when(has_objects, |rail| {
@@ -106,7 +121,12 @@ impl Shell {
                             });
                             cx.notify();
                         }))
-                        .child(button("rail-arrange", "grid_view", false)),
+                        .child(button(
+                            "rail-arrange",
+                            "grid_view",
+                            "Arrange the plate with the engine's own packer",
+                            false,
+                        )),
                 )
             })
             .child(
@@ -123,7 +143,12 @@ impl Shell {
                         });
                         cx.notify();
                     }))
-                    .child(button("rail-copy", "content_copy", false)),
+                    .child(button(
+                        "rail-copy",
+                        "content_copy",
+                        "Duplicate the selected object",
+                        false,
+                    )),
             )
             .child(
                 div()
@@ -139,7 +164,12 @@ impl Shell {
                         });
                         cx.notify();
                     }))
-                    .child(button("rail-delete", "delete", false)),
+                    .child(button(
+                        "rail-delete",
+                        "delete",
+                        "Delete the selected object",
+                        false,
+                    )),
             )
             .when(has_objects, |rail| rail.child(divider()))
             .when(has_objects, |rail| {
@@ -153,7 +183,7 @@ impl Shell {
                             this.notice = Some("framed the plate".to_string());
                             cx.notify();
                         }))
-                        .child(button("rail-fit", "center_focus_strong", false)),
+                        .child(button("rail-fit", "center_focus_strong", &fit_hint, false)),
                 )
             })
             .when(has_preview, |rail| {
@@ -166,7 +196,7 @@ impl Shell {
                             });
                             cx.notify();
                         }))
-                        .child(button("rail-preview", "layers", showing)),
+                        .child(button("rail-preview", "layers", &preview_hint, showing)),
                 )
             })
     }

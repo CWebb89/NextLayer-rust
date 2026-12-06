@@ -125,10 +125,12 @@ pub enum Command {
     Preview,
     /// Frame everything on the plate.
     Frame,
-    /// Puts the pointer's fill on one of the active plate's buttons: `hover add`, `hover none`.
+    /// Puts the pointer on a control: its fill *and* its tooltip, after Qt's 450 ms delay.
     ///
-    /// No pointer can be injected on this machine, so without this the hover fill could only be
-    /// trusted, not seen — the same reason `menu` and `search` exist.
+    /// `hover add` names one of the active plate's buttons by its icon, `hover name` its name
+    /// plate, `hover view-top` one of the window's own (the camera card, the tool rail). No
+    /// pointer can be injected on this machine — `hl.dsp.cursor.move` misses a 34 px button by
+    /// 5–45 px — so without this neither the fill nor the hint could be seen (D94, D95).
     Hover(String),
     /// Turns the camera: `orbit DX DY` in degrees, as a middle-drag does. The only way to
     /// photograph an orbit on this machine — nothing here can inject a pointer.
@@ -395,7 +397,11 @@ impl Command {
             "frame                     frame the plate",
             "view iso|top|bottom|front|back|left|right   sit the camera at a named view",
             "orbit DX DY               turn the camera, in degrees, as a middle-drag does",
-            "hover add|none            put the pointer's fill on one of the plate's buttons",
+            concat!(
+                "hover NAME|none           the fill and the hint on a control: a plate button ",
+                "by its icon (add, delete, lock…), `name`, view-iso…view-projection, ",
+                "rail-move…rail-preview",
+            ),
             "place-on-bed              put every object on the plate",
             "legend ROLE               show or hide one line type in the preview legend",
             "layers A-B|all            the layer range the preview draws",

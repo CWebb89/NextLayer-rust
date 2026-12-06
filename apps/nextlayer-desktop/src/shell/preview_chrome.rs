@@ -16,6 +16,13 @@ const CARD_VIEWS: [ViewPreset; 5] = [
 /// Qt's `Metrics.rowHeight - Metrics.sm`: a 40 px row with a 6 px card inset.
 const CAMERA_BUTTON: f32 = Metrics::ROW_HEIGHT - 6.0;
 
+/// The card's row, in pixels: the five view buttons, the divider, then reset, fit and the
+/// projection toggle.
+const CARD_ROW: f32 = CAMERA_BUTTON * 8.0 + 1.0;
+
+/// What the card adds around its row: `px(6)` either side, plus its one-pixel border.
+const CARD_TRIM: f32 = 6.0 + 1.0;
+
 impl Shell {
     /// A duration as a legend prints it: `3h25m`, `44m12s`, `7s` — no spaces, because the
     /// time column is narrow (`PreviewLegend.qml`'s own `clock`).
@@ -464,11 +471,29 @@ impl Shell {
 }
 
 impl Shell {
-    pub(super) fn view_buttons(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// Qt's wording for the card's five views (`views/Viewport.qml`, the hints on its `ToolButton`s).
+    ///
+    /// The shortcut in brackets is not part of these strings: it comes from `keymap::hint`, so the
+    /// digits match the table this application actually answers.
+    fn card_label(preset: ViewPreset) -> &'static str {
+        match preset {
+            ViewPreset::Isometric => "Isometric",
+            ViewPreset::Top => "Top view",
+            ViewPreset::Front => "Front view",
+            ViewPreset::Left => "Left view",
+            ViewPreset::Right => "Right view",
+            // The card has no button for these two; their hint is never asked for.
+            ViewPreset::Bottom => "Bottom view",
+            ViewPreset::Back => "Back view",
+        }
+    }
+
+    pub(super) fn view_buttons(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         // Qt's camera cluster (`views/Viewport.qml`, `cameraBar`): a card in the corner holding
         // an icon per view, a divider, then reset, fit and the projection toggle. It is a card
         // and not a row of labels because the labels were never there — `ToolButton` carries an
-        // icon and puts the name, the shortcut and the reason in a tooltip (D94).
+        // icon and puts the name, the shortcut and the reason in a tooltip (D94). That tooltip
+        // is D95: the same name, shortcut and reason, after Qt's 450 ms.
         let palette = Theme::current(cx).palette;
         let viewport = self.viewport.read(cx);
         let current = viewport.preset();
@@ -479,45 +504,73 @@ impl Shell {
             rgb(base)
         };
 
+        // Every button on the card hangs its hint the same way: the same size, centred above it,
+        // and clamped against the window's right edge — the card is `Metrics::SPACING` from that
+        // edge, so how much room a button has to its right is known exactly (`at` is its offset
+        // across the row). Without this the `camera` button's hint hung 45 px past the edge.
+        let hinted = |button: gpui::Stateful<gpui::Div>, id: &str, text: &str, at: f32| {
+            let room_right = Metrics::SPACING + CARD_TRIM + (CARD_ROW - (at + CAMERA_BUTTON));
+            crate::tooltip::attach(
+                button,
+                &crate::tooltip::Hint {
+                    id,
+                    text,
+                    size: (CAMERA_BUTTON, CAMERA_BUTTON),
+                    place: crate::tooltip::Place::above().room_right(room_right),
+                },
+                &palette,
+                &self.tooltip,
+                window,
+                cx,
+            )
+        };
+
         let mut row: Vec<gpui::AnyElement> = Vec::new();
-        for preset in CARD_VIEWS {
+        for (slot, preset) in CARD_VIEWS.into_iter().enumerate() {
             let active = current == Some(preset);
             let Some(name) = preset.icon() else {
                 continue;
             };
+            let digit = preset.digit().to_digit(10).unwrap_or(0) as u8;
+            let hint = keymap::hint(Self::card_label(preset), Action::View(digit));
             row.push(
-                div()
-                    .id(format!("view-{}", preset.name()))
-                    .flex_none()
-                    .w(px(CAMERA_BUTTON))
-                    .h(px(CAMERA_BUTTON))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .when(active, |button| button.bg(tinted(0.08)))
-                    .hover(move |button| {
-                        if active {
-                            button
-                        } else {
-                            button.bg(tinted(0.08))
-                        }
-                    })
-                    .cursor_pointer()
-                    .child(crate::icons::icon(
-                        name,
-                        18.0,
-                        if active {
-                            palette.primary
-                        } else {
-                            palette.text
-                        },
-                    ))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.viewport
-                            .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
-                    }))
-                    .into_any_element(),
+                hinted(
+                    div()
+                        .id(format!("view-{}", preset.name()))
+                        .flex_none()
+                        .w(px(CAMERA_BUTTON))
+                        .h(px(CAMERA_BUTTON))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(Metrics::RADIUS_SMALL))
+                        .when(active, |button| button.bg(tinted(0.08)))
+                        .hover(move |button| {
+                            if active {
+                                button
+                            } else {
+                                button.bg(tinted(0.08))
+                            }
+                        })
+                        .cursor_pointer()
+                        .child(crate::icons::icon(
+                            name,
+                            18.0,
+                            if active {
+                                palette.primary
+                            } else {
+                                palette.text
+                            },
+                        ))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
+                        })),
+                    &format!("view-{}", preset.name()),
+                    &hint,
+                    slot as f32 * CAMERA_BUTTON,
+                )
+                .into_any_element(),
             );
         }
 
@@ -531,79 +584,103 @@ impl Shell {
                 .into_any_element(),
         );
         // Reset returns to the isometric view *and* reframes the plate, as `resetView` does.
+        // Qt's hint is `Reset view (R)`; this application has no key for it yet, so the hint
+        // carries no bracket rather than naming a key that does nothing.
         row.push(
-            div()
-                .id("view-reset")
-                .flex_none()
-                .w(px(CAMERA_BUTTON))
-                .h(px(CAMERA_BUTTON))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .hover(|button| button.bg(tinted(0.08)))
-                .cursor_pointer()
-                .child(crate::icons::icon("restart_alt", 18.0, palette.text))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.viewport.update(cx, |viewport, cx| {
-                        viewport.use_preset(ViewPreset::Isometric, cx);
-                        viewport.frame_all(cx);
-                    });
-                }))
-                .into_any_element(),
+            hinted(
+                div()
+                    .id("view-reset")
+                    .flex_none()
+                    .w(px(CAMERA_BUTTON))
+                    .h(px(CAMERA_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .hover(|button| button.bg(tinted(0.08)))
+                    .cursor_pointer()
+                    .child(crate::icons::icon("restart_alt", 18.0, palette.text))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.viewport.update(cx, |viewport, cx| {
+                            viewport.use_preset(ViewPreset::Isometric, cx);
+                            viewport.frame_all(cx);
+                        });
+                    })),
+                "view-reset",
+                "Reset view",
+                CARD_ROW - CAMERA_BUTTON * 3.0,
+            )
+            .into_any_element(),
         );
         row.push(
-            div()
-                .id("view-fit")
-                .flex_none()
-                .w(px(CAMERA_BUTTON))
-                .h(px(CAMERA_BUTTON))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .hover(|button| button.bg(tinted(0.08)))
-                .cursor_pointer()
-                .child(crate::icons::icon("zoom_out_map", 18.0, palette.text))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.viewport
-                        .update(cx, |viewport, cx| viewport.frame_all(cx));
-                }))
-                .into_any_element(),
+            hinted(
+                div()
+                    .id("view-fit")
+                    .flex_none()
+                    .w(px(CAMERA_BUTTON))
+                    .h(px(CAMERA_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .hover(|button| button.bg(tinted(0.08)))
+                    .cursor_pointer()
+                    .child(crate::icons::icon("zoom_out_map", 18.0, palette.text))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.viewport
+                            .update(cx, |viewport, cx| viewport.frame_all(cx));
+                    })),
+                "view-fit",
+                &keymap::hint("Fit plate", Action::Frame),
+                CARD_ROW - CAMERA_BUTTON * 2.0,
+            )
+            .into_any_element(),
         );
         row.push(
-            div()
-                .id("view-projection")
-                .flex_none()
-                .w(px(CAMERA_BUTTON))
-                .h(px(CAMERA_BUTTON))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .when(orthographic, |button| button.bg(tinted(0.08)))
-                .hover(move |button| {
+            hinted(
+                div()
+                    .id("view-projection")
+                    .flex_none()
+                    .w(px(CAMERA_BUTTON))
+                    .h(px(CAMERA_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .when(orthographic, |button| button.bg(tinted(0.08)))
+                    .hover(move |button| {
+                        if orthographic {
+                            button
+                        } else {
+                            button.bg(tinted(0.08))
+                        }
+                    })
+                    .cursor_pointer()
+                    .child(crate::icons::icon(
+                        "camera",
+                        18.0,
+                        if orthographic {
+                            palette.primary
+                        } else {
+                            palette.text
+                        },
+                    ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.viewport
+                            .update(cx, |viewport, cx| viewport.flip_projection(cx));
+                    })),
+                "view-projection",
+                &keymap::hint(
                     if orthographic {
-                        button
+                        "Perspective"
                     } else {
-                        button.bg(tinted(0.08))
-                    }
-                })
-                .cursor_pointer()
-                .child(crate::icons::icon(
-                    "camera",
-                    18.0,
-                    if orthographic {
-                        palette.primary
-                    } else {
-                        palette.text
+                        "Orthographic"
                     },
-                ))
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.viewport
-                        .update(cx, |viewport, cx| viewport.flip_projection(cx));
-                }))
-                .into_any_element(),
+                    Action::Projection,
+                ),
+                CARD_ROW - CAMERA_BUTTON,
+            )
+            .into_any_element(),
         );
 
         div()

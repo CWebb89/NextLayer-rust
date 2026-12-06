@@ -604,25 +604,35 @@ The picture's **top edge is at the back** of the plate: a caption on a table is 
 top away from the reader. That is what `a_decal_lies_in_the_plane_the_right_way_up` pins, and what
 the name reading backwards looked like when it was the other way round.
 
-## Turning the camera, and the chrome's hover
+## Turning the camera, the chrome's hover, and the hints
 
-Nothing here can inject a pointer, so the camera and the bed chrome's hover state are driven from
+Nothing here can inject a pointer — `hyprctl dispatch 'hl.dsp.cursor.move({x=…,y=…})'` lands 5–45 px
+off a 34 px button — so the camera, the bed chrome's hover state and every tooltip are driven from
 the control channel:
 
 ```fish
 tools/nl-cockpit cmd "view top"          # iso|top|bottom|front|back|left|right
 tools/nl-cockpit cmd "orbit 150 10"      # degrees, as a middle-drag
-tools/nl-cockpit cmd "hover add"         # the pointer's fill on one of the plate's buttons
+tools/nl-cockpit cmd "hover add"         # the pointer's fill and hint on one of the plate's buttons
+tools/nl-cockpit cmd "hover name"        # the plate's own name: "Rename Plate 1"
+tools/nl-cockpit cmd "hover view-top"    # a camera-card button: "Top view (2)"
+tools/nl-cockpit cmd "hover rail-move"   # a tool-rail button
 tools/nl-cockpit cmd "hover none"
 ```
+
+A hint appears through the same 450 ms timer a real hover starts, so the delay is photographed
+rather than asserted: shoot immediately and there is nothing, wait a second and there is the hint.
+`hover nope` answers with every name it does know.
 
 `orbit` is how the bug in D94 was found: at `orbit 150 10` the far side of the plate lost every
 button glyph, because each button was then two quads a fiftieth of a millimetre apart and the depth
 buffer decided which survived. **Turn the camera before believing a decal**, and photograph the far
 side as well as the near one.
 
-`hover` pins the fill instead of waiting for a pointer, and `hover none` releases it. A screenshot
-straight after a command can still be the *previous* frame — take two, or wait a second.
+`hover` pins the state instead of waiting for a pointer, and `hover none` releases it. A screenshot
+straight after a command can still be the *previous* frame — take two, or wait a second. The
+tooltip itself is `apps/nextlayer-desktop/src/tooltip.rs`: Qt's `components/Tooltip.qml` as one
+state for the window plus a box a control hangs beside itself (D95).
 
 ## The keyboard, and the list of it
 

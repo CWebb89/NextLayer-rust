@@ -328,6 +328,20 @@ pub fn keys_for(action: Action) -> Option<&'static str> {
         .map(|shortcut| shortcut.keys)
 }
 
+/// A control's tooltip: Qt's own wording for the control, with the shortcut read out of *this*
+/// table rather than copied from Qt's string.
+///
+/// The Qt application hard-codes its hints — `"Orthographic (O)"`, `"Reset view (R)"` — and this
+/// application answers `P` for the projection (OD-2, still the owner's call) and has no reset key
+/// at all. Taking the key from the table is what keeps a hint from naming a key that does nothing
+/// (D88's rule, applied to the hints D95 added).
+pub fn hint(label: &str, action: Action) -> String {
+    match keys_for(action) {
+        Some(keys) => format!("{label} ({})", keys.to_uppercase()),
+        None => label.to_owned(),
+    }
+}
+
 /// The shortcuts window's rows, grouped: a `&'static str` heading and the rows under it.
 ///
 /// Grouping is by what a person is trying to do, in the order the table lists them, because

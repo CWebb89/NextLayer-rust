@@ -11,7 +11,7 @@ than assumed.
     nl-cockpit cmd <command…>            one command, its answer printed
     nl-cockpit state                     everything the window knows
     nl-cockpit run <script|->            one command per line, answers echoed
-    nl-cockpit shot [out.png] [--crop x,y,w,h] [--scale N]
+    nl-cockpit shot [out.png] [--crop x,y,w,h]
     nl-cockpit stop
     nl-cockpit status
 

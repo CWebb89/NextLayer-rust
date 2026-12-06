@@ -188,6 +188,42 @@ impl PlateAction {
     fn enabled(self, plates: usize) -> bool {
         !matches!(self, PlateAction::Delete) || plates > 1
     }
+
+    /// Qt's `hint` for this button (`views/Viewport.qml`, the `actions` list on the plate).
+    ///
+    /// `enabled` is what decides the last plate's wording: Qt tells a person *why* the bin is
+    /// greyed out rather than leaving them to guess — "The last plate cannot be removed".
+    pub(crate) fn hint(self, locked: bool, enabled: bool) -> &'static str {
+        match self {
+            PlateAction::Delete => {
+                if enabled {
+                    "Remove this plate"
+                } else {
+                    "The last plate cannot be removed"
+                }
+            }
+            PlateAction::Orient => "Auto-orient the objects on this plate",
+            PlateAction::Arrange => "Arrange the objects on this plate",
+            PlateAction::Lock => {
+                if locked {
+                    "Unlock this plate"
+                } else {
+                    "Lock this plate"
+                }
+            }
+            PlateAction::Menu => "Plate settings: rename, duplicate, clear",
+            PlateAction::Add => "Add a plate after this one",
+        }
+    }
+}
+
+/// The id a piece of the plate's furniture is keyed by, for its hint and for the control channel:
+/// the plate and the button, so two plates' `+` cannot raise each other's hint.
+fn chrome_tip_id(plate: PlateId, action: Option<PlateAction>) -> String {
+    match action {
+        Some(action) => format!("plate-{}-{}", plate.get(), action.icon(false)),
+        None => format!("plate-{}-name", plate.get()),
+    }
 }
 
 /// Qt's `plateChrome`: the sizes everything on the bed plane is drawn at, scaled once for the
@@ -292,6 +328,9 @@ struct Chrome {
     active: bool,
     enabled: bool,
     locked: bool,
+    /// Qt's `Tooltip` text for this item (D95). Built here, where the plate, its lock and its
+    /// object count are all in hand, so the render below only has to hang it on the hit area.
+    hint: String,
 }
 
 /// Which camera action a middle-button drag is performing.
@@ -491,6 +530,11 @@ pub struct ViewportView {
     /// `hover: false` would otherwise wipe it the moment the cursor is anywhere else, which is
     /// always, on a machine where the pointer cannot be placed on a button (D94).
     hover_pinned: bool,
+    /// Which piece of the plate's furniture has its hint up (D95).
+    ///
+    /// The window's own controls keep theirs on `Shell`; this one is the viewport's because the
+    /// furniture is drawn here, and a hint is drawn against its own control.
+    tooltip: crate::tooltip::Tooltip,
 }
 
 impl ViewportView {
@@ -556,6 +600,7 @@ impl ViewportView {
             chrome_uploaded: String::new(),
             hovered_chrome: None,
             hover_pinned: false,
+            tooltip: crate::tooltip::Tooltip::new(),
         }
     }
 
@@ -1170,11 +1215,18 @@ impl ViewportView {
                     active,
                     enabled: true,
                     locked: plate.locked(),
+                    // Qt: `plateItem.current ? "Rename " + name : "Switch to " + name`.
+                    hint: if active {
+                        format!("Rename {}", plate.name())
+                    } else {
+                        format!("Switch to {}", plate.name())
+                    },
                 });
             }
             for (slot, action) in PlateAction::ALL.into_iter().enumerate() {
                 let (centre, size) = metrics.icon_rect(origin, bed, slot);
                 if let Some(spot) = self.spot(centre, size) {
+                    let enabled = action.enabled(plates);
                     chrome.push(Chrome {
                         plate: plate.id(),
                         action: Some(action),
@@ -1182,8 +1234,9 @@ impl ViewportView {
                         spot,
                         size_mm: size,
                         active,
-                        enabled: action.enabled(plates),
+                        enabled,
                         locked: plate.locked(),
+                        hint: action.hint(plate.locked(), enabled).to_owned(),
                     });
                 }
             }
@@ -1195,6 +1248,7 @@ impl ViewportView {
                         .iter()
                         .position(|entry| entry.id() == plate.id())
                         .unwrap_or(0);
+                    let count = plate.objects().len();
                     chrome.push(Chrome {
                         plate: plate.id(),
                         action: None,
@@ -1204,6 +1258,13 @@ impl ViewportView {
                         active,
                         enabled: true,
                         locked: plate.locked(),
+                        // Qt's number badge says what is on the plate, not what the badge is:
+                        // `plateItem.modelData.name + " — " + count + " object(s)"`.
+                        hint: if count > 0 {
+                            format!("{} — {count} object(s)", plate.name())
+                        } else {
+                            format!("{} — empty", plate.name())
+                        },
                     });
                 }
             }
@@ -1399,6 +1460,21 @@ impl ViewportView {
         if self.hovered_chrome != next {
             self.hovered_chrome = next;
             self.scene_dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Raises or drops one of the plate's hints from the control channel (`hover add`,
+    /// `hover name`): the same 450 ms timer a real hover starts, so a capture either side of the
+    /// delay photographs the delay itself (D95).
+    pub fn pin_tooltip(&mut self, action: Option<PlateAction>, cx: &mut Context<Self>) {
+        let plate = self.document.read(cx).plate_id();
+        self.tooltip.enter(&chrome_tip_id(plate, action), cx);
+    }
+
+    /// Drops whichever hint is up: `hover none`.
+    pub fn clear_tooltip(&mut self, cx: &mut Context<Self>) {
+        if self.tooltip.leave() {
             cx.notify();
         }
     }
@@ -2137,7 +2213,12 @@ impl Render for ViewportView {
                         .child(error),
                 )
             })
-            .children(
+            .children({
+                // The hint's clamp needs the room around each item, which is the viewport's own
+                // width and the projection: both are here, where the furniture is laid out.
+                let tip = self.tooltip.clone();
+                let pinned = self.hover_pinned;
+                let canvas = self.canvas.map(|(width, _, _)| width).unwrap_or(f32::MAX);
                 self.plate_chrome(cx)
                     .into_iter()
                     .enumerate()
@@ -2172,7 +2253,8 @@ impl Render for ViewportView {
                                 _ => String::new(),
                             }
                         };
-                        div()
+                        let tip_id = chrome_tip_id(plate, action);
+                        let hit_area = div()
                             .id(gpui::ElementId::Name(
                                 format!("plate-chrome-{index}").into(),
                             ))
@@ -2229,7 +2311,34 @@ impl Render for ViewportView {
                                     cx.notify();
                                 }
                             }))
-                            .child(text)
+                            .child(text);
+                        // Qt hangs a `Tooltip` on every piece of the plate's furniture, and this
+                        // is the same hint on the same item — clamped to the viewport, because a
+                        // plate at the right edge of a zoomed-in view would otherwise hang its
+                        // hint off the window (D95).
+                        let hint = crate::tooltip::Hint {
+                            id: &tip_id,
+                            text: &chrome.hint,
+                            size: (width, height),
+                            place: crate::tooltip::Place::above()
+                                .room_left(chrome.spot.x - width * 0.5)
+                                .room_right(canvas - (chrome.spot.x + width * 0.5))
+                                .room_above(chrome.spot.y - height * 0.5),
+                        };
+                        let hit_area = if pinned {
+                            // The control channel is holding the pointer (`hover add`), so no
+                            // hover listener is attached: whatever the real pointer does must not
+                            // take the pinned hint away, exactly as it must not take the fill
+                            // away (`set_hovered_chrome`).
+                            if tip.showing(&tip_id) {
+                                hit_area.child(crate::tooltip::boxed(window, &hint, &palette))
+                            } else {
+                                hit_area
+                            }
+                        } else {
+                            crate::tooltip::attach(hit_area, &hint, &palette, &tip, window, cx)
+                        };
+                        hit_area
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |_this, _event, _window, cx| {
@@ -2246,8 +2355,8 @@ impl Render for ViewportView {
                                 }),
                             )
                             .into_any_element()
-                    }),
-            )
+                    })
+            })
     }
 }
 
@@ -3315,6 +3424,60 @@ mod tests {
                 "move {step} did not move the object's model matrix"
             );
         }
+    }
+
+    #[test]
+    fn each_plate_button_carries_qt_s_hint_including_the_reason_it_is_off() {
+        // Qt's `actions` list in `views/Viewport.qml` gives every button a `hint`, and the two
+        // states that change it are the lock and the last plate's bin. A hint is what makes an
+        // icon-only button legible, and "The last plate cannot be removed" is Qt's explanation
+        // rather than a silent grey (D95).
+        assert_eq!(PlateAction::Delete.hint(false, true), "Remove this plate");
+        assert_eq!(
+            PlateAction::Delete.hint(false, false),
+            "The last plate cannot be removed"
+        );
+        assert_eq!(
+            PlateAction::Orient.hint(false, true),
+            "Auto-orient the objects on this plate"
+        );
+        assert_eq!(
+            PlateAction::Arrange.hint(false, true),
+            "Arrange the objects on this plate"
+        );
+        assert_eq!(PlateAction::Lock.hint(false, true), "Lock this plate");
+        assert_eq!(PlateAction::Lock.hint(true, true), "Unlock this plate");
+        assert_eq!(
+            PlateAction::Menu.hint(false, true),
+            "Plate settings: rename, duplicate, clear"
+        );
+        assert_eq!(
+            PlateAction::Add.hint(false, true),
+            "Add a plate after this one"
+        );
+    }
+
+    #[test]
+    fn a_pinned_hint_is_keyed_by_its_own_plate() {
+        // Two plates draw two `+` buttons; the control channel's `hover add` pins the active
+        // plate's, and the id it is keyed by has to say which plate it means.
+        let (_dir, path) = write_corner_cube();
+        let (mut app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("the cube should load");
+        window.draw();
+        let plate = app.update_entity(&document, |document, _| document.plate_id());
+        let add = chrome_tip_id(plate, Some(PlateAction::Add));
+        assert!(add.ends_with("-add"), "{add}");
+        assert!(add.contains(&plate.get().to_string()), "{add}");
+        assert_ne!(add, chrome_tip_id(plate, None), "the name has its own hint");
+        window.update(|view, _window, cx| {
+            view.pin_tooltip(Some(PlateAction::Add), cx);
+        });
+        window.read(|view, _| {
+            assert_eq!(view.tooltip.hovered().as_deref(), Some(add.as_str()));
+        });
+        window.update(|view, _window, cx| view.clear_tooltip(cx));
+        window.read(|view, _| assert_eq!(view.tooltip.hovered(), None));
     }
 
     #[test]

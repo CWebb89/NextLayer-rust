@@ -12,7 +12,13 @@
 //! name is missing from the font, the word is drawn instead — that reads as a bug on
 //! screen, which is why every icon used here is checked on screen, not assumed.
 
-use gpui::{Div, InteractiveElement, ParentElement, Styled, div, prelude::FluentBuilder, px, rgb};
+use gpui::{
+    Context, Div, InteractiveElement, ParentElement, Styled, Window, div, prelude::FluentBuilder,
+    px, rgb,
+};
+
+use crate::theme::Palette;
+use crate::tooltip::{Place, Tooltip};
 
 /// The icon font, as the system spells it. Same family the Qt app uses.
 pub const ICON_FAMILY: &str = "Material Symbols Outlined";
@@ -42,21 +48,30 @@ pub fn icon(name: &str, size: f32, colour: u32) -> Div {
 /// A button in the floating rail over the viewport: a square glyph with the same hover
 /// and active treatment the Qt application's `ToolButton` has.
 ///
-/// `surface` and `accent` are the theme's fill colours; the glyph is drawn in `on_accent`
-/// when the button is active and in `text` otherwise.
-pub fn rail_button(
+/// The glyph is drawn in `on_primary` when the button is active and in the dim text colour
+/// otherwise. `hint` is what the Qt application would put on the button's `Tooltip` (D95): the
+/// rail is against the left edge of the window, so the hint hangs to its right.
+#[allow(clippy::too_many_arguments)]
+pub fn rail_button<T: 'static>(
     id: &str,
     name: &str,
+    hint: &str,
     active: bool,
-    surface: u32,
-    accent: u32,
-    on_accent: u32,
-    text: u32,
+    palette: &Palette,
+    tip: &Tooltip,
+    window: &Window,
+    cx: &Context<T>,
 ) -> impl gpui::IntoElement {
-    div()
+    let (surface, accent, on_accent, text) = (
+        palette.surface_high,
+        palette.primary,
+        palette.on_primary,
+        palette.text_dim,
+    );
+    let button = div()
         .id(id.to_string())
-        .w(px(34.0))
-        .h(px(34.0))
+        .w(px(RAIL_BUTTON))
+        .h(px(RAIL_BUTTON))
         .flex()
         .items_center()
         .justify_center()
@@ -70,8 +85,24 @@ pub fn rail_button(
                 button.bg(rgb(surface))
             }
         })
-        .child(icon(name, 20.0, if active { on_accent } else { text }))
+        .child(icon(name, 20.0, if active { on_accent } else { text }));
+    crate::tooltip::attach(
+        button,
+        &crate::tooltip::Hint {
+            id,
+            text: hint,
+            size: (RAIL_BUTTON, RAIL_BUTTON),
+            place: Place::right(),
+        },
+        palette,
+        tip,
+        window,
+        cx,
+    )
 }
+
+/// The rail button's square, in pixels.
+const RAIL_BUTTON: f32 = 34.0;
 
 /// Whether the icon font is installed, for the startup line.
 ///

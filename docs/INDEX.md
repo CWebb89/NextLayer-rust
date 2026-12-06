@@ -99,6 +99,7 @@ D91 | The buttons on the bed: what was wrong, and what a capture showed | 2693
 D92 | WP-04: the objects move on the GPU, and a drag frame is a matrix | 2726
 D93 | The buttons on the bed, again: the pictures are in the plane now | 2796
 D94 | The buttons' glyphs vanished when the camera turned, and the camera card is Qt's | 2866
+D95 | Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs | 2933
 
 ## `docs/ARCHITECTURE.md`
 
@@ -144,10 +145,10 @@ DEVELOPMENT:520 | Reading one setting without a pointer
 DEVELOPMENT:538 | Auto-orienting a part
 DEVELOPMENT:554 | Is a drag slow? Measure it, do not guess
 DEVELOPMENT:583 | The buttons on the bed
-DEVELOPMENT:607 | Turning the camera, and the chrome's hover
-DEVELOPMENT:627 | The keyboard, and the list of it
-DEVELOPMENT:648 | Selecting more than one object
-DEVELOPMENT:667 | Opening a menu without a pointer
+DEVELOPMENT:607 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:637 | The keyboard, and the list of it
+DEVELOPMENT:658 | Selecting more than one object
+DEVELOPMENT:677 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 

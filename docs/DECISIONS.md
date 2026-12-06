@@ -2929,3 +2929,129 @@ tooltip component at all, which is a gap wider than this panel. The hover fill d
 the plate is locked. The card is opaque where Qt's is 92% translucent. Reset here is "isometric, then
 frame" — Qt's `resetView` also resets pan and zoom to the plate fit, which has no separate control
 in this application yet.
+
+## D95 — Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs
+
+D94 made this load-bearing. The camera cluster is icon-only, the plate's furniture is a picture in
+the bed plane, and the rail is glyphs: after D94 a view's *name* existed nowhere on screen. Qt puts
+the name, the shortcut and — for a disabled control — the reason in a tooltip on every `ToolButton`.
+This application had no tooltip component at all.
+
+### What Qt does (read first, then mirrored)
+
+`~/dev/NextLayer/src/qt/qml/components/Tooltip.qml`, 93 lines:
+
+- **An `Item` in the window's overlay, not a popup window.** Qt's own comment says why: a popup
+  that sits over a control swallows the press meant for it, so hovering a settings row and then
+  clicking the field under the hint did nothing until the hint was dismissed. `enabled: false` and
+  `visible: false` by default, `z: 1e6`.
+- `delay: 450`, a `Timer` restarted whenever `shown` changes, and the label only revealed if
+  `shown && text.length > 0 && target !== null` when it fires.
+- The box: `width: min(320, label.implicitWidth + Metrics.md * 2)`, `height: label.implicitHeight +
+  Metrics.sm * 2`, radius `Metrics.radiusSmall` (8), fill `Colors.surfaceContainerHighest`, border
+  `Metrics.borderWidth` (1) in `Colors.edgeStrong`, text `Type.sizeCaption` (14 px) in
+  `Colors.textPrimary`, `wrapMode: Text.WordWrap`.
+- Placement: centred on the target, `y` = above it by `Metrics.sm` (6), clamped into the overlay by
+  `Metrics.xs` (4) on both axes, flipped below when there is no room above.
+- `components/ToolButton.qml` binds `shown: mouse.containsMouse && root.enabled && root.hint !== ""`
+  and carries the hint from the caller. `views/Viewport.qml` overrides the delay twice — 400 ms on
+  the plate's name, 500 ms on its bed buttons.
+
+### What this built
+
+`apps/nextlayer-desktop/src/tooltip.rs`, and **no popup anywhere**. GPUI's built-in `Div::tooltip`
+opens a managed popup view, which is the thing Qt's comment warns about, so this mirrors Qt instead:
+a plain painted `div` with no id, no listener and no `occlude`, which therefore registers no hitbox
+and lets a press through to the control underneath.
+
+- **The state is only `{id, shown}`**, one per entity, in an `Rc<RefCell<…>>` so the timer task can
+  set it without a borrow of the entity. `Shell` holds the window's (camera card and tool rail);
+  `ViewportView` holds the plate furniture's, because that is where the furniture is drawn.
+- `Tooltip::enter` starts Qt's 450 ms timer on `cx.background_executor()`; `reveal` only fires if
+  that control is still the hovered one. `left(id)` is the guard Qt gets for free from having one
+  `Tooltip` *per control*: one state for the whole window would lose the hint whenever GPUI reports
+  the new control's enter before the old one's leave.
+- **The box is a child of its own control**, absolutely placed against it. Qt does the same
+  arithmetic against the target's bounds; a child means there is no second copy of the layout to
+  drift, and `attach` therefore never touches the control's own placement (`absolute`, `flex_none`).
+  The text is measured with the same text system the atlas uses, `maxWidth` 320 with wrapping past
+  it, and the box's own two border pixels are paid for — without them "Top view (2)" broke after
+  "Top view", which is what the first capture showed.
+- **Clamping.** `Place` carries the room left, right and above the control *where layout knows it*
+  (`None` where it does not, rather than a guess). The plate chrome has all three from its
+  projection; the camera card knows its right side exactly (`Metrics::SPACING` + `px(6)` + its
+  border + every button to the right of this one, `CARD_ROW`); the rail hangs its hints to the
+  right, so it needs none. Measured before the clamp: the projection button's "Orthographic" box
+  ended at x ≈ 1947 in a 1902 px window (`hyprctl clients`) — 45 px past the edge.
+- **Wiring is three places, not thirty.** `icons::rail_button` (8 rail buttons, hints to the right),
+  `Shell::view_buttons` (8 camera-card buttons), and the plate-chrome hit areas in `viewport_view`
+  (6 buttons, the plate's name and — with several plates — its number badge). A one-plate window
+  carries 23 hints from those three places, and a hint is a value (`Hint { id, text, size, place }`)
+  that each control hands to `attach`.
+
+### The hints are Qt's strings, except the key in the bracket
+
+Qt writes `"Top view (2)"`, `"Fit plate (F)"`, `"Orthographic (O)"`, `"Reset view (R)"` — the key is
+part of the literal. This application answers `P` for the projection (Qt's `O` is OD-2, still the
+owner's call), `T` for the toolpath where Qt uses Space (OD-3), and has no reset key at all, so
+copying Qt's bracket would print a shortcut that does nothing — exactly what D88 exists to prevent.
+`keymap::hint(label, action)` therefore takes the bracket from the one key table. Everything else is
+Qt's wording verbatim, from `views/Viewport.qml`'s `actions` list and its `cameraBar`:
+"Remove this plate" / "The last plate cannot be removed", "Auto-orient the objects on this plate",
+"Arrange the objects on this plate", "Lock this plate" / "Unlock this plate", "Plate settings:
+rename, duplicate, clear", "Add a plate after this one", "Rename Plate 1" / "Switch to Plate 2", and
+the number badge's "Plate 1 — 1 object(s)" / "… — empty". The rail's eight carry Qt's own rail and
+strip hints where the action matches ("Move — drag the model on the bed, or centre it at X/Y",
+"Drop the object onto the bed", "Duplicate the selected object", "Delete the selected object").
+
+### Verification, because a pointer cannot be placed here
+
+`hyprctl dispatch 'hl.dsp.cursor.move({x=…,y=…})'` misses a 34 px button by 5–45 px (measured
+2026-12-06), so a tooltip cannot be raised by pointing at it. The control channel's `hover` verb —
+which already pinned the bed chrome's hover fill — now names any control and raises its hint through
+the *same* 450 ms timer a real hover starts:
+
+```fish
+tools/nl-cockpit cmd "hover view-fit"      # a camera-card button
+tools/nl-cockpit shot /tmp/before.png      # 0.15 s later: no hint
+tools/nl-cockpit shot /tmp/after.png       # 1 s later: "Fit plate (F)"
+tools/nl-cockpit cmd "hover add"           # a plate button: "Add a plate after this one"
+tools/nl-cockpit cmd "hover name"          # "Rename Plate 1"
+tools/nl-cockpit cmd "hover rail-move"     # the rail, hint to the right of the button
+tools/nl-cockpit cmd "hover delete"        # "The last plate cannot be removed"
+tools/nl-cockpit cmd "hover none"
+```
+
+`hover nope` answers with every name it knows. Captures from this session:
+`/tmp/screenshot-2026-12-06_tip-before-delay.png` (the camera card, no hint 150 ms after the
+command), `…_tip-after-delay.png` ("Fit plate (F)" above the fit button, right-clamped inside the
+window), `/tmp/tip-plate.png` ("The last plate cannot be removed" over the plate, left-clamped),
+`/tmp/tip-rail.png` ("Move — drag the model on the bed, or centre it at X/Y", wrapped to two lines
+at 320 px, level with the move button's top), `/tmp/tip-name.png` ("Rename Plate 1" above the
+plate's name), `/tmp/tip-add.png` ("Add a plate after this one" above the highlighted `+`).
+
+Seven new tests (`tooltip::tests::*`, `the_control_channel_puts_the_pointer_on_a_button_and_names_
+what_it_cannot`, `a_hint_names_this_application_s_own_keys`, `each_plate_button_carries_qt_s_hint_
+including_the_reason_it_is_off`, `a_pinned_hint_is_keyed_by_its_own_plate`) — gate **390 passed,
+8 skipped** (`tools/nl-build gate`), up from 383.
+
+### Still differs from Qt
+
+- **The delay is 450 ms everywhere.** Qt raises the plate's name at 400 ms and its bed buttons at
+  500 ms (`views/Viewport.qml`). One constant here, and it is the component's own default.
+- **A clamped hint is clamped only where the room is known.** Qt clamps into the window overlay on
+  every target; the rail's very long hint (320 px wide, hanging right from the window's left edge)
+  is inside the window by luck of the sidebar's width, and would be clipped by the viewport's
+  `overflow_hidden` rather than slid left if the viewport were narrow. The camera card's left side
+  is not clamped for the same reason (`Place::room_left` is `None` there).
+- **A wrapped hint's height is estimated** (lines = measured width ÷ available) and is used only to
+  decide whether to flip a hint below its control. Qt measures the wrapped text.
+- **Qt's `Tooltip` is also hung on the settings rows** — every row control there. This application's
+  settings rows carry visible labels, so only the icon-only controls (rail, camera card, plate
+  furniture) have hints. The plate toolbar and the menus have none either.
+- **A disabled control's hint explains why** in Qt ("The last plate cannot be removed"); here that
+  is the case for the plate's bin, but a rail button that cannot act is not drawn at all
+  (`when(has_objects)`), so it has no hint to show.
+- Out of scope and still open, as recorded here rather than folded in: the `danger` hover (Qt's bin
+  turns `error` red under the pointer), the `filled` lock glyph while a plate is locked, a second
+  atlas rasterisation size, and the tool rail proper (9e).

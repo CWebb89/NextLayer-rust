@@ -47,6 +47,27 @@ use crate::viewport_view::{PlateAction, ViewportEvent, ViewportView};
 use menus::{SplitMenu, chevron_pressed};
 use plate_toolbar::plate_list_rows;
 
+/// The window's own controls that carry a hint, by the element id they are drawn with: the camera
+/// card (D94) and the tool rail. The plate's furniture is the viewport's and is named by its icon.
+const WINDOW_TIPS: [&str; 16] = [
+    "view-iso",
+    "view-top",
+    "view-front",
+    "view-left",
+    "view-right",
+    "view-reset",
+    "view-fit",
+    "view-projection",
+    "rail-move",
+    "rail-bed",
+    "rail-orient",
+    "rail-arrange",
+    "rail-copy",
+    "rail-delete",
+    "rail-fit",
+    "rail-preview",
+];
+
 /// Which of the layer slider's two handles a press is moving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SliderHandle {
@@ -131,6 +152,9 @@ pub struct Shell {
     moves_drag: Option<SliderHandle>,
     /// Whether the preview's G-code window is folded away (D78).
     gcode_collapsed: bool,
+    /// Which of the window's own controls has its hint up (D95): the camera card and the tool
+    /// rail. The plate's furniture is drawn by the viewport, which keeps its own.
+    tooltip: crate::tooltip::Tooltip,
     /// The text control channel, when one was asked for.
     control: Option<ControlServer>,
     /// Whether the polling loop for the control channel has been started.
@@ -278,6 +302,7 @@ impl Shell {
             shortcuts_release_focus: false,
             shortcuts_focus: cx.focus_handle(),
             shortcuts_scroll: gpui::ScrollHandle::new(),
+            tooltip: crate::tooltip::Tooltip::new(),
             control: None,
             control_polling: false,
             tool_move: false,
@@ -287,6 +312,58 @@ impl Shell {
             pending_overrides: Vec::new(),
             pending_slice: slice_on_start,
         }
+    }
+
+    /// `hover <control>`: the pointer's fill and the hint, without a pointer.
+    ///
+    /// Nothing on this machine can inject pointer input, and `hyprctl dispatch
+    /// cursor.move` misses a 34 px button by 5–45 px (measured 2026-12-06), so a control's hover
+    /// state — its fill *and* its 450 ms hint — is driven through this channel the way `menu` and
+    /// `search` are (D94, D95). The hint appears through the same timer a real hover starts, so a
+    /// capture before 450 ms shows nothing and one after shows the hint: the delay is photographed,
+    /// not asserted.
+    fn hover_control(&mut self, name: &str, cx: &mut Context<Self>) -> String {
+        let plate = self.document.read(cx).plate_id();
+        if name.eq_ignore_ascii_case("none") {
+            self.viewport.update(cx, |viewport, cx| {
+                viewport.set_hovered_chrome(plate, None, cx)
+            });
+            self.viewport
+                .update(cx, |viewport, cx| viewport.clear_tooltip(cx));
+            if self.tooltip.leave() {
+                cx.notify();
+            }
+            return "ok hovering nothing".to_owned();
+        }
+        // Qt's own name for a plate button is its icon: `hover add` is the plate's `+`.
+        if let Some(action) = PlateAction::ALL
+            .into_iter()
+            .find(|action| action.icon(false).eq_ignore_ascii_case(name))
+        {
+            self.viewport.update(cx, |viewport, cx| {
+                viewport.set_hovered_chrome(plate, Some(action), cx);
+                viewport.pin_tooltip(Some(action), cx);
+            });
+            return format!("ok hovering {}", action.icon(false));
+        }
+        // The window's own furniture: the camera card and the tool rail.
+        if let Some(id) = WINDOW_TIPS.iter().find(|id| id.eq_ignore_ascii_case(name)) {
+            self.tooltip.enter(id, cx);
+            return format!("ok hovering {id}");
+        }
+        if name.eq_ignore_ascii_case("name") {
+            // The active plate's own name: Qt renames on the active plate, switches on any other.
+            self.viewport
+                .update(cx, |viewport, cx| viewport.pin_tooltip(None, cx));
+            return "ok hovering name".to_owned();
+        }
+        let mut names: Vec<&str> = PlateAction::ALL
+            .iter()
+            .map(|action| action.icon(false))
+            .collect();
+        names.extend(WINDOW_TIPS);
+        names.push("name");
+        format!("no button '{name}' (try {})", names.join(", "))
     }
 
     /// Kept for the command line's `--settings`: the sidebar is part of the workspace now, so
@@ -1147,9 +1224,9 @@ impl Render for Shell {
                             // the tool rail down the left edge, the object card bottom-left,
                             // the view buttons bottom-right.
                             .child(self.plate_toolbar(cx))
-                            .child(self.tool_rail(cx))
+                            .child(self.tool_rail(window, cx))
                             .child(self.object_card(cx))
-                            .child(self.view_buttons(cx))
+                            .child(self.view_buttons(window, cx))
                             .child(self.status_toast(cx))
                             .when(self.preview.read(cx).show(), |area| {
                                 area.child(self.preview_layer_slider(cx))
@@ -1448,30 +1525,7 @@ impl Shell {
                     .update(cx, |viewport, cx| viewport.orbit_by(dx, dy, cx));
                 format!("ok orbited {dx} {dy}")
             }
-            Command::Hover(name) => {
-                let action = if name.eq_ignore_ascii_case("none") {
-                    None
-                } else {
-                    PlateAction::ALL
-                        .into_iter()
-                        .find(|action| action.icon(false).eq_ignore_ascii_case(&name))
-                };
-                if action.is_none() && !name.eq_ignore_ascii_case("none") {
-                    let names: Vec<&str> = PlateAction::ALL
-                        .iter()
-                        .map(|action| action.icon(false))
-                        .collect();
-                    return format!("no button '{name}' (try {})", names.join(", "));
-                }
-                let plate = self.document.read(cx).plate_id();
-                self.viewport.update(cx, |viewport, cx| {
-                    viewport.set_hovered_chrome(plate, action, cx)
-                });
-                match action {
-                    Some(action) => format!("ok hovering {}", action.icon(false)),
-                    None => "ok hovering nothing".to_owned(),
-                }
-            }
+            Command::Hover(name) => self.hover_control(&name, cx),
             Command::View(name) => {
                 let Some(preset) = ViewPreset::ALL
                     .into_iter()
@@ -2835,6 +2889,59 @@ mod tests {
             );
             assert!(shell.execute(Command::Help, cx).contains("slice"));
         });
+    }
+
+    #[test]
+    fn the_control_channel_puts_the_pointer_on_a_button_and_names_what_it_cannot() {
+        // No pointer can be placed on a 34 px button here (`cursor.move` misses by 5–45 px), so
+        // the hint is driven the way the hover fill is. What is asserted is the part a capture
+        // cannot show: *which* control the state is keyed by, and that a name that matches nothing
+        // is refused with the list instead of silently doing nothing (D95).
+        let (mut _app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::Hover("view-top".to_owned()), cx),
+                "ok hovering view-top"
+            );
+            assert_eq!(shell.tooltip.hovered().as_deref(), Some("view-top"));
+            assert_eq!(
+                shell.execute(Command::Hover("rail-delete".to_owned()), cx),
+                "ok hovering rail-delete"
+            );
+            assert_eq!(shell.tooltip.hovered().as_deref(), Some("rail-delete"));
+            assert_eq!(
+                shell.execute(Command::Hover("none".to_owned()), cx),
+                "ok hovering nothing"
+            );
+            assert_eq!(shell.tooltip.hovered(), None);
+            let refused = shell.execute(Command::Hover("nope".to_owned()), cx);
+            assert!(refused.starts_with("no button 'nope'"), "{refused}");
+            assert!(refused.contains("view-projection"), "{refused}");
+            assert!(refused.contains("rail-move"), "{refused}");
+        });
+    }
+
+    #[test]
+    fn a_hint_names_this_application_s_own_keys() {
+        // Qt's strings say `Orthographic (O)` and `Reset view (R)`. This application answers `P`
+        // for the projection and has no key for a reset (OD-2), so the hint takes its bracket from
+        // the key table: a hint that names a dead key is the thing D88 exists to prevent (D95).
+        assert_eq!(keymap::hint("Isometric", Action::View(1)), "Isometric (1)");
+        assert_eq!(keymap::hint("Top view", Action::View(2)), "Top view (2)");
+        assert_eq!(
+            keymap::hint("Right view", Action::View(7)),
+            "Right view (7)"
+        );
+        assert_eq!(keymap::hint("Fit plate", Action::Frame), "Fit plate (F)");
+        assert_eq!(
+            keymap::hint("Orthographic", Action::Projection),
+            "Orthographic (P)",
+            "the projection key is P here, not Qt's O"
+        );
+        assert_eq!(
+            keymap::hint("Show or hide the toolpath", Action::Preview),
+            "Show or hide the toolpath (T)"
+        );
     }
 
     #[test]
