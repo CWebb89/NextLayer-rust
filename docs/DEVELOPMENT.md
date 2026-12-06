@@ -551,6 +551,27 @@ failure, it is why pressing the button does not add an empty undo step. The scor
 overhang area (faces pointing down past 45°, minus the one it stands on), then the height;
 `DECISIONS.md` D62 says why height alone is the wrong rule.
 
+## Is a drag slow? Measure it, do not guess
+
+A drag rebuilds the whole scene on every mouse move, so the cost is in `Scene::push_mesh` — one
+CPU transform per vertex — not in the window.
+
+```fish
+# the per-vertex loop on the owner's fixture: dev build, then release
+cargo test -p nextlayer-render -- one_benchy --ignored --nocapture
+cargo test -p nextlayer-render --release -- one_benchy --ignored --nocapture
+
+# the frame the renderer is handed, all of it: the stage, the plate's furniture and the model
+NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
+    cargo test -p nextlayer-desktop -- benchy_scene_build --ignored --nocapture
+```
+
+`push_mesh` was 62.0 ms in a `dev` build and 7.6 ms in `--release` — the difference was
+`opt-level`, because `[profile.dev.package."*"]` covers dependencies and not this workspace's own
+libraries. `D90` names the two crates that are now optimised in a dev build too. If a drag gets slow
+again, run the two commands above before changing anything: the number says whether it is the
+transform, the upload, or the window.
+
 ## The keyboard, and the list of it
 
 Every shortcut the application has is one row in `apps/nextlayer-desktop/src/keymap.rs`. The

@@ -30,6 +30,20 @@ license = "AGPL-3.0-or-later"
 [profile.dev.package."*"]
 opt-level = 3
 
+# This application's own libraries, optimised in a `dev` build as well.
+#
+# The two loops that matter are both here: `nextlayer-render::Scene::push_mesh` transforms
+# every vertex of every object on the CPU, and the toolpath builder writes a bead per move.
+# Both run once per mouse move while a model is dragged. Measured with
+# `cargo test -p nextlayer-render -- one_benchy --ignored --nocapture`: 62.0 ms for the
+# Benchy's 677,118 vertices at opt-level 0, 7.6 ms with `--release`. The application crate
+# itself stays at opt-level 0 — it is the one being edited, and it is not where the loops are.
+[profile.dev.package.nextlayer-render]
+opt-level = 3
+
+[profile.dev.package.nextlayer-core]
+opt-level = 3
+
 [workspace.dependencies]
 # 3D maths. Chosen over hand-rolled matrices because camera bugs are expensive
 # to find and glam is the de facto standard in the wgpu ecosystem.

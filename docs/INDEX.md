@@ -94,6 +94,8 @@ D86 | The shell is a directory, and one file draws one region | 2515
 D87 | A selection holds several objects, and one edit is one undo step | 2549
 D88 | One table of shortcuts, and the window drawn from it | 2591
 D89 | Both dispatchers read the one table | 2639
+D90 | A drag frame: measured, and cheaper | 2662
+D91 | The buttons on the bed: what was wrong, and what a capture showed | 2693
 
 ## `docs/ARCHITECTURE.md`
 
@@ -137,9 +139,10 @@ DEVELOPMENT:482 | The plate's artwork (a bed picture)
 DEVELOPMENT:505 | Stepping a number
 DEVELOPMENT:520 | Reading one setting without a pointer
 DEVELOPMENT:538 | Auto-orienting a part
-DEVELOPMENT:554 | The keyboard, and the list of it
-DEVELOPMENT:575 | Selecting more than one object
-DEVELOPMENT:594 | Opening a menu without a pointer
+DEVELOPMENT:554 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:575 | The keyboard, and the list of it
+DEVELOPMENT:596 | Selecting more than one object
+DEVELOPMENT:615 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 

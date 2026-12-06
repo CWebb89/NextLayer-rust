@@ -2658,3 +2658,67 @@ the first place. This closes it.
 **Verified.** `cargo test --workspace` — 365 passed, 6 ignored (364 before; one new test, the
 disjointness check). No capture: nothing about the window's look changed, and the `?` window's
 rows are the same rows it drew before.
+
+## D90 — A drag frame: measured, and cheaper
+
+The owner reported that dragging a model is slow, twice. This is what was actually running.
+
+- **The measurement.** `nextlayer-render::Scene::push_mesh` transforms every vertex of every
+  object on the CPU, and a drag sets `scene_dirty` on every mouse move, so it ran at pointer rate.
+  `cargo test -p nextlayer-render -- one_benchy --ignored --nocapture` prints **62.0 ms** for the
+  Benchy's 677,118 vertices (28 MiB) in a `dev` build; the same test with `--release` prints
+  **7.6 ms**. The difference was not the scene: it was `opt-level`.
+- **`[profile.dev.package."*"] opt-level = 3` does not cover this workspace's own members.** It
+  covers dependencies, so HFW was optimised (D47) while `nextlayer-render` and `nextlayer-core` —
+  where the per-vertex loop lives — were compiled at zero. They are now named explicitly, and only
+  they: the application crate stays at `opt-level = 0`, because it is the crate being edited.
+  After the change the same dev-build test prints **7.3 ms**, and the whole frame —
+  `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl cargo test -p nextlayer-desktop --
+  benchy_scene_build --ignored --nocapture` — prints **best 7.5 ms, mean 8.2 ms**.
+- **The buffers are reused instead of rebuilt.** `Renderer::upload_scene` used to create three
+  fresh wgpu buffers per frame — 28 MiB for the Benchy, 43 MiB more once a toolpath is in — and a
+  drag did that at pointer rate, so the driver was allocating and freeing tens of megabytes per
+  mouse move. `VertexBuffer` keeps the buffer and writes into it, growing to the next power of two
+  only when the geometry outgrows it.
+- **Not measured here: the upload half.** Tests have no GPU device, so what the reuse buys is
+  stated as a mechanism, not a number. The number to watch is the felt one, and the owner is the
+  instrument for that.
+
+**Still open — this is the real fix, not this one.** WP-04: transform on the GPU. The 7.5 ms that
+remain are the CPU transform of the whole model plus the 28 MiB write per frame; a persistent
+per-object vertex buffer and a model matrix in a uniform drops the drag frame to updating a few
+hundred bytes. That is a renderer change (shader, pipeline layout, per-object draws) and it is the
+next thing in this area, not a footnote.
+
+## D91 — The buttons on the bed: what was wrong, and what a capture showed
+
+The owner's report: the icons on the bed "look completely broken and don't function like
+NextLayer's". Looked at with `nl-cockpit shot --crop`: three separate faults, all in the chrome
+`D83` landed.
+
+- **The glyph was half the size of the button it sat on.** The scene quad is `16 * iconScale` mm —
+  28 mm on a 350 mm bed, Qt's own factor — but the overlay that draws the glyph re-derived its
+  size as a hard-coded 16 mm. The glyphs were floating in the middle of buttons twice their size.
+  `Chrome` now carries the rectangle it was given in millimetres, and the glyph is drawn at exactly
+  that size through the same projection.
+- **The buttons were painted as pale pills.** The fill was the bed's own colour lifted 10% toward
+  white. Qt fills a button `surfaceContainerHighest` at 82% with a border, at a 16-of-100 corner
+  radius; that is what it is now, and the buttons read as buttons instead of blobs.
+- **Every glyph was in the accent colour.** Qt paints an icon `textPrimary` and only the lock,
+  while it is locked, in `accent`. Six salmon glyphs read as six selected things.
+- **The plate's name was in the middle of the back edge.** Qt's `nameLeft` is the plate's left
+  corner plus the gap, running rightwards; ours was centred.
+- A plate seen from far enough away now drops its chrome below 8 px, as Qt drops a decal that is not
+  worth drawing, instead of drawing a smear.
+
+**Still differs.** Qt maps its chrome into the bed plane *as a decal* — a texture on a quad with a
+projective matrix — so the icons foreshorten with the bed. A GPUI `div` cannot take a projective
+transform, so these are upright glyphs over scene-drawn quads at the same rectangle: right place,
+right size, right colour, not the same perspective. And the column's exact order and orientation
+have not been checked against Qt's own reference frames, because producing them needs the Qt
+application built (`QT-PARITY-SPEC.md` "How to produce the reference frames"), which is not set up
+on this machine. That check is the next thing for this surface, before any more tweaking.
+
+**Verified.** `nl-cockpit shot /tmp/bed-after3.png` at 1595x1022: six dark rounded buttons with
+light glyphs in a column beside the plate, `Plate 1` in accent on its strip at the corner; the
+before frame is `/tmp/bed-now.png`. Gate: 365 passed, 8 skipped.

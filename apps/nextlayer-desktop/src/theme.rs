@@ -242,6 +242,11 @@ impl Palette {
     }
 
     /// The dim text colour as components, for a caller mixing in linear space.
+    /// `surfaceContainerHighest` as shader floats: the fill Qt gives a button lying on the bed.
+    pub fn surface_container_highlight(&self) -> [f32; 3] {
+        rgb_components(self.surface_high)
+    }
+
     pub fn text_dim_components(&self) -> [f32; 3] {
         rgb_components(self.text_dim)
     }

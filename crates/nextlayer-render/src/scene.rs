@@ -854,6 +854,56 @@ pub fn cube(center: [f32; 3], size: f32, color: [f32; 3]) -> Vec<MeshVertex> {
 }
 
 #[cfg(test)]
+mod perf_tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// What one rebuild of the model geometry costs on the CPU, on the owner's fixture.
+    ///
+    /// The Benchy is 225,706 triangles, i.e. 677,118 vertices at 3 per triangle. Every mouse
+    /// move of a drag rebuilds all of them here and then uploads the whole buffer, so this is
+    /// the floor under a drag's frame time (F-09, WP-04). Run it with:
+    ///
+    /// ```text
+    /// cargo test -p nextlayer-render --release -- one_benchy's_worth_of_vertices --ignored --nocapture
+    /// ```
+    #[test]
+    #[ignore = "timing: run with --release --ignored --nocapture"]
+    fn one_benchy_s_worth_of_vertices_is_transformed_per_drag_frame() {
+        let vertices = 677_118;
+        let positions: Vec<[f32; 3]> = (0..vertices)
+            .map(|index| {
+                let x = (index % 200) as f32 * 0.3;
+                let y = (index % 173) as f32 * 0.4;
+                [x, y, 10.0]
+            })
+            .collect();
+        let normals: Vec<[f32; 3]> = vec![[0.0, 0.0, 1.0]; vertices];
+        let transform = Mat4::from_rotation_translation(
+            glam::Quat::from_rotation_y(0.3),
+            glam::Vec3::new(12.0, 7.0, 0.0),
+        );
+
+        let mut best = f64::MAX;
+        for _ in 0..5 {
+            let start = Instant::now();
+            let mut scene = Scene::stage_with(350.0, 350.0, StageColors::DARK);
+            scene.push_mesh(&positions, &normals, &transform, [0.8, 0.6, 0.5]);
+            let elapsed = start.elapsed().as_secs_f64();
+            assert!(scene.mesh.len() >= vertices, "the stage comes first");
+            best = best.min(elapsed);
+        }
+        let bytes = vertices * std::mem::size_of::<MeshVertex>();
+        println!(
+            "push_mesh: {:.1} ms for {} vertices ({} MiB) — the CPU half of one drag frame",
+            best * 1000.0,
+            vertices,
+            bytes / (1024 * 1024)
+        );
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec3;

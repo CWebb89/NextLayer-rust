@@ -49,11 +49,11 @@ pub struct Renderer {
     /// Bind group 1: the plate's artwork, or a 1x1 white image when there is none.
     texture_layout: wgpu::BindGroupLayout,
     texture_bind_group: wgpu::BindGroup,
-    mesh_buffer: wgpu::Buffer,
+    mesh_buffer: VertexBuffer,
     mesh_vertices: u32,
-    line_buffer: wgpu::Buffer,
+    line_buffer: VertexBuffer,
     line_vertices: u32,
-    overlay_buffer: wgpu::Buffer,
+    overlay_buffer: VertexBuffer,
     overlay_vertices: u32,
     depth: Option<DepthTarget>,
     colour: Option<MsaaTarget>,
@@ -334,9 +334,12 @@ impl Renderer {
             cache: None,
         });
 
-        let mesh_buffer = vertex_buffer(device, "nextlayer mesh vertices", &scene.mesh);
-        let line_buffer = vertex_buffer(device, "nextlayer line vertices", &scene.lines);
-        let overlay_buffer = vertex_buffer(device, "nextlayer overlay vertices", &scene.overlay);
+        let mut mesh_buffer = VertexBuffer::empty(device, "nextlayer mesh vertices");
+        let mut line_buffer = VertexBuffer::empty(device, "nextlayer line vertices");
+        let mut overlay_buffer = VertexBuffer::empty(device, "nextlayer overlay vertices");
+        mesh_buffer.upload(device, queue, &scene.mesh);
+        line_buffer.upload(device, queue, &scene.lines);
+        overlay_buffer.upload(device, queue, &scene.overlay);
 
         Self {
             mesh_pipeline,
@@ -371,12 +374,12 @@ impl Renderer {
     ///
     /// Loading a model or changing the selection calls this instead of rebuilding
     /// the whole renderer, which would recompile both shader pipelines.
-    pub fn upload_scene(&mut self, device: &wgpu::Device, scene: &Scene) {
-        self.mesh_buffer = vertex_buffer(device, "nextlayer mesh vertices", &scene.mesh);
+    pub fn upload_scene(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
+        self.mesh_buffer.upload(device, queue, &scene.mesh);
         self.mesh_vertices = scene.mesh.len() as u32;
-        self.line_buffer = vertex_buffer(device, "nextlayer line vertices", &scene.lines);
+        self.line_buffer.upload(device, queue, &scene.lines);
         self.line_vertices = scene.lines.len() as u32;
-        self.overlay_buffer = vertex_buffer(device, "nextlayer overlay vertices", &scene.overlay);
+        self.overlay_buffer.upload(device, queue, &scene.overlay);
         self.overlay_vertices = scene.overlay.len() as u32;
     }
 
@@ -467,14 +470,14 @@ impl Renderer {
                 pass.set_pipeline(&self.mesh_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.texture_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.mesh_buffer.slice(..));
+                pass.set_vertex_buffer(0, self.mesh_buffer.buffer.slice(..));
                 pass.draw(0..self.mesh_vertices, 0..1);
             }
 
             if self.line_vertices > 0 {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_vertex_buffer(0, self.line_buffer.slice(..));
+                pass.set_vertex_buffer(0, self.line_buffer.buffer.slice(..));
                 pass.draw(0..self.line_vertices, 0..1);
             }
 
@@ -482,7 +485,7 @@ impl Renderer {
             if self.overlay_vertices > 0 {
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_vertex_buffer(0, self.overlay_buffer.slice(..));
+                pass.set_vertex_buffer(0, self.overlay_buffer.buffer.slice(..));
                 pass.draw(0..self.overlay_vertices, 0..1);
             }
         }
@@ -617,20 +620,50 @@ fn plate_bind_group(
 
 /// Uploads vertices, tolerating an empty list (wgpu rejects a zero-sized buffer, and
 /// the scene legitimately has no mesh before a model is loaded).
-fn vertex_buffer<T: Pod>(device: &wgpu::Device, label: &str, vertices: &[T]) -> wgpu::Buffer {
-    if vertices.is_empty() {
-        return device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: std::mem::size_of::<T>() as u64,
-            usage: wgpu::BufferUsages::VERTEX,
-            mapped_at_creation: false,
-        });
+/// One vertex buffer, kept between frames and written into.
+///
+/// A drag rebuilds the geometry on every mouse move, and creating a 28 MiB buffer per frame
+/// (the Benchy's 677,118 vertices at 44 bytes) made the driver allocate and free that much
+/// memory at pointer rate. The buffer now grows only when the geometry does, and an ordinary
+/// frame is one `write_buffer` into memory that is already there.
+struct VertexBuffer {
+    buffer: wgpu::Buffer,
+    /// Bytes this buffer can hold without being replaced.
+    capacity: u64,
+}
+
+impl VertexBuffer {
+    fn empty(device: &wgpu::Device, label: &'static str) -> Self {
+        Self {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: 4,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            capacity: 0,
+        }
     }
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(label),
-        contents: bytemuck::cast_slice(vertices),
-        usage: wgpu::BufferUsages::VERTEX,
-    })
+
+    /// Makes the buffer hold `vertices`, growing it only when it no longer fits.
+    fn upload<T: Pod>(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, vertices: &[T]) {
+        let bytes = std::mem::size_of_val(vertices) as u64;
+        if bytes > self.capacity {
+            // Grow to the next power of two so a slowly growing scene does not reallocate on
+            // every frame: the plate's furniture and the toolpath both arrive in steps.
+            let wanted = bytes.next_power_of_two().max(4);
+            self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("nextlayer vertices"),
+                size: wanted,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.capacity = wanted;
+        }
+        if !vertices.is_empty() {
+            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(vertices));
+        }
+    }
 }
 
 #[cfg(test)]

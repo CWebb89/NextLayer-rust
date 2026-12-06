@@ -210,14 +210,11 @@ impl ChromeMetrics {
         // is the same estimate without a text layout in the render path.
         let aspect = (name.chars().count() as f32 * 0.55).clamp(1.2, 6.0);
         let width = self.name_height * aspect * 1.3;
+        // Qt's `nameLeft` is the plate's own left corner plus the gap, running rightwards: a
+        // caption on the plate, with the space to its right free for the button column.
         let centre = [
-            origin.0 + bed.width_mm * 0.5,
+            origin.0 + self.gap_left + width * 0.5,
             origin.1 + bed.depth_mm + self.gap_top + self.name_height * 0.5,
-        ];
-        // Left-aligned at the plate's left corner: Qt's name starts there and runs right.
-        let centre = [
-            centre[0] - bed.width_mm * 0.5 + self.gap_left + width * 0.5,
-            centre[1],
         ];
         (centre, [width, self.name_height])
     }
@@ -266,6 +263,11 @@ struct Chrome {
     /// The text, for the name and the number.
     label: Option<String>,
     spot: ChromeSpot,
+    /// The rectangle this item is drawn at, in plate millimetres: the scene quad's size, so the
+    /// glyph on top of it is the quad's size too. It used to be re-derived as 16 mm or 9 mm,
+    /// which is the *unscaled* figure — on a 350 mm bed Qt's factor makes an icon 28 mm, and the
+    /// glyphs came out half the size of the buttons they sat on (D91).
+    size_mm: [f32; 2],
     active: bool,
     enabled: bool,
     locked: bool,
@@ -281,10 +283,6 @@ enum Drag {
 /// How far the chrome on a plate sits above its face: Qt's `decalLift`, in millimetres. The
 /// bed's own face and the grid are coplanar with it otherwise.
 const CHROME_LIFT_MM: f32 = 0.25;
-
-/// How much lighter the chrome is than the bed's own face, so a button reads as something on
-/// the plate rather than a hole in it.
-const CHROME_LIFT: f32 = 0.10;
 
 /// What the pointer grabbed when the left button went down.
 enum DragSource {
@@ -728,9 +726,11 @@ impl ViewportView {
         // more than one plate) the number. Drawn as quads in the scene, as Qt draws its
         // `BedQuad`s, so the model can hide them rather than the other way round (D83).
         let chrome = ChromeMetrics::for_bed(bed);
-        // The buttons are the bed's own colour, lifted: a flat white plate over a dark bed
-        // read as five holes cut in the surface, which a capture showed.
-        let chrome_fill = blend(stage.plate, [1.0, 1.0, 1.0], CHROME_LIFT);
+        let palette = Theme::current(cx).palette;
+        // Qt paints each button `surfaceContainerHighest` at 82% over the plate and rounds it to
+        // 16 of its 100 units (D91). Lifting the bed's own colour instead made a pale pill that
+        // read as a hole with a blob in it, which is what the owner saw on the bed.
+        let chrome_fill = blend(stage.plate, palette.surface_container_highlight(), 0.82);
         // Qt's chrome is `visible: root.mode !== "preview"`: in preview the plate is the
         // subject and the buttons would be furniture over the print.
         let furniture = !self.preview.read(cx).show();
@@ -751,7 +751,7 @@ impl ViewportView {
                     scene.push_plane_rect(
                         centre,
                         size,
-                        size[0] * 0.22,
+                        size[0] * 0.16,
                         CHROME_LIFT_MM,
                         chrome_fill,
                     );
@@ -867,6 +867,7 @@ impl ViewportView {
                     action: None,
                     label: Some(plate.name().to_owned()),
                     spot,
+                    size_mm: size,
                     active,
                     enabled: true,
                     locked: plate.locked(),
@@ -880,6 +881,7 @@ impl ViewportView {
                         action: Some(action),
                         label: None,
                         spot,
+                        size_mm: size,
                         active,
                         enabled: action.enabled(plates),
                         locked: plate.locked(),
@@ -899,6 +901,7 @@ impl ViewportView {
                         action: None,
                         label: Some(format!("{}", index + 1)),
                         spot,
+                        size_mm: size,
                         active,
                         enabled: true,
                         locked: plate.locked(),
@@ -1010,7 +1013,7 @@ impl ViewportView {
             let artwork = self.plate_texture.clone();
             match self.renderer.as_mut() {
                 Some(renderer) if renderer.color_format() == format => {
-                    renderer.upload_scene(context.device(), &scene);
+                    renderer.upload_scene(context.device(), context.queue(), &scene);
                     renderer.set_plate_texture(
                         context.device(),
                         context.queue(),
@@ -1802,15 +1805,17 @@ impl Render for ViewportView {
                         let action = chrome.action;
                         let label = chrome.label.clone();
                         // The button's own square is drawn in the scene; this is its glyph
-                        // and its hit area, in the plate's own scale.
-                        let size = chrome.spot.pixels_per_mm
-                            * if action.is_some() {
-                                // 16 mm at the plate's own factor: the scene quad's size.
-                                16.0
-                            } else {
-                                9.0
-                            };
-                        let side = size.max(12.0);
+                        // and its hit area, at the size the scene drew it: the same
+                        // millimetres, through the same projection (D91).
+                        let width = chrome.spot.pixels_per_mm * chrome.size_mm[0];
+                        let height = chrome.spot.pixels_per_mm * chrome.size_mm[1];
+                        // A plate seen from far away is a few pixels of chrome: Qt drops a
+                        // decal that is not worth drawing, and a 2 px glyph is not a control.
+                        if height < 8.0 {
+                            // Same concrete type as the branch below, so the closure can yield
+                            // one or the other.
+                            return div().into_any_element();
+                        }
                         let text = match (&label, action) {
                             (Some(text), None) => text.clone(),
                             (None, Some(action)) => action.icon(chrome.locked).to_string(),
@@ -1821,32 +1826,38 @@ impl Render for ViewportView {
                                 format!("plate-chrome-{index}").into(),
                             ))
                             .absolute()
-                            .left(px(chrome.spot.x - side * 0.5))
-                            .top(px(chrome.spot.y - side * 0.5))
-                            .w(px(side))
-                            .h(px(side))
+                            .left(px(chrome.spot.x - width * 0.5))
+                            .top(px(chrome.spot.y - height * 0.5))
+                            .w(px(width))
+                            .h(px(height))
                             .flex()
-                            .when(action.is_none(), |item| {
-                                // The name runs rightwards from its own left corner: a
-                                // centred box would put half of it over the bed.
-                                item.w(px(side * 6.0))
-                            })
                             .items_center()
-                            .when(action.is_some(), |item| {
-                                item.rounded(px(side * 0.22)).justify_center()
-                            })
+                            .when(action.is_some(), |item| item.justify_center())
                             .when(action.is_none(), |item| item.justify_start())
                             .text_size(px(if action.is_some() {
-                                side * 0.62
+                                height * 0.7
                             } else {
-                                side * 0.72
+                                height * 0.8
                             }))
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(if chrome.active {
-                                palette.primary
-                            } else {
-                                palette.text_dim
-                            }))
+                            // The plate's own name is the accent while it is the active plate;
+                            // the icon hides behind the label branch below.
+                            // Qt paints an icon `textPrimary` and only the lock, while it is
+                            // locked, in `accent` (D91). Every glyph in the accent colour made
+                            // six buttons look like one highlighted control.
+                            .text_color(
+                                if (action.is_none() && chrome.active)
+                                    || (action == Some(PlateAction::Lock) && chrome.locked)
+                                {
+                                    // The active plate's name, and the lock while it is locked:
+                                    // the two things Qt draws in `accent`.
+                                    rgb(palette.primary)
+                                } else if chrome.enabled {
+                                    rgb(palette.text)
+                                } else {
+                                    rgb(palette.text_muted)
+                                },
+                            )
                             .when(action.is_some(), |item| {
                                 item.font_family(crate::icons::ICON_FAMILY)
                                     .when(!chrome.enabled, |item| item.opacity(0.4))
@@ -1869,6 +1880,7 @@ impl Render for ViewportView {
                                     cx.stop_propagation();
                                 }),
                             )
+                            .into_any_element()
                     }),
             )
     }
@@ -2397,6 +2409,45 @@ mod tests {
             window.read(|_, cx| document.read(cx).objects().len()),
             2,
             "one press should bring both objects back"
+        );
+    }
+
+    // ---- the cost of a drag frame ----
+
+    /// What one drag frame costs to *build*: the scene the renderer is handed.
+    ///
+    /// A drag sets `scene_dirty` on every mouse move, so this runs at pointer rate. It was the
+    /// measurement behind D90 — `push_mesh` transforms every vertex of every object on the CPU,
+    /// which a `dev` build at opt-level 0 did at 62 ms for the Benchy's 677,118 vertices.
+    ///
+    /// Run it with
+    /// `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl cargo test -p nextlayer-desktop --
+    ///  benchy_scene_build --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing: needs NEXTLAYER_DIAG_MODEL and --ignored --nocapture"]
+    fn benchy_scene_build() {
+        let path = std::env::var("NEXTLAYER_DIAG_MODEL").expect("NEXTLAYER_DIAG_MODEL");
+        let (_app, mut window, _document, _preview) = open_viewport();
+        load(&mut window, Path::new(&path)).expect("the model should load");
+        window.draw();
+
+        let mut best = f64::MAX;
+        let mut total = 0.0;
+        let runs = 20;
+        for _ in 0..runs {
+            let start = std::time::Instant::now();
+            window.read(|view, cx| {
+                let scene = view.build_scene(1600.0, 900.0, cx);
+                std::hint::black_box(scene.mesh.len());
+            });
+            let elapsed = start.elapsed().as_secs_f64();
+            total += elapsed;
+            best = best.min(elapsed);
+        }
+        println!(
+            "build_scene: best {:.1} ms, mean {:.1} ms over {runs} frames",
+            best * 1000.0,
+            total / runs as f64 * 1000.0
         );
     }
 
