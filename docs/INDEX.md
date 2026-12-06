@@ -123,6 +123,7 @@ D116 | The next wall step is not a mode switch, and the measurement says why | 4
 D117 | A wall between whole beads is beads, not the same bead twice (HFW) | 4474
 D118 | The bead's foot sinks through the chamfer below it, so a wall does not float | 4495
 D119 | The legend is the reference's table of line types, and the plan carries the ones it was missing | 4530
+D120 | An empty plate is a bare bed, and the application has a command | 4564
 
 ## `docs/ARCHITECTURE.md`
 

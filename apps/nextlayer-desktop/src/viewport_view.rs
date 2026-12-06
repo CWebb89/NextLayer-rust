@@ -889,11 +889,13 @@ impl ViewportView {
             .iter()
             .all(|plate| plate.objects().is_empty())
         {
-            // Nothing imported anywhere: keep the Stage 2 test cube so the viewport is not an
-            // empty grid. An *empty active plate* is not this case — with a second plate that
-            // has a model on it, returning here would drop the other plate and all of the
-            // chrome with it.
-            return Scene::reference_printed(bed.width_mm, bed.depth_mm, stage, printed);
+            // Nothing imported anywhere: the bed, the grid and the axes, and no test cube. The
+            // cube was a stage-2 stand-in and it reads as "this application opened somebody
+            // else's model": Qt opens an empty plate, and so does Orca.
+            //
+            // An *empty active plate* is not this case — with a second plate that has a model on
+            // it, returning here would drop the other plate and all of the chrome with it.
+            return Scene::stage_printed(bed.width_mm, bed.depth_mm, stage, printed);
         }
 
         let selection: Vec<ObjectId> = document.selections().to_vec();
@@ -3538,7 +3540,10 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_plate_draws_the_reference_cube() {
+    fn an_empty_plate_draws_a_bare_bed() {
+        // No placeholder model: the bed, the grid and the axes are the whole scene, as they are
+        // when Qt or Orca opens with nothing loaded. The stage-2 cube read as somebody else's
+        // model sitting on our plate.
         let (_app, mut window, _document, _preview) = open_viewport();
         window.draw();
         let (width, height) = window
@@ -3547,8 +3552,8 @@ mod tests {
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         assert_eq!(
             scene.mesh.len(),
-            36 + PLATE_VERTICES,
-            "the Stage 2 cube is the placeholder, on the plate"
+            PLATE_VERTICES,
+            "an empty plate draws the plate and nothing else"
         );
         assert!(scene.overlay.is_empty(), "no selection, no gizmo");
     }

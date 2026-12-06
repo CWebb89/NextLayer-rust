@@ -4560,3 +4560,41 @@ feature the engine cannot print is a legend entry that lies. `Support`, `Support
 
 `tools/nl-build gate`: **432 passed, 16 skipped**. HFW pin moved to `d47f68e`.
 
+
+## D120 — An empty plate is a bare bed, and the application has a command
+
+Two reports in one message: `./run.sh` opens with a cube on the bed, and "the Qt one I can just type
+`next-layer`". Both were true.
+
+**The cube.** `Scene::reference_printed` was a stage-2 stand-in — the bed, grid and axes with a 30 mm
+test cube at the plate's centre — and the viewport returned it whenever no plate had an object. To a
+reader that is not a placeholder, it is somebody else's model sitting on our plate; Qt opens an empty
+plate and so does Orca. The empty-document path now returns `Scene::stage_printed` (bed, grid, axes,
+nothing else), and `an_empty_plate_draws_a_bare_bed` asserts the mesh is exactly `PLATE_VERTICES`.
+Photographed at launch: `/tmp/empty-bed.png` — `Untitled`, empty 350 x 350 bed, no cube.
+
+**The command.** `tools/nl-run` builds what has changed and then `exec`s
+`target/{debug,release}/nextlayer-desktop` — the binary directly, not through `cargo run`, so the
+window's process *is* the application and Ctrl+C or `kill` reaches it. `--release` picks the release
+build. `~/.local/bin/next-layer-rust` is a three-line shim onto it, and `~/.local/bin` is on PATH, so
+typing `next-layer-rust` from anywhere launches this checkout.
+
+**And the last engine report was my own mistake, not a defect.** I said the deck's rim was wrongly
+tagged `Overhang wall`. The diagnostic that settles it (HFW `cabin_base`, `HFW_CABIN_OVERHANG=1`,
+which re-asks the engine's overhang question against the *exact* region of the layer below rather than
+its raster mask) reports:
+
+```
+  Side(0)  1.00 overhang, 0/10 of its samples on material, len 64.70, x -17.53..-2.10, y -7.42..7.42
+  7 wall paths say they hang over air; 0 of them sit on material
+```
+
+— and the exact sections agree: at z = 10.5 the layer is a 535 mm² shell with a 733 mm² cavity, and at
+z = 10.7 five separate rings appear *inside that cavity* (raw slice: `10.50: 3 rings, 535.73 mm²`,
+`10.70: 5 rings, 614.40 mm²`). The walls really do start over air there. So the engine's measurement is
+right and the magenta band is that feature being drawn in the reference's overhang colour. What it is
+in the model — a rim that begins above the cavity rather than on the deck — is the next question, and it
+is asked of the geometry, not of the renderer.
+
+`tools/nl-build gate`: **432 passed, 17 skipped**.
+

@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# nl-run — build if needed, then launch the application window.
+#
+#   tools/nl-run              the debug build (fast to rebuild while editing)
+#   tools/nl-run --release    the release build
+#
+# The binary is run directly instead of through `cargo run`, so the process the window
+# belongs to is the app and not a cargo wrapper: Ctrl+C, `quickshell kill` and the
+# compositor's close all reach the application. A missing binary is built once with the
+# memory cap the rest of this project's builds use.
+set -eu
+cd "$(dirname "$0")/.."
+
+profile=debug
+if [ "${1-}" = "--release" ]; then
+  profile=release
+  shift
+fi
+
+if [ "$profile" = release ]; then
+  bin=target/release/nextlayer-desktop
+  cargo build --release -p nextlayer-desktop
+else
+  bin=target/debug/nextlayer-desktop
+  cargo build -p nextlayer-desktop
+fi
+
+exec "./$bin" "$@"
