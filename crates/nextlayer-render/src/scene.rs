@@ -53,6 +53,46 @@ pub const BEAD_BULGE: f32 = 1.4;
 /// two surfaces are the same colour.
 pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
 
+/// How sharp a turn a chain will mitre through: the cosine of the largest angle allowed between two
+/// consecutive beads (D107). Below this the plan has doubled back, and a mitre would stand the
+/// section up as a tooth — so the chain breaks and both ends get a flat lid instead.
+pub const FOLD_COS: f32 = -0.17;
+
+/// How close two bead ends must be to count as one joint, in millimetres. Fine enough that ends
+/// meant to coincide always do, coarse enough that float noise in a G-code coordinate cannot split
+/// a chain in two.
+pub const JOIN_MM: f32 = 0.01;
+
+/// The direction a bead runs in, in the plate plane, or `None` for a degenerate one.
+fn direction(bead: &ToolpathMove) -> Option<Vec3> {
+    let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
+    (flat.length_squared() > 1e-12).then(|| flat.normalize())
+}
+
+/// One ring of a bead's section: [`FACETS`] points round an ellipse centred on the layer's
+/// mid-height, [`BEAD_BULGE`] tall, `half` wide, lying across `along`.
+///
+/// For (x, z) = (a·cos θ, b·sin θ) the outward normal is proportional to (cos θ / a, sin θ / b), so
+/// the shading sweeps from sideways at the widest line to straight up at the crest — the gradient
+/// the reference has across each layer line.
+fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<(Vec3, Vec3)> {
+    let across = Vec3::new(-along.y, along.x, 0.0);
+    (0..FACETS)
+        .map(|corner| {
+            let angle = std::f32::consts::TAU * corner as f32 / FACETS as f32;
+            let (sin, cos) = angle.sin_cos();
+            let position = Vec3::new(
+                center.x + across.x * half * cos,
+                center.y + across.y * half * cos,
+                mid_z + rise * sin,
+            );
+            let normal =
+                (across * (cos / half) + Vec3::new(0.0, 0.0, sin / rise)).normalize_or_zero();
+            (position, normal)
+        })
+        .collect()
+}
+
 /// How many facets go round a bead's elliptical cross-section (D105).
 ///
 /// The reference (OrcaSlicer's preview, `libvgcode`, captured at 2 mm across) shows each layer line
@@ -68,8 +108,10 @@ pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
 /// silhouette, not the shading.
 pub const FACETS: usize = 4;
 
-/// The vertices one bead contributes: [`FACETS`] quads round the section, plus a lid at each end.
-pub const BEAD_VERTICES: usize = FACETS * 6 + 2 * 6;
+/// The vertices one *chain* contributes: [`FACETS`] quads per bead, plus a lid of `FACETS - 2`
+/// triangles at each end of the chain (D107). A chain of `n` beads is `n × FACETS × 6 + 2 ×
+/// (FACETS - 2) × 3`; one bead alone is [`BEAD_VERTICES`].
+pub const BEAD_VERTICES: usize = FACETS * 6 + 2 * (FACETS - 2) * 3;
 
 /// How far above the bed the axes are drawn, in millimetres.
 ///
@@ -551,27 +593,32 @@ impl Scene {
         let first = view.first_layer.min(view.last_layer);
         let last = view.last_layer;
         let cut = view.cut_layer_moves;
-        for (index, bead) in toolpath.moves.iter().enumerate() {
-            let layer = bead.layer as usize;
-            if layer < first || layer > last {
-                continue;
-            }
-            if !view.roles.get(bead.role.index()).copied().unwrap_or(true) {
-                continue;
-            }
-            // The move slider narrows the cut layer only: the layers below it are the print
-            // so far and are drawn whole.
-            if layer == last
-                && let Some((from, to)) = cut
-                && let Some(source) = toolpath.layer(bead.layer)
-            {
-                let offset = index.saturating_sub(source.first_move as usize);
-                if offset < from || offset > to {
-                    continue;
+        let visible = toolpath
+            .moves
+            .iter()
+            .enumerate()
+            .filter_map(|(index, bead)| {
+                let layer = bead.layer as usize;
+                if layer < first || layer > last {
+                    return None;
                 }
-            }
-            self.push_bead(toolpath, bead);
-        }
+                if !view.roles.get(bead.role.index()).copied().unwrap_or(true) {
+                    return None;
+                }
+                // The move slider narrows the cut layer only: the layers below it are the print
+                // so far and are drawn whole.
+                if layer == last
+                    && let Some((from, to)) = cut
+                    && let Some(source) = toolpath.layer(bead.layer)
+                {
+                    let offset = index.saturating_sub(source.first_move as usize);
+                    if offset < from || offset > to {
+                        return None;
+                    }
+                }
+                Some(bead)
+            });
+        self.push_chains(toolpath, visible);
     }
 
     /// Beads of the toolpath, up to `visible_layers`, skipping the line types the legend
@@ -599,107 +646,192 @@ impl Scene {
     }
 
     pub fn push_toolpath(&mut self, toolpath: &Toolpath, visible_layers: usize) {
-        for bead in toolpath.visible_moves(visible_layers) {
-            self.push_bead(toolpath, bead);
+        if visible_layers == 0 {
+            return;
+        }
+        self.push_toolpath_view(
+            toolpath,
+            &ToolpathView {
+                first_layer: 0,
+                last_layer: visible_layers - 1,
+                roles: &[],
+                cut_layer_moves: None,
+            },
+        );
+    }
+
+    /// Draws the beads that pass the view's filters, **grouped into chains**: beads that continue
+    /// end to end with the same role become one swept tube (D107).
+    fn push_chains<'a>(
+        &mut self,
+        toolpath: &Toolpath,
+        beads: impl Iterator<Item = &'a ToolpathMove>,
+    ) {
+        let mut chain: Vec<&ToolpathMove> = Vec::new();
+        for bead in beads {
+            // A bead with no direction has no section to sweep: it would be a disc lying on the
+            // plate, which is the black speck this used to draw.
+            let Some(along) = direction(bead) else {
+                continue;
+            };
+            // Nor does a bead shorter than a quarter of its own width. It is not material: it is
+            // the plan doubling back on itself, and it happens twice a layer at the Benchy's seam
+            // (HFW `docs/BUGS.md`, "A perimeter can reverse direction at the seam"). Swept, such a
+            // bead is a disc standing across the wall — one per layer, aligned, so a reader sees a
+            // row of teeth up the hull. The length is measured against the width so it scales with
+            // the profile, and nothing visible is lost: at 0.2 mm the path is only a hair out.
+            if (bead.end - bead.start).length() < 0.25 * bead.max_width_mm() {
+                continue;
+            }
+            let _ = along;
+            let continues = chain.last().is_some_and(|previous: &&ToolpathMove| {
+                if previous.role != bead.role
+                    || previous.layer != bead.layer
+                    || previous.end.distance(bead.start) >= JOIN_MM
+                {
+                    return false;
+                }
+                // A fold is not a joint. Where the plan doubles back on itself — which it does at
+                // the seam, twice a layer on the Benchy — the bisector of the two directions is
+                // perpendicular to both, so mitring there turns a 0.2 mm reversal into a tooth
+                // standing out of the wall. Two separate tubes cap the fold with flat ends and
+                // leave it inside the material.
+                let (Some(before), Some(after)) = (direction(previous), direction(bead)) else {
+                    return false;
+                };
+                before.dot(after) > FOLD_COS
+            });
+            if !continues && !chain.is_empty() {
+                self.push_chain(toolpath, &chain);
+                chain.clear();
+            }
+            chain.push(bead);
+        }
+        if !chain.is_empty() {
+            self.push_chain(toolpath, &chain);
         }
     }
 
-    /// One bead: a rounded rope whose section overlaps the layers either side of it (D105, D106).
+    /// One run of beads: a **tube swept along a chain**, not a box per segment (D107).
     ///
-    /// Four things make a preview read as a print rather than as plastic blocks:
+    /// The pieces that make a preview read as a print rather than as plastic blocks:
     ///
-    /// 1. **An elliptical section.** Solid-fill beads tile exactly — measured at `-0.000` mm on
-    ///    the Benchy's top surface — so beads drawn as full-width boxes merge into one flat slab.
-    ///    An ellipse of [`FACETS`] facets per bead, [`BEAD_OVERLAP_FRACTION`] wider than its
-    ///    extrusion each side, leaves a valley between neighbours and a smooth highlight over each
-    ///    crest, which is the line a print shows.
-    /// 2. **A section taller than its layer.** `BEAD_BULGE` puts the section's crest above the
-    ///    layer's top and its foot below the layer's bottom, so consecutive layers interpenetrate
-    ///    and meet in a concave crease. A section that fitted inside its own layer tapered to a
-    ///    line at every layer boundary, which left a groove along every wall's foot — the "cabin
-    ///    floating, like a layer is missing" that a reader spots before anything else.
-    /// 3. **No reach past a bead's own ends.** A bead used to extend half a width past a bend, to
-    ///    hide the notch two rectangles leave there. With a lidded section the notch is closed
-    ///    instead, and the extension only ever showed as a bump on the outside of a curve.
+    /// 1. **An elliptical section** [`BEAD_BULGE`] taller than its layer (D105, D106), so
+    ///    consecutive layers interpenetrate and meet in a crease instead of along a line of no
+    ///    width, and side-by-side beads of one layer seal along their widest lines.
+    /// 2. **One section per vertex, not two per bead.** A chain of beads is a polyline; the section
+    ///    at an interior vertex is shared by the bead arriving and the bead leaving it, and points
+    ///    along the bisector of the two directions. Two coincident rings close the turn, so a bend
+    ///    needs no overlap and leaves no notch.
+    /// 3. **A lid only where a chain ends.** This is the part that was wrong: a lid at *every* bead
+    ///    end discs the section across a joint that is already closed, and where the plan puts two
+    ///    beads 0.05 mm apart — which it does 281 times on one layer of the Benchy — the disc is
+    ///    twelve times longer than the bead it caps and juts out of the perimeter as a bump. That
+    ///    is the "dots and little bumps in the perimeters" a reader sees before anything else.
     /// 4. **The reference's colours** ([`role_color`]).
-    fn push_bead(&mut self, toolpath: &Toolpath, bead: &ToolpathMove) {
-        let flat = Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
-        if flat.length_squared() <= 1e-12 {
+    fn push_chain(&mut self, toolpath: &Toolpath, beads: &[&ToolpathMove]) {
+        let Some(first) = beads.first() else {
             return;
-        }
-        let along = flat.normalize();
-        // The bead's width is measured across the path, in the plate plane.
-        let across = Vec3::new(-along.y, along.x, 0.0);
-        let start = bead.start;
-        let end = bead.end;
+        };
         let height = toolpath
-            .layer(bead.layer)
+            .layer(first.layer)
             .map(|layer| layer.height_mm())
             .unwrap_or(0.2)
             .max(1e-3)
             // A hair of vertical overlap so consecutive layers cannot show a seam either.
             + BEAD_CAP_MIN_MM;
-        let color = role_color(bead.role);
-
-        // The cross-section: an ellipse centred on the layer's mid-height, taller than the layer by
-        // [`BEAD_BULGE`] (D105, D106). Its width is the printed width plus
-        // [`BEAD_OVERLAP_FRACTION`] each side, so two neighbours of the same layer meet along their
-        // widest lines when they touch; and its height carries its crest above the layer's top and
-        // its foot below the layer's bottom, so the layer above and the layer below interpenetrate
-        // it instead of meeting it along a line that has no width.
-        let mid_z = start.z - 0.5 * height;
+        let mid_z = first.start.z - 0.5 * height;
         let rise = 0.5 * height * BEAD_BULGE;
         let half_of = |width: f32| (width * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION)).max(1e-3);
-        let half_start = half_of(bead.width_start_mm);
-        let half_end = half_of(bead.width_end_mm);
-        // A point on the section and the section's outward normal there. For (x, z) =
-        // (a·cos θ, b·sin θ) the normal is proportional to (cos θ / a, sin θ / b) — the flatter
-        // the section, the more its crest leans up, which is the shading the reference shows.
-        let at = |point: Vec3, half: f32, angle: f32| {
-            let (sin, cos) = angle.sin_cos();
-            let position = Vec3::new(
-                point.x + across.x * half * cos,
-                point.y + across.y * half * cos,
-                mid_z + rise * sin,
-            );
-            let normal = (across * (cos / half) + Vec3::new(0.0, 0.0, sin * 2.0 / height))
-                .normalize_or_zero();
-            (position, normal)
-        };
-        let step = std::f32::consts::TAU / FACETS as f32;
-        let mut previous = at(start, half_start, 0.0);
-        let mut previous_end = at(end, half_end, 0.0);
-        for corner in 1..=FACETS {
-            let angle = step * corner as f32;
-            let here = at(start, half_start, angle);
-            let here_end = at(end, half_end, angle);
-            self.push_quad_shaded(previous_end, here_end, here, previous, color);
-            previous = here;
-            previous_end = here_end;
+        let color = role_color(first.role);
+        let count = beads.len();
+        let closed = count > 2 && beads[0].start.distance(beads[count - 1].end) < JOIN_MM;
+
+        // One ring per vertex: the two ends, plus the joint between each pair of beads.
+        let mut rings: Vec<Vec<(Vec3, Vec3)>> = Vec::with_capacity(count + 1);
+        let mut along = Vec3::X;
+        for index in 0..=count {
+            let point = if index == 0 {
+                beads[0].start
+            } else {
+                beads[index - 1].end
+            };
+            // A closed chain's first vertex is also its last, so it has both a segment arriving
+            // and one leaving; the same ring closes the loop.
+            let incoming = if index == 0 {
+                if closed {
+                    direction(beads[count - 1])
+                } else {
+                    None
+                }
+            } else {
+                direction(beads[index - 1])
+            };
+            let outgoing = beads.get(index).and_then(|bead| direction(bead));
+            if let Some(step) = match (incoming, outgoing) {
+                (Some(coming), Some(going)) => {
+                    let bisector = coming + going;
+                    Some(if bisector.length_squared() <= 1e-6 {
+                        going
+                    } else {
+                        bisector.normalize()
+                    })
+                }
+                (Some(coming), None) => Some(coming),
+                (None, Some(going)) => Some(going),
+                (None, None) => None,
+            } {
+                along = step;
+            }
+            let half = if index == 0 {
+                half_of(beads[0].width_start_mm)
+            } else {
+                half_of(beads[index - 1].width_end_mm)
+            };
+            rings.push(section(point, half, along, mid_z, rise));
+            if closed && index == count {
+                rings[count] = rings[0].clone();
+            }
         }
-        // Both ends are lidded, and this is what the barrel section costs: the section tapers to
-        // a line at the layer's top and bottom, so an end left open is a lens-shaped hole — a
-        // row of dark wedges along every chain end and every bend, which is exactly what the
-        // preview showed. The lid is the section's own four corners, so it is buried inside the
-        // bead that meets it at a bend and flush at a chain end.
-        let ring = |point: Vec3, half: f32, along: Vec3| {
-            [0.0, 0.25, 0.5, 0.75].map(|turn| {
-                let (position, _) = at(point, half, std::f32::consts::TAU * turn);
-                (position, along)
-            })
-        };
-        let start_lid = ring(start, half_start, -along);
-        let end_lid = ring(end, half_end, along);
-        self.push_quad_shaded(
-            start_lid[0],
-            start_lid[1],
-            start_lid[2],
-            start_lid[3],
-            color,
-        );
-        self.push_quad_shaded(end_lid[0], end_lid[1], end_lid[2], end_lid[3], color);
+
+        // The tube's wall: one quad per facet, between consecutive rings.
+        for pair in rings.windows(2) {
+            for corner in 0..FACETS {
+                let next = (corner + 1) % FACETS;
+                self.push_quad_shaded(
+                    pair[0][corner],
+                    pair[1][corner],
+                    pair[1][next],
+                    pair[0][next],
+                    color,
+                );
+            }
+        }
+        // Lids only where the chain ends: an open end is a lens-shaped hole.
+        if !closed {
+            let head = rings.first().expect("one ring per vertex").clone();
+            let tail = rings.last().expect("one ring per vertex").clone();
+            let head_facing = direction(beads[0]).unwrap_or(Vec3::Z);
+            let tail_facing = direction(beads[count - 1]).unwrap_or(Vec3::Z);
+            self.push_lid(&head, -head_facing, color);
+            self.push_lid(&tail, tail_facing, color);
+        }
+        let _ = half_of;
     }
 
+    /// A flat face across a ring, welded shut and facing `normal`.
+    fn push_lid(&mut self, ring: &[(Vec3, Vec3)], normal: Vec3, color: [f32; 3]) {
+        for corner in 1..FACETS - 1 {
+            for (position, _) in [ring[0], ring[corner], ring[corner + 1]] {
+                self.mesh.push(MeshVertex {
+                    position: position.to_array(),
+                    normal: normal.to_array(),
+                    color,
+                    uv: NO_UV,
+                });
+            }
+        }
+    }
     /// Appends two triangles for a quad whose four corners carry their own normals, so a domed
     /// surface shades smoothly instead of showing its facets.
     #[allow(clippy::too_many_arguments)]

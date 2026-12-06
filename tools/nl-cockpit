@@ -3,32 +3,50 @@
 """nl-cockpit — drive NextLayer-Rust by text, and photograph what it is doing.
 
 The window listens on a Unix socket (`--control`), takes one command per connection and
-answers in plain text. This is the client: it starts the application with a socket, sends
-commands, prints the answers, and captures the window so a change can be *looked at* rather
-than assumed.
+answers in plain text. This is the client: it starts the application **on a workspace of its
+own**, sends commands, prints the answers, and captures the window so a change can be *looked
+at* rather than assumed.
 
     nl-cockpit start [--file PATH] [--release] [--theme NAME]
     nl-cockpit cmd <command…>            one command, its answer printed
     nl-cockpit state                     everything the window knows
     nl-cockpit run <script|->            one command per line, answers echoed
-    nl-cockpit shot [out.png] [--crop x,y,w,h]
+    nl-cockpit shot [out.png] [--crop x,y,w,h] [--no-raise]
+    nl-cockpit raise                     bring the window to the front for a look
     nl-cockpit stop
     nl-cockpit status
+
+Camera shortcuts (each is `cmd <same>` with the obvious arguments):
+
+    nl-cockpit camera                    yaw, pitch, distance, target, eye
+    nl-cockpit view iso|top|bottom|front|back|left|right
+    nl-cockpit orbit DX DY               a left drag of DX DY pixels (0.4 degrees each)
+    nl-cockpit pan DX DY                 a middle or right drag of DX DY pixels
+    nl-cockpit zoom LINES                wheel lines: positive moves the eye closer
+    nl-cockpit frame                     frame the selection, or the plate
+    nl-cockpit reset                     the reference's R: iso view, framed on the bed
 
 Examples:
 
     nl-cockpit start --file ~/downloads/3DBenchy.stl
-    nl-cockpit cmd presets machine
-    nl-cockpit cmd "preset machine Voron 2.4 350"
+    nl-cockpit cmd "preset process Voron 0.2"
     nl-cockpit cmd slice
-    nl-cockpit cmd wait 120
+    nl-cockpit cmd "wait 600"
+    nl-cockpit select 1 / zoom 20 / orbit -35 0
     nl-cockpit shot /tmp/benchy.png
     nl-cockpit stop
 
-Capture policy: this takes one known window by its geometry, from `hyprctl clients`, with
-`grim -g`. It does not move workspaces, raise windows, or touch the desktop — the loop needs
-a repeatable picture of *this* window, and taking it must not disturb what else is on screen.
-Cropping uses `ffmpeg`, which is installed; nothing else is assumed.
+Two habits this tool exists to enforce:
+
+* **The window gets a workspace of its own.** A capture of a window that shares a workspace
+  with the terminal is a capture of the terminal, or of half a window: tiling squashes it, and
+  `grim` photographs whatever is on top. `start` therefore moves to a free workspace, launches
+  there, and comes back; `shot` raises that workspace, photographs, and puts the desktop back
+  the way it found it. The previous workspace is remembered, so `stop` returns to it.
+* **Everything is driven by text, not by a pointer.** Nothing on this machine can inject a
+  click, so the app's own control channel is the input: `state`, `camera`, `orbit`, `pan`,
+  `zoom`, `view`, `frame`, `reset`, `legend`, `layers`, `moves`, `select`, `tool`, `menu`,
+  `preview`, `slice`, `save`. If a thing cannot be done by a command, it cannot be checked.
 """
 
 from __future__ import annotations
@@ -47,24 +65,115 @@ RUN_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "nextlayer-rust"
 SOCKET = RUN_DIR / "control.sock"
 PID_FILE = RUN_DIR / "app.pid"
 LOG_FILE = RUN_DIR / "app.log"
+STATE_FILE = RUN_DIR / "cockpit.json"
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, text=True, **kwargs)
 
 
+def hypr(command: list[str]) -> str:
+    result = run(["hyprctl", *command])
+    return result.stdout if result.returncode == 0 else ""
+
+
 def hypr_clients() -> list[dict]:
-    result = run(["hyprctl", "clients", "-j"])
-    if result.returncode != 0:
-        return []
     try:
-        return json.loads(result.stdout)
+        return json.loads(hypr(["clients", "-j"]) or "[]")
     except json.JSONDecodeError:
         return []
 
 
+def hypr_workspaces() -> list[dict]:
+    try:
+        return json.loads(hypr(["workspaces", "-j"]) or "[]")
+    except json.JSONDecodeError:
+        return []
+
+
+def hypr_monitors() -> list[dict]:
+    try:
+        return json.loads(hypr(["monitors", "-j"]) or "[]")
+    except json.JSONDecodeError:
+        return []
+
+
+def dispatch(expression: str) -> bool:
+    """Sends one Lua-bridge dispatch. The bridge is addressed as a call, not a subcommand."""
+    result = run(["hyprctl", "dispatch", expression])
+    return result.returncode == 0 and "error" not in (result.stderr or "").lower()
+
+
+def active_workspace() -> int:
+    for monitor in hypr_monitors():
+        if monitor.get("focused"):
+            return monitor.get("activeWorkspace", {}).get("id", 1)
+    monitors = hypr_monitors()
+    return monitors[0].get("activeWorkspace", {}).get("id", 1) if monitors else 1
+
+
+def monitor_of(workspace: int) -> str:
+    for workspace_info in hypr_workspaces():
+        if workspace_info.get("id") == workspace:
+            return workspace_info.get("monitor", "")
+    return ""
+
+
+def focused_monitor() -> str:
+    for monitor in hypr_monitors():
+        if monitor.get("focused"):
+            return monitor.get("name", "")
+    return ""
+
+
+def free_workspace() -> int:
+    """An empty workspace on the focused monitor, preferring the far end of the bar.
+
+    The far end is chosen on purpose: the capture loop also uses workspace 1 for its shell,
+    and an app that lands on a low number is an app that lands on something.
+    """
+    monitor = focused_monitor()
+    occupied = {
+        workspace.get("id")
+        for workspace in hypr_workspaces()
+        if workspace.get("monitor") == monitor
+    }
+    # Ids 1-10 are the bindings; anything the shell keeps is occupied. Take the highest free one
+    # so the low numbers stay for the person at the keyboard.
+    for candidate in range(10, 0, -1):
+        if candidate not in occupied:
+            return candidate
+    return 10
+
+
+def read_state() -> dict:
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def write_state(state: dict) -> None:
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=2) + "\n")
+
+
 def app_windows() -> list[dict]:
     return [client for client in hypr_clients() if APP_CLASS in client.get("class", "").lower()]
+
+
+def app_window() -> dict | None:
+    windows = app_windows()
+    if not windows:
+        return None
+    return sorted(windows, key=lambda client: client.get("focusHistoryID", 999))[0]
+
+
+def window_workspace() -> int | None:
+    window = app_window()
+    if window is None:
+        return None
+    return window.get("workspace", {}).get("id")
 
 
 def alive(pid: int) -> bool:
@@ -119,9 +228,7 @@ def start(args: list[str]) -> int:
             index += 1
             continue
         if argument == "--theme":
-            extra += ["--set", ""]  # placeholder; themes are switched in the window
-            extra.pop()
-            extra.append("--theme")
+            extra += ["--theme"]
             index += 1
             continue
         extra.append(argument)
@@ -130,43 +237,71 @@ def start(args: list[str]) -> int:
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     existing = read_pid()
     if existing:
-        print(f"already running as {existing}")
+        print(f"already running as {existing} on workspace {window_workspace()}")
         return 0
 
     for stale in (SOCKET,):
         if stale.exists():
             stale.unlink()
 
-    binary = REPO / ("target/release/nextlayer-desktop" if release else "target/debug/nextlayer-desktop")
+    binary = REPO / (
+        "target/release/nextlayer-desktop" if release else "target/debug/nextlayer-desktop"
+    )
     if not binary.is_file():
         print(f"error {binary} is not built (tools/nl-build build{' --release' if release else ''})")
         return 1
+
+    # A workspace of its own, so nothing is tiled beside the window and nothing photographs the
+    # terminal instead of the model. The desktop is put back before this returns.
+    came_from = active_workspace()
+    workspace = free_workspace()
+    dispatch(f'hl.dsp.focus({{workspace="{workspace}"}})')
+    time.sleep(0.35)
+
     command = [str(binary), "--control", str(SOCKET), *extra]
     if file_path:
         command.append(str(Path(file_path).expanduser()))
     log = LOG_FILE.open("w")
     process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=True)
     PID_FILE.write_text(str(process.pid))
+    write_state({"workspace": workspace, "return_to": came_from})
 
     # Ready means the socket answers, not that a process exists: the window binds it on its
     # first frame, and everything after that is a real command.
     deadline = time.time() + 30
+    ready = False
     while time.time() < deadline:
         if not alive(process.pid):
             print("error the window exited; log follows")
             print(LOG_FILE.read_text())
+            dispatch(f'hl.dsp.focus({{workspace="{came_from}"}})')
             return 1
         answer = send("theme", timeout=2.0) if SOCKET.exists() else ""
         if answer.startswith("theme "):
-            print(f"started pid {process.pid} on {SOCKET}")
-            print(f"log {LOG_FILE}")
-            return 0
+            ready = True
+            break
         time.sleep(0.25)
-    print("error the window never answered on the socket")
-    return 1
+
+    if not ready:
+        print("error the window never answered on the socket")
+        dispatch(f'hl.dsp.focus({{workspace="{came_from}"}})')
+        return 1
+
+    # Give the window its monitor: a lone tiled window fills it, and a capture is then the whole
+    # interface rather than a column of it.
+    time.sleep(0.4)
+    window = app_window()
+    if window and window.get("floating"):
+        dispatch('hl.dsp.window.tiling({action="on"})')
+    dispatch(f'hl.dsp.focus({{workspace="{came_from}"}})')
+    print(f"started pid {process.pid} on {SOCKET}")
+    print(f"workspace {workspace} (desktop left on {came_from})")
+    print(f"log {LOG_FILE}")
+    return 0
 
 
 def stop() -> int:
+    state = read_state()
     pid = read_pid()
     if not pid:
         print("not running")
@@ -184,29 +319,50 @@ def stop() -> int:
         time.sleep(0.5)
     SOCKET.unlink(missing_ok=True)
     PID_FILE.unlink(missing_ok=True)
+    return_to = state.get("return_to")
+    if isinstance(return_to, int):
+        dispatch(f'hl.dsp.focus({{workspace="{return_to}"}})')
     print("stopped")
     return 0
 
 
 def window_geometry() -> tuple[int, int, int, int] | None:
-    windows = app_windows()
-    if not windows:
+    window = app_window()
+    if window is None:
         return None
-    window = sorted(windows, key=lambda client: client.get("focusHistoryID", 999))[0]
     x, y = window["at"]
     width, height = window["size"]
     return x, y, width, height
 
 
+def raise_window() -> tuple[int | None, int]:
+    """Brings the app's workspace to the front. Answers (previous workspace, app workspace)."""
+    previous = active_workspace()
+    workspace = window_workspace()
+    if workspace is None:
+        return previous, previous
+    if workspace != previous:
+        dispatch(f'hl.dsp.focus({{workspace="{workspace}"}})')
+        # One frame at least: a capture taken in the same tick as the workspace switch
+        # photographs the desktop's own animation.
+        time.sleep(0.45)
+    return previous, workspace
+
+
 def shot(args: list[str]) -> int:
     out = "/tmp/nextlayer-shot.png"
     crop = None
+    restore = True
     index = 0
     while index < len(args):
         argument = args[index]
         if argument == "--crop":
             crop = args[index + 1]
             index += 2
+            continue
+        if argument == "--no-raise":
+            restore = False
+            index += 1
             continue
         out = argument
         index += 1
@@ -215,26 +371,54 @@ def shot(args: list[str]) -> int:
     if geometry is None:
         print("error the window is not on screen (nl-cockpit start)")
         return 1
-    x, y, width, height = geometry
-    region = f"{x},{y} {width}x{height}"
-    result = run(["grim", "-g", region, out])
-    if result.returncode != 0:
-        print(f"error grim: {result.stderr.strip()}")
-        return 1
-    if crop:
-        cx, cy, cw, ch = (int(part) for part in crop.split(","))
-        cropped = str(Path(out).with_suffix(".crop.png"))
-        # ffmpeg's crop filter, because ImageMagick is not installed on this machine.
-        result = run([
-            "ffmpeg", "-y", "-loglevel", "error", "-i", out,
-            "-vf", f"crop={cw}:{ch}:{cx}:{cy}", cropped,
-        ])
+
+    previous, _workspace = raise_window() if restore else (None, None)
+    try:
+        x, y, width, height = geometry
+        region = f"{x},{y} {width}x{height}"
+        result = run(["grim", "-g", region, out])
         if result.returncode != 0:
-            print(f"error ffmpeg: {result.stderr.strip()}")
+            print(f"error grim: {result.stderr.strip()}")
             return 1
-        out = cropped
+        if crop:
+            cx, cy, cw, ch = (int(part) for part in crop.split(","))
+            cropped = str(Path(out).with_suffix(".crop.png"))
+            # ffmpeg's crop filter, because ImageMagick is not installed on this machine.
+            result = run([
+                "ffmpeg", "-y", "-loglevel", "error", "-i", out,
+                "-vf", f"crop={cw}:{ch}:{cx}:{cy}", cropped,
+            ])
+            if result.returncode != 0:
+                print(f"error ffmpeg: {result.stderr.strip()}")
+                return 1
+            out = cropped
+    finally:
+        if restore and previous is not None:
+            dispatch(f'hl.dsp.focus({{workspace="{previous}"}})')
     print(out)
     return 0
+
+
+def camera_verb(verb: str, args: list[str]) -> str | None:
+    """Turns the camera shortcuts into control-channel commands."""
+    match verb:
+        case "camera" | "frame":
+            return verb
+        case "reset":
+            # `reset NAME` in the control channel puts one *setting* back; the camera has its own
+            # verb, and this shortcut must not mean the other thing.
+            return "camera reset"
+        case "view":
+            return f"view {args[0]}" if args else "error view wants a name (iso, top, …)"
+        case "orbit" | "pan":
+            if len(args) < 2:
+                return f"error {verb} wants DX DY"
+            return f"{verb} {args[0]} {args[1]}"
+        case "zoom":
+            if not args:
+                return "error zoom wants wheel lines"
+            return f"zoom {args[0]}"
+    return None
 
 
 def main(argv: list[str]) -> int:
@@ -250,7 +434,11 @@ def main(argv: list[str]) -> int:
         case "status":
             pid = read_pid()
             if pid:
-                print(f"running pid {pid} on {SOCKET}")
+                state = read_state()
+                print(
+                    f"running pid {pid} on {SOCKET} "
+                    f"(workspace {window_workspace()}, started from {state.get('return_to')})"
+                )
             else:
                 print("not running")
             return 0
@@ -264,21 +452,37 @@ def main(argv: list[str]) -> int:
         case "state":
             print(send("state"))
             return 0
+        case "raise":
+            previous, workspace = raise_window()
+            print(f"workspace {workspace} (was {previous})")
+            return 0
         case "run":
             if not args:
                 print("error run needs a script file, or - for stdin")
                 return 1
-            lines = sys.stdin.read().splitlines() if args[0] == "-" else Path(args[0]).read_text().splitlines()
+            lines = (
+                sys.stdin.read().splitlines()
+                if args[0] == "-"
+                else Path(args[0]).read_text().splitlines()
+            )
             for line in lines:
                 line = line.strip()
                 if not line or line.startswith("#"):
                     continue
                 print(f"> {line}")
-                answer = send(line)
-                print(answer)
+                print(send(line))
             return 0
         case "shot":
             return shot(args)
+        case "camera" | "view" | "orbit" | "pan" | "zoom" | "frame" | "reset":
+            command = camera_verb(verb, args)
+            assert command is not None
+            if command.startswith("error "):
+                print(command)
+                return 1
+            answer = send(command)
+            print(answer)
+            return 0 if not answer.startswith("error ") else 1
         case other:
             print(f"error unknown verb '{other}' (try --help)")
             return 1

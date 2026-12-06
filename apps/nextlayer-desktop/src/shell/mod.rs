@@ -664,6 +664,7 @@ impl Shell {
             // The viewport answers these, from the same table. The shell only has to not
             // swallow them.
             Action::Frame
+            | Action::ResetCamera
             | Action::Projection
             | Action::Preview
             | Action::View(_)
@@ -1694,6 +1695,33 @@ impl Shell {
                     .update(cx, |viewport, cx| viewport.zoom_by(lines, cx));
                 format!("ok zoom {lines:+.1}")
             }
+            Command::Pan { dx, dy } => {
+                self.viewport
+                    .update(cx, |viewport, cx| viewport.pan_by(dx, dy, cx));
+                format!("ok panned {dx} {dy}")
+            }
+            Command::Camera => {
+                let camera = self.viewport.read(cx).camera();
+                let eye = camera.eye();
+                let target = camera.target();
+                format!(
+                    "camera yaw {:.1} pitch {:.1} distance {:.1} target {:.1},{:.1},{:.1} eye {:.1},{:.1},{:.1}",
+                    camera.yaw().to_degrees(),
+                    camera.pitch().to_degrees(),
+                    camera.distance(),
+                    target.x,
+                    target.y,
+                    target.z,
+                    eye.x,
+                    eye.y,
+                    eye.z
+                )
+            }
+            Command::CameraReset => {
+                self.viewport
+                    .update(cx, |viewport, cx| viewport.reset_camera(cx));
+                "ok camera reset".to_owned()
+            }
             Command::PlaceOnBed => {
                 let moved = self
                     .viewport
@@ -1919,7 +1947,28 @@ impl Shell {
                     "nothing to orient".to_owned()
                 }
             }
+            Command::Roles => {
+                let preview = self.preview.read(cx);
+                nextlayer_core::ToolpathRole::ALL
+                    .into_iter()
+                    .map(|role| {
+                        format!(
+                            "{} {}",
+                            role.label(),
+                            if preview.role_visible(role) {
+                                "on"
+                            } else {
+                                "off"
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
             Command::Legend(name) => {
+                if name.trim().is_empty() {
+                    return "error legend wants a line type (try: roles)".to_owned();
+                }
                 // The legend's rows are labels a person reads (`Support interface`), so the
                 // verb takes the label rather than an index nothing else in the interface
                 // shows.
@@ -2375,7 +2424,7 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}\ncamera {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
@@ -2434,6 +2483,15 @@ impl Shell {
                 .selected()
                 .map(|object| object.settings.layer_heights.len())
                 .unwrap_or(0),
+            {
+                let camera = self.viewport.read(cx).camera();
+                format!(
+                    "yaw {:.1} pitch {:.1} distance {:.1}",
+                    camera.yaw().to_degrees(),
+                    camera.pitch().to_degrees(),
+                    camera.distance()
+                )
+            },
         )
     }
 

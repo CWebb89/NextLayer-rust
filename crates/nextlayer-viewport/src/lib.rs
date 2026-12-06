@@ -28,7 +28,13 @@ pub const DEFAULT_NEAR_MM: f32 = 1.0;
 pub const DEFAULT_FAR_MM: f32 = 10_000.0;
 
 /// Orbit speed: radians of rotation per pixel dragged.
-const ORBIT_RAD_PER_PX: f32 = 0.01;
+///
+/// The reference turns the camera by `0.4` degrees for every pixel dragged
+/// (`qml/views/Viewport.qml`, `onPositionChanged`: `root.yaw += dx * 0.4`,
+/// `root.pitch = clamp(-89, 89, pitch + dy * 0.4)`). Matching the number rather than an
+/// approximation keeps a drag of the same length landing on the same view in both
+/// applications, which is the only way to compare two screenshots of a turned model.
+const ORBIT_RAD_PER_PX: f32 = 0.4 * std::f32::consts::PI / 180.0;
 
 /// Zoom per wheel line. Multiplicative so each notch feels the same at any distance.
 const ZOOM_PER_LINE: f32 = 0.88;
@@ -38,9 +44,9 @@ const ZOOM_PER_LINE: f32 = 0.88;
 const MIN_DISTANCE_MM: f32 = 20.0;
 const MAX_DISTANCE_MM: f32 = 3_000.0;
 
-/// Pitch limit for a *drag*. A hair under a quarter turn, so `look_at` never
-/// becomes parallel to the world up axis.
-const MAX_DRAG_PITCH_DEG: f32 = 89.9;
+/// Pitch limit for a *drag*: the reference's own clamp (`Math.max(-89, Math.min(89, ...))`).
+/// A hair under a quarter turn, so `look_at` never becomes parallel to the world up axis.
+const MAX_DRAG_PITCH_DEG: f32 = 89.0;
 
 /// A named axis-aligned view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,6 +371,16 @@ impl Camera {
 
     pub fn target(&self) -> Vec3 {
         self.target
+    }
+
+    /// The camera's heading, in radians: what a drag changes first.
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    /// The camera's tilt, in radians. Positive looks down at the bed.
+    pub fn pitch(&self) -> f32 {
+        self.pitch
     }
 
     pub fn distance(&self) -> f32 {

@@ -3962,3 +3962,118 @@ NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl NEXTLAYER_DIAG_LAYER=46 \
 2. **The step along the top of a wall** where it meets a lower fill — visible at the deck's rim in
    `/tmp/check-cabin2.png`. That is the top solid's own height difference, not the section.
 3. **Ambient occlusion**, still the last difference in mood from the reference.
+
+## D108 — The camera takes the reference's buttons, and the cockpit gets a workspace
+
+The owner's report was about the *loop* rather than the model: "make it so you can open and control
+all of next-layer rust so you can really see what you are doing, also you always open it on the
+workspace with pi open, it should always open in empty workspace so nothing is cut off or squished.
+Then camera controls need to be different, middle should rotate, left click should pan, look how
+next-layers viewport controls are and make rust version the same."
+
+### The camera: what the reference actually does
+
+The buttons were **read out of the reference**, not chosen, because its own input test asserts them:
+`~/dev/NextLayer/src/qt/src/main.cpp`, `--input-test`:
+
+```
+dragTest(window, viewport, Qt::LeftButton,   QPoint(700, 420), QPoint(90, 40), "orbit background");
+dragTest(window, viewport, Qt::LeftButton,   QPoint(1100, 620), QPoint(60, -30), "orbit on model");
+dragTest(window, viewport, Qt::RightButton,  QPoint(900, 500), QPoint(80, 40),  "pan right");
+dragTest(window, viewport, Qt::MiddleButton, QPoint(900, 500), QPoint(-60, -20),"pan middle");
+…wheel… "zoom after wheel up"
+```
+
+and its viewport (`qml/views/Viewport.qml`): `onPressed` sets `panning = button is Right or Middle`;
+`onPositionChanged` pans while `panning`, drags the object when the left press landed on one, and
+otherwise `yaw += dx * 0.4; pitch = clamp(-89, 89, pitch + dy * 0.4)`; `onWheel` multiplies zoom by
+`0.88^steps`.
+
+So the reference is **left = orbit, right or middle = pan, wheel = zoom**, and the request's "middle
+should rotate, left click should pan" is the other way round. This entry follows the reference: the
+standing rule is that the application behaves exactly like the Qt one, and a mapping that disagrees
+with it would be a difference a user finds in the first minute. If the owner wants the middle
+button on orbit instead, `begin_camera_drag(event, Drag::Orbit)` in the middle/right arm of the press
+handler is the one line.
+
+What changed here:
+
+- **Left drag orbits**, over the plate *and* over the model — the reference's `orbit on model` row.
+  A press that lands on an object still selects it and still drags its body (the reference does the
+  same while `dragSelectedEnabled`, which is "in model mode"), and a press on empty plate orbits
+  instead of doing nothing.
+- **Right drag pans**, as the middle already did. `Drag` became `CameraDrag { mode, button,
+  travelled }`, because the release has to know which press it is ending and how far it went.
+- **A left press that does not travel is a click**: `CLICK_TRAVEL_PX = 4`, the reference's own
+  threshold, so an orbit that barely moved does not clear the selection and a click does.
+- **`R` resets the camera**, in the keymap table beside `F` and `P`, so the reference's key works
+  and `?` lists it (`Action::ResetCamera` → the same `reset_camera` the channel calls).
+- **The numbers are the reference's**: `ORBIT_RAD_PER_PX` = 0.4°/px (was 0.573°/px, an
+  approximation nobody had measured) and the pitch clamp is ±89° (was 89.9°). `ZOOM_PER_LINE` was
+  already 0.88.
+- **`?` lists the gestures**, in the reference's `Camera` group, beside the keys: a camera nobody
+  can find is the same failure as a key that does nothing (D89). `keymap::GESTURES` holds them, and
+  a test asserts each row names a button or the wheel.
+
+### The cockpit: a workspace of its own, and a shutter that waits for it
+
+Every capture in the last three sessions was taken by hand around the tool: move the terminal off
+the workspace, focus the app, `grim`, move back — and three of them came back as photographs of the
+terminal, because a tiled window beside it is squashed and `grim` photographs whatever is on top.
+
+`tools/nl-cockpit` now owns that:
+
+- **`start`** picks a free workspace on the focused monitor (the *highest* free one, so the low
+  numbers stay for the person at the keyboard), focuses it, launches there, waits for the socket,
+  and puts the desktop back where it was. The pair is remembered in
+  `$XDG_RUNTIME_DIR/nextlayer-rust/cockpit.json`, so **`stop`** returns the desktop too.
+- **`shot`** raises the window's workspace, waits 0.45 s for a frame (a capture in the same tick as
+  the switch photographs the desktop's own animation), photographs the window by its geometry, and
+  restores the previous workspace — so a capture can be taken while the terminal has focus.
+  `--no-raise` still exists for a case where the desktop must not move.
+- **The camera is on the channel**, so a view can be aimed from a script and checked:
+  `camera` (yaw, pitch, distance, target, eye), `camera reset` (the reference's `resetView`: iso,
+  framed on the bed), `pan DX DY` (a drag in pixels, the same call the right button makes),
+  alongside the `orbit`, `zoom`, `view` and `frame` that were already there. `state` gained a
+  `camera` line.
+- The client's verbs mirror them (`nl-cockpit orbit|pan|zoom|view|frame|reset|camera`), so a look
+  is one command rather than three.
+
+`orbit`/`pan` take **pixels**, not degrees: they are the pointer's own units, which is what makes a
+scripted drag reproduce a hand's drag exactly. The old `orbit` help text said degrees and was wrong.
+
+### Verification
+
+- **Gate 430 passed, 14 skipped.**
+- New tests: a left drag orbits and turns 40° per 100 px (the reference's number, to half a degree);
+  a middle drag pans without turning; a right drag pans; a left click that does not travel selects
+  and leaves the camera alone; every gesture row names a button or the wheel.
+- Driven end to end through the new cockpit, from a terminal on workspace 1:
+  `start` → "workspace 10 (desktop left on 1)" → `cmd slice` → 240 layers → `select 1` → `view iso`
+  → `zoom 8` → `shot /tmp/look-iso.png` (1902×1058, the window and not the terminal) → `camera`
+  reporting `yaw -45.0 pitch 32.0 distance 685.6`. `orbit 100 0` moved the yaw by exactly 40°.
+
+### What the loop found about the perimeters
+
+The same session used the new surface on the owner's "dots and little bumps in the perimeters", and
+the answer is not in the renderer (HFW `docs/BUGS.md` has both halves of it):
+
+- **The plan's wall contours arrive staircased.** On the Benchy at 0.2 mm the outer wall of layer 54
+  has **31 joints that turn by more than 60°** (and twelve more by 20-60°); layer 100, the round
+  hull, has **52**. A chorded curve at 0.4 mm steps turns by a couple of degrees a joint, so these
+  are right angles at bead scale: the contour walks a staircase, and stacked over 240 layers the
+  steps line up into the bumps a reader sees. `how_sharply_the_walls_turn` is the measurement.
+- **Two beads per layer reverse at the seam** (an 8.6 mm bead down the stern, then a 0.22 mm bead
+  back up it) — recorded earlier, and the same family.
+
+Neither is the renderer's to fix: a preview that smoothed those contours would be drawing a print
+the engine does not plan. The bead itself is a swept tube now (D107), so what is drawn is exactly what
+the planner emitted.
+
+### Still open
+
+- **Smooth the contours in HFW** (its own bug entry), with `how_sharply_the_walls_turn` as the
+  before-number: the target is "no joint turns more than 20° on a curved wall".
+- **A left drag cannot be injected.** The channel drives the camera the way a drag does, but a real
+  press-move-release sequence is only exercised by the tests; there is no pointer injection on this
+  machine (D95's reason too).

@@ -49,6 +49,8 @@ pub enum Action {
     // --- the viewport
     /// Frame the selection, or the plate when nothing is selected.
     Frame,
+    /// Put the camera back where it starts: the reference's `R`.
+    ResetCamera,
     /// Perspective or orthographic.
     Projection,
     /// Show or hide the toolpath.
@@ -134,6 +136,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "f",
         label: "Frame the selection",
         action: Some(Action::Frame),
+    },
+    Shortcut {
+        keys: "r",
+        label: "Reset the camera",
+        action: Some(Action::ResetCamera),
     },
     Shortcut {
         keys: "p",
@@ -370,7 +377,10 @@ pub fn groups() -> Vec<(&'static str, Vec<&'static Shortcut>)> {
             Some(Action::NewPlate) => "Plate",
             Some(Action::Shortcuts) => "Help",
             Some(Action::ObjectList | Action::ObjectSettings) => "View",
-            Some(Action::Frame | Action::Projection | Action::Preview | Action::View(_)) => "View",
+            Some(Action::Frame | Action::ResetCamera | Action::Projection | Action::Preview) => {
+                "View"
+            }
+            Some(Action::View(_)) => "View",
             Some(Action::StepLayers(_) | Action::OnBed) => "View",
             Some(
                 Action::Undo
@@ -391,6 +401,18 @@ pub fn groups() -> Vec<(&'static str, Vec<&'static Shortcut>)> {
 }
 
 /// The `?` window's own title, so the button that opens it and the window agree.
+/// The camera's gestures, drawn by the same window as the keys (D108).
+///
+/// A gesture is not a keystroke, so it cannot be dispatched from this table the way a key can —
+/// the viewport's own `match` on `MouseButton` is what runs it. The reference's shortcut window
+/// lists them anyway (`Viewport.qml`'s `Camera` group: "Left drag", "Right or middle drag",
+/// "Wheel"), and a camera nobody can find is the same failure as a key that does nothing.
+pub const GESTURES: &[(&str, &str)] = &[
+    ("left drag", "Orbit; drag an object to move it"),
+    ("right or middle drag", "Pan the camera"),
+    ("wheel", "Zoom"),
+];
+
 pub const TITLE: &str = "Keyboard shortcuts";
 
 #[cfg(test)]
@@ -436,6 +458,7 @@ mod tests {
         // A viewport key is not the shell's business — the shell ignores it — but the table
         // still answers it, because the window that lists it is drawn from the table.
         assert_eq!(action_for(&parse("f")), Some(Action::Frame));
+        assert_eq!(action_for(&parse("r")), Some(Action::ResetCamera));
         assert_eq!(action_for(&parse("ctrl-shift-k")), None);
     }
 
@@ -480,6 +503,7 @@ mod tests {
         ];
         let viewport = [
             Action::Frame,
+            Action::ResetCamera,
             Action::Projection,
             Action::Preview,
             Action::View(1),
@@ -505,6 +529,21 @@ mod tests {
                     std::mem::discriminant(other) == std::mem::discriminant(&action)
                 });
             assert!(theirs, "{action:?} belongs to nobody");
+        }
+    }
+
+    #[test]
+    fn every_gesture_names_a_button_or_the_wheel() {
+        // The rows are documentation, so the test that matters is that they are honest: each one
+        // names a control the viewport handles, and none of them is empty.
+        for (gesture, label) in GESTURES {
+            assert!(!gesture.is_empty() && !label.is_empty(), "an empty row");
+            assert!(
+                ["left", "right", "middle", "wheel"]
+                    .iter()
+                    .any(|control| gesture.contains(control)),
+                "'{gesture}' names no button"
+            );
         }
     }
 

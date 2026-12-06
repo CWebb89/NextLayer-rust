@@ -122,6 +122,7 @@ and captures it:
 
 ```fish
 tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit status                      # pid, socket, and the workspace it took
 tools/nl-cockpit state                       # every fact, one per line
 tools/nl-cockpit cmd presets machine
 tools/nl-cockpit cmd "preset machine Voron 2.4 350"
@@ -136,6 +137,28 @@ tools/nl-cockpit run tools/cockpit-demo.conf # a whole session
 tools/nl-cockpit stop
 ```
 
+The camera is part of that surface, because a capture is only as good as the view it was taken
+from (`DECISIONS.md` D108):
+
+```fish
+tools/nl-cockpit camera                      # yaw, pitch, distance, target, eye
+tools/nl-cockpit view iso|top|bottom|front|back|left|right
+tools/nl-cockpit orbit 100 0                 # a left drag of 100 x 0 pixels: 40 degrees
+tools/nl-cockpit pan 40 0                    # a right or middle drag, in pixels
+tools/nl-cockpit zoom 12                     # wheel lines; positive moves the eye closer
+tools/nl-cockpit frame                       # frame the selection, or the plate
+tools/nl-cockpit reset                       # the reference's R
+```
+
+`orbit` and `pan` take **pixels**, not degrees, so a script can reproduce a gesture exactly as a
+hand would make it — `camera` after the drag is what turns that into an assertion.
+
+**The window gets a workspace of its own.** Tiling squashes it beside the terminal and `grim`
+photographs whatever is on top, so `start` picks a free workspace on the focused monitor, launches
+there and puts the desktop back; `shot` raises that workspace, captures and restores. Nothing else
+has to know which workspace the app is on. `shot --no-raise` takes a picture where the window
+already is, for a case where the desktop must not move at all.
+
 Why it exists: nothing on this machine can inject pointer input, so a click cannot be tested
 by clicking. The socket is the pointer, and the screenshot is the eyes. `cmd state` is what
 turns "it looks right" into an assertion.
@@ -147,10 +170,11 @@ then tell me when it is done" is the point of the channel; it answers with the p
 line.
 
 Capture policy: `shot` takes one known window by its geometry from `hyprctl clients`, with
-`grim -g`, and crops with `ffmpeg`. It does not switch workspaces, raise windows or touch the
-desktop — the loop needs a repeatable picture of *this* window, and taking it must not disturb
-anything else on screen. (The machine's own `shot` is for a person's captures; this is for the
-agent loop, and both are geometry-based.)
+`grim -g`, and crops with `ffmpeg`. It switches to the window's own workspace for the shutter and
+switches back afterwards, which is the only way a capture can be taken while the terminal has
+focus — the window is never beside the terminal, because `start` put it on a workspace of its own.
+(The machine's own `shot` is for a person's captures; this is for the agent loop, and both are
+geometry-based.)
 
 ## Timing a slice
 

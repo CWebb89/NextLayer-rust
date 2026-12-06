@@ -340,6 +340,32 @@ enum Drag {
     Pan,
 }
 
+/// How far the pointer may travel and still count as a click, in logical pixels: the reference's
+/// own threshold for "the right button opened a menu rather than panning" (`travelled >= 4` in
+/// `Viewport.qml`), applied to the left button so an orbit that barely moved still selects.
+const CLICK_TRAVEL_PX: f32 = 4.0;
+
+/// A camera gesture in progress: which way it turns the camera, which button is holding it,
+/// and how far the pointer has travelled since the press.
+///
+/// The travel is what tells a *click* from a *drag* on the left button: the reference deselects
+/// on a press that does not move (`Viewport.qml` measures it on release) and orbits on one that
+/// does, and both start the same way.
+struct CameraDrag {
+    mode: Drag,
+    /// The button holding the gesture. A left drag that grabbed nothing is the camera's, so the
+    /// release has to know which press this is ending.
+    button: MouseButton,
+    travelled: f32,
+}
+
+impl CameraDrag {
+    /// Whether this gesture is the left button's, which is the one that can end as a click.
+    fn is_left(&self) -> bool {
+        self.button == MouseButton::Left
+    }
+}
+
 /// Which picture of the chrome atlas belongs to which piece of furniture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChromeSlot {
@@ -473,7 +499,7 @@ pub struct ViewportView {
     camera: Camera,
     /// The preset the camera currently sits at, if the user has not orbited away.
     preset: Option<ViewPreset>,
-    drag: Option<Drag>,
+    drag: Option<CameraDrag>,
     object_drag: Option<ObjectDragState>,
     last_cursor: Option<Point<Pixels>>,
     focus_handle: FocusHandle,
@@ -1616,8 +1642,11 @@ impl ViewportView {
         }
 
         let Some(id) = self.object_at(ray, cx) else {
-            // Empty plate: the release is what clears the selection, as Qt does it.
+            // Empty plate: the release is what clears the selection, and the drag is the camera's,
+            // which is the reference's arrangement — its viewport orbits on any left drag that did
+            // not land on something draggable (`Viewport.qml`, `onPressed`).
             self.press_consumed = false;
+            self.begin_camera_drag(event, Drag::Orbit);
             return;
         };
         self.press_consumed = true;
@@ -1654,6 +1683,9 @@ impl ViewportView {
         let others = self.rest_of_selection(id, cx);
         let Some(drag) = FreeDrag::begin(placement.translation_mm.z, placement.translation_mm, ray)
         else {
+            // No plane to slide on (the ray is parallel to the bed): the gesture is the camera's.
+            self.press_consumed = false;
+            self.begin_camera_drag(event, Drag::Orbit);
             return;
         };
         self.object_drag = Some(ObjectDragState {
@@ -1764,14 +1796,18 @@ impl ViewportView {
         });
     }
 
-    fn begin_camera_drag(&mut self, event: &MouseDownEvent) {
-        if event.button != MouseButton::Middle {
-            return;
-        }
-        self.drag = Some(if event.modifiers.shift {
-            Drag::Pan
-        } else {
-            Drag::Orbit
+    /// Starts a camera gesture.
+    ///
+    /// The reference's buttons, from its own input test (`--input-test` in `main.cpp`) and its
+    /// viewport (`qml/views/Viewport.qml`, `onPressed`): **left drag orbits** — and, with the move
+    /// tool armed, drags the object the press landed on; **right or middle drag pans**; the wheel
+    /// zooms. Shift with the middle button pans too, which the reference does not have and the
+    /// hand expects.
+    fn begin_camera_drag(&mut self, event: &MouseDownEvent, mode: Drag) {
+        self.drag = Some(CameraDrag {
+            mode,
+            button: event.button,
+            travelled: 0.0,
         });
         self.last_cursor = Some(event.position);
     }
@@ -1782,7 +1818,7 @@ impl ViewportView {
         viewport_height_px: f32,
         aspect: f32,
     ) {
-        let Some(drag) = self.drag else {
+        let Some(drag) = self.drag.as_mut() else {
             return;
         };
         let delta = self
@@ -1791,7 +1827,9 @@ impl ViewportView {
             .unwrap_or_default();
         self.last_cursor = Some(event.position);
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        match drag {
+        drag.travelled += dx.abs() + dy.abs();
+        let mode = drag.mode;
+        match mode {
             Drag::Orbit => {
                 self.camera.orbit(dx, dy);
                 // A free orbit leaves whatever named view we were on.
@@ -1801,9 +1839,57 @@ impl ViewportView {
         }
     }
 
-    fn end_camera_drag(&mut self) {
-        self.drag = None;
+    /// Ends a camera gesture. Answers whether the pointer actually travelled, which is what
+    /// separates an orbit from a click on the plate.
+    fn end_camera_drag(&mut self) -> bool {
+        let Some(drag) = self.drag.take() else {
+            self.last_cursor = None;
+            return false;
+        };
         self.last_cursor = None;
+        drag.travelled > CLICK_TRAVEL_PX
+    }
+
+    /// Ends a camera gesture and answers whether it was a *click*: the left button, held without
+    /// travelling. Anything else was a drag of the camera, or a release of a button that was never
+    /// the camera's.
+    fn end_camera_gesture(&mut self, button: MouseButton) -> bool {
+        let Some(drag) = self.drag.take() else {
+            return false;
+        };
+        if drag.button != button {
+            self.drag = Some(drag);
+            return false;
+        }
+        self.last_cursor = None;
+        drag.is_left() && drag.travelled <= CLICK_TRAVEL_PX
+    }
+
+    /// Pans by a pointer drag, for the control channel (D108): the same call the middle and right
+    /// buttons make, with the canvas's own size, so a capture can be aimed from a script.
+    pub fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
+        let Some((width, height, _)) = self.canvas else {
+            return;
+        };
+        let aspect = width / height.max(1.0);
+        self.camera.pan(dx, dy, height, aspect);
+        self.scene_dirty = true;
+        cx.notify();
+    }
+
+    /// Puts the camera back where it starts (the reference's `resetView`): the isometric view,
+    /// framed on the plate rather than on the model, so the bed's own chrome is on screen.
+    pub fn reset_camera(&mut self, cx: &mut Context<Self>) {
+        // The reference's `resetView` (`Viewport.qml`): the isometric view, zoomed to fit the
+        // bed and not the model — the plate's own chrome lives at its edges.
+        let bed = self.document.read(cx).bed();
+        self.apply_preset(ViewPreset::Isometric);
+        self.camera.frame_box(
+            Scene::stage_bounds(bed.width_mm, bed.depth_mm).0,
+            Scene::stage_bounds(bed.width_mm, bed.depth_mm).1,
+        );
+        self.scene_dirty = true;
+        cx.notify();
     }
 
     /// Zooms by wheel lines, for the control channel (D102).
@@ -1859,6 +1945,10 @@ impl ViewportView {
             }
             Action::Frame => {
                 self.frame_all(cx);
+                true
+            }
+            Action::ResetCamera => {
+                self.reset_camera(cx);
                 true
             }
             Action::Projection => {
@@ -2172,8 +2262,10 @@ impl Render for ViewportView {
                                 // Clicking the viewport also gives it the keyboard.
                                 window.focus(&view.focus_handle, cx);
                                 match event.button {
-                                    MouseButton::Middle => view.begin_camera_drag(event),
                                     MouseButton::Left => view.begin_left_press(event, cx),
+                                    MouseButton::Middle | MouseButton::Right => {
+                                        view.begin_camera_drag(event, Drag::Pan)
+                                    }
                                     _ => {}
                                 }
                                 cx.notify();
@@ -2183,13 +2275,17 @@ impl Render for ViewportView {
                         let view = weak.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, _phase, _w, cx| {
                             let _ = view.update(cx, |view, cx| match event.pressed_button {
-                                Some(MouseButton::Middle) => {
-                                    view.continue_camera_drag(event, viewport_height, aspect);
-                                    cx.notify();
-                                }
                                 Some(MouseButton::Left) if view.object_drag.is_some() => {
                                     let modifiers = event.modifiers;
                                     view.continue_left_drag(event, modifiers, cx);
+                                }
+                                Some(MouseButton::Left)
+                                | Some(MouseButton::Middle)
+                                | Some(MouseButton::Right)
+                                    if view.drag.is_some() =>
+                                {
+                                    view.continue_camera_drag(event, viewport_height, aspect);
+                                    cx.notify();
                                 }
                                 _ => {}
                             });
@@ -2198,16 +2294,19 @@ impl Render for ViewportView {
                         let view = weak.clone();
                         window.on_mouse_event(move |event: &MouseUpEvent, _phase, _w, cx| {
                             let _ = view.update(cx, |view, cx| match event.button {
-                                MouseButton::Middle => {
+                                MouseButton::Middle | MouseButton::Right => {
                                     view.end_camera_drag();
                                     cx.notify();
                                 }
                                 MouseButton::Left => {
                                     if view.object_drag.is_some() {
                                         view.end_left_drag(cx);
-                                    } else {
+                                    } else if view.end_camera_gesture(MouseButton::Left) {
+                                        // A press that did not move is a click, as it is in the
+                                        // reference (`Viewport.qml` measures the travel).
                                         view.click(event.position, cx);
                                     }
+                                    cx.notify();
                                 }
                                 _ => {}
                             });
@@ -2501,6 +2600,7 @@ mod tests {
 
     fn drag(
         window: &mut gpui::TestAppWindow<ViewportView>,
+        button: MouseButton,
         from: Point<Pixels>,
         to: Point<Pixels>,
         modifiers: Modifiers,
@@ -2508,19 +2608,19 @@ mod tests {
         window.simulate_mouse_move(from);
         window.simulate_event(MouseDownEvent {
             position: from,
-            button: MouseButton::Middle,
+            button,
             modifiers,
             click_count: 1,
             first_mouse: false,
         });
         window.simulate_event(MouseMoveEvent {
             position: to,
-            pressed_button: Some(MouseButton::Middle),
+            pressed_button: Some(button),
             modifiers,
         });
         window.simulate_event(MouseUpEvent {
             position: to,
-            button: MouseButton::Middle,
+            button,
             modifiers,
             click_count: 1,
         });
@@ -2650,7 +2750,10 @@ mod tests {
     // ---- camera ----
 
     #[test]
-    fn middle_drag_orbits_without_moving_the_model() {
+    fn left_drag_orbits_without_moving_the_model() {
+        // The reference's own mapping, from `--input-test` in its `main.cpp`: a left drag over the
+        // model orbits (`dragTest(..., Qt::LeftButton, ..., "orbit on model")`). Ours used to give
+        // the left button to picking only, which left the camera on the middle button alone.
         let (_dir, path) = write_plate();
         let (_app, mut window, document, _preview) = open_viewport();
         load(&mut window, &path).expect("plate should load");
@@ -2659,16 +2762,19 @@ mod tests {
 
         drag(
             &mut window,
+            MouseButton::Left,
             point(px(300.0), px(300.0)),
             point(px(380.0), px(340.0)),
             Modifiers::default(),
         );
 
         let end = window.read(|view, _| view.camera());
-        assert_eq!(start.target(), end.target(), "orbit moved the orbit centre");
-        assert_eq!(
-            start.distance(),
-            end.distance(),
+        assert!(
+            start.target().distance(end.target()) < 1e-4,
+            "orbit moved the orbit centre"
+        );
+        assert!(
+            (start.distance() - end.distance()).abs() < 1e-4,
             "orbit changed the distance"
         );
         assert!(
@@ -2685,24 +2791,101 @@ mod tests {
     }
 
     #[test]
-    fn shift_middle_drag_pans_the_view() {
+    fn a_left_orbit_of_one_hundred_pixels_turns_the_camera_forty_degrees() {
+        // The reference turns by `0.4` degrees per pixel (`Viewport.qml`, `onPositionChanged`).
+        // A drag that lands short or long is the difference a hand feels immediately.
         let (_app, mut window, _document, _preview) = open_viewport();
         let start = window.read(|view, _| view.camera());
-        let shift = Modifiers {
-            shift: true,
-            ..Default::default()
-        };
 
         drag(
             &mut window,
+            MouseButton::Left,
             point(px(300.0), px(300.0)),
-            point(px(380.0), px(340.0)),
-            shift,
+            point(px(400.0), px(300.0)),
+            Modifiers::default(),
         );
 
         let end = window.read(|view, _| view.camera());
-        assert_ne!(start.target(), end.target(), "shift-drag did not pan");
-        assert_eq!(start.distance(), end.distance(), "pan changed the distance");
+        let turned = (start.yaw() - end.yaw()).to_degrees().abs();
+        assert!(
+            (turned - 40.0).abs() < 0.5,
+            "100 px should turn the camera 40 degrees, turned {turned}"
+        );
+    }
+
+    #[test]
+    fn middle_drag_pans_and_leaves_the_angle_alone() {
+        let (_app, mut window, _document, _preview) = open_viewport();
+        let start = window.read(|view, _| view.camera());
+
+        drag(
+            &mut window,
+            MouseButton::Middle,
+            point(px(300.0), px(300.0)),
+            point(px(380.0), px(340.0)),
+            Modifiers::default(),
+        );
+
+        let end = window.read(|view, _| view.camera());
+        assert!(
+            start.target().distance(end.target()) > 1.0,
+            "the middle drag did not pan"
+        );
+        assert!(
+            (start.distance() - end.distance()).abs() < 1e-4,
+            "pan changed the distance"
+        );
+        let (start_side, end_side) = (start.eye() - start.target(), end.eye() - end.target());
+        assert!(
+            start_side.angle_between(end_side) < 1e-4,
+            "pan turned the camera"
+        );
+    }
+
+    #[test]
+    fn right_drag_pans_too() {
+        // Qt: "Right or middle drag" pans. A right drag that opens a menu instead would be a
+        // difference a user finds in the first minute.
+        let (_app, mut window, _document, _preview) = open_viewport();
+        let start = window.read(|view, _| view.camera());
+
+        drag(
+            &mut window,
+            MouseButton::Right,
+            point(px(300.0), px(300.0)),
+            point(px(380.0), px(340.0)),
+            Modifiers::default(),
+        );
+
+        let end = window.read(|view, _| view.camera());
+        assert!(
+            start.target().distance(end.target()) > 1.0,
+            "the right drag did not pan"
+        );
+        assert!(
+            (start.distance() - end.distance()).abs() < 1e-4,
+            "pan changed the distance"
+        );
+    }
+
+    #[test]
+    fn a_left_click_that_does_not_travel_selects_instead_of_orbiting() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document, _preview) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        let start = window.read(|view, _| view.camera());
+        click_world_point(&mut window, glam::Vec3::new(110.0, 110.0, 0.0));
+
+        let end = window.read(|view, _| view.camera());
+        assert_eq!(
+            start, end,
+            "a click with no travel must not turn the camera"
+        );
+        let selected = window.read(|_, cx| document.read(cx).selection());
+        assert!(
+            selected.is_some(),
+            "the click should have kept the object selected"
+        );
     }
 
     // ---- D87: a selection can hold several objects ----
@@ -2987,23 +3170,6 @@ mod tests {
     }
 
     #[test]
-    fn a_left_drag_does_not_move_the_camera() {
-        let (_app, mut window, _document, _preview) = open_viewport();
-        let start = window.read(|view, _| view.camera());
-
-        window.simulate_mouse_move(point(px(300.0), px(300.0)));
-        window.simulate_mouse_down(point(px(300.0), px(300.0)), MouseButton::Left);
-        window.simulate_event(MouseMoveEvent {
-            position: point(px(380.0), px(340.0)),
-            pressed_button: Some(MouseButton::Left),
-            modifiers: Modifiers::default(),
-        });
-        window.simulate_mouse_up(point(px(380.0), px(340.0)), MouseButton::Left);
-
-        assert_eq!(start, window.read(|view, _| view.camera()));
-    }
-
-    #[test]
     fn scrolling_zooms_towards_the_pointer_target() {
         let (_app, mut window, _document, _preview) = open_viewport();
         let start = window.read(|view, _| view.camera());
@@ -3094,6 +3260,7 @@ mod tests {
         load(&mut window, &path).expect("plate should load");
         drag(
             &mut window,
+            MouseButton::Left,
             point(px(300.0), px(300.0)),
             point(px(200.0), px(600.0)),
             Modifiers::default(),

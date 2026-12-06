@@ -170,6 +170,14 @@ pub enum Command {
     View(String),
     /// Zooms by wheel lines: `zoom 5` moves the eye closer, `zoom -5` further away (D102).
     Zoom(f32),
+    /// Pan the camera by a drag of `dx dy` pixels, as a middle or right drag does.
+    Pan { dx: f32, dy: f32 },
+    /// Report the camera: heading, tilt, distance and what it is looking at.
+    Camera,
+    /// Report every line type and whether it is drawn.
+    Roles,
+    /// Put the camera back where it starts: the isometric view, framed on the bed.
+    CameraReset,
     /// Put every object back on the plate.
     PlaceOnBed,
     /// Shows or hides one line type in the preview legend, by its label.
@@ -356,11 +364,11 @@ impl Command {
             "orbit" => {
                 let (dx, dy) = rest
                     .split_once(char::is_whitespace)
-                    .ok_or_else(|| "orbit wants <dx> <dy> in degrees".to_owned())?;
+                    .ok_or_else(|| "orbit wants <dx> <dy> in pixels".to_owned())?;
                 let parse = |text: &str, which: &str| {
                     text.trim()
                         .parse::<f32>()
-                        .map_err(|_| format!("orbit wants {which} in degrees, not '{text}'"))
+                        .map_err(|_| format!("orbit wants {which} in pixels, not '{text}'"))
                 };
                 Command::Orbit {
                     dx: parse(dx, "dx")?,
@@ -374,6 +382,32 @@ impl Command {
                     .map_err(|_| format!("zoom wants wheel lines, not '{rest}'"))?;
                 Command::Zoom(lines)
             }
+            // The camera, as the mouse moves it: a drag of `dx dy` pixels is exactly what a
+            // middle-button pan or a left-button orbit sends, so a capture can be aimed — and an
+            // assertion can check what the gesture did (D108).
+            "pan" => {
+                let (dx, dy) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "pan wants <dx> <dy> in pixels".to_owned())?;
+                let parse = |text: &str, which: &str| {
+                    text.trim()
+                        .parse::<f32>()
+                        .map_err(|_| format!("pan wants {which} in pixels, not '{text}'"))
+                };
+                Command::Pan {
+                    dx: parse(dx, "dx")?,
+                    dy: parse(dy, "dy")?,
+                }
+            }
+            "camera" => match rest.trim() {
+                "" => Command::Camera,
+                "reset" => Command::CameraReset,
+                other => {
+                    return Err(format!(
+                        "camera takes nothing or 'reset', not '{other}' (for the rest use pan, orbit, zoom, view)"
+                    ));
+                }
+            },
             "hover" => Command::Hover(need("hover")?),
             "close-guard" => Command::CloseGuard(need("close-guard")?),
             "objects-panel" => Command::ObjectsPanel(need("objects-panel")?),
@@ -433,7 +467,10 @@ impl Command {
             }
             "object-uniform" => Command::ObjectUniform,
             "place-on-bed" => Command::PlaceOnBed,
-            "legend" => Command::Legend(need("legend")?),
+            "legend" => Command::Legend(rest.trim().to_owned()),
+            // `roles` is the legend's state as data: a look that depends on which line types are
+            // showing cannot be reproduced without it (D108).
+            "roles" => Command::Roles,
             "layers" => Command::Layers(need("layers")?),
             "layer-mode" => Command::LayerMode,
             "moves" => Command::Moves(need("moves")?),
@@ -507,6 +544,7 @@ impl Command {
                 "rail-move…rail-preview",
             ),
             "place-on-bed              put every object on the plate",
+            "roles                     every line type, and whether it is drawn",
             "legend ROLE               show or hide one line type in the preview legend",
             "layers A-B|all            the layer range the preview draws",
             "layer-mode                cycle RANGE / ALL / 1 LAYER",

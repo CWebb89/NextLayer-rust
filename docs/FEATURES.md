@@ -37,7 +37,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Repository, workspace layout, docs | implemented | `crates/{nextlayer-core,hfw,render,viewport}`, `apps/nextlayer-desktop`, `docs/*.md` |
 | GPUI-CE shell: header, panels, footer, status | implemented | `tools/nl-cockpit start`, screenshot. Footer is Qt's 64 px row with the hairline, empty until a slice, then `~44 min · 8.9 g · 161 layers · … · ms` on the left and layer Z on the right (D71) |
 | wgpu viewport on GPUI's own device | implemented | `crates/nextlayer-render`, no second device; `viewport_view::tests` |
-| Orbit / pan / zoom | implemented | middle drag, middle+shift drag, wheel (`viewport_view.rs`) |
+| Orbit / pan / zoom | implemented | the reference's own buttons (`Viewport.qml`, and its `--input-test`): **left drag orbits** — over the plate or the model, and an object drags instead when the press lands on one — **right or middle drag pans**, **wheel zooms** at 0.88 a line; a left press that does not travel is a click. Orbit turns 0.4° a pixel, the reference's number, with its ±89° pitch clamp. `?` lists the gestures beside the keys (D108) |
 | View presets, `F` frame, `P` projection | implemented | `nextlayer-viewport::camera` tests + toolbar chips |
 | Import STL / 3MF / OBJ through HFW | implemented | `3DBenchy.stl` — 225 706 triangles, centred and dropped to Z = 0 |
 | Selection by click, empty-click clears | implemented | `viewport_view::tests::an_import_is_one_undo_step` and picking rays |

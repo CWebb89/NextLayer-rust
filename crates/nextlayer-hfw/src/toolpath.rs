@@ -262,6 +262,10 @@ mod diagnose_benchy {
     use nextlayer_core::Placement;
     use std::collections::BTreeMap;
 
+    /// How close two bead ends must be to count as one joint, in millimetres: the renderer sweeps one
+    /// chain where consecutive ends agree to this, so a diagnostic must use the same number.
+    const JOIN_MM: f32 = 0.01;
+
     /// Slices a model on the demo profile and reports what the *plan* looks like: how
     /// many beads per role, their widths, and the spacings between wall loops. This is
     /// the tool that answered "is the blockiness the engine or the renderer?": a plan
@@ -614,6 +618,180 @@ mod diagnose_benchy {
                 bead.max_width_mm()
             );
         }
+    }
+
+    /// How sharply the wall path turns, bead by bead, on one layer.
+    ///
+    /// A preview that shows teeth up a wall is drawing what the plan gave it: this measures whether
+    /// the plan's polyline is smooth (a couple of degrees a joint on a 2 mm chord) or jagged (tens
+    /// of degrees at bead scale, which a swept tube renders as a notch per bead).
+    ///
+    /// `NEXTLAYER_DIAG_LAYER` picks the layer (54 by default).
+    #[test]
+    #[ignore]
+    fn how_sharply_the_walls_turn() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(54);
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let beads: Vec<&nextlayer_core::ToolpathMove> = result
+            .toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer == layer_index)
+            .filter(|bead| bead.role == nextlayer_core::ToolpathRole::OuterWall)
+            .collect();
+        // Buckets: 0-5 degrees is a smooth curve, 5-20 a chord, over 20 a corner.
+        let mut buckets = [0usize; 4];
+        let mut worst: Vec<(f32, f32)> = Vec::new();
+        for pair in beads.windows(2) {
+            let (before, after) = (pair[0], pair[1]);
+            if before.end.distance(after.start) > 0.01 {
+                continue;
+            }
+            let heading = |bead: &nextlayer_core::ToolpathMove| {
+                let flat =
+                    glam::Vec3::new(bead.end.x - bead.start.x, bead.end.y - bead.start.y, 0.0);
+                flat.normalize_or_zero()
+            };
+            let turn = heading(before)
+                .dot(heading(after))
+                .clamp(-1.0, 1.0)
+                .acos()
+                .to_degrees();
+            let length = (after.end - after.start).length();
+            match turn {
+                t if t < 5.0 => buckets[0] += 1,
+                t if t < 20.0 => buckets[1] += 1,
+                t if t < 60.0 => buckets[2] += 1,
+                _ => buckets[3] += 1,
+            }
+            if turn >= 20.0 {
+                worst.push((turn, length));
+            }
+        }
+        worst.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+        println!(
+            "layer {layer_index}: {} outer-wall beads; turns under 5 deg {}, 5-20 {}, 20-60 {}, over 60 {}",
+            beads.len(),
+            buckets[0],
+            buckets[1],
+            buckets[2],
+            buckets[3]
+        );
+        println!(
+            "  sharpest: {:?}",
+            worst
+                .iter()
+                .take(8)
+                .map(|(turn, length)| (
+                    (turn * 10.0).round() / 10.0,
+                    (length * 100.0).round() / 100.0
+                ))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Is one layer's geometry all at one height, and how much of it is detached?
+    ///
+    /// The owner's single-layer captures showed beads that look like they float above the surface
+    /// they belong to, and short beads scattered like dots along the perimeters. Both are questions
+    /// about the plan, and this answers them: the heights a layer's beads actually use, the beads
+    /// that touch nothing of their own role, and the chains a renderer would sweep (with the ends
+    /// that would need a lid).
+    ///
+    /// `NEXTLAYER_DIAG_LAYER` picks the layer (54 by default).
+    #[test]
+    #[ignore]
+    fn one_layer_is_one_height_and_connected() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(54);
+        let mesh = load_model(diagnostic_model()).expect("model");
+        let mut document = nextlayer_core::Document::new();
+        let id = document.add("model.stl", mesh);
+        document.set_placement(
+            id,
+            Placement::translated(glam::Vec3::new(100.0, 100.0, 0.0)),
+        );
+        let profile = crate::slice::Profile::from_bundle(
+            root.join("bundle"),
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+        )
+        .expect("profile");
+        let result = crate::slice::slice_document(&document, &profile).expect("slice");
+        let beads: Vec<&nextlayer_core::ToolpathMove> = result
+            .toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer == layer_index)
+            .collect();
+
+        let mut heights: BTreeMap<i64, usize> = BTreeMap::new();
+        for bead in &beads {
+            for z in [bead.start.z, bead.end.z] {
+                *heights.entry((z * 1000.0).round() as i64).or_default() += 1;
+            }
+        }
+        println!(
+            "layer {layer_index}: {} beads, heights {heights:?}",
+            beads.len()
+        );
+
+        let mut chunks: Vec<(usize, bool, f32)> = Vec::new();
+        let mut start = 0;
+        for index in 1..=beads.len() {
+            let breaks = index == beads.len()
+                || beads[index].role != beads[index - 1].role
+                || beads[index].start.distance(beads[index - 1].end) > JOIN_MM;
+            if breaks {
+                let length: f32 = beads[start..index]
+                    .iter()
+                    .map(|bead| (bead.end - bead.start).length())
+                    .sum();
+                let gap = beads[start].start.distance(beads[index - 1].end);
+                let closed = index - start > 2 && gap < JOIN_MM;
+                if !closed && index - start > 1 {
+                    println!(
+                        "  open chain {:14} {} beads, gap {gap:.3} mm, ({:.2},{:.2}) -> ({:.2},{:.2})",
+                        beads[start].role.label(),
+                        index - start,
+                        beads[start].start.x,
+                        beads[start].start.y,
+                        beads[index - 1].end.x,
+                        beads[index - 1].end.y
+                    );
+                }
+                chunks.push((index - start, closed, length));
+                start = index;
+            }
+        }
+        let open = chunks.iter().filter(|(_, closed, _)| !*closed).count();
+        println!(
+            "  {} chains, {open} open, {} of them a single bead",
+            chunks.len(),
+            chunks.iter().filter(|(count, _, _)| *count == 1).count()
+        );
     }
 
     /// What roles one layer really holds.

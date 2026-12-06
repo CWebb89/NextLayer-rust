@@ -76,42 +76,49 @@ impl Shell {
             .track_scroll(&self.shortcuts_scroll)
             .px(px(Metrics::PANEL_PADDING))
             .pb(px(Metrics::PANEL_PADDING));
-        for (heading, entries) in keymap::groups() {
-            list = list.child(
-                div()
-                    .pt(px(6.0))
-                    .pb(px(2.0))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text_muted))
-                    .child(heading),
-            );
-            for shortcut in entries {
-                list = list.child(
+        let row = |keys: String, label: &'static str| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(Metrics::SPACING))
+                .h(px(22.0))
+                .child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(Metrics::SPACING))
-                        .h(px(22.0))
-                        .child(
-                            div()
-                                .w(px(124.0))
-                                .flex_none()
-                                .text_size(px(TypeScale::CAPTION))
-                                .text_color(rgb(palette.primary))
-                                .child(keymap::display(shortcut.keys)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .text_size(px(TypeScale::CAPTION))
-                                .text_color(rgb(palette.text))
-                                .child(shortcut.label),
-                        ),
-                );
+                        .w(px(124.0))
+                        .flex_none()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.primary))
+                        .child(keys),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text))
+                        .child(label),
+                )
+        };
+        let heading = |title: &'static str| {
+            div()
+                .pt(px(6.0))
+                .pb(px(2.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
+                .child(title)
+        };
+        for (title, entries) in keymap::groups() {
+            list = list.child(heading(title));
+            for shortcut in entries {
+                list = list.child(row(keymap::display(shortcut.keys), shortcut.label));
             }
+        }
+        // The camera's gestures, under the heading the reference gives them (D108).
+        list = list.child(heading("Camera"));
+        for (gesture, label) in keymap::GESTURES {
+            list = list.child(row((*gesture).to_owned(), label));
         }
         panel = panel.child(list);
         div()
