@@ -160,6 +160,11 @@ pub struct SettingRow {
     pub kind: Kind,
     /// Whether a panel may set it on one object rather than on the whole job.
     pub per_object: bool,
+    /// The reference's short title, drawn under a heading that carries the context:
+    /// `Max` beneath `Layer height` (HR-1). Empty when the reference states none.
+    pub label: String,
+    /// The reference's unambiguous title, when it states one: `Max layer height`.
+    pub full_label: String,
 }
 
 impl SettingRow {
@@ -171,9 +176,30 @@ impl SettingRow {
         matches!(self.status.as_str(), "applied" | "partial")
     }
 
-    /// The name split into words for a label: `fill_angle` → `Fill angle`.
+    /// The row's title: the reference's own, else the key split into words.
+    ///
+    /// HR-1. The reference publishes two titles per setting and draws the short one
+    /// under a heading that already says what the section is about — `Max`, `Min`,
+    /// `Perimeters` — which is why its panel fits eleven rows where this one fitted
+    /// eight with `Max layer height` on the same line. Deriving the title from the key
+    /// is the fallback, not the rule: the surface carries the reference's strings
+    /// precisely so a renamed key cannot drift from the panel it is imitating.
     pub fn label(&self) -> String {
+        if !self.label.is_empty() {
+            return self.label.clone();
+        }
+        if !self.full_label.is_empty() {
+            return self.full_label.clone();
+        }
         prettify(&self.name)
+    }
+
+    /// The unambiguous title, for a tooltip or a search result.
+    pub fn full_label(&self) -> String {
+        if !self.full_label.is_empty() {
+            return self.full_label.clone();
+        }
+        self.label()
     }
 
     /// The sub-category as a heading: `Print_LayersSurfaces` → `Layers Surfaces`.
@@ -293,6 +319,8 @@ fn parse_surface(text: &str) -> Vec<SettingRow> {
                     .unwrap_or_default(),
                 unit: field("unit"),
                 status: field("status"),
+                label: field("label"),
+                full_label: field("full_label"),
                 kind: Kind::parse(&field("type")),
                 per_object: entry
                     .get("per_object")
@@ -714,9 +742,21 @@ mod tests {
             status: "applied".to_owned(),
             kind: Kind::Number,
             per_object: false,
+            label: String::new(),
+            full_label: String::new(),
         };
         assert_eq!(row.label(), "Fill angle");
         assert_eq!(row.group(), "Infill");
+        // HR-1: the reference's title wins over the derived one, and the derived one is
+        // only the fallback.
+        let mut titled = row.clone();
+        titled.label = "Max".to_owned();
+        titled.full_label = "Max layer height".to_owned();
+        assert_eq!(titled.label(), "Max");
+        assert_eq!(titled.full_label(), "Max layer height");
+        let mut full_only = row.clone();
+        full_only.full_label = "Only full".to_owned();
+        assert_eq!(full_only.label(), "Only full");
         let mut layers = row.clone();
         layers.category = "Print_LayersSurfaces".to_owned();
         assert_eq!(layers.group(), "Layers Surfaces");

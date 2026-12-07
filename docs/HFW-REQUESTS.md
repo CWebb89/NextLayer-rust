@@ -8,7 +8,17 @@ Rules: one entry per need, `HR-<n>`, with the exact shape wanted, who calls it, 
 application does today instead. An entry is closed by a pin bump and a line saying where it
 landed — not by deletion.
 
-## HR-1 — a display label on every setting of the settings surface
+## HR-1 — a display label on every setting of the settings surface  **done 2026-12-07**
+
+Closed by HFW `c651608`. `surface::json()` version 4 carries `label` and `full_label` per
+setting, extracted by `tools/external_inputs.py` from the same `def->label = L("...")` /`def->full_label`
+lines the ledger already reads, so nothing is typed by hand: 313 of 385 rows carry a label and 18
+carry a full_label upstream. `max_layer_height` is `"Max"`, `perimeters` is `"Perimeters"`.
+
+`nextlayer_hfw::settings::SettingRow` parses both fields, `label()` prefers the reference's title
+and falls back to the derived one, and `full_label()` is there for a tooltip or a search result.
+Photographed: the Layer height section draws `First layer height`, `Layer height`, `Max`, `Min`,
+and ten rows fit where eight did.
 
 **Wanted**, on `hfw_config::surface::json()`, one field per setting:
 

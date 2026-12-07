@@ -132,7 +132,7 @@ This is the current application-parity list, most visible first. It is *not* an 
 
 | # | difference | where it is fixed |
 | --- | --- | --- |
-| 1 | **Settings row labels are the engine's keys, not the reference's titles.** Qt reads `Max`, `Min`, `Default extrusion width`, `Perimeters`, `External perimeters`, `Infill`, `Solid infill`, `Support material`; we draw `Max layer height`, `Min layer height`, `Extrusion width`, `Perimeter extrusion width`, … — every row on the screen is longer than the reference's. | the engine: HFW's settings surface carries no display label (`docs/HFW-REQUESTS.md` HR-1). The panel must not invent one. |
+| 1 | ~~Settings row labels are the engine's keys, not the reference's titles.~~ **Fixed 2026-12-07** (HFW `c651608`, HR-1): the surface carries `label` and `full_label` per setting, read from the reference's own definition table, and the Layer height section now draws `First layer height`, `Layer height`, `Max`, `Min` — the reference's rows. Confirmed in `/tmp/labels.png`. | done |
 | 2 | No **Home / Preview / Device** in the header; Qt has four mode buttons, we have two. | stage 13 (`PARITY-PLAN.md`) |
 | 3 | The preset rows carry one button (a gear); Qt carries a **second icon** per row. | sidebar row anatomy |
 | 4 | The category strip **wraps to two lines** (`Surface … Adhesion` then `Multi-tool Output Advanced`); Qt fits one row and ends with a chevron. | `shell/sidebar.rs` |
@@ -141,7 +141,10 @@ This is the current application-parity list, most visible first. It is *not* an 
 | 7 | The bed is a bare grid with no **VORON artwork** and no `Plate 1` label printed on it. | D58 — the Qt artwork is AGPL; the owner supplies a PNG |
 | 8 | The badge reads `v0.1.0`; Qt reads `0.1.2`. | `Cargo.toml` |
 
-Rows 1–6 are interface work, and row 1 is the cheapest large visible difference on the screen.
+Row 1 is done. Rows 2-6 are interface work, in the order listed: the header modes (stage 13),
+the preset row second icon, the category strip wrapping to two lines (the cheapest of the
+five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
+controls against ~16.
 
 Uncommitted in `~/dev/HFW`: `crates/engine/tests/cabin_base.rs` is modified
 (`git status` there). Unexplained work is preserved, never reset.
