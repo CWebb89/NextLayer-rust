@@ -1,3 +1,9 @@
+# ARCHIVED — the 2026-12-06 session brief
+
+> **Archived.** The work it asks for is summarised, with its four acceptance numbers, in
+> `docs/STATE.md` → "The next piece of work"; that is the live version. This file is kept for
+> the instruments, the pinned measurements and the commands named below.
+
 Read this first, then `docs/DECISIONS.md` D114, then `~/dev/HFW/docs/BUGS.md` — the entry "A perimeter
 can reverse direction at the seam" and the tail of "Wall contours arrive staircased".
 

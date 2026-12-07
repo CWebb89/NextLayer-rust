@@ -13,6 +13,21 @@ Qt/QML NextLayer over time. GPUI-CE for the interface, `wgpu` for the 3D viewpor
 The owner is learning software engineering: explain decisions in plain language, keep stages
 small and verifiable, and never report a result you did not run.
 
+## Where the project is — read this first, every session
+
+`docs/STATE.md` is the **only** document that describes the present: what works, what is broken,
+the next piece of work and the numbers that decide it. The rest of `docs/` is reference, record
+or archive, and its first section is the table saying which is which. If a change makes
+`STATE.md` wrong, that file is updated in the same commit — it is the one file allowed to make a
+claim about "now".
+
+Decision records are numbered `D<n>` and never rewritten (`docs/DECISIONS.md`, indexed by
+`docs/INDEX.md`); a need this repository cannot meet itself is asked for as `HR-<n>` in
+`docs/HFW-REQUESTS.md` rather than worked around.
+
+**The engine is HFW alone** (D122). PrusaSlicer and OrcaSlicer are oracles — programs run to
+produce a number to compare against — and never a dependency, a fallback or a code path.
+
 ## The gate
 
 ```fish

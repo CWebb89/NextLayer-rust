@@ -37,7 +37,8 @@ trap 'rm -f "$tmp"' EXIT
              printf "%s | %s | %d\n", id, title, NR
          }' "$docs/DECISIONS.md"
     echo
-    for file in ARCHITECTURE DEVELOPMENT FEATURES HARVEST NEXT-PHASE PARITY-PLAN QT-PARITY-SPEC LEARNING-GUIDE; do
+    # STATE first: it is the only file that describes the present, and every session starts there.
+    for file in STATE ARCHITECTURE DEVELOPMENT FEATURES HARVEST PARITY-PLAN QT-PARITY-SPEC LEARNING-GUIDE BUGS; do
         [ -f "$docs/$file.md" ] || continue
         echo "## \`docs/$file.md\`"
         echo

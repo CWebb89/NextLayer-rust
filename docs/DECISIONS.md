@@ -3,6 +3,16 @@
 Each entry: the decision, the evidence it rests on, what was rejected, and what
 it costs. Evidence is dated so it can be re-checked.
 
+**How to read this file.** `D<n>` is one numbered decision, in the order they were made; the
+numbers are permanent, so `D114` means the same thing in every document that cites it. A
+decision that changes gets a **new** number that says what it supersedes — an old entry is never
+rewritten, because the reason for the old answer is usually the reason the new one is shaped the
+way it is. `docs/INDEX.md` lists every `D` with its line number, so the way in is always
+`grep -n 'D114' docs/INDEX.md` then `sed -n 'START,ENDp'` — never reading this file whole.
+
+The `D` prefix is only used here. `F-nn` are findings, `OD-n` owner decisions still open,
+`WP-nn` work packages, `HR-n` requests to the engine (`docs/HFW-REQUESTS.md`), `B-n` bugs.
+
 ## D1 — UI framework: GPUI-CE 0.3.0 (accepted, 2026-12-05)
 
 Use the community fork published as `gpui-ce` (imported as `gpui`) plus
@@ -2462,7 +2472,7 @@ six buttons act on their own plate (lock, refuse-delete-when-locked, delete, add
 
 ## D84 — Hygiene: no machine paths, a generated docs index, and CI
 
-WP-01 of `docs/NEXT-PHASE.md`. Three things that were wrong in the repository rather than in the
+WP-01 of `docs/archive/NEXT-PHASE.md`. Three things that were wrong in the repository rather than in the
 application:
 
 - **Machine paths are gone** (F-02). A tracked file named `/home/<user>/…` in five places — a
@@ -4459,7 +4469,8 @@ the grid is the cause, not the width bookkeeping.
 **So `Mode::Hfw` stays the engine's wall mode.** What the field generator measures — how wide a section
 is, and therefore how many beads it holds — is still the right input, and the step that is missing is an
 exact medial-axis decomposition with polygon offsets per branch (Arachne's own construction). That is a
-piece of work in its own right, not a mode switch, and it is what `docs/NEXT-SESSION.md` now asks for.
+piece of work in its own right, not a mode switch, and it is what `docs/archive/NEXT-SESSION.md` asked for
+(today: `docs/STATE.md` → "The next piece of work").
 
 **What landed instead**, in HFW `5757356`, is the defect the bar table found while measuring: a wall
 exactly three beads wide leaves a strip one bead wide on its midline, and the gap pass walked it from
@@ -4597,4 +4608,95 @@ in the model — a rim that begins above the cavity rather than on the deck — 
 is asked of the geometry, not of the renderer.
 
 `tools/nl-build gate`: **432 passed, 17 skipped**.
+
+
+## D121 — One document is the state; the rest are references
+
+**The problem, measured 2026-12-06.** Four documents each claimed to describe the present:
+`docs/STATE.md`, `docs/NEXT-SESSION.md`, `docs/SESSION-STARTER.md` and the status table in
+`docs/NEXT-PHASE.md`. Three of them quoted a *different* gate count for the same tree — 432, 427
+and 407 passed, against an actual `tools/nl-build gate` run of **432 passed, 17 skipped**.
+`NEXT-PHASE.md`'s work packages were all landed or superseded, but it still read as the plan to do
+next. The owner's report was "I don't know where we are", and the documents caused it: each was
+written by a session that could not see the others, and none had the job of being the only one.
+
+**The decision.** Exactly one document describes the present — `docs/STATE.md` — and its first
+section is the map of what every other document is for. The division is now:
+
+| file | role | may it say "now"? |
+| --- | --- | --- |
+| `docs/STATE.md` | the present: what works, what is broken, the next piece of work and its acceptance numbers | **only this** |
+| `docs/FEATURES.md` | a table of features with the command or test that proves each | no |
+| `docs/PARITY-PLAN.md` | the order to close the gap against Qt | no |
+| `docs/QT-PARITY-SPEC.md`, `docs/HARVEST.md` | the frozen target, and what may be lifted from it | no |
+| `docs/DECISIONS.md` | numbered decisions, append-only | no |
+| `docs/ARCHITECTURE.md`, `DEVELOPMENT.md`, `LEARNING-GUIDE.md` | how the code works, how to build, how to look | no |
+| `docs/archive/` | superseded plans, kept because `DECISIONS.md` cites their findings | no |
+| `docs/BUGS.md` | live defects with reproductions | it lists defects, not state |
+
+**A gate count appears once in the repository.** `FEATURES.md`'s "Last reviewed … gate: 407
+passed" line is deleted; a row there is true as long as its evidence command still passes. A number
+is re-run, not copied.
+
+**What moved.** `NEXT-SESSION.md` and `NEXT-PHASE.md` → `docs/archive/` with an archived banner.
+`SESSION-STARTER.md` is a paste-ready prompt and nothing else. `tools/docs-index` now indexes
+`STATE.md` and `BUGS.md`, since both are read before the specs.
+
+**And the reframe that made the mess look worse than it is.** This repository is an *application*
+on an engine in another repository. Against the **Qt NextLayer** it runs the same engine, so the
+G-code is the same and a difference can only be interface — checkable against the spec and two
+captures. Against **OrcaSlicer / PrusaSlicer** the difference is libslic3r, i.e. fifteen years of
+engine work, and no application change closes it. Two different claims that were being felt as one.
+Recorded here because it is the reason a working 41 679-line application, 432 passing tests and a
+photographed window was being described as a rewrite candidate.
+
+
+## D122 — HFW is the only engine; the reference slicers are measuring instruments
+
+**The decision, in the owner's words (2026-12-06):** "I don't want to use libslic3r at all in
+NextLayer-rust. The entire point of this project is to own my own slicing engine and slicer."
+
+So, permanently:
+
+- **libslic3r is never a dependency of this repository.** Not linked, not shelled out to, not
+  vendored, not used as a fallback when a slice fails. If HFW cannot slice it, the answer is
+  "HFW cannot slice it", printed to the user, not a second engine.
+- **PrusaSlicer and OrcaSlicer appear only as oracles** — programs run to produce a *number to
+  compare against*, in the engine's own repository (`~/dev/HFW/scripts/oracle.py`) and in
+  measurements written into documents. A measurement leaves no code behind.
+- **The Qt NextLayer is not an engine either.** It runs HFW through `hfw-cli`
+  (`NEXT_LAYER_HFW`, no fallback, by design). Measured 2026-12-06: every reference frame prints
+  `engine hfw: 175 settings not offered`. The 175 is a settings-coverage number, not a second
+  engine. Both applications therefore slice identically, which is why "is the Rust version as
+  good as the Qt one" is a question about the interface and nothing else.
+
+**What it replaces.** `docs/archive/NEXT-PHASE.md`'s OD-1, and the framing in HFW's own
+`docs/START-HERE.md` §10 and `docs/ROADMAP.md` "What this project is for", which still describe
+the mission as retiring libslic3r *from the Qt application* by porting its C++ to Rust. That
+plan is dead under D56: it ends at a QML front end this project exists to replace. HFW is the
+engine, this repository is the slicer, and there is nothing else in the pipeline.
+
+**What it costs.** The engine race is ours alone: libslic3r's wall, support, seam and infill work
+is 15 years deep, and no amount of application work closes a millimetre of it. Accepted.
+
+## D123 — "Better than libslic3r" is measured one defect at a time, against a pin
+
+D114 set the standard ("HFW must be better than libslic3r"). This says how a session is allowed
+to claim progress against it, because the standard is otherwise a mood:
+
+1. **One defect per session**, named before the edit with the command that shows it and the
+   number it currently produces.
+2. **The comparison is a measurement, not an impression** — a ratio of deposited plastic, a
+   vertex count, a slice time, a count of strands. `~/dev/HFW/scripts/oracle.py` and
+   `hfw-cli --z N --svg` are the instruments.
+3. **The acceptance numbers are written down before the work starts** (STATE.md → "The next
+   piece of work" carries four for the medial-axis wall), so the session cannot drift into
+   something that looks better without being better.
+4. **Every pinned number that moves is re-measured in the same commit** — the cube's total
+   filament, the three fixture ratios, the Benchy's filament, determinism single- and
+   multi-threaded.
+5. **If the change cannot beat the reference on its own number, it does not land**, and the
+   measurement that rejected it stays in `~/dev/HFW/docs/BUGS.md` so the next session does not
+   repeat it. The 25.5× disc overrun and the reverted per-vertex width rule in
+   `docs/WALLS-SKELETON.md` phase 3 are what this looks like when it works.
 

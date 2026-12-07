@@ -16,10 +16,12 @@ Rules for this file:
 - Anything that is a *substitute* for what the Qt application has is called out in
   its row. The owner's requirement is parity, not an equivalent.
 
-Last reviewed: 2026-12-06. Gate that day: `tools/nl-build gate` — fmt, clippy `-D warnings`,
-**407 passed, 8 skipped** (nextest, workspace-wide).
+**This file is the table, not the status.** Where the project is, what is broken and what is
+next is `docs/STATE.md` — the gate number lives there and nowhere else, because repeating it here
+is how two documents came to disagree. A row below is true as long as its evidence command still
+passes; re-run the command rather than trusting the row.
 
-**This file is the state. These three are the target and the route:**
+**These three are the target and the route:**
 
 - `docs/QT-PARITY-SPEC.md` — what the Qt NextLayer *is*, exactly: measured geometry,
   token values, control anatomy, behaviour per surface, the full shortcut table, and

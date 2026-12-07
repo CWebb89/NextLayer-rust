@@ -1,3 +1,9 @@
+# ARCHIVED — NEXT-PHASE: the work packages of 2026-12-05
+
+> **Archived.** Every work package here is landed or superseded; what is still open moved to
+> `docs/PARITY-PLAN.md`, and what is true *now* is `docs/STATE.md`. Kept because the findings
+> (`F-nn`) and the owner decisions (`OD-n`) are cited from `DECISIONS.md`.
+
 # NEXT-PHASE — work packages for NextLayer-Rust
 
 Drop at `docs/NEXT-PHASE.md`. Static review of `main` (HFW pin `5502f46`) against the Qt tree `CWebb89/NextLayer`. Not built or run by the reviewer: every claim below is from reading source, so each WP starts by re-checking its own evidence.

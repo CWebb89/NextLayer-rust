@@ -5,125 +5,140 @@ Numbers quoted in the documents name the command that produced them.
 
 ## Decisions — `docs/DECISIONS.md`
 
-D1 | UI framework: GPUI-CE 0.3.0 (accepted, 2026-12-05) | 6
-D2 | GPUI Kit is *not* compatible with GPUI-CE 0.3.0 (blocker, needs owner decision) | 36
-D3 | wgpu is pinned to 29.x (confirmed in Stage 2) | 62
-D4 | Viewport integration: GPUI's device + offscreen texture (built and verified) | 70
-D5 | Stage 1 gate result (2026-12-05) | 116
-D6 | HFW is a dependency, never a copied fork | 139
-D7 | Ownership split for the document model | 147
-D8 | The projection keeps the bed horizontally framed | 155
-D9 | Viewport input is tested through GPUI's headless harness | 167
-D10 | How a GPU frame is verified without vision | 181
-D11 | Named views are angles plus a derived up vector | 200
-D12 | Orthographic matches the perspective framing | 214
-D13 | Screen/world conversion landed with Stage 3, not Stage 4 | 225
-D14 | Two layout lessons from Stage 3 live testing | 233
-D15 | HFW is consumed now, as a path dependency | 245
-D16 | Models are flat-shaded at load time | 274
-D17 | Units cross exactly once, in the adapter | 288
-D18 | Picking is a CPU ray against triangles, not an AABB | 298
-D19 | Selection is a colour, not a second pass | 312
-D20 | One `Placement` per object, owned by `nextlayer-core` | 321
-D21 | Undo stores both sides of every edit | 338
-D22 | The gizmo is screen-sized and picked in screen space | 357
-D23 | The gizmo is drawn by an always-on-top line pipeline | 379
-D24 | Snapping: 1 mm, Alt to disable, arrows to nudge | 391
-D25 | Numeric fields are hand-rolled, because GPUI-CE has no text input | 402
-D26 | Duplicate offsets the copy by 10 mm and names it "… copy" | 419
-D27 | The model body itself is draggable (bed-plane move) | 429
-D28 | The mesh type lives in the document crate, not the adapter | 453
-D29 | Stage 5A slicing: profile, plate, writer, verifier | 469
-D30 | The bed frame is the printer's frame, everywhere | 500
-D31 | HFW pinned by revision, fixtures copied in | 522
-D32 | The Slice button: a thread, a snapshot, and a verifier's verdict | 538
-D33 | The axes are drawn 0.05 mm above the bed | 572
-D34 | The preview is built from the plan, not from HFW's C preview buffer | 587
-D35 | The profile comes from a bundle, and the plate follows it | 632
-D36 | Projects use HFW's 3MF project file, and `.3mf` is sniffed twice | 664
-D37 | The plate has a usable strip, and an off-plate part says so before slicing | 697
-D38 | Beads are solids, and the layer range is a height | 735
-D39 | Multisampled preview, and joints that reach a hair past their end | 760
-D40 | File dialogs come from the platform, not from a toolkit we link | 790
-D41 | Blocky compared to Prusa" was the renderer's bead joins, not the engine | 824
-D42 | The download folder is read, not guessed | 863
-D43 | Adopt NextLayer's own design system, starting now | 884
-D44 | A theme system: matugen when it is there, five schemes when it is not | 919
-D45 | The settings surface is HFW's document, and the values live in the slice panel | 963
-D46 | The workspace chrome is a footer and things floating over the viewport | 1017
-D47 | The engine is compiled optimised, even in a dev build | 1071
-D48 | A preset row opens a list, and popups belong to the window | 1102
-D49 | A tool owns its numbers, and a selection is a tint | 1129
-D50 | The application reads this machine's own presets, and a gear edits one scope | 1154
-D51 | A saved preset is this application's own file, never the Qt store's | 1200
-D52 | The default look is NextLayer's, and the canvas belongs to the palette | 1238
-D53 | The settings sidebar is the workspace, and the header is the Qt header | 1272
-D54 | The bed is a plate, and the sidebar draws only the rows on screen | 1314
-D55 | The strip over the viewport, and the gear opens a window | 1348
-D56 | The Qt NextLayer is the reference, not the destination | 1382
-D57 | What the reference frame actually measures: a footer, and pages named after the print | 1425
-D58 | The plate's artwork is a file the owner supplies, not an asset we ship | 1461
-D59 | A number is a stepper, and its increment is the precision it shows | 1504
-D60 | A chevron that opens a menu, and entries that say when they cannot | 1544
-D61 | Every settings row says whether the engine honours it | 1585
-D62 | Auto-orient: score the overhangs, then the height | 1627
-D63 | Arrange: shelves, not an optimiser | 1674
-D64 | The plate selector opens a plate menu, and it says what multi-plate is not | 1705
-D65 | Multi-plate, step one: a plate has an id and a name | 1739
-D66 | The docked sidebar is the process page, and the machine is a printed "Printer" | 1774
-D67 | The process categories, as a strip over the rows | 1815
-D68 | Multi-plate, step two (a): the document holds a plate and delegates to it | 1835
-D69 | Multi-plate, step two (b): a command names the plate it edits | 1873
-D70 | Multi-plate, step two (c): the plate list, and `PLATE_COUNT` is gone | 1914
-D71 | The footer comes back, and it carries the result rather than the toast | 1971
-D72 | Stage 9c, part one: the pages are Qt's, from `settings-layout.json` | 2012
-D73 | Stage 9c, part two: the row is Qt's 227 × 38 cell | 2048
-D74 | Stage 9c, part three: the page row is one row, as Qt's is | 2076
-D75 | Stage 9d, part one: the preview legend, and hiding a line type reaches the beads | 2116
-D76 | Stage 9d, part two: the layer slider, and a range the renderer honours | 2167
-D77 | Stage 9d, part three: the moves slider, scrubbing a layer one extrusion at a time | 2215
-D78 | Stage 9d, part four: the G-code window | 2240
-D79 | Stage 10, part one: `Slice all plates` | 2273
-D80 | The viewport draws every plate, four to a row | 2316
-D81 | The plate options menu, Qt's five, and the lock | 2349
-D82 | A project holds every plate, its name and its lock | 2395
-D83 | The plates' furniture lies on the bed, as Qt's does | 2426
-D84 | Hygiene: no machine paths, a generated docs index, and CI | 2463
-D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2490
-D86 | The shell is a directory, and one file draws one region | 2515
-D87 | A selection holds several objects, and one edit is one undo step | 2549
-D88 | One table of shortcuts, and the window drawn from it | 2591
-D89 | Both dispatchers read the one table | 2639
-D90 | A drag frame: measured, and cheaper | 2662
-D91 | The buttons on the bed: what was wrong, and what a capture showed | 2693
-D92 | WP-04: the objects move on the GPU, and a drag frame is a matrix | 2726
-D93 | The buttons on the bed, again: the pictures are in the plane now | 2796
-D94 | The buttons' glyphs vanished when the camera turned, and the camera card is Qt's | 2866
-D95 | Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs | 2933
-D96 | The close guard: the application asks before it throws work away | 3059
-D97 | The bed is in the project file | 3169
-D98 | The object drawer, and hiding a part | 3239
-D99 | A part's own print recipe, and the dialog that edits it | 3351
-D100 | The rotate and scale cards, and the handles they need (none) | 3469
-D101 | The project remembers its printer | 3559
-D102 | The toolpath reads as lines, not as slabs | 3621
-D103 | The HFW pin moves to the support fix | 3699
-D104 | The preview in the reference's palette, and what the bead is not yet | 3712
-D105 | The bead is a lidded barrel, and the reference was measured, not guessed | 3810
-D106 | The section is taller than its layer, and a bead stops at its own ends | 3892
-D108 | The camera takes the reference's buttons, and the cockpit gets a workspace | 3966
-D109 | Every line type the reference lists, and two it cannot | 4081
-D110 | The preview carries path identity, so it cannot mitre two loops together | 4126
-D111 | The bead's section gets a flat foot | 4139
-D112 | The preview's mesh is the next piece of work, and it is the only one | 4174
-D113 | The bead is an oval with real normals, mitred without narrowing, under the reference's light | 4241
-D114 | The bar is libslic3r, and here is the first place HFW loses to it | 4345
-D115 | A thin wall gets the beads PrusaSlicer gives it, and the ladder says so where it cannot | 4393
-D116 | The next wall step is not a mode switch, and the measurement says why | 4435
-D117 | A wall between whole beads is beads, not the same bead twice (HFW) | 4474
-D118 | The bead's foot sinks through the chamfer below it, so a wall does not float | 4495
-D119 | The legend is the reference's table of line types, and the plan carries the ones it was missing | 4530
-D120 | An empty plate is a bare bed, and the application has a command | 4564
+D1 | UI framework: GPUI-CE 0.3.0 (accepted, 2026-12-05) | 16
+D2 | GPUI Kit is *not* compatible with GPUI-CE 0.3.0 (blocker, needs owner decision) | 46
+D3 | wgpu is pinned to 29.x (confirmed in Stage 2) | 72
+D4 | Viewport integration: GPUI's device + offscreen texture (built and verified) | 80
+D5 | Stage 1 gate result (2026-12-05) | 126
+D6 | HFW is a dependency, never a copied fork | 149
+D7 | Ownership split for the document model | 157
+D8 | The projection keeps the bed horizontally framed | 165
+D9 | Viewport input is tested through GPUI's headless harness | 177
+D10 | How a GPU frame is verified without vision | 191
+D11 | Named views are angles plus a derived up vector | 210
+D12 | Orthographic matches the perspective framing | 224
+D13 | Screen/world conversion landed with Stage 3, not Stage 4 | 235
+D14 | Two layout lessons from Stage 3 live testing | 243
+D15 | HFW is consumed now, as a path dependency | 255
+D16 | Models are flat-shaded at load time | 284
+D17 | Units cross exactly once, in the adapter | 298
+D18 | Picking is a CPU ray against triangles, not an AABB | 308
+D19 | Selection is a colour, not a second pass | 322
+D20 | One `Placement` per object, owned by `nextlayer-core` | 331
+D21 | Undo stores both sides of every edit | 348
+D22 | The gizmo is screen-sized and picked in screen space | 367
+D23 | The gizmo is drawn by an always-on-top line pipeline | 389
+D24 | Snapping: 1 mm, Alt to disable, arrows to nudge | 401
+D25 | Numeric fields are hand-rolled, because GPUI-CE has no text input | 412
+D26 | Duplicate offsets the copy by 10 mm and names it "… copy" | 429
+D27 | The model body itself is draggable (bed-plane move) | 439
+D28 | The mesh type lives in the document crate, not the adapter | 463
+D29 | Stage 5A slicing: profile, plate, writer, verifier | 479
+D30 | The bed frame is the printer's frame, everywhere | 510
+D31 | HFW pinned by revision, fixtures copied in | 532
+D32 | The Slice button: a thread, a snapshot, and a verifier's verdict | 548
+D33 | The axes are drawn 0.05 mm above the bed | 582
+D34 | The preview is built from the plan, not from HFW's C preview buffer | 597
+D35 | The profile comes from a bundle, and the plate follows it | 642
+D36 | Projects use HFW's 3MF project file, and `.3mf` is sniffed twice | 674
+D37 | The plate has a usable strip, and an off-plate part says so before slicing | 707
+D38 | Beads are solids, and the layer range is a height | 745
+D39 | Multisampled preview, and joints that reach a hair past their end | 770
+D40 | File dialogs come from the platform, not from a toolkit we link | 800
+D41 | Blocky compared to Prusa" was the renderer's bead joins, not the engine | 834
+D42 | The download folder is read, not guessed | 873
+D43 | Adopt NextLayer's own design system, starting now | 894
+D44 | A theme system: matugen when it is there, five schemes when it is not | 929
+D45 | The settings surface is HFW's document, and the values live in the slice panel | 973
+D46 | The workspace chrome is a footer and things floating over the viewport | 1027
+D47 | The engine is compiled optimised, even in a dev build | 1081
+D48 | A preset row opens a list, and popups belong to the window | 1112
+D49 | A tool owns its numbers, and a selection is a tint | 1139
+D50 | The application reads this machine's own presets, and a gear edits one scope | 1164
+D51 | A saved preset is this application's own file, never the Qt store's | 1210
+D52 | The default look is NextLayer's, and the canvas belongs to the palette | 1248
+D53 | The settings sidebar is the workspace, and the header is the Qt header | 1282
+D54 | The bed is a plate, and the sidebar draws only the rows on screen | 1324
+D55 | The strip over the viewport, and the gear opens a window | 1358
+D56 | The Qt NextLayer is the reference, not the destination | 1392
+D57 | What the reference frame actually measures: a footer, and pages named after the print | 1435
+D58 | The plate's artwork is a file the owner supplies, not an asset we ship | 1471
+D59 | A number is a stepper, and its increment is the precision it shows | 1514
+D60 | A chevron that opens a menu, and entries that say when they cannot | 1554
+D61 | Every settings row says whether the engine honours it | 1595
+D62 | Auto-orient: score the overhangs, then the height | 1637
+D63 | Arrange: shelves, not an optimiser | 1684
+D64 | The plate selector opens a plate menu, and it says what multi-plate is not | 1715
+D65 | Multi-plate, step one: a plate has an id and a name | 1749
+D66 | The docked sidebar is the process page, and the machine is a printed "Printer" | 1784
+D67 | The process categories, as a strip over the rows | 1825
+D68 | Multi-plate, step two (a): the document holds a plate and delegates to it | 1845
+D69 | Multi-plate, step two (b): a command names the plate it edits | 1883
+D70 | Multi-plate, step two (c): the plate list, and `PLATE_COUNT` is gone | 1924
+D71 | The footer comes back, and it carries the result rather than the toast | 1981
+D72 | Stage 9c, part one: the pages are Qt's, from `settings-layout.json` | 2022
+D73 | Stage 9c, part two: the row is Qt's 227 × 38 cell | 2058
+D74 | Stage 9c, part three: the page row is one row, as Qt's is | 2086
+D75 | Stage 9d, part one: the preview legend, and hiding a line type reaches the beads | 2126
+D76 | Stage 9d, part two: the layer slider, and a range the renderer honours | 2177
+D77 | Stage 9d, part three: the moves slider, scrubbing a layer one extrusion at a time | 2225
+D78 | Stage 9d, part four: the G-code window | 2250
+D79 | Stage 10, part one: `Slice all plates` | 2283
+D80 | The viewport draws every plate, four to a row | 2326
+D81 | The plate options menu, Qt's five, and the lock | 2359
+D82 | A project holds every plate, its name and its lock | 2405
+D83 | The plates' furniture lies on the bed, as Qt's does | 2436
+D84 | Hygiene: no machine paths, a generated docs index, and CI | 2473
+D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2500
+D86 | The shell is a directory, and one file draws one region | 2525
+D87 | A selection holds several objects, and one edit is one undo step | 2559
+D88 | One table of shortcuts, and the window drawn from it | 2601
+D89 | Both dispatchers read the one table | 2649
+D90 | A drag frame: measured, and cheaper | 2672
+D91 | The buttons on the bed: what was wrong, and what a capture showed | 2703
+D92 | WP-04: the objects move on the GPU, and a drag frame is a matrix | 2736
+D93 | The buttons on the bed, again: the pictures are in the plane now | 2806
+D94 | The buttons' glyphs vanished when the camera turned, and the camera card is Qt's | 2876
+D95 | Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs | 2943
+D96 | The close guard: the application asks before it throws work away | 3069
+D97 | The bed is in the project file | 3179
+D98 | The object drawer, and hiding a part | 3249
+D99 | A part's own print recipe, and the dialog that edits it | 3361
+D100 | The rotate and scale cards, and the handles they need (none) | 3479
+D101 | The project remembers its printer | 3569
+D102 | The toolpath reads as lines, not as slabs | 3631
+D103 | The HFW pin moves to the support fix | 3709
+D104 | The preview in the reference's palette, and what the bead is not yet | 3722
+D105 | The bead is a lidded barrel, and the reference was measured, not guessed | 3820
+D106 | The section is taller than its layer, and a bead stops at its own ends | 3902
+D108 | The camera takes the reference's buttons, and the cockpit gets a workspace | 3976
+D109 | Every line type the reference lists, and two it cannot | 4091
+D110 | The preview carries path identity, so it cannot mitre two loops together | 4136
+D111 | The bead's section gets a flat foot | 4149
+D112 | The preview's mesh is the next piece of work, and it is the only one | 4184
+D113 | The bead is an oval with real normals, mitred without narrowing, under the reference's light | 4251
+D114 | The bar is libslic3r, and here is the first place HFW loses to it | 4355
+D115 | A thin wall gets the beads PrusaSlicer gives it, and the ladder says so where it cannot | 4403
+D116 | The next wall step is not a mode switch, and the measurement says why | 4445
+D117 | A wall between whole beads is beads, not the same bead twice (HFW) | 4485
+D118 | The bead's foot sinks through the chamfer below it, so a wall does not float | 4506
+D119 | The legend is the reference's table of line types, and the plan carries the ones it was missing | 4541
+D120 | An empty plate is a bare bed, and the application has a command | 4575
+D121 | One document is the state; the rest are references | 4613
+D122 | HFW is the only engine; the reference slicers are measuring instruments | 4654
+D123 | Better than libslic3r" is measured one defect at a time, against a pin | 4682
+
+## `docs/STATE.md`
+
+STATE:20 | Two layers, and why "it is not as good as X" means two different things
+STATE:43 | Run it, gate it, look at it
+STATE:84 | What works — verified by a measurement or a capture
+STATE:101 | What is broken — the list that has to empty before new features
+STATE:119 | Measured against the Qt reference frame, 2026-12-06
+STATE:140 | The next piece of work: an exact medial-axis wall (engine side)
+STATE:161 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:167 | Rules for the next session, to stop the churn
+STATE:177 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
@@ -182,10 +197,10 @@ DEVELOPMENT:908 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 
-FEATURES:33 | Foundations (brief stages 0–6)
-FEATURES:56 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:92 | Application behaviour (brief stage 7)
-FEATURES:111 | What this inventory says to do next
+FEATURES:35 | Foundations (brief stages 0–6)
+FEATURES:58 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:94 | Application behaviour (brief stage 7)
+FEATURES:113 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 
@@ -194,25 +209,6 @@ HARVEST:52 | Artwork — check the licence before copying a byte
 HARVEST:68 | Rust modules — real code, in this repository's language
 HARVEST:102 | What is deliberately not lifted
 HARVEST:116 | The engine already has more than the Qt app used
-
-## `docs/NEXT-PHASE.md`
-
-NEXT-PHASE:7 | Session prompt (paste into Pi, change only the WP id)
-NEXT-PHASE:19 | Status — what of this document has landed
-NEXT-PHASE:43 | Rules for every WP
-NEXT-PHASE:56 | Findings (evidence the WPs act on)
-NEXT-PHASE:83 | Owner decisions (agent must ask, not choose)
-NEXT-PHASE:89 | WP-01 Hygiene — S
-NEXT-PHASE:101 | WP-02 Split `shell.rs`, extract a component kit — M, pure refactor
-NEXT-PHASE:113 | WP-03 `tools/nl-parity` — M
-NEXT-PHASE:124 | WP-04 Persistent GPU meshes — M (F-09, F-11, F-12)
-NEXT-PHASE:138 | WP-05 Instanced toolpath renderer — L (F-10)
-NEXT-PHASE:151 | WP-06 One keymap — M (F-14, F-15; needs OD-2, OD-3)
-NEXT-PHASE:161 | WP-07 Multi-selection — M (F-13)
-NEXT-PHASE:171 | WP-08 Undo granularity and slice cancel — S/M (F-16, F-17)
-NEXT-PHASE:178 | WP-09 Parity stages, in `docs/PARITY-PLAN.md` order — L, one sub-stage per session
-NEXT-PHASE:184 | WP-10 Beyond Qt — pick one per session, in this order
-NEXT-PHASE:197 | HFW requests index
 
 ## `docs/PARITY-PLAN.md`
 
@@ -251,4 +247,12 @@ LEARNING-GUIDE:224 | How the toolpath preview is drawn
 LEARNING-GUIDE:243 | How clicking works
 LEARNING-GUIDE:252 | Where the next stages touch this code
 LEARNING-GUIDE:267 | Reading order for a newcomer
+
+## `docs/BUGS.md`
+
+BUGS:6 | The legend's rows do not answer a click
+BUGS:26 | A wall standing on a surface floats in mid air
+BUGS:34 | The preview's mesh reads as plates rather than rope
+BUGS:40 | A wall's crest shows one stub per bead
+BUGS:48 | A curved wall shows a rounded tooth at each contour step
 
