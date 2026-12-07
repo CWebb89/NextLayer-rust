@@ -3,28 +3,6 @@
 Live defects, smallest reproduction first. A defect that is fixed moves into `DECISIONS.md` with the
 reason it could not recur; this file only holds what is still wrong.
 
-## `--slice --save-gcode` writes the file and never exits
-
-**Found 2026-12-06** while re-capturing the Benchy's numbers. The README documents the headless
-path and it does the work — the file is complete — but the process does not return:
-
-```
-$ timeout 60 ./target/debug/nextlayer-desktop --slice --save-gcode /tmp/b.gcode ~/downloads/3DBenchy.stl
-nextlayer: theme System (matugen)
-plate artwork: none (put a bed PNG in ...)
-chrome atlas: 330x394 px, 8 picture(s), 88520 inked pixel(s)
-nextlayer: wrote /tmp/b.gcode
-$ echo $?
-124                     # timeout killed it; /tmp/b.gcode is 4 100 916 bytes and complete
-```
-
-So the slice itself is fine and the exit is missing — the event loop keeps the process alive after
-the job is written. A `--slice` run that is meant for a script must return an exit code, or every
-caller has to wrap it in `timeout` and cannot tell success from failure. Worth checking first
-whether the GUI is being started at all for this flag: `chrome atlas` being built suggests it is.
-
-**Workaround until it is fixed:** `timeout 120 ... --slice --save-gcode`, then check the file exists
-and is complete. That is how the numbers below were taken.
 ## The legend's rows do not answer a click
 
 **Found 2026-12-06**, with `ydotool` driving a real pointer for the first time.

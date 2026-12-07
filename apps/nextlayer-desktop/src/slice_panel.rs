@@ -1144,19 +1144,39 @@ impl SlicePanel {
         if succeeded {
             // Command-line saves happen here, on a finished slice, so they cannot write
             // a partial file.
+            let mut wrote = false;
             if let Some(path) = self.auto_gcode.take() {
+                wrote = true;
                 match self.save_gcode_path(&path, cx) {
                     // A headless run has no panel to look at, so the terminal gets the
                     // path as well.
                     Ok(path) => eprintln!("nextlayer: wrote {}", path.display()),
-                    Err(message) => self.save_error = Some(message),
+                    Err(message) => {
+                        eprintln!("nextlayer: {message}");
+                        self.save_error = Some(message);
+                        // A scripted run that failed to write must not report success.
+                        std::process::exit(1);
+                    }
                 }
             }
             if let Some(path) = self.auto_project.take() {
+                wrote = true;
                 match self.save_project_path(&path, cx) {
                     Ok(path) => eprintln!("nextlayer: wrote {}", path.display()),
-                    Err(message) => self.save_error = Some(message),
+                    Err(message) => {
+                        eprintln!("nextlayer: {message}");
+                        self.save_error = Some(message);
+                        std::process::exit(1);
+                    }
                 }
+            }
+            if wrote {
+                // A launch that names a file to write is a scripted run: it has done the
+                // job it was asked for, so it returns instead of sitting in an event loop
+                // nothing will ever close. Without this the process wrote a complete file
+                // and then hung until timeout killed it, and a caller could not tell
+                // success from failure.
+                cx.quit();
             }
         }
         true
