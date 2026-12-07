@@ -172,6 +172,7 @@ cd ~/dev/NextLayer-rust && tools/nl-build gate
 | stress_gear | 4513.4 | 4537.3 | 4576.0 | -1.0 % | 0.8 % |
 | taper_wall / thin_wall | | | | -5.3 / -11.7 % | 8.9 % / one reference |
 | **plate** (cube+sphere+torus) | 10504.9 | 10396.8 | 10626.0 | **-0.1 %** | 2.2 % |
+| **the Benchy** (the integration row) | 10028.7 | 9913.7 | 10585.9 | **-2.2 %** | **6.3 %** |
 | overhang_tall **with supports** | 7319.5 | 8299.5 | 7509.5 | -7.4 % | 9.5 % |
 
 **The Orca column is back, and it changed the story.** Until 2026-12-07 the oracle's Orca column
@@ -188,7 +189,11 @@ tolerance is the smaller number: the conformance question there is "is this engi
 not "is it close to them". The plate row is the strongest of the set, because it also tests
 additivity: this engine's plate is +0.04 % of its three parts sliced alone.
 
-**Walls specifically**, by class, on the panel: within 0.5 % of the reference mean on every shape
+**Walls specifically**, by class: within 0.5 % of the reference mean on every *primitive*, and on
+the Benchy the two references disagree with each other by **13.8 %** (Prusa 6434.3, Orca 5651.5
+mm3) with this engine 2.1 % below Orca. That disagreement is what a real part shows and a panel
+of primitives cannot; `extra_perimeters` was the obvious suspect and is now held equal on both
+sides, and it moves nothing. The old text read: on every shape
 measured. The differences that remain are in skin and infill policy, not in walls.
 
 **The infill anchor is still the one unexplained mechanism.** Re-measured 2026-12-07 on the torus at
