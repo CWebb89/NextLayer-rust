@@ -116,9 +116,9 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
    ladder drops a loop and the pass fills it; whether that looks right is unresolved.
 4. ~~**`Internal bridge` has a row and no producer.**~~ Closed 2026-12-06: HFW grew the class
    (HFW `d0503bd`, DECISION-21) and the row now reads 9.2 % on the Benchy and 2.0 % on the cube.
-   What is still missing is the *speed*: the reference's `internal_bridge_speed` and
-   `internal_bridge_acceleration` do not exist in HFW's config, so an internal bridge prints at the
-   external bridge's speed and acceleration.
+   The *speed* keys exist as of HFW `4eb72a5` (DECISION-22) but default to the external bridge's
+   value, because the two references disagree and OrcaSlicer cannot run on this machine to be
+   measured against.
 5. **No skirt** on the Voron 0.2 preset (it sets `skirts: 0`), so the row reads 0 mm —
    correct for the preset, unverified against one that asks for a skirt.
 6. **A click on a legend row does nothing** (`docs/BUGS.md` has the `ydotool` reproduction);
@@ -235,6 +235,18 @@ against the earlier 81 294: **96 128**, and the volumetric cap now applies to in
 it does to external ones, which is why the filament reads 3.68 m where the relabelled run read
 3.65 m.
 
+**Follow-on, same day: `internal_bridge_speed` and `internal_bridge_acceleration`** are real keys in
+HFW `4eb72a5` (DECISION-22) — before that, `internal_bridge_speed` was a dialect *alias for
+`bridge_speed`*, so an Orca profile asking for a 150 % internal bridge speed set the external
+bridge's speed instead. The default is the bridge's own value, so the pin bump changes nothing this
+application prints: the Benchy re-measured at the same 3.68 m, 9.74 g, 96 128 moves, `Bridge`
+0.7 % / 817 mm and `Internal bridge` 9.2 % / 11.29 m.
+
+Both keys are on the layout's `NOT_PLACED` list, with the reason written next to it: **Qt's panel has
+no such control**, so drawing one would add a control the reference application does not have. The
+layout test is what noticed them — it fails on any engine setting that is on no page and not named,
+which is exactly the guard it was written to be.
+
 **A trap this run paid for, now closed in the tool.** `tools/nl-build gate` runs clippy, which
 checks the binary and never links it, so a green gate sat over an executable built before the class
 existed; and an engine pinned by git revision leaves no local file whose timestamp would give the
@@ -273,7 +285,8 @@ The engine's own suite is **705 passed, 1 failed**; the one failure is
 `hfw-capi --test abi::text_crosses_the_abi_and_engraving_removes_material`, which reproduces with
 this change stashed. It is its own open defect (HFW `docs/BUGS.md`).
 
-**Pushed and pinned.** HFW `master` is at `f0f1ff3` on `origin`, and the five `rev =` lines in
+**Pushed and pinned.** HFW `master` is at `f0f1ff3` on `origin` (it has since moved to
+`4eb72a5`; the pin, the gate and the capture below are what today's lines record), and the five `rev =` lines in
 `crates/nextlayer-hfw/Cargo.toml` now name it, so the application slices with the new rule. Gate
 after the bump: **432 passed, 17 skipped**. Photographed at yaw −45, pitch 32, distance 113.8:
 240 layers, 3.44 m, 9.10 g, 81 294 moves, 9 roles — **those totals are now stale**: with HFW

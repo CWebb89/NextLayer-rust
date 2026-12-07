@@ -215,10 +215,13 @@ mod tests {
     ///
     /// Three are `n/a` multi-material rows the engine does not implement; the rest are the
     /// surface's `Engine only` group, per-object and per-volume rows (Qt edits those in its
-    /// object dialog), and `nozzle_diameter`, which Qt carries on the machine preset. The
-    /// list is explicit so that a setting added to the engine cannot silently vanish from
-    /// every page: it fails this test instead.
-    const NOT_PLACED: [&str; 31] = [
+    /// object dialog), and `nozzle_diameter`, which Qt carries on the machine preset.
+    /// `internal_bridge_speed` and `internal_bridge_acceleration` are here because **Qt's panel
+    /// has no such control**: the keys are new in the engine (HFW DECISION-22) and the reference
+    /// application predates them, so putting them on a page would draw a control the app this
+    /// project is measured against does not have. The list is explicit so that a setting added to
+    /// the engine cannot silently vanish from every page: it fails this test instead.
+    const NOT_PLACED: [&str; 33] = [
         "bridge_flow",
         "exclude_object",
         "extruder",
@@ -228,6 +231,8 @@ mod tests {
         "gantry_height",
         "infill_combination_max_layer_height",
         "inner_wall_speed",
+        "internal_bridge_acceleration",
+        "internal_bridge_speed",
         "ironing_flow",
         "line_width",
         "mmu_segmented_region_interlocking_depth",
