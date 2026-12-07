@@ -137,26 +137,72 @@ Rows 1–6 are interface work, and row 1 is the cheapest large visible differenc
 Uncommitted in `~/dev/HFW`: `crates/engine/tests/cabin_base.rs` is modified
 (`git status` there). Unexplained work is preserved, never reset.
 
-## The next piece of work: an exact medial-axis wall (engine side)
+## Where the engine stands against libslic3r, measured 2026-12-06
 
-D116 measured the medial-axis mode and it is not ready to become the default: it gets better
-material ratios (torus 1.0027 against 1.0151) but its wall paths are iso-lines of a distance
-field sampled on a 0.2 mm grid, so on the Benchy's tapered bow they step by 0.1–0.2 mm with
-slivers between — the −6.7 % of filament is those slivers. The references do not sample; they
-decompose the layer's skeleton and offset the true polygon along each branch.
+Run today on this machine, not quoted from a document:
 
-Acceptance, all four measurable on this machine:
+```fish
+cd ~/dev/HFW
+python3 scripts/oracle.py fixtures/cube.stl fixtures/torus.stl fixtures/sphere.stl
+cd ~/dev/NextLayer-rust && tools/nl-build gate
+```
 
-1. The eleven bars in `crates/walls/tests/field_beads.rs` (`what_each_mode_covers_on_a_bar`)
-   cover their own area within 2 %. Today the ladder misses 1.4 mm (+14 %) and 0.46 mm (+73 %).
-2. The Benchy's z = 10.8 outer wall is as smooth as `--mode hfw`'s: same order of vertex
-   count, no 0.1 mm steps.
-3. Material ratios no worse than today's: cube 1.0070, sphere 1.0037, torus 1.0151.
-4. Slice CPU on the Benchy (240 layers, `profiles/voron_klipper.cfg`) within 10 % of 8.50 s.
+| | HFW | PrusaSlicer (libslic3r) | deviation |
+| --- | --- | --- | --- |
+| cube, total filament | 3251.0 mm | 3307.6 mm | **−1.7 %** ✓ |
+| torus, total | 2252.2 mm | 2328.1 mm | **−3.3 %** ✓ |
+| sphere, total | 4454.9 mm | 4990.3 mm | **−10.7 %** ✗ (gate is 10 %) |
 
-Until all four pass, `Mode::Hfw` stays the default: a hole in a wall is worse than an extra
-bead. Where it goes: `crates/walls/src/poly.rs`, `ladder`; the instruments and the pinned
-numbers are in `docs/archive/NEXT-SESSION.md`.
+Walls specifically: cube −0.4 %, torus +5.0 %, sphere +2.0 %. **On walls HFW is level with
+libslic3r.** The sphere's shortfall is in solid top/bottom shell, not in walls, and the
+per-class split in that report is not gated (ORACLE.md explains why). OrcaSlicer's column is
+empty because 2.5.1 refuses the standalone presets; the number above is libslic3r alone.
+
+## The next piece of work, corrected: a wall's bead width comes from the strip it runs along
+
+**The previous version of this section said the next step was the exact medial-axis wall. It was
+wrong, and the measurement that says so is in HFW `docs/BUGS.md` ("The bar table was too
+coarse…", 2026-12-06):**
+
+1. The eleven-bar acceptance below was **already met** — `every_bar_is_covered_by_its_own_beads`
+   passes today at 98.8–100 % on the eight widths it lists, so the premise ("the ladder misses
+   1.4 mm by +14 %") came from a measurement taken before the thin-wall rule landed.
+2. Swept across every width rather than those eight, the default mode mis-fills **four**:
+   1.5 mm +6.4 %, 1.7 mm −5.6 %, 2.2 mm +8.5 %, 3.2 mm −6.3 %. That is a real defect, it is in
+   `Mode::Hfw`, and no medial-axis rewrite is needed to reach it.
+3. The medial-axis mode (`Mode::Field`) is a diagnostic, not a candidate: its paths are level
+   sets on a 0.2 mm grid, 757 vertices against the ladder's 526 on the Benchy's z = 10.8 layer,
+   with 0.1–0.2 mm steps. Its better material ratios are those slivers, which are holes.
+
+**The work**, in `crates/walls/src/poly.rs`, one change:
+
+- the innermost loop on each side takes a bead width of `(w + h) / 2`, where `h` is the eroded
+  strip's width **at that vertex** — the two beads then meet exactly instead of overlapping by
+  `w - h`;
+- the gap pass accepts two lanes down to `w_max`, so a 0.6–0.8 mm strip is not printed as one
+  0.6 mm strand;
+- a loop is dropped where `h < w` (today the floor is `w_max - w`, i.e. 0.2 mm).
+
+Landing only the third was measured and reverted: it fixes 2.2 mm and breaks 0.8, 1.5, 1.6 and
+2.4 mm, because the gap pass cannot pick up what it leaves. All three or none.
+
+**Acceptance**, all four measurable here:
+
+1. `the_bar_sweep_is_covered_by_its_own_beads` — 0.46 to 3.2 mm in 0.1 mm steps, every width
+   within 2 % of its own area, no bead wider than `w_max`. (The pinned test grows from eight
+   widths to twenty; the ignored diagnostic already sweeps all twenty.)
+2. The Benchy's z = 10.8 outer wall keeps its smoothness: `hfw <m> --z 10.8 --mode hfw --svg`,
+   vertex count of the same order as today's 504, `wall_turns` reports `needles 0`.
+3. No pinned number moves without being re-measured in the same commit: Benchy 3614.6 mm, cube
+   1138.6 mm, the three fixture ratios (1.0070 / 1.0037 / 1.0151).
+4. Slice CPU on the Benchy within 10 % of today's (median of 5, `getrusage`).
+
+Until it passes, nothing changes about what the engine does: the four widths stay wrong, and the
+ladder stays the default because a hole in a wall is worse than an extra bead.
+
+The wider engine gaps, generated and therefore never stale: `~/dev/HFW/docs/PARITY-BACKLOG.md`
+(internal bridges, a tiled field, nesting, AMF, text shaping) and the sphere's solid-shell
+shortfall above.
 
 ## Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
 

@@ -4700,3 +4700,41 @@ to claim progress against it, because the standard is otherwise a mood:
    repeat it. The 25.5× disc overrun and the reverted per-vertex width rule in
    `docs/WALLS-SKELETON.md` phase 3 are what this looks like when it works.
 
+## D124 — The next wall step is a bead width, not the medial axis
+
+**What this supersedes.** `docs/archive/NEXT-SESSION.md` and the previous `STATE.md` named an
+exact medial-axis decomposition (skeleton branches offset as polygons) as the one piece of work,
+on the strength of D116's measurement that `Mode::Field` has better material ratios. Its
+acceptance list even said the ladder "misses 1.4 mm by +14 % and 0.46 mm by +73 %". **That was
+stale**: both bars were fixed by the thin-wall rule before the brief was written, and
+`every_bar_is_covered_by_its_own_beads` passes today.
+
+**The measurement that reorders it** (2026-12-06, HFW `docs/BUGS.md`, "The bar table was too
+coarse…"):
+
+- Eight pinned bar widths → all within 1.2 %. Twenty width-swept → **four mis-fill**: 1.5 mm
+  +6.4 %, 1.7 mm −5.6 %, 2.2 mm +8.5 %, 3.2 mm −6.3 %. The test was pinned to the widths that had
+  been fixed, so the rule behind it was never swept.
+- Against libslic3r, walls are already level: cube −0.4 %, torus +5.0 %, sphere +2.0 %.
+- `Mode::Field`'s better material ratios are its slivers, which are holes: 757 vertices against
+  526 on the Benchy's z = 10.8 layer, 0.1–0.2 mm steps.
+
+Writing an exact medial-axis generator would re-do the *paths*, which already agree with
+libslic3r, while the **widths** are wrong on four of twenty ordinary wall thicknesses.
+
+**The decision.** The next engine change is a per-vertex bead width: the innermost loop on each
+side takes `(w + h) / 2`, where `h` is the eroded strip's width at that vertex; the gap pass
+accepts two lanes down to `w_max`; and a loop is dropped where `h < w`. All three land together
+or not at all — the third alone was implemented, measured and reverted (it fixed 2.2 mm and broke
+0.8, 1.5, 1.6 and 2.4 mm, because the gap pass cannot pick up the strips it leaves).
+
+**What it costs.** `h` must be measured per vertex, which is the expensive part; the ring-level
+version was tried and reverted because a ring's narrowest point is not its width. This is the same
+missing piece `~/dev/HFW/docs/WALLS-SKELETON.md` phase 4 names (Arachne's `Distributed` strategy)
+— the difference is that it is now reachable from a defect with a number, not from a design
+document, which is the shape D123 asks for.
+
+**Not withdrawn:** D114's standard. HFW must still be better than libslic3r on walls; it is level
+on three fixtures and −10.7 % on a sphere's solid shell. The medial-axis rewrite is not deleted,
+it is moved behind this one, because this one has a failing measurement and that one does not.
+

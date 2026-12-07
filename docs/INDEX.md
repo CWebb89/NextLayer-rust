@@ -127,6 +127,7 @@ D120 | An empty plate is a bare bed, and the application has a command | 4575
 D121 | One document is the state; the rest are references | 4613
 D122 | HFW is the only engine; the reference slicers are measuring instruments | 4654
 D123 | Better than libslic3r" is measured one defect at a time, against a pin | 4682
+D124 | The next wall step is a bead width, not the medial axis | 4703
 
 ## `docs/STATE.md`
 
@@ -135,10 +136,11 @@ STATE:43 | Run it, gate it, look at it
 STATE:84 | What works — verified by a measurement or a capture
 STATE:101 | What is broken — the list that has to empty before new features
 STATE:119 | Measured against the Qt reference frame, 2026-12-06
-STATE:140 | The next piece of work: an exact medial-axis wall (engine side)
-STATE:161 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:167 | Rules for the next session, to stop the churn
-STATE:177 | How this file was made, and what it replaced
+STATE:140 | Where the engine stands against libslic3r, measured 2026-12-06
+STATE:161 | The next piece of work, corrected: a wall's bead width comes from the strip it runs along
+STATE:207 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:213 | Rules for the next session, to stop the churn
+STATE:223 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
