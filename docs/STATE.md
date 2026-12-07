@@ -211,18 +211,24 @@ when the measurements below are quiet.
 
 The order below is by measured defect size, which is what D123 asks for:
 
-1. **Sparse infill is extruded 12 % heavier than walls of the same nominal width.** Found
-   2026-12-06 and it is the torus's whole +9.4 %. Measured move by move at z = 5.0 of the cube:
-   HFW's walls and PrusaSlicer's are **identical** at 0.02969 E/mm; HFW's **sparse infill is
-   0.03326**, which is the nominal `0.4 × 0.2 / 2.405`. So the infill is right and the walls are
-   a uniform 0.893 of it — or the reverse — but they disagree with each other *inside one file*, and
-   the reference does not distinguish them. Ruled out on the way: the region (2 contours), the wall
-   clipping (`--walls 0` moves it), the density setting, the pattern, and the line count (on a
-   synthetic 6.5 mm bar the path lengths agree, 139.8 against 143.0 mm). Also corrected: an earlier
-   bar run compared HFW-with-a-skirt against PrusaSlicer-with-`--skirts 0`, which is not a
-   comparison. **Next step, and it is small:** `Params::w` is what `loop_width` spreads and what
-   infill takes as its width — find which of the two reads a different field, then make them one
-   number. Acceptance: torus within 3 % of 858.95 mm and the cube still −1.2 %.
+1. **The sparse-infill *length* is wrong in both directions.** The torus's +9.4 % is sparse
+   infill (+29.2 % on that class), and two sessions of measurement have narrowed it to the length,
+   not the flow:
+   - HFW lays sparse infill 12 % heavier per millimetre than its own walls and than the reference
+     (0.03326 against 0.02969 E/mm, measured move by move at z = 5.0 of the cube). That is a real
+     difference and it is **not** the cause: giving sparse infill the same corner treatment was
+     built and measured, and it improved the torus to +6.1 % while breaking the cube (−4.6 %) and
+     the sphere (−5.4 %), both of which were right. Reverted; the engine is unchanged.
+   - So the divisor is the length: with the same 12 % flow constant, this engine's sparse infill
+     **−19 % on a wide region** (cube 440.5 mm against 485.2) and **+15 % on a narrow one** (torus
+     275.3 against 213.0). Too few lines where the region is wide, too many where it is narrow.
+   - Ruled out: the region (2 contours), the wall clipping, the density setting, the pattern
+     direction, the flow model (above), and — on the 6.5 mm bar — the path length, which agrees
+     (139.8 against 143.0 mm).
+   **Next step:** the spacing/anchoring rule in `crates/infill` — a spacing that is too large on a
+   wide region and an anchor that adds a line on a narrow one. Acceptance: torus within 3 % of
+   858.95 mm **with the cube still −1.2 % and the sphere −0.7 %**, which is the condition the last
+   experiment failed.
 2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
    wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
    needs the layers above and not just whether the next one is empty. Closes the sphere's oracle
