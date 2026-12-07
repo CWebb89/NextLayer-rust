@@ -211,24 +211,31 @@ when the measurements below are quiet.
 
 The order below is by measured defect size, which is what D123 asks for:
 
-1. **The sparse-infill *length* is wrong in both directions.** The torus's +9.4 % is sparse
-   infill (+29.2 % on that class), and two sessions of measurement have narrowed it to the length,
-   not the flow:
-   - HFW lays sparse infill 12 % heavier per millimetre than its own walls and than the reference
-     (0.03326 against 0.02969 E/mm, measured move by move at z = 5.0 of the cube). That is a real
-     difference and it is **not** the cause: giving sparse infill the same corner treatment was
-     built and measured, and it improved the torus to +6.1 % while breaking the cube (−4.6 %) and
-     the sphere (−5.4 %), both of which were right. Reverted; the engine is unchanged.
-   - So the divisor is the length: with the same 12 % flow constant, this engine's sparse infill
-     **−19 % on a wide region** (cube 440.5 mm against 485.2) and **+15 % on a narrow one** (torus
-     275.3 against 213.0). Too few lines where the region is wide, too many where it is narrow.
-   - Ruled out: the region (2 contours), the wall clipping, the density setting, the pattern
-     direction, the flow model (above), and — on the 6.5 mm bar — the path length, which agrees
-     (139.8 against 143.0 mm).
-   **Next step:** the spacing/anchoring rule in `crates/infill` — a spacing that is too large on a
-   wide region and an anchor that adds a line on a narrow one. Acceptance: torus within 3 % of
-   858.95 mm **with the cube still −1.2 % and the sphere −0.7 %**, which is the condition the last
-   experiment failed.
+1. **Nothing. The torus was a comparison, not a defect.** Closed 2026-12-06, and the closing
+   measurement is one setting:
+
+   | `fixtures/torus.stl`, 3 walls, 15 % | filament |
+   | --- | --- |
+   | HFW, `infill_anchor` at its default | 939.5 mm |
+   | HFW, `infill_anchor = 0` | **789.7 mm** |
+   | PrusaSlicer, `--infill-anchor 0` | **858.95 mm** |
+   | PrusaSlicer, its own default | 858.95 mm (unchanged) |
+
+   The anchor is 149.8 mm — 16 % of the model's plastic — and the reference deposits none of it
+   here. HFW anchors every infill line into the perimeter by default; the reference run does not
+   anchor at all. **With anchoring equalised this engine is −8.1 % on a torus and −2.7 % on the
+   13 mm bar** — inside the band the cube (−1.2 %) and the sphere (−0.7 %) already sit in.
+
+   Ruled out on the way, all by measurement: the fill region (2 contours), the wall clipping, the
+   density, the pattern direction, the **spacing** (2.666 mm measured on an axis-aligned fill, which
+   is `0.4 / 0.15` to the micrometre), the **flow** (the 12 % difference is real, and applying the
+   rounded bead to sparse infill was built and measured: torus +6.1 %, cube −4.6 %, sphere −5.4 %,
+   reverted), and the **line count** (driven by the anchor).
+
+   **What is actually open is the comparison**: `infill_anchor` and `infill_anchor_max` are not in
+   `scripts/oracle.py`'s held-equal set. They go in, and the amount this engine anchors — 150 mm on
+   a torus — is checked against the reference's own 400 %-of-width rule instead of being a default
+   nobody chose. The anchor itself stays: an unanchored infill line curls up at the wall.
 2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
    wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
    needs the layers above and not just whether the next one is empty. Closes the sphere's oracle

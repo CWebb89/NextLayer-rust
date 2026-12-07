@@ -131,6 +131,7 @@ D124 | The next wall step is a bead width, not the medial axis | 4703
 D125 | The bead width rule landed, and the pin is waiting on a push | 4741
 D126 | The sphere's gap is a declared setting, and the torus is now the defect to chase | 4775
 D127 | Printing is deferred until the measurements are quiet, and the torus is infill | 4808
+D128 | Before a defect, check the settings are equal; three "defects" this session were not | 4845
 
 ## `docs/STATE.md`
 
@@ -142,9 +143,9 @@ STATE:119 | Measured against the Qt reference frame, 2026-12-06
 STATE:140 | Where the engine stands against libslic3r, measured 2026-12-06
 STATE:182 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
 STATE:205 | The plan, in order — and printing is not on it yet
-STATE:277 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:283 | Rules for the next session, to stop the churn
-STATE:293 | How this file was made, and what it replaced
+STATE:284 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:290 | Rules for the next session, to stop the churn
+STATE:300 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 

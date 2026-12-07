@@ -4842,3 +4842,42 @@ width, which is one step short of named. So the next session finishes it (one sy
 `ensure_vertical_shell_thickness` start. Claiming the torus "being worked on" while moving to the
 next item is how four defects become none finished.
 
+## D128 — Before a defect, check the settings are equal; three "defects" this session were not
+
+**Measured 2026-12-06.** The torus's +9.4 % against libslic3r was chased for three turns and it is
+one setting the comparison was not holding equal:
+
+| `fixtures/torus.stl`, 3 walls, 15 % | filament |
+| --- | --- |
+| HFW, `infill_anchor` at its default | 939.5 mm |
+| HFW, `infill_anchor = 0` | **789.7 mm** |
+| PrusaSlicer, `--infill-anchor 0` | **858.95 mm** |
+| PrusaSlicer, its own default | 858.95 mm (unchanged) |
+
+The anchor is 149.8 mm, 16 % of the model's plastic, and the reference deposits none of it. With
+anchoring equalised this engine is **−8.1 %** on a torus and **−2.7 %** on a 13 mm bar.
+
+**Three comparisons this session were invalid for the same reason**, and each time the apparent
+defect shrank or vanished once the settings were actually equal:
+
+1. A 6.5 mm bar compared HFW-with-the-profile's-skirt against PrusaSlicer-with-`--skirts 0`: +48 %
+   that became +9.4 %.
+2. The torus compared an anchoring engine against an un-anchoring one: +9.4 % that is −8.1 %.
+3. The sphere's "solid shell is short" was a per-class artefact; per layer, the middle of the
+   sphere agrees to 0.1 %.
+
+So the rule, and it sits above D123's measured-first rule because it comes before the measurement:
+
+- **Before a number becomes a defect, list the settings each side was given and diff them.** The
+  oracle's held-equal set is that record; anything not in it is a candidate explanation and gets
+  checked before a line of engine code is read.
+- A held-equal set that is *silent* about a setting is not a neutral default — the two slicers'
+  defaults are different products. `infill_anchor`, `infill_anchor_max` and the skin inset are not
+  in `scripts/oracle.py`'s set today, and they go in.
+- The anchor itself stays: it is a deliberate feature, and an infill line that is not anchored curls
+  up at the wall. What was wrong was the comparison, not the engine.
+
+**What this cost.** Three turns of measurement, one built-and-reverted experiment and one fixture
+written — all correct work, all avoidable by diffing two settings lists first. That is the cheapest
+lesson in this file.
+
