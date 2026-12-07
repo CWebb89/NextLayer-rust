@@ -150,8 +150,18 @@ cd ~/dev/NextLayer-rust && tools/nl-build gate
 | | HFW | PrusaSlicer (libslic3r) | deviation |
 | --- | --- | --- | --- |
 | cube, deposited volume | 3251.0 mm³ | 3307.6 mm³ | **−1.7 %** ✓ |
-| torus, deposited volume | 2252.2 mm³ | 2328.1 mm³ | **−3.3 %** ✓ |
-| sphere, deposited volume | 4454.9 mm³ | 4990.3 mm³ | **−10.7 %** ✗ (gate is 10 %) |
+| torus, deposited volume | 2330.2 mm³ | 2328.1 mm³ | **+0.1 %** ✓ |
+| sphere, deposited volume | 4919.7 mm³ | 4990.3 mm³ | **−1.4 %** ✓ |
+
+**These are the honest numbers, and two of them got worse to become honest.** On 2026-12-06
+`scripts/oracle.py` grew a `HELD_EQUAL` table and now forces `extra_perimeters = 0` on the engine
+side: this engine defaults it **on**, PrusaSlicer defaults it **off**, and the oracle had never held
+it equal — so every earlier comparison on a shape with stepped-over layers was two different
+prints. The torus's "**+3.4 % heavy**" was that key and nothing else; it is **+0.1 %** now. The cube
+and the sphere moved the other way (−1.2 %→−1.7 %, −0.43 %→−1.4 %) because extra perimeters were
+masking a real deficit on their stepped layers. **The sphere's old −10.7 % row is gone**, closed by
+the vertical-shell rule (HFW `215f600`), and the −0.43 % it reached afterwards was itself measured
+with the wrong default.
 
 Walls specifically: cube −0.4 %, torus +5.0 %, sphere +2.0 %. **On walls HFW is level with
 libslic3r.** OrcaSlicer's column is empty because 2.5.1 refuses the standalone presets; the number
@@ -176,6 +186,11 @@ returned `(top_layers, bottom_layers)` from `window()` and only `Disabled` diffe
 `partial` is unchanged at 1842.0, cube 1359.3 and torus 877.3 do not move, and the settings
 surface's row flips `partial` → `applied`. The rule and the ten layers that still differ are in
 HFW `docs/BUGS.md` and `DECISION-18`.
+
+**Correction to the number above, 2026-12-06 (same day):** the −0.43 % was measured before
+`oracle.py` grew its `HELD_EQUAL` table, so the engine still had `extra_perimeters` on and the
+reference did not. Under matching settings the sphere is **−1.4 %**. The shell rule is still the
+fix it was; the figure attached to it was taken with one default out of step.
 
 **And the same run exposes a larger one.** Against the `partial` semantics HFW implements, the
 **torus is 9.4 % heavy** (939.5 mm against 858.95), i.e. a thin curved section is over-filled. That
