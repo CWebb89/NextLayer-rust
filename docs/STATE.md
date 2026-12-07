@@ -113,8 +113,14 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
 2. **Walls that start above a cavity are painted as overhang.** HFW measures it correctly
    (`cabin_base`: `7 wall paths say they hang over air; 0 of them sit on material`); the open
    question is whether the *plan* should bridge that cavity instead of starting walls in air.
-3. **Gap fill is 3.8 % of the Benchy's material** where the reference prints walls. The
-   ladder drops a loop and the pass fills it; whether that looks right is unresolved.
+3. ~~**Gap fill is 3.8 % of the Benchy's material where the reference prints walls.**~~
+   **Refuted 2026-12-07, by measurement, before any code was written against it**: gap infill is
+   6 213 mm of path against OrcaSlicer's 6 158 (**+0.9 %**) and 5.0 % of the model's plastic
+   against its 5.7 %, and the outer wall matches to 1.3 %. What differs is the *names*: this
+   engine calls 11 977 mm "top surface" where Orca calls 3 661, and 8 175 mm of "internal
+   bridge" where Orca reports 2 511 - with skin-classed path totalling 35 484 against Prusa's
+   35 538 and Orca's 28 425, i.e. the two references disagree with each other by more than
+   either differs from this engine. HFW `docs/BUGS.md` has the table and the method note.
 4. ~~**`Internal bridge` has a row and no producer.**~~ Closed 2026-12-06: HFW grew the class
    (HFW `d0503bd`, DECISION-21) and the row now reads 9.2 % on the Benchy and 2.0 % on the cube.
    The *speed* keys exist as of HFW `4eb72a5` (DECISION-22) but default to the external bridge's
