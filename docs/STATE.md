@@ -211,15 +211,18 @@ when the measurements below are quiet.
 
 The order below is by measured defect size, which is what D123 asks for:
 
-1. **A narrow region is infilled ~29 % heavier than 15 % asks.** Isolated 2026-12-06: the
-   torus's +9.4 % is sparse infill (275.3 mm against 213.0), not walls (+3.6 %) and not solid
-   (−9.3 %), and the cube — a wide region — is −9.2 % on the same class. So the infill rule is
-   right on a large region and wrong on one a few spacings wide: the torus's infill band is 6.5 mm
-   against a 2.67 mm spacing. Ruled out already: the region (2 contours), the wall clipping
-   (`--walls 0` changes the infill), the density setting, the pattern direction. HFW
-   `docs/BUGS.md` has the table and the reproduction. **The next step is one synthetic bar**
-   (6.5 × 40 mm, no walls, 15 % rectilinear, one layer) and counting lines against PrusaSlicer's
-   — `crates/infill` is where the answer is. Acceptance: torus within 3 % of 858.95 mm.
+1. **Sparse infill is extruded 12 % heavier than walls of the same nominal width.** Found
+   2026-12-06 and it is the torus's whole +9.4 %. Measured move by move at z = 5.0 of the cube:
+   HFW's walls and PrusaSlicer's are **identical** at 0.02969 E/mm; HFW's **sparse infill is
+   0.03326**, which is the nominal `0.4 × 0.2 / 2.405`. So the infill is right and the walls are
+   a uniform 0.893 of it — or the reverse — but they disagree with each other *inside one file*, and
+   the reference does not distinguish them. Ruled out on the way: the region (2 contours), the wall
+   clipping (`--walls 0` moves it), the density setting, the pattern, and the line count (on a
+   synthetic 6.5 mm bar the path lengths agree, 139.8 against 143.0 mm). Also corrected: an earlier
+   bar run compared HFW-with-a-skirt against PrusaSlicer-with-`--skirts 0`, which is not a
+   comparison. **Next step, and it is small:** `Params::w` is what `loop_width` spreads and what
+   infill takes as its width — find which of the two reads a different field, then make them one
+   number. Acceptance: torus within 3 % of 858.95 mm and the cube still −1.2 %.
 2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
    wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
    needs the layers above and not just whether the next one is empty. Closes the sphere's oracle
@@ -233,6 +236,33 @@ The order below is by measured defect size, which is what D123 asks for:
 5. **The application's own interface list** — the 8 measured differences above, of which rows 2–6
    are the visible ones (Home/Preview/Device buttons, the preset row's second icon, the category
    strip wrapping, the tool rail's 3-of-13 tools, the plate toolbar's 7-of-16 controls).
+
+### Why the comparison is a panel of shapes and not one model
+
+The cube is not enough and the Benchy is not enough, measured today:
+
+- The **cube** passed at −1.7 % while the torus was +9.4 %. A cube is a wide, flat, axis-aligned
+  region: it exercises walls and nothing else. It cannot see a narrow-region infill rule, a curved
+  section, or a dome's shell.
+- The **Benchy** is the opposite problem. It exercises everything at once, so a difference on it
+  cannot be attributed to one rule — which is exactly how "the sphere's skin is short" became a
+  wrong answer for a whole session. A number that cannot be attributed cannot be fixed.
+
+So the corpus is a panel, one shape per rule, and each row names the rule it isolates:
+
+| shape | rule it isolates | today |
+| --- | --- | --- |
+| cube | straight walls, corners | −1.7 % ✓ |
+| 6.5 / 13 mm bar, no walls | narrow-region infill density | +9.4 % ✗ |
+| torus | a wall on both sides of a hole | +9.4 % ✗ |
+| sphere | shell thickness on a dome | −10.7 % (the `ensure_vertical_shell_thickness` row) |
+| taper wall, thin wall | sub-bead widths | inside the 25 % tolerance they carry on purpose |
+| **the Benchy** | nothing in particular — the integration number | 3614.6 mm, and **not yet compared** |
+
+The Benchy belongs in the panel as the last row: a single number that must stay in band once each
+attributable row is right, used as a *check* rather than as a lead. Adding it means one more
+PrusaSlicer run at matched settings and one more row in `scripts/oracle.py`'s corpus — worth doing,
+and it will not tell anyone which rule is wrong.
 
 The wider engine gaps, generated and therefore never stale: `~/dev/HFW/docs/PARITY-BACKLOG.md`
 (internal bridges, a tiled field, nesting, AMF, text shaping). They are real work and none of them
