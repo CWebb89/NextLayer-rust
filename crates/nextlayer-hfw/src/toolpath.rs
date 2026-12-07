@@ -177,9 +177,10 @@ fn push_path(
 ///   `Overhang wall`;
 /// * a **bottom surface** is solid skin on the lowest layers, which HFW plans as plain solid.
 ///
-/// `Internal bridge` and `Wipe tower` are deliberately absent: HFW does not tell a bridge over
-/// infill from a bridge over air, and it has no wipe tower, so a row for either would be a legend
-/// entry that can never light up.
+/// `Internal bridge` used to be absent for the same reason, and stopped being absent when HFW grew
+/// the class (HFW DECISION-21): a skin line printed over sparse infill now arrives as its own kind,
+/// so the row lights up on its own. `Wipe tower` is still absent — HFW has no wipe tower, and a row
+/// for it would be a legend entry that can never light up.
 fn role_of(path: &HfwPath, underside: bool) -> ToolpathRole {
     if matches!(hfw_gcode::feature_of(path.kind), hfw_gcode::Feature::Solid) && underside {
         return ToolpathRole::BottomSurface;
@@ -195,6 +196,7 @@ fn role_of(path: &HfwPath, underside: bool) -> ToolpathRole {
         hfw_gcode::Feature::Skirt => ToolpathRole::Skirt,
         hfw_gcode::Feature::Brim => ToolpathRole::Brim,
         hfw_gcode::Feature::Bridge => ToolpathRole::Bridge,
+        hfw_gcode::Feature::InternalBridge => ToolpathRole::InternalBridge,
         hfw_gcode::Feature::Support => ToolpathRole::Support,
         hfw_gcode::Feature::SupportInterface => ToolpathRole::SupportInterface,
         hfw_gcode::Feature::Outer => ToolpathRole::OuterWall,

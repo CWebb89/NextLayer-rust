@@ -247,8 +247,23 @@ def start(args: list[str]) -> int:
     binary = REPO / (
         "target/release/nextlayer-desktop" if release else "target/debug/nextlayer-desktop"
     )
-    if not binary.is_file():
-        print(f"error {binary} is not built (tools/nl-build build{' --release' if release else ''})")
+    # Build first, every time. `tools/nl-build gate` runs clippy, which checks the binary and
+    # never links it, so a green gate can sit over a stale executable; and an engine pinned by
+    # git revision leaves no local file whose timestamp would give the staleness away, so
+    # comparing the binary's age against the sources would miss exactly that case. Cargo is
+    # incremental: when nothing changed this is under a second, and what the loop photographs
+    # is then always what the tree says.
+    verb = "release" if release else "build"
+    built = subprocess.run(
+        [str(REPO / "tools" / "nl-build"), verb],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    if built.returncode != 0:
+        print(f"error the build failed; nothing was launched")
+        print(built.stdout.strip())
         return 1
 
     # A workspace of its own, so nothing is tiled beside the window and nothing photographs the

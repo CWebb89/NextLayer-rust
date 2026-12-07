@@ -114,8 +114,11 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
    question is whether the *plan* should bridge that cavity instead of starting walls in air.
 3. **Gap fill is 3.8 % of the Benchy's material** where the reference prints walls. The
    ladder drops a loop and the pass fills it; whether that looks right is unresolved.
-4. **`Internal bridge` has a row and no producer** — HFW cannot yet tell a bridge over infill
-   from a bridge over air.
+4. ~~**`Internal bridge` has a row and no producer.**~~ Closed 2026-12-06: HFW grew the class
+   (HFW `d0503bd`, DECISION-21) and the row now reads 9.2 % on the Benchy and 2.0 % on the cube.
+   What is still missing is the *speed*: the reference's `internal_bridge_speed` and
+   `internal_bridge_acceleration` do not exist in HFW's config, so an internal bridge prints at the
+   external bridge's speed and acceleration.
 5. **No skirt** on the Voron 0.2 preset (it sets `skirts: 0`), so the row reads 0 mm —
    correct for the preset, unverified against one that asks for a skirt.
 6. **A click on a legend row does nothing** (`docs/BUGS.md` has the `ydotool` reproduction);
@@ -222,15 +225,21 @@ engraving test, open).
 
 Benchy, re-measured through the cockpit (`tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`,
 `cmd "preset machine Voron 2.4 350"`, `cmd slice`, `cmd "wait 300"`, `state`): **240 layers,
-3.65 m, 9.66 g, 100 277 moves, 1h17m**. The length is unchanged from the 3.65 m above; the moves are
-not — **81 294 → 100 277**, which is the bridge layers the re-plan now plans. The 9.66 g is not
-comparable with the 10.89 g above: that figure is PLA at 1.24 g/cm³, this one is the `2.4 ABS`
-preset at 1.04.
+3.68 m, 9.74 g, 96 128 moves, 1h18m**, with the feature panel split **`Bridge` 0.7 % / 817 mm** and
+**`Internal bridge` 9.2 % / 11.29 m** — the split both reference slicers make, where before the
+whole 11.29 m was carried by `Bridge`. The 9.74 g is not comparable with the 10.89 g above: that
+figure is PLA at 1.24 g/cm³, this one is the `2.4 ABS` preset at 1.04. On the cube the same build
+shows `Internal bridge` 2.0 % / 784 mm and `Bridge` 0.0 %, the row lighting up on a model with no
+overhang at all — which is what makes it the internal class rather than an overhang bridge. Moves
+against the earlier 81 294: **96 128**, and the volumetric cap now applies to internal bridges as
+it does to external ones, which is why the filament reads 3.68 m where the relabelled run read
+3.65 m.
 
-**The preview's `Internal bridge` row is still 0.0 %**, and that is the next interface change: HFW
-plans the internal bridge as its own construction but still gives it `Kind::Bridge`, so
-`hfw_gcode::feature_of` cannot tell it from a bridge over air and the application cannot light the
-row. The plan knows; the type does not say.
+**A trap this run paid for, now closed in the tool.** `tools/nl-build gate` runs clippy, which
+checks the binary and never links it, so a green gate sat over an executable built before the class
+existed; and an engine pinned by git revision leaves no local file whose timestamp would give the
+staleness away. `tools/nl-cockpit start` now builds before it launches — 2.7 s when nothing
+changed — so what the loop photographs is always what the tree says.
 ## Done 2026-12-06: a wall's bead width comes from the strip it runs along
 
 HFW commit **f0f1ff3** (local; see "the pin" below). D124 named it, D125 records it.
