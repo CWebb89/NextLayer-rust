@@ -247,6 +247,23 @@ no such control**, so drawing one would add a control the reference application 
 layout test is what noticed them — it fails on any engine setting that is on no page and not named,
 which is exactly the guard it was written to be.
 
+**Follow-on: a plate is not the sum of its objects.** HFW `d93e780` (DECISION-25). The vertical
+shell's band was read from the whole layer's area and perimeter, so an island tapering beside a
+cube gave the *cube* a band it had not earned — 8672 cells of skin against 0 with the cube alone —
+and the bridge re-plan then turned the cube's fill into internal bridges on nine layers. The band
+is now a property of one body (`bodies()` splits a ring group from its holes), and on a
+single-object layer the arithmetic is identical by construction, which is why this application's
+usual models were unaffected. HFW's gate is **green for the first time**: exit 0, *ALL HFW ENGINE
+CHECKS PASSED*, 713 tests (713 passed, 13 skipped) and 89 verified shell checks.
+
+**And the plate caught what the gate could not.** The first pin of that fix made the Benchy's
+planning worker panic — a slice contour can arrive empty, and `bodies()` probed `rings[0][0]` on it;
+after that, a body too narrow for the ring it was asked to carry sent a degenerate segment into
+`i_overlay`, which asserts on it. HFW's fixtures have neither, so the engine's own gate was green
+over both. Two guards and two tests later (`d93e780`), the Benchy slices at **3.71 m, 9.81 g,
+97 005 moves** — slightly more shell than the 3.68 m before it, because a layer with disjoint rings
+now gives each its own band instead of one shared one.
+
 **A trap this run paid for, now closed in the tool.** `tools/nl-build gate` runs clippy, which
 checks the binary and never links it, so a green gate sat over an executable built before the class
 existed; and an engine pinned by git revision leaves no local file whose timestamp would give the
