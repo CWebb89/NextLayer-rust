@@ -158,7 +158,7 @@ libslic3r.** OrcaSlicer's column is empty because 2.5.1 refuses the standalone p
 above is libslic3r alone. (The oracle's `total` is deposited **volume**, not filament length:
 HFW's own 3269 mm³ for the cube is the same measurement in mm of filament × 2.405.)
 
-**The sphere is explained, 2026-12-06, and it is one setting.** Per layer, HFW and PrusaSlicer
+**The sphere is fixed, 2026-12-06, and it was one setting.** Per layer, HFW and PrusaSlicer
 agree to 0.1 % on the sphere's middle (layer 12.00: 15.92 mm against 15.90 mm); the whole deficit
 is on the layers where PrusaSlicer prints a class HFW never prints, `solid infill` on a layer that
 is not a top surface — `ensure_vertical_shell_thickness`. Measured on the sphere:
@@ -169,11 +169,13 @@ is not a top surface — `ensure_vertical_shell_thickness`. Measured on the sphe
 | PrusaSlicer, the setting `partial` | **1854.62 mm** |
 | HFW, the setting left at its default (`enabled`) | **1842.00 mm** |
 
-HFW's `enabled` is 11.2 % light against the reference's `enabled` and **0.7 % light against the
-reference's `partial`** — the semantics it actually implements, because `VerticalShell::Partial`
-and `Enabled` both return `(top_layers, bottom_layers)` from `window()` and only `Disabled` differs.
-The engine's surface already declares the row `partial` and its roadmap already lists it. So this
-is a declared gap with a number now attached, not a hidden defect.
+That was 11.2 % light against the reference's `enabled` and 0.7 % light against its
+`partial` — the semantics HFW implemented, because `VerticalShell::Partial` and `Enabled` both
+returned `(top_layers, bottom_layers)` from `window()` and only `Disabled` differed. **HFW
+`215f600` closes it**: the sphere's `enabled` is now **2065.9 mm** against 2074.72 (−0.43 %), its
+`partial` is unchanged at 1842.0, cube 1359.3 and torus 877.3 do not move, and the settings
+surface's row flips `partial` → `applied`. The rule and the ten layers that still differ are in
+HFW `docs/BUGS.md` and `DECISION-18`.
 
 **And the same run exposes a larger one.** Against the `partial` semantics HFW implements, the
 **torus is 9.4 % heavy** (939.5 mm against 858.95), i.e. a thin curved section is over-filled. That
@@ -262,24 +264,12 @@ The order below is by measured defect size, which is what D123 asks for:
    13 mm bar. **And `infill_anchor` / `infill_anchor_max` go into `scripts/oracle.py`'s
    held-equal set anyway** — not because they differ today (600 % / 50 mm on both sides) but because
    a held-equal set that is silent about a setting is how three comparisons this session went wrong.
-2. **`ensure_vertical_shell_thickness = enabled` is `partial` under another name.** Measured
-   on the sphere: HFW **1803.1 / 1842.0 / 1842.0** at `disabled` / `partial` / `enabled`;
-   PrusaSlicer **1854.62 / 2074.72** at `partial` / `enabled`. So `partial` is −0.7 % (level) and
-   `enabled` is −11.2 %, and the reference charges **220.1 mm** for the difference. That is the
-   whole of the remaining oracle gap.
-   **The rule is now recovered** (HFW `docs/BUGS.md`, "measured, rule recovered"). Grouping the
-   reference's `;TYPE:Solid infill` segments by radius per layer shows the solid is **concentric
-   rings just inside the perimeters**, not a filled dome, and the count is
-   `floor(top_layers · layer_height · |dr/dz| / extrusion_width)`: two rings at z=4, one at z=8,
-   one at z=9.6, **then none from z=10.0 to 19.0** — exactly where that ratio crosses 1.0, which is
-   a free check on the formula — resuming at 19.2 and reaching five rings at z=28.8.
-
-   **The trap:** `SkinGrid::solid_bits` already does the column test and `partial` is already
-   level, so tightening it breaks a fixture that is right; and the obvious dilate-and-subtract
-   operator predicts *zero* solid at z=8, where the reference lays a ring. The band is a distance
-   from the layer boundary, so it wants `hfw_walls::offset_region`, not a column test.
-   Acceptance: sphere `enabled` within 3 % of 2074.72; sphere `partial` unchanged at 1842.0;
-   cube and torus unchanged; the surface's row flips `partial` → `applied` in the same commit.
+2. ~~**`ensure_vertical_shell_thickness = enabled`**~~ — **done, HFW `215f600`.** Measured
+   first, then implemented: the sphere's `enabled` went **1842.0 → 2065.9 mm** against the
+   reference's 2074.72 (**−0.43 %**), `partial` stayed at 1842.0, cube 1359.3 and torus 877.3 did
+   not move, and the settings surface's row flips `partial` → `applied`. The rule, the ten layers
+   that still differ and the trap (a band measured from the part boundary is invisible, because the
+   perimeters have already covered it) are in HFW `docs/BUGS.md` and `DECISION-18`.
 3. **The engraving bug.** `text_crosses_the_abi_and_engraving_removes_material`: engraving a cube's
    top removes 0.6 mm of filament where the test wants 1.0. The one failing test in the engine's
    suite (705 passed, 1 failed), so the gate cannot be called green until it moves.
@@ -307,7 +297,7 @@ So the corpus is a panel, one shape per rule, and each row names the rule it iso
 | cube | straight walls, corners | −1.7 % ✓ |
 | 6.5 / 13 mm bar, no walls | narrow-region infill density | +9.4 % ✗ |
 | torus | a wall on both sides of a hole | +9.4 % ✗ |
-| sphere | shell thickness on a dome | −10.7 % (the `ensure_vertical_shell_thickness` row) |
+| sphere | shell thickness on a dome | **−0.43 %** with `enabled` (was −11.2 %); −0.7 % at `partial` |
 | taper wall, thin wall | sub-bead widths | inside the 25 % tolerance they carry on purpose |
 | **the Benchy** | nothing in particular — the integration number | 3614.6 mm, and **not yet compared** |
 
