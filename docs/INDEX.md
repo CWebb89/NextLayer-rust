@@ -138,14 +138,14 @@ D128 | Before a defect, check the settings are equal; three "defects" this sessi
 STATE:20 | Two layers, and why "it is not as good as X" means two different things
 STATE:43 | Run it, gate it, look at it
 STATE:84 | What works — verified by a measurement or a capture
-STATE:105 | What is broken — the list that has to empty before new features
-STATE:123 | Measured against the Qt reference frame, 2026-12-06
-STATE:144 | Where the engine stands against libslic3r, measured 2026-12-06
-STATE:203 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:246 | The plan, in order — and printing is not on it yet
-STATE:343 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:349 | Rules for the next session, to stop the churn
-STATE:359 | How this file was made, and what it replaced
+STATE:107 | What is broken — the list that has to empty before new features
+STATE:125 | Measured against the Qt reference frame, 2026-12-06
+STATE:146 | Where the engine stands against libslic3r, measured 2026-12-06
+STATE:205 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:248 | The plan, in order — and printing is not on it yet
+STATE:345 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:351 | Rules for the next session, to stop the churn
+STATE:361 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
@@ -257,9 +257,10 @@ LEARNING-GUIDE:267 | Reading order for a newcomer
 
 ## `docs/BUGS.md`
 
-BUGS:6 | The legend's rows do not answer a click
-BUGS:26 | A wall standing on a surface floats in mid air
-BUGS:34 | The preview's mesh reads as plates rather than rope
-BUGS:40 | A wall's crest shows one stub per bead
-BUGS:48 | A curved wall shows a rounded tooth at each contour step
+BUGS:6 | `--slice --save-gcode` writes the file and never exits
+BUGS:28 | The legend's rows do not answer a click
+BUGS:48 | A wall standing on a surface floats in mid air
+BUGS:56 | The preview's mesh reads as plates rather than rope
+BUGS:62 | A wall's crest shows one stub per bead
+BUGS:70 | A curved wall shows a rounded tooth at each contour step
 

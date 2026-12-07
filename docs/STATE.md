@@ -85,11 +85,13 @@ engine, so the two applications differ only above the G-code.
 
 Details, per feature, with the test or command that proves it: `docs/FEATURES.md`.
 
-- **Slicing** the Benchy through the engine: 240 layers at 0.2 mm, 3.44 m filament, 9.10 g,
-  **superseded 2026-12-06 — the engine now lays 3791.0 mm of filament on the same model**
-  (`hfw-cli ~/downloads/3DBenchy.stl --profile <oracle profile> --gcode`), because DECISION-18's
-  vertical shell puts the skin under every slope that libslic3r already put there. The window's own
-  totals need re-capturing; the engine number is the one that names its command.
+- **Slicing** the Benchy through the engine: **240 layers at 0.2 mm, 3.65 m of filament, 10.89 g,
+  81 240 moves** — re-measured 2026-12-06 with
+  `timeout 120 ./target/debug/nextlayer-desktop --slice --save-gcode /tmp/b.gcode ~/downloads/3DBenchy.stl`
+  and counted out of the 4.1 MB G-code it wrote (`;LAYER_CHANGE`, positive E under M83, 1.24 g/cm³).
+  It was 3.44 m and 9.10 g before DECISION-18's vertical shell, which is why the plastic went up: the
+  engine now lays the skin under every slope that libslic3r lays it under. The `--slice` run itself
+  does not exit — that is its own bug in `docs/BUGS.md`, and `timeout` is the workaround.
   81 294 moves, HFW's own verifier accepting the file.
 - **Model workspace**: import STL/3MF/OBJ, the plate and its bed chrome on every plate,
   click selection, move gizmo with snapping, body drag, numeric transform cards, undo/redo,
