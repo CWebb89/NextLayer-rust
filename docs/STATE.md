@@ -149,14 +149,35 @@ cd ~/dev/NextLayer-rust && tools/nl-build gate
 
 | | HFW | PrusaSlicer (libslic3r) | deviation |
 | --- | --- | --- | --- |
-| cube, total filament | 3251.0 mm | 3307.6 mm | **−1.7 %** ✓ |
-| torus, total | 2252.2 mm | 2328.1 mm | **−3.3 %** ✓ |
-| sphere, total | 4454.9 mm | 4990.3 mm | **−10.7 %** ✗ (gate is 10 %) |
+| cube, deposited volume | 3251.0 mm³ | 3307.6 mm³ | **−1.7 %** ✓ |
+| torus, deposited volume | 2252.2 mm³ | 2328.1 mm³ | **−3.3 %** ✓ |
+| sphere, deposited volume | 4454.9 mm³ | 4990.3 mm³ | **−10.7 %** ✗ (gate is 10 %) |
 
 Walls specifically: cube −0.4 %, torus +5.0 %, sphere +2.0 %. **On walls HFW is level with
-libslic3r.** The sphere's shortfall is in solid top/bottom shell, not in walls, and the
-per-class split in that report is not gated (ORACLE.md explains why). OrcaSlicer's column is
-empty because 2.5.1 refuses the standalone presets; the number above is libslic3r alone.
+libslic3r.** OrcaSlicer's column is empty because 2.5.1 refuses the standalone presets; the number
+above is libslic3r alone. (The oracle's `total` is deposited **volume**, not filament length:
+HFW's own 3269 mm³ for the cube is the same measurement in mm of filament × 2.405.)
+
+**The sphere is explained, 2026-12-06, and it is one setting.** Per layer, HFW and PrusaSlicer
+agree to 0.1 % on the sphere's middle (layer 12.00: 15.92 mm against 15.90 mm); the whole deficit
+is on the layers where PrusaSlicer prints a class HFW never prints, `solid infill` on a layer that
+is not a top surface — `ensure_vertical_shell_thickness`. Measured on the sphere:
+
+| slice | filament |
+| --- | --- |
+| PrusaSlicer, the setting `enabled` (its default) | 2074.72 mm |
+| PrusaSlicer, the setting `partial` | **1854.62 mm** |
+| HFW, the setting left at its default (`enabled`) | **1842.00 mm** |
+
+HFW's `enabled` is 11.2 % light against the reference's `enabled` and **0.7 % light against the
+reference's `partial`** — the semantics it actually implements, because `VerticalShell::Partial`
+and `Enabled` both return `(top_layers, bottom_layers)` from `window()` and only `Disabled` differs.
+The engine's surface already declares the row `partial` and its roadmap already lists it. So this
+is a declared gap with a number now attached, not a hidden defect.
+
+**And the same run exposes a larger one.** Against the `partial` semantics HFW implements, the
+**torus is 9.4 % heavy** (939.5 mm against 858.95), i.e. a thin curved section is over-filled. That
+is now the biggest deviation in the comparison. HFW `docs/BUGS.md` has both, with the repro.
 
 ## Done 2026-12-06: a wall's bead width comes from the strip it runs along
 
@@ -174,38 +195,37 @@ The engine's own suite is **705 passed, 1 failed**; the one failure is
 `hfw-capi --test abi::text_crosses_the_abi_and_engraving_removes_material`, which reproduces with
 this change stashed. It is its own open defect (HFW `docs/BUGS.md`).
 
-**The pin.** HFW is pinned by `rev` against its GitHub URL, so this application keeps building
-`4851491` — the engine before this change — until HFW is **pushed** and the five `rev =` lines in
-`crates/nextlayer-hfw/Cargo.toml` are moved to `f0f1ff3`. Nothing is pushed without an explicit
-request, so the application-side half of this change is one instruction away and deliberately not
-done: `git -C ~/dev/HFW push origin master`, then the bump, `cargo metadata`, `tools/nl-build gate`.
+**Pushed and pinned.** HFW `master` is at `f0f1ff3` on `origin`, and the five `rev =` lines in
+`crates/nextlayer-hfw/Cargo.toml` now name it, so the application slices with the new rule. Gate
+after the bump: **432 passed, 17 skipped**. Photographed at yaw −45, pitch 32, distance 113.8:
+240 layers, 3.44 m, 9.10 g, 81 294 moves, 9 roles — the same totals as the previous engine, which is
+what the measurement predicted, because the Benchy's hull is exactly 2.000 mm (five 0.4 mm beads)
+and that case was already right.
 
-## The next piece of work: a sphere's solid shell is 10.7 % short of libslic3r
+## The next piece of work: a thin curved section is 9.4 % over-filled (the torus)
 
-**Walls are level with libslic3r on all three oracle fixtures (−0.4 % / +5.0 % / +2.0 %), so the
-next engine defect is not a wall one.** The only oracle gate that fails is the sphere's **total**:
-4454.9 mm against 4990.3, −10.7 % with a 10 % tolerance. Its wall column is +2.0 % and its infill
-+5.4 %, so the missing 535 mm is in the **solid top/bottom shell** — where HFW lays 173 mm² of
-"skin" and PrusaSlicer 855 mm². Those class splits are not gated (a slicer's own classification of
-a line differs by design); the total is, and the total says the dome's top shell is thinner than
-the reference's.
+**The diagnosis above is done and it changed the answer.** The sphere's −10.7 % is
+`ensure_vertical_shell_thickness`, measured: HFW's `enabled` is 0.7 % off the reference's
+`partial`, which is what it implements, and 11.2 % off the reference's `enabled`. Two separate
+jobs come out of it, and the second is bigger:
 
-**The work**, in this order, each with its number taken first:
+1. **The torus, 9.4 % heavy.** Against the `partial` semantics HFW implements, a torus takes
+   939.5 mm where PrusaSlicer takes 858.95 — this engine lays more plastic into a thin curved
+   section than the reference does. That is the largest deviation now measured anywhere. The
+   instrument: the same two slices as the sphere (`docs/BUGS.md` carries the commands), then
+   per-layer and per-section comparison — a torus is a wall on both sides of a hole, so the
+   suspect is the *inner* side, where the ladder's offsets come from both directions.
+2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
+   wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
+   needs the layers above and not just whether the next one is empty. It closes the sphere's
+   oracle gate (−10.7 % → 0) and its acceptance number is already known.
 
-1. Reproduce it per layer: on the sphere, find the layers where HFW's solid region ends and
-   PrusaSlicer's continues, and say which rule differs — `top_layers` counting, the solid
-   threshold, or the skin being re-laid over the previous layer's fill. The instrument is the
-   same one `scripts/oracle.py` uses, plus `hfw <m> --z N --svg` for one layer.
-2. Only then change the rule, and re-measure the same four numbers: the sphere's total within
-   10 %, the cube and torus unchanged (−1.7 % / −3.3 %), the 28-bar sweep still within 2 %.
+**One more live defect.** HFW `docs/BUGS.md`: `text_crosses_the_abi_and_engraving_removes_material`
+— engraving a cube's top removes 0.6 mm of filament where the test wants 1.0. It is the one failing
+test in the engine's suite (705 passed, 1 failed).
 
-**Two other live defects, both smaller and both measured.** HFW `docs/BUGS.md`:
-`text_crosses_the_abi_and_engraving_removes_material` (engraving a cube's top removes 0.6 mm of
-filament where the test wants 1.0 — the one failing test in the engine's suite), and the four
-walls-in-air / gap-fill items above.
-
-**And the one that costs nothing:** HR-1, the settings labels. It is engine work (HFW's surface
-publishes no display label) and it is the largest visible difference on the settings page.
+**And the one that costs nothing:** HR-1, the settings labels. Engine work (HFW's surface publishes
+no display label) and the largest visible difference on the settings page.
 
 The wider engine gaps, generated and therefore never stale: `~/dev/HFW/docs/PARITY-BACKLOG.md`
 (internal bridges, a tiled field, nesting, AMF, text shaping).

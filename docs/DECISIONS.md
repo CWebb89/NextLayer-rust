@@ -4772,3 +4772,36 @@ behind it was wrong on four of twenty. A pinned table is only as good as its cov
 coverage that matters is the *domain the rule applies to*, not the cases that were fixed last time.
 The sweep is now the test.
 
+## D126 — The sphere's gap is a declared setting, and the torus is now the defect to chase
+
+**What was measured** (2026-12-06, HFW `docs/BUGS.md` "ensure_vertical_shell_thickness = enabled
+prints the partial result"): the sphere's −10.7 % against libslic3r is not a solid-shell bug. Per
+layer, HFW and PrusaSlicer agree to 0.1 % on the sphere's middle; the whole deficit is on layers
+where PrusaSlicer prints `solid infill` and HFW prints sparse — the rule
+`ensure_vertical_shell_thickness = enabled`, which HFW accepts and implements as `partial`.
+
+Proven by one toggle: on `fixtures/sphere.stl` at the oracle's settings, PrusaSlicer gives
+**2074.72 mm** as `enabled` and **1854.62 mm** as `partial`; HFW gives **1842.00 mm**. So HFW's
+`enabled` is 11.2 % light against `enabled` and **0.7 % light against `partial`** — the semantics it
+actually implements.
+
+**Why this is recorded as a decision and not just a bug.** Two of the project's documents treated
+the sphere's number as evidence that the engine's solid layers were wrong ("the missing 535 mm is
+in the solid top/bottom shell"). It is not: the engine's solid layers match libslic3r to 0.1 % when
+both are asked the same question. What is wrong is that a setting value is accepted and a
+different value's behaviour is produced — which `ENGINE-PARITY.md` §1 names as a failure in its
+own right ("a setting that is silently accepted and ignored fails this check"). The surface does
+declare the row `partial`, so it is not silent; the missing piece was the number, and it exists now.
+
+**The consequence for the order of work.** Against the semantics HFW implements, the **torus is
+9.4 % heavy** (939.5 mm against 858.95 mm) — this engine puts more plastic into a thin curved
+section than the reference. That is now the largest measured deviation in the project, so it
+replaces the sphere as the next engine defect. `ensure_vertical_shell_thickness = enabled` is the
+one after it: a real feature (the layers above decide, not just the next one), with its acceptance
+number already measured at 11.2 % on a sphere.
+
+**What would have hidden this.** The oracle reports per-class volumes and marks them ungated, so
+the cheap reading — "skin is short" — was available and wrong. The measurement that settled it was
+per *layer*, then a single setting toggled on the reference. That is the shape D123 asks for, and
+it cost twenty minutes.
+

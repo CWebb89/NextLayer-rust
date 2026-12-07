@@ -129,6 +129,7 @@ D122 | HFW is the only engine; the reference slicers are measuring instruments |
 D123 | Better than libslic3r" is measured one defect at a time, against a pin | 4682
 D124 | The next wall step is a bead width, not the medial axis | 4703
 D125 | The bead width rule landed, and the pin is waiting on a push | 4741
+D126 | The sphere's gap is a declared setting, and the torus is now the defect to chase | 4775
 
 ## `docs/STATE.md`
 
@@ -138,11 +139,11 @@ STATE:84 | What works — verified by a measurement or a capture
 STATE:101 | What is broken — the list that has to empty before new features
 STATE:119 | Measured against the Qt reference frame, 2026-12-06
 STATE:140 | Where the engine stands against libslic3r, measured 2026-12-06
-STATE:161 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:183 | The next piece of work: a sphere's solid shell is 10.7 % short of libslic3r
-STATE:213 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:219 | Rules for the next session, to stop the churn
-STATE:229 | How this file was made, and what it replaced
+STATE:182 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:205 | The next piece of work: a thin curved section is 9.4 % over-filled (the torus)
+STATE:233 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:239 | Rules for the next session, to stop the churn
+STATE:249 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
