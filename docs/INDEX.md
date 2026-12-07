@@ -143,9 +143,9 @@ STATE:119 | Measured against the Qt reference frame, 2026-12-06
 STATE:140 | Where the engine stands against libslic3r, measured 2026-12-06
 STATE:182 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
 STATE:214 | The plan, in order — and printing is not on it yet
-STATE:317 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:323 | Rules for the next session, to stop the churn
-STATE:333 | How this file was made, and what it replaced
+STATE:323 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:329 | Rules for the next session, to stop the churn
+STATE:339 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 

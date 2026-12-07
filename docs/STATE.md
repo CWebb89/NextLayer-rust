@@ -267,11 +267,17 @@ The order below is by measured defect size, which is what D123 asks for:
    PrusaSlicer **1854.62 / 2074.72** at `partial` / `enabled`. So `partial` is −0.7 % (level) and
    `enabled` is −11.2 %, and the reference charges **220.1 mm** for the difference. That is the
    whole of the remaining oracle gap.
+   **The rule is now recovered** (HFW `docs/BUGS.md`, "measured, rule recovered"). Grouping the
+   reference's `;TYPE:Solid infill` segments by radius per layer shows the solid is **concentric
+   rings just inside the perimeters**, not a filled dome, and the count is
+   `floor(top_layers · layer_height · |dr/dz| / extrusion_width)`: two rings at z=4, one at z=8,
+   one at z=9.6, **then none from z=10.0 to 19.0** — exactly where that ratio crosses 1.0, which is
+   a free check on the formula — resuming at 19.2 and reaching five rings at z=28.8.
+
    **The trap:** `SkinGrid::solid_bits` already does the column test and `partial` is already
-   level, so tightening it breaks a fixture that is right. The next step is to read which region
-   the reference *extends* — the wedge under a slope, on the dilated masks of the neighbouring
-   layers — by comparing an `--svg` of the same layer from each slicer, then to make `Enabled`
-   distinguishable from `Partial` in `window()`.
+   level, so tightening it breaks a fixture that is right; and the obvious dilate-and-subtract
+   operator predicts *zero* solid at z=8, where the reference lays a ring. The band is a distance
+   from the layer boundary, so it wants `hfw_walls::offset_region`, not a column test.
    Acceptance: sphere `enabled` within 3 % of 2074.72; sphere `partial` unchanged at 1842.0;
    cube and torus unchanged; the surface's row flips `partial` → `applied` in the same commit.
 3. **The engraving bug.** `text_crosses_the_abi_and_engraving_removes_material`: engraving a cube's
