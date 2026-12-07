@@ -189,7 +189,16 @@ of their own area, worst 98.8 %. The pinned test is now the sweep, not a table o
 
 Nothing that carries a pinned number moved: Benchy 3614.6 mm, cube 1138.6 mm, the three oracle
 totals (−1.7 % / −3.3 % / −10.7 % against PrusaSlicer), the Benchy's z = 10.8 plan at 504 wall
-vertices and 7 gap strands. Slice CPU 7.465 s (median of five) against 7.32 s recorded, **+2.0 %**.
+vertices and 7 gap strands. Slice CPU **not measured** — see the note below.
+
+**Slice CPU cannot be measured on this machine while it is loaded, and no number is claimed.** The
+attempt on 2026-12-06: a five-run median of 9.09 s looked like +22 % against the 7.465 s recorded
+for the previous build; an A/B against the parent commit then gave **12.96 s for the parent** against
+9.09 s for the change, i.e. the opposite; and three minutes later the *same* current binary measured
+**16.07–16.41 s**. Identical binaries, an 80 % spread, load average moving between 1.2 and 6.25 with
+a stray `orcaslicer_main` and a WebKit process running. **Only a same-minute A/B on an idle machine
+means anything here; take the minimum of five.** Every absolute CPU figure in this file's history is
+unverifiable, including the 7.465 s.
 
 The engine's own suite is **705 passed, 1 failed**; the one failure is
 `hfw-capi --test abi::text_crosses_the_abi_and_engraving_removes_material`, which reproduces with
@@ -253,11 +262,18 @@ The order below is by measured defect size, which is what D123 asks for:
    13 mm bar. **And `infill_anchor` / `infill_anchor_max` go into `scripts/oracle.py`'s
    held-equal set anyway** — not because they differ today (600 % / 50 mm on both sides) but because
    a held-equal set that is silent about a setting is how three comparisons this session went wrong.
-2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
-   wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
-   needs the layers above and not just whether the next one is empty. Closes the sphere's oracle
-   gate (−10.7 % → 0). Acceptance: sphere 1842 → ≈2074 mm, the surface's row flips `partial` →
-   `applied`, cube and torus unmoved.
+2. **`ensure_vertical_shell_thickness = enabled` is `partial` under another name.** Measured
+   on the sphere: HFW **1803.1 / 1842.0 / 1842.0** at `disabled` / `partial` / `enabled`;
+   PrusaSlicer **1854.62 / 2074.72** at `partial` / `enabled`. So `partial` is −0.7 % (level) and
+   `enabled` is −11.2 %, and the reference charges **220.1 mm** for the difference. That is the
+   whole of the remaining oracle gap.
+   **The trap:** `SkinGrid::solid_bits` already does the column test and `partial` is already
+   level, so tightening it breaks a fixture that is right. The next step is to read which region
+   the reference *extends* — the wedge under a slope, on the dilated masks of the neighbouring
+   layers — by comparing an `--svg` of the same layer from each slicer, then to make `Enabled`
+   distinguishable from `Partial` in `window()`.
+   Acceptance: sphere `enabled` within 3 % of 2074.72; sphere `partial` unchanged at 1842.0;
+   cube and torus unchanged; the surface's row flips `partial` → `applied` in the same commit.
 3. **The engraving bug.** `text_crosses_the_abi_and_engraving_removes_material`: engraving a cube's
    top removes 0.6 mm of filament where the test wants 1.0. The one failing test in the engine's
    suite (705 passed, 1 failed), so the gate cannot be called green until it moves.
