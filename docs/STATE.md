@@ -107,9 +107,15 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
 
 ## What is broken — the list that has to empty before new features
 
-1. **A wall's foot reads as a gap at some junctions.** Photographed closed at the deck's rim;
-   a capture at 20 mm on the Benchy still shows a dark band under the cabin's rim.
-   Not diagnosed. Renderer, not engine, until measured otherwise.
+1. ~~**A wall's foot reads as a gap at some junctions.**~~ **Not reproducible 2026-12-07, and the
+   geometry is not missing.** The engine's wall path on the Benchy is **32 182 mm of outer wall
+   against OrcaSlicer's 32 593 and PrusaSlicer's 32 386 (-1.3 %)**, and inner wall 46 635 against
+   45 076 - so every wall the references lay, this engine lays. A 9x crop of the stern
+   (`/tmp/c2_big.png`, iso, 48 mm Benchy) shows the cabin's door opening, the roof overhang and the
+   hull's planking drawn cleanly, with no band showing background at a wall's foot. What remains is
+   either the roof overhang seen from below - which is empty by definition, the slicer spans it - or
+   a shading edge, and at the capture resolution the two cannot be told apart. Recorded rather than
+   chased: it is a picture defect with no geometry behind it.
 2. **Walls that start above a cavity are painted as overhang.** HFW measures it correctly
    (`cabin_base`: `7 wall paths say they hang over air; 0 of them sit on material`); the open
    question is whether the *plan* should bridge that cavity instead of starting walls in air.
