@@ -211,8 +211,10 @@ when the measurements below are quiet.
 
 The order below is by measured defect size, which is what D123 asks for:
 
-1. **Nothing. The torus was a comparison, not a defect.** Closed 2026-12-06, and the closing
-   measurement is one setting:
+1. **The infill anchor deposits 150 mm on a torus where the reference deposits nothing — at the
+   same setting.** This replaced "the torus was a comparison artefact" within the hour, and the
+   correction is the more useful result: `infill_anchor = 600%` and `infill_anchor_max = 50` are
+   the defaults on **both** sides, so the comparison was already equal.
 
    | `fixtures/torus.stl`, 3 walls, 15 % | filament |
    | --- | --- |
@@ -221,10 +223,12 @@ The order below is by measured defect size, which is what D123 asks for:
    | PrusaSlicer, `--infill-anchor 0` | **858.95 mm** |
    | PrusaSlicer, its own default | 858.95 mm (unchanged) |
 
-   The anchor is 149.8 mm — 16 % of the model's plastic — and the reference deposits none of it
-   here. HFW anchors every infill line into the perimeter by default; the reference run does not
-   anchor at all. **With anchoring equalised this engine is −8.1 % on a torus and −2.7 % on the
-   13 mm bar** — inside the band the cube (−1.2 %) and the sphere (−0.7 %) already sit in.
+   The reference's anchor costs it **0 mm** at the same value; ours costs **149.8 mm** — 16 % of
+   the model's plastic. Arithmetically that is 4 499 mm of path, 54 % on top of the infill it
+   anchors, about 47 mm per infill line, which a 2.4 mm stub at each end cannot explain. **So the
+   suspect is the join, not the stub:** `link_zigzag` in `crates/infill/src/lib.rs` (reach
+   `1.6 * spacing`, gated on `anchor_length()`) charges the whole path between consecutive infill
+   lines to the anchor, and switching the anchor off removes it.
 
    Ruled out on the way, all by measurement: the fill region (2 contours), the wall clipping, the
    density, the pattern direction, the **spacing** (2.666 mm measured on an axis-aligned fill, which
@@ -232,10 +236,13 @@ The order below is by measured defect size, which is what D123 asks for:
    rounded bead to sparse infill was built and measured: torus +6.1 %, cube −4.6 %, sphere −5.4 %,
    reverted), and the **line count** (driven by the anchor).
 
-   **What is actually open is the comparison**: `infill_anchor` and `infill_anchor_max` are not in
-   `scripts/oracle.py`'s held-equal set. They go in, and the amount this engine anchors — 150 mm on
-   a torus — is checked against the reference's own 400 %-of-width rule instead of being a default
-   nobody chose. The anchor itself stays: an unanchored infill line curls up at the wall.
+   **Next step, and it is a measurement before an edit:** on one torus layer, count the anchor's
+   moves and separate *the stub into the wall* from *the join to the next line*. `link_zigzag` is
+   the suspect; its gating length is `anchor_length()`. The anchor itself stays: an unanchored
+   infill line curls up at the wall. **And `infill_anchor` / `infill_anchor_max` go into
+   `scripts/oracle.py`'s held-equal set anyway** — not because they differ today (they do not:
+   600 % / 50 mm on both sides) but because a held-equal set that is silent about a setting is how
+   three comparisons this session went wrong.
 2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
    wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
    needs the layers above and not just whether the next one is empty. Closes the sphere's oracle

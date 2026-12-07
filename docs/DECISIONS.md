@@ -4854,8 +4854,30 @@ one setting the comparison was not holding equal:
 | PrusaSlicer, `--infill-anchor 0` | **858.95 mm** |
 | PrusaSlicer, its own default | 858.95 mm (unchanged) |
 
-The anchor is 149.8 mm, 16 % of the model's plastic, and the reference deposits none of it. With
-anchoring equalised this engine is **−8.1 %** on a torus and **−2.7 %** on a 13 mm bar.
+The anchor is 149.8 mm, 16 % of the model's plastic. With anchoring equalised at 0 this engine is
+**−8.1 %** on a torus and **−2.7 %** on a 13 mm bar.
+
+**Correction, same day, before this entry was a day old.** A follow-up measurement read the
+reference's own header and found `infill_anchor = 600%` and `infill_anchor_max = 50` — **the same
+defaults this engine carries**. So the two runs were already holding the anchor equal, and the torus
+is not a comparison artefact after all:
+
+| torus, shell rule at `partial` on both sides | filament | anchor costs |
+| --- | --- | --- |
+| HFW, anchor 600 % / 50 mm | 939.5 mm | |
+| HFW, anchor 0 | 789.7 mm | **149.8 mm** |
+| PrusaSlicer, anchor 600 % / 50 mm | 858.95 mm | |
+| PrusaSlicer, anchor 0 | 858.95 mm | **0 mm** |
+
+This engine's anchor deposits 149.8 mm on a torus; the reference's, at the same value, deposits
+nothing. That is a behavioural difference and it is a genuine open defect — arithmetically it is
+4 499 mm of path, 54 % on top of the infill it anchors, ~47 mm per line, which is far more than a
+2.4 mm stub per end. The suspect is `link_zigzag`'s joining path being charged to the anchor.
+HFW `docs/BUGS.md` carries the numbers.
+
+**The rule below stands, and it was applied to itself** — the settings *were* diffed, and the diff
+came back equal, which is what turned "comparison artefact" into "engine defect". Two of the three
+examples that follow were artefacts; the third was not.
 
 **Three comparisons this session were invalid for the same reason**, and each time the apparent
 defect shrank or vanished once the settings were actually equal:
