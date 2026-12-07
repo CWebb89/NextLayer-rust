@@ -153,9 +153,9 @@ cd ~/dev/NextLayer-rust && tools/nl-build gate
 
 | | HFW | PrusaSlicer (libslic3r) | deviation |
 | --- | --- | --- | --- |
-| cube, deposited volume | 3251.0 mm³ | 3307.6 mm³ | **−1.7 %** ✓ |
-| torus, deposited volume | 2330.2 mm³ | 2328.1 mm³ | **+0.1 %** ✓ |
-| sphere, deposited volume | 4919.7 mm³ | 4990.3 mm³ | **−1.4 %** ✓ |
+| cube, deposited volume | 3247.9 mm³ | 3307.6 mm³ | **−1.8 %** ✓ |
+| torus, deposited volume | 2329.4 mm³ | 2328.1 mm³ | **+0.1 %** ✓ |
+| sphere, deposited volume | 4919.0 mm³ | 4990.3 mm³ | **−1.4 %** ✓ |
 
 **These are the honest numbers, and two of them got worse to become honest.** On 2026-12-06
 `scripts/oracle.py` grew a `HELD_EQUAL` table and now forces `extra_perimeters = 0` on the engine
