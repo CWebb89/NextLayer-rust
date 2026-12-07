@@ -193,14 +193,22 @@ Nothing that carries a pinned number moved: Benchy 3614.6 mm, cube 1138.6 mm, th
 totals (−1.7 % / −3.3 % / −10.7 % against PrusaSlicer), the Benchy's z = 10.8 plan at 504 wall
 vertices and 7 gap strands. Slice CPU **not measured** — see the note below.
 
-**Slice CPU cannot be measured on this machine while it is loaded, and no number is claimed.** The
-attempt on 2026-12-06: a five-run median of 9.09 s looked like +22 % against the 7.465 s recorded
-for the previous build; an A/B against the parent commit then gave **12.96 s for the parent** against
-9.09 s for the change, i.e. the opposite; and three minutes later the *same* current binary measured
-**16.07–16.41 s**. Identical binaries, an 80 % spread, load average moving between 1.2 and 6.25 with
-a stray `orcaslicer_main` and a WebKit process running. **Only a same-minute A/B on an idle machine
-means anything here; take the minimum of five.** Every absolute CPU figure in this file's history is
-unverifiable, including the 7.465 s.
+**Slice CPU: measured with `perf`, and the instrument was the whole problem.** Wall time on this
+machine spreads 80 % between minutes when something else is slicing. `perf stat -e instructions:u`
+spreads **0.016 %** over five runs of the same binary. That is how this engine gets timed from now
+on, loaded or not:
+
+```
+perf stat -e instructions:u ./target/release/hfw-cli <model> --profile <p> --gcode /tmp/x.gcode
+```
+
+Measured for the sphere shell change, load average 0.6, five runs: **10.571 G** instructions before
+the band and **13.413 G** after — +27 %, which is the setting's own 12 % more plastic plus a denser
+solid class, not a regression: instructions per millimetre of filament move 5.74 M → 6.49 M, and
+user time 2.17 s → 2.61 s. Rebuilding the band on a rasterised distance field was tried and measured
+13.28 G — 1 % cheaper and 0.8 % less accurate, so it was rejected. **Every absolute CPU figure in
+this file's history before this line was a wall clock under load and cannot be compared with
+anything**, the 7.465 s and 9.09 s included.
 
 The engine's own suite is **705 passed, 1 failed**; the one failure is
 `hfw-capi --test abi::text_crosses_the_abi_and_engraving_removes_material`, which reproduces with

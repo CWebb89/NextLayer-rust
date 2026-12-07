@@ -142,10 +142,10 @@ STATE:101 | What is broken — the list that has to empty before new features
 STATE:119 | Measured against the Qt reference frame, 2026-12-06
 STATE:140 | Where the engine stands against libslic3r, measured 2026-12-06
 STATE:184 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:216 | The plan, in order — and printing is not on it yet
-STATE:313 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:319 | Rules for the next session, to stop the churn
-STATE:329 | How this file was made, and what it replaced
+STATE:224 | The plan, in order — and printing is not on it yet
+STATE:321 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:327 | Rules for the next session, to stop the churn
+STATE:337 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
