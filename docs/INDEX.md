@@ -138,14 +138,14 @@ D128 | Before a defect, check the settings are equal; three "defects" this sessi
 STATE:20 | Two layers, and why "it is not as good as X" means two different things
 STATE:43 | Run it, gate it, look at it
 STATE:84 | What works — verified by a measurement or a capture
-STATE:101 | What is broken — the list that has to empty before new features
-STATE:119 | Measured against the Qt reference frame, 2026-12-06
-STATE:140 | Where the engine stands against libslic3r, measured 2026-12-06
-STATE:199 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:239 | The plan, in order — and printing is not on it yet
-STATE:336 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:342 | Rules for the next session, to stop the churn
-STATE:352 | How this file was made, and what it replaced
+STATE:105 | What is broken — the list that has to empty before new features
+STATE:123 | Measured against the Qt reference frame, 2026-12-06
+STATE:144 | Where the engine stands against libslic3r, measured 2026-12-06
+STATE:203 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:246 | The plan, in order — and printing is not on it yet
+STATE:343 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:349 | Rules for the next session, to stop the churn
+STATE:359 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 

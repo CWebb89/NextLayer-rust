@@ -86,6 +86,10 @@ engine, so the two applications differ only above the G-code.
 Details, per feature, with the test or command that proves it: `docs/FEATURES.md`.
 
 - **Slicing** the Benchy through the engine: 240 layers at 0.2 mm, 3.44 m filament, 9.10 g,
+  **superseded 2026-12-06 — the engine now lays 3791.0 mm of filament on the same model**
+  (`hfw-cli ~/downloads/3DBenchy.stl --profile <oracle profile> --gcode`), because DECISION-18's
+  vertical shell puts the skin under every slope that libslic3r already put there. The window's own
+  totals need re-capturing; the engine number is the one that names its command.
   81 294 moves, HFW's own verifier accepting the file.
 - **Model workspace**: import STL/3MF/OBJ, the plate and its bed chrome on every plate,
   click selection, move gizmo with snapping, body drag, numeric transform cards, undo/redo,
@@ -232,7 +236,10 @@ this change stashed. It is its own open defect (HFW `docs/BUGS.md`).
 **Pushed and pinned.** HFW `master` is at `f0f1ff3` on `origin`, and the five `rev =` lines in
 `crates/nextlayer-hfw/Cargo.toml` now name it, so the application slices with the new rule. Gate
 after the bump: **432 passed, 17 skipped**. Photographed at yaw −45, pitch 32, distance 113.8:
-240 layers, 3.44 m, 9.10 g, 81 294 moves, 9 roles — the same totals as the previous engine, which is
+240 layers, 3.44 m, 9.10 g, 81 294 moves, 9 roles — **those totals are now stale**: with HFW
+`630b073` the engine lays 3791.0 mm of filament on the Benchy against the 3614.6 mm recorded when
+this capture was made, so the preview must be re-photographed. The old capture is kept because it is
+still the record of what that build produced, which is
 what the measurement predicted, because the Benchy's hull is exactly 2.000 mm (five 0.4 mm beads)
 and that case was already right.
 
