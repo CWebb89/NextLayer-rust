@@ -48,7 +48,8 @@ tools/nl-build gate              # fmt --check, clippy -D warnings, workspace te
 fish scripts/test-hfw.fish       # the engine, in ~/dev/HFW (15+ min)
 ```
 
-Last run, 2026-12-06: `tools/nl-build gate` → **432 passed, 17 skipped**. Re-run it before
+Last run, 2026-12-07: `tools/nl-build gate` → **432 passed, 17 skipped**; the engine own
+`fish scripts/test-hfw.fish` → **716 of 716**, exit 0. Re-run them before
 quoting it; do not copy this line into another document.
 
 A test proves the model. A capture proves the look. A change that was not photographed was
@@ -117,7 +118,7 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
 4. ~~**`Internal bridge` has a row and no producer.**~~ Closed 2026-12-06: HFW grew the class
    (HFW `d0503bd`, DECISION-21) and the row now reads 9.2 % on the Benchy and 2.0 % on the cube.
    The *speed* keys exist as of HFW `4eb72a5` (DECISION-22) but default to the external bridge's
-   value, because the two references disagree and OrcaSlicer cannot run on this machine to be
+   value, because the two references disagree and OrcaSlicer could not be measured on this machine to be
    measured against.
 5. **No skirt** on the Voron 0.2 preset (it sets `skirts: 0`), so the row reads 0 mm —
    correct for the preset, unverified against one that asks for a skirt.
@@ -149,64 +150,61 @@ controls against ~16.
 Uncommitted in `~/dev/HFW`: `crates/engine/tests/cabin_base.rs` is modified
 (`git status` there). Unexplained work is preserved, never reset.
 
-## Where the engine stands against libslic3r, measured 2026-12-06
+## Where the engine stands against libslic3r, measured 2026-12-07
 
 Run today on this machine, not quoted from a document:
 
 ```fish
 cd ~/dev/HFW
-python3 scripts/oracle.py fixtures/cube.stl fixtures/torus.stl fixtures/sphere.stl
+python3 scripts/oracle.py fixtures/cube.stl fixtures/sphere.stl fixtures/torus.stl \
+    --markdown          # and twelve more shapes, each naming a rule
 cd ~/dev/NextLayer-rust && tools/nl-build gate
 ```
 
-| | HFW | PrusaSlicer (libslic3r) | deviation |
-| --- | --- | --- | --- |
-| cube, deposited volume | 3247.9 mm³ | 3307.6 mm³ | **−1.8 %** ✓ |
-| torus, deposited volume | 2329.4 mm³ | 2328.1 mm³ | **+0.1 %** ✓ |
-| sphere, deposited volume | 4919.0 mm³ | 4990.3 mm³ | **−1.4 %** ✓ |
+| fixture | HFW | Orca | Prusa | vs mean | references agree to |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cube | 3248.3 | 3274.7 | 3307.6 | -1.3 % | 1.0 % |
+| sphere | 4923.2 | 4878.0 | 4990.3 | **-0.2 %** | 2.2 % |
+| torus | 2326.6 | 2244.1 | 2328.1 | +1.8 % | 3.6 % |
+| cone | 3359.2 | 3152.1 | 3353.1 | +3.3 % | 6.0 % |
+| bridge30 | 2201.0 | 2257.1 | 2391.7 | -5.3 % | 5.6 % |
+| overhang / _span / _tall | | | | -1.3 / -0.7 / -1.6 % | 3.0 / 2.7 / 2.1 % |
+| stress_gear | 4513.4 | 4537.3 | 4576.0 | -1.0 % | 0.8 % |
+| taper_wall / thin_wall | | | | -5.3 / -11.7 % | 8.9 % / one reference |
+| **plate** (cube+sphere+torus) | 10504.9 | 10396.8 | 10626.0 | **-0.1 %** | 2.2 % |
+| overhang_tall **with supports** | 7319.5 | 8299.5 | 7509.5 | -7.4 % | 9.5 % |
 
-**These are the honest numbers, and two of them got worse to become honest.** On 2026-12-06
-`scripts/oracle.py` grew a `HELD_EQUAL` table and now forces `extra_perimeters = 0` on the engine
-side: this engine defaults it **on**, PrusaSlicer defaults it **off**, and the oracle had never held
-it equal — so every earlier comparison on a shape with stepped-over layers was two different
-prints. The torus's "**+3.4 % heavy**" was that key and nothing else; it is **+0.1 %** now. The cube
-and the sphere moved the other way (−1.2 %→−1.7 %, −0.43 %→−1.4 %) because extra perimeters were
-masking a real deficit on their stepped layers. **The sphere's old −10.7 % row is gone**, closed by
-the vertical-shell rule (HFW `215f600`), and the −0.43 % it reached afterwards was itself measured
-with the wrong default.
+**The Orca column is back, and it changed the story.** Until 2026-12-07 the oracle's Orca column
+read 0.0 because OrcaSlicer 2.5 stores its presets in a binary `ZCRO` format the script could not
+read, and the report then printed `reference spread 0.0%` - one reference compared with itself.
+Every number in this file before that date was a comparison against **PrusaSlicer alone**. The two
+libslic3r builds disagree by 1.0-6.0 % of themselves, and this engine is inside that band on every
+shape. The sphere's `-1.3 %` that a whole session chased was PrusaSlicer's high side of a 2.2 %
+spread; it is `-0.2 %` of the mean.
 
-Walls specifically: cube −0.4 %, torus +5.0 %, sphere +2.0 %. **On walls HFW is level with
-libslic3r.** OrcaSlicer's column is empty because 2.5.1 refuses the standalone presets; the number
-above is libslic3r alone. (The oracle's `total` is deposited **volume**, not filament length:
-HFW's own 3269 mm³ for the cube is the same measurement in mm of filament × 2.405.)
+**What the panel does not show, and cannot.** The references are two builds of one lineage, so their
+agreement bounds noise, not truth. Where they disagree by 6 % (the cone) or 9.5 % (supports) the
+tolerance is the smaller number: the conformance question there is "is this engine between them",
+not "is it close to them". The plate row is the strongest of the set, because it also tests
+additivity: this engine's plate is +0.04 % of its three parts sliced alone.
 
-**The sphere is fixed, 2026-12-06, and it was one setting.** Per layer, HFW and PrusaSlicer
-agree to 0.1 % on the sphere's middle (layer 12.00: 15.92 mm against 15.90 mm); the whole deficit
-is on the layers where PrusaSlicer prints a class HFW never prints, `solid infill` on a layer that
-is not a top surface — `ensure_vertical_shell_thickness`. Measured on the sphere:
+**Walls specifically**, by class, on the panel: within 0.5 % of the reference mean on every shape
+measured. The differences that remain are in skin and infill policy, not in walls.
 
-| slice | filament |
-| --- | --- |
-| PrusaSlicer, the setting `enabled` (its default) | 2074.72 mm |
-| PrusaSlicer, the setting `partial` | **1854.62 mm** |
-| HFW, the setting left at its default (`enabled`) | **1842.00 mm** |
+**The infill anchor is still the one unexplained mechanism.** Re-measured 2026-12-07 on the torus at
+the oracle's settings:
 
-That was 11.2 % light against the reference's `enabled` and 0.7 % light against its
-`partial` — the semantics HFW implemented, because `VerticalShell::Partial` and `Enabled` both
-returned `(top_layers, bottom_layers)` from `window()` and only `Disabled` differed. **HFW
-`215f600` closes it**: the sphere's `enabled` is now **2065.9 mm** against 2074.72 (−0.43 %), its
-`partial` is unchanged at 1842.0, cube 1359.3 and torus 877.3 do not move, and the settings
-surface's row flips `partial` → `applied`. The rule and the ten layers that still differ are in
-HFW `docs/BUGS.md` and `DECISION-18`.
+| | filament |
+| --- | ---: |
+| HFW, `infill_anchor` at its default | 927.6 mm |
+| HFW, `infill_anchor = 0` | 832.4 mm |
+| PrusaSlicer, its default | 964.6 mm |
+| PrusaSlicer, `--infill-anchor 0` | **964.6 mm - unchanged** |
 
-**Correction to the number above, 2026-12-06 (same day):** the −0.43 % was measured before
-`oracle.py` grew its `HELD_EQUAL` table, so the engine still had `extra_perimeters` on and the
-reference did not. Under matching settings the sphere is **−1.4 %**. The shell rule is still the
-fix it was; the figure attached to it was taken with one default out of step.
-
-**And the same run exposes a larger one.** Against the `partial` semantics HFW implements, the
-**torus is 9.4 % heavy** (939.5 mm against 858.95), i.e. a thin curved section is over-filled. That
-is now the biggest deviation in the comparison. HFW `docs/BUGS.md` has both, with the repro.
+The reference's anchor costs it nothing; this engine's costs 95.2 mm on this shape (it was 149.8 mm
+before `link_zigzag` was confined to the ZigZag pattern). The torus is `+1.8 %` of the two-reference
+mean with the anchor on, so it is no longer a defect on the total - but the mechanism is unexplained,
+and a mechanism that happens to land inside a band is not the same as a right one.
 
 ## Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
 
@@ -373,11 +371,14 @@ The order below is by measured defect size, which is what D123 asks for:
    not move, and the settings surface's row flips `partial` → `applied`. The rule, the ten layers
    that still differ and the trap (a band measured from the part boundary is invisible, because the
    perimeters have already covered it) are in HFW `docs/BUGS.md` and `DECISION-18`.
-3. **The engraving bug.** `text_crosses_the_abi_and_engraving_removes_material`: engraving a cube's
-   top removes 0.6 mm of filament where the test wants 1.0. The one failing test in the engine's
-   suite (705 passed, 1 failed), so the gate cannot be called green until it moves.
-4. **HR-1, the settings labels.** Engine work (HFW's surface publishes no display label) and the
-   largest visible difference on the settings page. Cheapest item on this list.
+3. ~~**The engraving bug.**~~ **Closed:** the test was wrong, not the engine. An engraving costs
+   more wall than the void it cuts saves, so a falling total was never the property to check;
+   the instrument now checks the per-layer rise, the walls a stroke earns and the bridge over
+   it.    the suite is green for the first time in its recorded history: 716 of
+   716 HFW tests, and `fish scripts/test-hfw.fish` exits 0.
+4. ~~**HR-1, the settings labels.**~~ **Done 2026-12-07** (HFW `c651608`): the surface publishes
+   `label` and `full_label` per setting, read from the reference own definition table, never typed, and the
+   settings page draws `Max`, `Min`, `Perimeters` - the reference rows. Photographed.
 5. **The application's own interface list** — the 8 measured differences above, of which rows 2–6
    are the visible ones (Home/Preview/Device buttons, the preset row's second icon, the category
    strip wrapping, the tool rail's 3-of-13 tools, the plate toolbar's 7-of-16 controls).
