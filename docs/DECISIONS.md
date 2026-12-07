@@ -4805,3 +4805,40 @@ the cheap reading — "skin is short" — was available and wrong. The measureme
 per *layer*, then a single setting toggled on the reference. That is the shape D123 asks for, and
 it cost twenty minutes.
 
+## D127 — Printing is deferred until the measurements are quiet, and the torus is infill
+
+**Two owner decisions and one measurement, 2026-12-06.**
+
+**1. No physical print tests yet** (owner: "I will print this very later when I know the engine and
+nextlayer-rust is good"). `~/dev/HFW/docs/PRINT-TESTS.md` stays an empty sheet deliberately. It is
+not a gap in the plan and no session should propose it as a next step, list it as an open item, or
+treat its emptiness as unfinished work. The sheet is a gate that opens when the measured defects
+below are quiet — not a task that competes with them. What replaces it, until then, is comparison
+against libslic3r at the same settings, which is what every number in `STATE.md` already is.
+
+**2. The torus's +9.4 % is sparse infill, not walls.** Isolated by class over the whole model, same
+settings, PrusaSlicer at the `partial` semantics this engine implements:
+
+| class | HFW | PrusaSlicer | |
+| --- | --- | --- | --- |
+| walls | 556.7 mm | 537.4 mm | +3.6 % |
+| solid | 98.4 | 108.5 | −9.3 % |
+| **sparse infill** | **275.3** | **213.0** | **+29.2 %** |
+
+The control is the cube, a wide region: sparse infill 440.5 against 485.2, **−9.2 %**, total −1.2 %.
+So the infill rule is right on a large region and wrong on one only a few spacings wide — the
+torus's infill band is 6.5 mm against a 2.67 mm spacing (2.4 spacings).
+
+**3. Ruled out, so the next session does not re-measure it:** the region (the layer reports
+`2 contours` and `Wall loops 3, gap strands 0`), the wall clipping (`--walls 0` moves the infill
+from 10.22 to 14.65 mm, so clipping happens), the density setting, and the pattern direction (both
+fill at 135° on that layer). The remaining suspect is how a span shorter than a few spacings is
+anchored, in `crates/infill`.
+
+**Why the order is now 1–5 and not what it was.** D126 put the torus first and the sphere's setting
+second; that still holds, but the torus is *not* done — it is isolated to a class and a region
+width, which is one step short of named. So the next session finishes it (one synthetic bar,
+6.5 × 40 mm, no walls, 15 % rectilinear, one layer, count the lines), and only then does
+`ensure_vertical_shell_thickness` start. Claiming the torus "being worked on" while moving to the
+next item is how four defects become none finished.
+

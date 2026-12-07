@@ -202,33 +202,41 @@ after the bump: **432 passed, 17 skipped**. Photographed at yaw −45, pitch 32,
 what the measurement predicted, because the Benchy's hull is exactly 2.000 mm (five 0.4 mm beads)
 and that case was already right.
 
-## The next piece of work: a thin curved section is 9.4 % over-filled (the torus)
+## The plan, in order — and printing is not on it yet
 
-**The diagnosis above is done and it changed the answer.** The sphere's −10.7 % is
-`ensure_vertical_shell_thickness`, measured: HFW's `enabled` is 0.7 % off the reference's
-`partial`, which is what it implements, and 11.2 % off the reference's `enabled`. Two separate
-jobs come out of it, and the second is bigger:
+**The owner's decision, 2026-12-06 (D127): no test prints until the engine and this application are
+judged good on their own.** `~/dev/HFW/docs/PRINT-TESTS.md` stays an empty sheet on purpose. It is
+not a gap to close and no session should propose printing as the next step; it is a gate that opens
+when the measurements below are quiet.
 
-1. **The torus, 9.4 % heavy.** Against the `partial` semantics HFW implements, a torus takes
-   939.5 mm where PrusaSlicer takes 858.95 — this engine lays more plastic into a thin curved
-   section than the reference does. That is the largest deviation now measured anywhere. The
-   instrument: the same two slices as the sphere (`docs/BUGS.md` carries the commands), then
-   per-layer and per-section comparison — a torus is a wall on both sides of a hole, so the
-   suspect is the *inner* side, where the ladder's offsets come from both directions.
+The order below is by measured defect size, which is what D123 asks for:
+
+1. **A narrow region is infilled ~29 % heavier than 15 % asks.** Isolated 2026-12-06: the
+   torus's +9.4 % is sparse infill (275.3 mm against 213.0), not walls (+3.6 %) and not solid
+   (−9.3 %), and the cube — a wide region — is −9.2 % on the same class. So the infill rule is
+   right on a large region and wrong on one a few spacings wide: the torus's infill band is 6.5 mm
+   against a 2.67 mm spacing. Ruled out already: the region (2 contours), the wall clipping
+   (`--walls 0` changes the infill), the density setting, the pattern direction. HFW
+   `docs/BUGS.md` has the table and the reproduction. **The next step is one synthetic bar**
+   (6.5 × 40 mm, no walls, 15 % rectilinear, one layer) and counting lines against PrusaSlicer's
+   — `crates/infill` is where the answer is. Acceptance: torus within 3 % of 858.95 mm.
 2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
    wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
-   needs the layers above and not just whether the next one is empty. It closes the sphere's
-   oracle gate (−10.7 % → 0) and its acceptance number is already known.
-
-**One more live defect.** HFW `docs/BUGS.md`: `text_crosses_the_abi_and_engraving_removes_material`
-— engraving a cube's top removes 0.6 mm of filament where the test wants 1.0. It is the one failing
-test in the engine's suite (705 passed, 1 failed).
-
-**And the one that costs nothing:** HR-1, the settings labels. Engine work (HFW's surface publishes
-no display label) and the largest visible difference on the settings page.
+   needs the layers above and not just whether the next one is empty. Closes the sphere's oracle
+   gate (−10.7 % → 0). Acceptance: sphere 1842 → ≈2074 mm, the surface's row flips `partial` →
+   `applied`, cube and torus unmoved.
+3. **The engraving bug.** `text_crosses_the_abi_and_engraving_removes_material`: engraving a cube's
+   top removes 0.6 mm of filament where the test wants 1.0. The one failing test in the engine's
+   suite (705 passed, 1 failed), so the gate cannot be called green until it moves.
+4. **HR-1, the settings labels.** Engine work (HFW's surface publishes no display label) and the
+   largest visible difference on the settings page. Cheapest item on this list.
+5. **The application's own interface list** — the 8 measured differences above, of which rows 2–6
+   are the visible ones (Home/Preview/Device buttons, the preset row's second icon, the category
+   strip wrapping, the tool rail's 3-of-13 tools, the plate toolbar's 7-of-16 controls).
 
 The wider engine gaps, generated and therefore never stale: `~/dev/HFW/docs/PARITY-BACKLOG.md`
-(internal bridges, a tiled field, nesting, AMF, text shaping).
+(internal bridges, a tiled field, nesting, AMF, text shaping). They are real work and none of them
+is a defect on a shape this machine has measured, which is why they sit behind the five above.
 
 ## Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
 
