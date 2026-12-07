@@ -158,51 +158,57 @@ libslic3r.** The sphere's shortfall is in solid top/bottom shell, not in walls, 
 per-class split in that report is not gated (ORACLE.md explains why). OrcaSlicer's column is
 empty because 2.5.1 refuses the standalone presets; the number above is libslic3r alone.
 
-## The next piece of work, corrected: a wall's bead width comes from the strip it runs along
+## Done 2026-12-06: a wall's bead width comes from the strip it runs along
 
-**The previous version of this section said the next step was the exact medial-axis wall. It was
-wrong, and the measurement that says so is in HFW `docs/BUGS.md` ("The bar table was too
-coarse…", 2026-12-06):**
+HFW commit **f0f1ff3** (local; see "the pin" below). D124 named it, D125 records it.
 
-1. The eleven-bar acceptance below was **already met** — `every_bar_is_covered_by_its_own_beads`
-   passes today at 98.8–100 % on the eight widths it lists, so the premise ("the ladder misses
-   1.4 mm by +14 %") came from a measurement taken before the thin-wall rule landed.
-2. Swept across every width rather than those eight, the default mode mis-fills **four**:
-   1.5 mm +6.4 %, 1.7 mm −5.6 %, 2.2 mm +8.5 %, 3.2 mm −6.3 %. That is a real defect, it is in
-   `Mode::Hfw`, and no medial-axis rewrite is needed to reach it.
-3. The medial-axis mode (`Mode::Field`) is a diagnostic, not a candidate: its paths are level
-   sets on a 0.2 mm grid, 757 vertices against the ladder's 526 on the Benchy's z = 10.8 layer,
-   with 0.1–0.2 mm steps. Its better material ratios are those slivers, which are holes.
+Before: four wall thicknesses mis-filled — 1.5 mm laid 106.4 % of its own area, 1.7 mm 94.4 %,
+2.2 mm 108.5 %, 3.2 mm 93.7 %. After: **all 28 swept widths from 0.46 to 3.2 mm are within 1.2 %**
+of their own area, worst 98.8 %. The pinned test is now the sweep, not a table of eight.
 
-**The work**, in `crates/walls/src/poly.rs`, one change:
+Nothing that carries a pinned number moved: Benchy 3614.6 mm, cube 1138.6 mm, the three oracle
+totals (−1.7 % / −3.3 % / −10.7 % against PrusaSlicer), the Benchy's z = 10.8 plan at 504 wall
+vertices and 7 gap strands. Slice CPU 7.465 s (median of five) against 7.32 s recorded, **+2.0 %**.
 
-- the innermost loop on each side takes a bead width of `(w + h) / 2`, where `h` is the eroded
-  strip's width **at that vertex** — the two beads then meet exactly instead of overlapping by
-  `w - h`;
-- the gap pass accepts two lanes down to `w_max`, so a 0.6–0.8 mm strip is not printed as one
-  0.6 mm strand;
-- a loop is dropped where `h < w` (today the floor is `w_max - w`, i.e. 0.2 mm).
+The engine's own suite is **705 passed, 1 failed**; the one failure is
+`hfw-capi --test abi::text_crosses_the_abi_and_engraving_removes_material`, which reproduces with
+this change stashed. It is its own open defect (HFW `docs/BUGS.md`).
 
-Landing only the third was measured and reverted: it fixes 2.2 mm and breaks 0.8, 1.5, 1.6 and
-2.4 mm, because the gap pass cannot pick up what it leaves. All three or none.
+**The pin.** HFW is pinned by `rev` against its GitHub URL, so this application keeps building
+`4851491` — the engine before this change — until HFW is **pushed** and the five `rev =` lines in
+`crates/nextlayer-hfw/Cargo.toml` are moved to `f0f1ff3`. Nothing is pushed without an explicit
+request, so the application-side half of this change is one instruction away and deliberately not
+done: `git -C ~/dev/HFW push origin master`, then the bump, `cargo metadata`, `tools/nl-build gate`.
 
-**Acceptance**, all four measurable here:
+## The next piece of work: a sphere's solid shell is 10.7 % short of libslic3r
 
-1. `the_bar_sweep_is_covered_by_its_own_beads` — 0.46 to 3.2 mm in 0.1 mm steps, every width
-   within 2 % of its own area, no bead wider than `w_max`. (The pinned test grows from eight
-   widths to twenty; the ignored diagnostic already sweeps all twenty.)
-2. The Benchy's z = 10.8 outer wall keeps its smoothness: `hfw <m> --z 10.8 --mode hfw --svg`,
-   vertex count of the same order as today's 504, `wall_turns` reports `needles 0`.
-3. No pinned number moves without being re-measured in the same commit: Benchy 3614.6 mm, cube
-   1138.6 mm, the three fixture ratios (1.0070 / 1.0037 / 1.0151).
-4. Slice CPU on the Benchy within 10 % of today's (median of 5, `getrusage`).
+**Walls are level with libslic3r on all three oracle fixtures (−0.4 % / +5.0 % / +2.0 %), so the
+next engine defect is not a wall one.** The only oracle gate that fails is the sphere's **total**:
+4454.9 mm against 4990.3, −10.7 % with a 10 % tolerance. Its wall column is +2.0 % and its infill
++5.4 %, so the missing 535 mm is in the **solid top/bottom shell** — where HFW lays 173 mm² of
+"skin" and PrusaSlicer 855 mm². Those class splits are not gated (a slicer's own classification of
+a line differs by design); the total is, and the total says the dome's top shell is thinner than
+the reference's.
 
-Until it passes, nothing changes about what the engine does: the four widths stay wrong, and the
-ladder stays the default because a hole in a wall is worse than an extra bead.
+**The work**, in this order, each with its number taken first:
+
+1. Reproduce it per layer: on the sphere, find the layers where HFW's solid region ends and
+   PrusaSlicer's continues, and say which rule differs — `top_layers` counting, the solid
+   threshold, or the skin being re-laid over the previous layer's fill. The instrument is the
+   same one `scripts/oracle.py` uses, plus `hfw <m> --z N --svg` for one layer.
+2. Only then change the rule, and re-measure the same four numbers: the sphere's total within
+   10 %, the cube and torus unchanged (−1.7 % / −3.3 %), the 28-bar sweep still within 2 %.
+
+**Two other live defects, both smaller and both measured.** HFW `docs/BUGS.md`:
+`text_crosses_the_abi_and_engraving_removes_material` (engraving a cube's top removes 0.6 mm of
+filament where the test wants 1.0 — the one failing test in the engine's suite), and the four
+walls-in-air / gap-fill items above.
+
+**And the one that costs nothing:** HR-1, the settings labels. It is engine work (HFW's surface
+publishes no display label) and it is the largest visible difference on the settings page.
 
 The wider engine gaps, generated and therefore never stale: `~/dev/HFW/docs/PARITY-BACKLOG.md`
-(internal bridges, a tiled field, nesting, AMF, text shaping) and the sphere's solid-shell
-shortfall above.
+(internal bridges, a tiled field, nesting, AMF, text shaping).
 
 ## Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
 

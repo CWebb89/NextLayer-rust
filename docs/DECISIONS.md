@@ -4738,3 +4738,37 @@ document, which is the shape D123 asks for.
 on three fixtures and −10.7 % on a sphere's solid shell. The medial-axis rewrite is not deleted,
 it is moved behind this one, because this one has a failing measurement and that one does not.
 
+## D125 — The bead width rule landed, and the pin is waiting on a push
+
+**What landed**, HFW `f0f1ff3` (local commit, engine repository), `DECISION-17` there:
+
+- `poly::bead_widths` measures the eroded strip at **every vertex** of every offset ring, on the
+  edges (an offset ring's vertices are its corners, and a corner has no strip across it), and gives
+  the bead `(w + h) / 2` wherever the strip is narrower than the gap pass can print. Two beads
+  facing each other then meet exactly instead of overlapping.
+- the gap pass keeps a width measurement up to two beads rather than capping it at one, so a
+  0.6–0.8 mm remainder is filled by two lanes instead of one strand that is too narrow.
+- a ring whose whole strip is below the printable floor is left to the gap pass.
+
+**Measured**: all 28 swept wall widths (0.46–3.2 mm, 0.1 mm steps) within 1.2 % of their own area,
+worst 98.8 %. Before: 1.5 mm 106.4 %, 1.7 mm 94.4 %, 2.2 mm 108.5 %, 3.2 mm 93.7 %. Nothing
+pinned moved — Benchy 3614.6 mm, cube 1138.6 mm, the three oracle totals, the Benchy z = 10.8 plan
+(504 vertices, 7 strands) — and slice CPU is +2.0 % (7.465 s median of five against 7.32 s).
+
+**The engine's suite is 705 passed, 1 failed.** The failure
+(`hfw-capi --test abi::text_crosses_the_abi_and_engraving_removes_material`, 0.6 mm of filament
+removed where 1.0 is required) reproduces with this change stashed, so it is pre-existing and is
+recorded as its own bug rather than fixed here. **This is the first time in this project's record
+that the engine's own suite is not green**, and it was already the case before the session started:
+`STATE.md` and HFW's `STATUS.md` both claimed a passing gate, and neither named a failing test.
+
+**The pin is deliberately not bumped.** `crates/nextlayer-hfw/Cargo.toml` pins HFW by `rev` against
+its GitHub URL, so this application keeps building `4851491` until HFW is pushed and the five
+`rev =` lines move to `f0f1ff3`. Pushing is an explicit-request action on this machine, so the
+application-side half is left undone and named in `STATE.md` rather than done silently.
+
+**What this teaches about the bar table.** The old test listed eight widths and passed; the rule
+behind it was wrong on four of twenty. A pinned table is only as good as its coverage, and the
+coverage that matters is the *domain the rule applies to*, not the cases that were fixed last time.
+The sweep is now the test.
+
