@@ -236,13 +236,23 @@ The order below is by measured defect size, which is what D123 asks for:
    rounded bead to sparse infill was built and measured: torus +6.1 %, cube −4.6 %, sphere −5.4 %,
    reverted), and the **line count** (driven by the anchor).
 
-   **Next step, and it is a measurement before an edit:** on one torus layer, count the anchor's
-   moves and separate *the stub into the wall* from *the join to the next line*. `link_zigzag` is
-   the suspect; its gating length is `anchor_length()`. The anchor itself stays: an unanchored
-   infill line curls up at the wall. **And `infill_anchor` / `infill_anchor_max` go into
-   `scripts/oracle.py`'s held-equal set anyway** — not because they differ today (they do not:
-   600 % / 50 mm on both sides) but because a held-equal set that is silent about a setting is how
-   three comparisons this session went wrong.
+   **Measured on one layer, and it is a coupling, not a length.** At z = 4.0 of the torus:
+
+   | | line segments | join segments |
+   | --- | --- | --- |
+   | `infill_anchor = 600 %` (the default, and the reference's) | 49, 180.8 mm | **130, 126.5 mm — 41 % of the infill path** |
+   | `infill_anchor = 0` | 18, 148.8 mm | 0, 0.0 mm |
+
+   `link_zigzag` is gated on `anchor_length()`, so **setting the anchor also turns on "connect every
+   infill line to the next with an extruded zigzag"** — 130 extruded links a layer, 126.5 mm, which
+   the reference does not lay at the same `infill_anchor = 600 %`. Upstream keeps the two apart.
+
+   **Next step is a decision, not a patch** (HFW `docs/BUGS.md` has the three shapes): give the
+   zigzag its own setting defaulting off, or take it out until it is measured, or keep it and name
+   it in the settings surface. With the links off this engine is −8.1 % on a torus and −2.7 % on a
+   13 mm bar. **And `infill_anchor` / `infill_anchor_max` go into `scripts/oracle.py`'s
+   held-equal set anyway** — not because they differ today (600 % / 50 mm on both sides) but because
+   a held-equal set that is silent about a setting is how three comparisons this session went wrong.
 2. **`ensure_vertical_shell_thickness = enabled`.** A real feature, not a tweak: fill solid
    wherever the shell above a layer is not yet `top_solid_layers` thick, region by region, which
    needs the layers above and not just whether the next one is empty. Closes the sphere's oracle
