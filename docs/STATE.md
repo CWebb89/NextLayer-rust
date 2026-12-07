@@ -202,6 +202,35 @@ fix it was; the figure attached to it was taken with one default out of step.
 **torus is 9.4 % heavy** (939.5 mm against 858.95), i.e. a thin curved section is over-filled. That
 is now the biggest deviation in the comparison. HFW `docs/BUGS.md` has both, with the repro.
 
+## Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+
+HFW `9e40310` on `origin`; the five `rev =` lines name it. HFW's DECISION-20 has the diagnosis.
+
+Two things landed, one of them a defect the round-trip test had been holding:
+
+- **The profile now reaches an object that carries an override.** `capi::plan_plate` layered the
+  profile onto the plate's settings alone, so an overridden object printed with
+  `Settings::default()` plus its override — `bridge_density` 1.00 where `profiles/voron_klipper.cfg`
+  says 1.05. `Plate::with_settings` layers the profile everywhere and puts each object's own keys
+  back on top.
+- **The internal bridge is a re-plan.** A solid layer resting on sparse fill has its solid lines
+  replaced by one bridge family at the angle that lands on the most of the sparse below; the layer
+  above rests on that solid and is skin again.
+
+Gate after the bump: **432 passed, 17 skipped**. HFW's own: 712 run, 711 passed, 1 failed (the
+engraving test, open).
+
+Benchy, re-measured through the cockpit (`tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`,
+`cmd "preset machine Voron 2.4 350"`, `cmd slice`, `cmd "wait 300"`, `state`): **240 layers,
+3.65 m, 9.66 g, 100 277 moves, 1h17m**. The length is unchanged from the 3.65 m above; the moves are
+not — **81 294 → 100 277**, which is the bridge layers the re-plan now plans. The 9.66 g is not
+comparable with the 10.89 g above: that figure is PLA at 1.24 g/cm³, this one is the `2.4 ABS`
+preset at 1.04.
+
+**The preview's `Internal bridge` row is still 0.0 %**, and that is the next interface change: HFW
+plans the internal bridge as its own construction but still gives it `Kind::Bridge`, so
+`hfw_gcode::feature_of` cannot tell it from a bridge over air and the application cannot light the
+row. The plan knows; the type does not say.
 ## Done 2026-12-06: a wall's bead width comes from the strip it runs along
 
 HFW commit **f0f1ff3** (local; see "the pin" below). D124 named it, D125 records it.
