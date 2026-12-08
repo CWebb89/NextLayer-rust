@@ -93,7 +93,7 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
   `./target/debug/nextlayer-desktop --slice --save-gcode /tmp/nb2.gcode ~/downloads/3DBenchy.stl`
   wrote: 4 269 646 bytes, 240 `;LAYER_CHANGE`, header `filament used = 3782.7 mm (10.01 g, 9098 mm3)`.
   It was 3.70 m and 9.80 g on HFW `f6ccb67`; the difference is the stern hatch rim that
-  `region_from_contours` used to drop (HFW `44a5ab7`, defect 1 below).
+  `region_from_contours` used to drop (HFW `06a6f5a`, defect 1 below).
   **The footer's metres and grams are that header line, not a sum of E.** The file's 2 464 unretract
   primes of +0.8 mm restore 2 464 retractions of -0.8 mm, so adding every positive E reads
   5 753.9 mm and is wrong by exactly those 1 971.2 mm. `--slice` exits 0 now; the bug that needed
@@ -163,7 +163,7 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `44a5ab7`, which is what the five `rev =` lines name.
+`~/dev/HFW` is clean at `06a6f5a`, which is what the five `rev =` lines name.
 
 ## Where the engine stands against libslic3r, measured 2026-12-07 (the Benchy row 2026-12-08)
 
