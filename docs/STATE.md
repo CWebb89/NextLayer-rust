@@ -163,56 +163,76 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `06a6f5a`, which is what the five `rev =` lines name.
+`~/dev/HFW` is clean at `887146c` (one unpushed commit: the oracle instrument fix); the five `rev =` lines name `06a6f5a`, one commit back and the newest commit that changes the engine.
 
-## Where the engine stands against libslic3r, measured 2026-12-07 (the Benchy row 2026-12-08)
+## Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
 
-Run today on this machine, not quoted from a document:
+One run, one engine revision (`06a6f5a`), both references, fourteen rows. The log carries the
+fixture hashes, the HFW revision and the slicer builds:
 
 ```fish
 cd ~/dev/HFW
 python3 scripts/oracle.py fixtures/cube.stl fixtures/sphere.stl fixtures/torus.stl \
-    --markdown          # and twelve more shapes, each naming a rule
-cd ~/dev/NextLayer-rust && tools/nl-build gate
+    fixtures/cone.stl fixtures/bridge30.stl fixtures/overhang.stl fixtures/overhang_span.stl \
+    fixtures/overhang_tall.stl fixtures/stress_gear.stl fixtures/taper_wall.stl \
+    fixtures/thin_wall.stl ~/downloads/3DBenchy.stl --markdown
+python3 scripts/oracle.py fixtures/cube.stl fixtures/sphere.stl fixtures/torus.stl --plate --markdown
+python3 scripts/oracle.py fixtures/overhang_tall.stl --support --markdown
 ```
 
-| fixture | HFW | Orca | Prusa | vs mean | references agree to |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| cube | 3248.3 | 3274.7 | 3307.6 | -1.3 % | 1.0 % |
-| sphere | 4923.2 | 4878.0 | 4990.3 | **-0.2 %** | 2.2 % |
-| torus | 2326.6 | 2244.1 | 2328.1 | +1.8 % | 3.6 % |
-| cone | 3359.2 | 3152.1 | 3353.1 | +3.3 % | 6.0 % |
-| bridge30 | 2201.0 | 2257.1 | 2391.7 | -5.3 % | 5.6 % |
-| overhang / _span / _tall | | | | -1.3 / -0.7 / -1.6 % | 3.0 / 2.7 / 2.1 % |
-| stress_gear | 4513.4 | 4537.3 | 4576.0 | -1.0 % | 0.8 % |
-| taper_wall / thin_wall | | | | -5.3 / -11.7 % | 8.9 % / one reference |
-| **plate** (cube+sphere+torus) | 10504.9 | 10396.8 | 10626.0 | **-0.1 %** | 2.2 % |
-| **the Benchy** (the integration row) | 10194.5 | 9913.7 | 10547.2 | **-0.4 %** | **6.0 %** |
-| overhang_tall **with supports** | 7319.5 | 8299.5 | 7509.5 | -7.4 % | 9.5 % |
+| fixture | HFW | Orca | Prusa | vs mean | references agree to | between the two references? |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| cube | 3233.7 | 3274.7 | 3307.6 | -1.7 % | 1.0 % | below both |
+| sphere | 4898.0 | 4878.0 | 4990.9 | -0.7 % | 2.3 % | between |
+| torus | 2312.9 | 2244.1 | 2328.3 | +1.2 % | 3.6 % | between |
+| cone | 3351.4 | 3152.1 | 3355.9 | +3.0 % | 6.1 % | between |
+| bridge30 | 2199.9 | 2257.1 | 2391.3 | -5.3 % | 5.6 % | below both |
+| overhang | 2449.5 | 2451.7 | 2527.2 | -1.6 % | 3.0 % | below both |
+| overhang_span | 4655.0 | 4637.9 | 4769.2 | -1.0 % | 2.8 % | between |
+| overhang_tall | 4550.5 | 4599.4 | 4696.8 | -2.1 % | 2.1 % | below both |
+| stress_gear | 4488.7 | 4537.3 | 4603.1 | -1.8 % | 1.4 % | below both |
+| taper_wall | 539.5 | 543.1 | 585.8 | -4.4 % | 7.3 % | below both |
+| thin_wall | 89.0 | — | 90.0 | -1.1 % | one reference | one reference |
+| **the Benchy** (the integration row) | 10194.5 | 9913.7 | 10547.2 | **-0.4 %** | **6.0 %** | **between** |
+| **plate** (cube+sphere+torus) | 10439.8 | 10396.8 | 10626.7 | **-0.7 %** | 2.2 % | between |
+| overhang_tall **with supports** | 7297.5 | 8299.5 | 7509.4 | -7.7 % | 9.5 % | below both |
 
-**The Orca column is back, and it changed the story.** Until 2026-12-07 the oracle's Orca column
-read 0.0 because OrcaSlicer 2.5 stores its presets in a binary `ZCRO` format the script could not
-read, and the report then printed `reference spread 0.0%` - one reference compared with itself.
-Every number in this file before that date was a comparison against **PrusaSlicer alone**. The two
-libslic3r builds disagree by 1.0-6.0 % of themselves, and this engine is inside that band on every
-shape. The sphere's `-1.3 %` that a whole session chased was PrusaSlicer's high side of a 2.2 %
-spread; it is `-0.2 %` of the mean.
+**Two questions, and they are not the same.** The oracle gates on `|total − mean| / mean ≤ tolerance`
+(10 % unless a fixture names its own tolerance), which is a symmetric band around the mean; "between
+the two references" is the stricter question of whether this engine's number lies inside the interval
+they bound. Both are printed now. Of the 13 rows with two references, **6 are between, 7 are below
+both, and none is above both**; the median gap is **−1.60 %** and the mean **−1.79 %**. That is not
+noise around the references — it is a systematic under-deposit, and it is the engine's main open
+parity question after the defect closed today.
 
-**What the panel does not show, and cannot.** The references are two builds of one lineage, so their
-agreement bounds noise, not truth. Where they disagree by 6 % (the cone) or 9.5 % (supports) the
-tolerance is the smaller number: the conformance question there is "is this engine between them",
-not "is it close to them". The plate row is the strongest of the set, because it also tests
-additivity: this engine's plate is +0.04 % of its three parts sliced alone.
+**Three instrument defects were found and fixed while making this table, and each had been shaping a
+published claim.** (1) `--layers` printed nothing when `--markdown` was also given, because the
+per-layer reporter sat inside the other output branch — so "the per-layer mode does not work" was a
+switch bug, not a missing feature. (2) The class buckets knew Orca's and this engine's "Gap infill"
+but not PrusaSlicer's "**Gap fill**", so 632 mm3 of the Benchy's gap fill was filed under `other` and
+the `thin` row read as though Prusa emitted none: the Benchy's thin class is **−15.1 %**, not the
++79.9 % this file carried for a day. (3) This engine's own "Overhang wall" and "Bridge" matched no
+bucket, so they were counted in the total and in no class; the table now prints `other` whenever it
+is non-zero, so its classes add up to its own total.
 
-**Walls specifically**, by class: within 0.5 % of the reference mean on every *primitive* and
-**-0.2 %** on the Benchy — it read -3.2 % before HFW `6754b07`. The missing hatch rim was 20.9 %
-of the wall class on the new `island-in-hole` job and 173.3 mm3 of the Benchy's 186.4 mm3 gain. The 13.8 % wall disagreement between the references that this row first
-reported was an instrument fault, not an engine one: PrusaSlicer 2.9 runs Arachne and OrcaSlicer
-classic, and under Arachne a thin wall is classed as perimeter, so 624 mm3 moved between two rows
-while the **total** changed by 0.4 %. With `perimeter_generator = classic` on both, the references'
-walls read 5787.8 against 5651.5 - 2.4 % apart - and this engine is 3.2 % under their mean. The key
-is now held equal on both sides, as is `extra_perimeters`, which moves nothing but was one-sided.
-measured. The differences that remain are in skin and infill policy, not in walls.
+**What the references cannot tell you.** They are two builds of one lineage, so their agreement
+bounds noise, not truth. Where they disagree by 6 % (the cone) or 9.5 % (supports) the conformance
+question is "is this engine between them", not "is it close to them". The plate row is the strongest
+of the set because it also tests additivity: this engine's plate (10439.8) is **−0.05 %** of its three
+parts sliced alone (3233.7 + 4898.0 + 2312.9 = 10444.6).
+
+Every number before 2026-12-07 in this file's history was a comparison against **PrusaSlicer alone**:
+OrcaSlicer 2.5 stores its presets in a binary `ZCRO` format the script could not read, and the report
+then printed `reference spread 0.0%` — one reference compared with itself. Anything read from that
+history is one-sided.
+
+**By class on the Benchy**: wall **−0.3 %**, skin **+6.7 %**, sparse **−9.0 %**, thin **−15.1 %**. Wall
+was −3.2 % before HFW `6754b07`; the missing hatch rim was 20.9 % of the wall class on the
+`island-in-hole` job and 173.3 mm3 of the Benchy's 186.4 mm3 gain. The old 13.8 % "wall disagreement"
+was itself an instrument fault: PrusaSlicer runs Arachne and OrcaSlicer classic, and under Arachne a
+thin wall is classed as perimeter, so 624 mm3 moved between two rows while the total changed by 0.4 %;
+with `perimeter_generator = classic` on both, the references' walls read 5787.8 against 5651.5. The
+differences that remain are skin and infill policy, not walls.
 
 **The infill anchor is still the one unexplained mechanism.** Re-measured 2026-12-07 on the torus at
 the oracle's settings:

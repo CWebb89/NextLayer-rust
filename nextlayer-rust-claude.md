@@ -1,5 +1,14 @@
 # nextlayer-rust-claude.md
 
+**Revision 2 — 2026-12-08, after an external review.** Six things changed, all of them the
+reviewer's: the conformance metric is now reported as two questions (symmetric tolerance *and* strict
+interval membership) instead of one loose one; the filament-accounting percentages are corrected to
+13.3 % and 34.3 %; the `thin` class figure is corrected from +79.9 % to −15.1 % (a bucket bug in
+`scripts/oracle.py`, not an engine defect); T1's record requirement is a numbered decision, not a
+commit message; a corpus band is described as a guard and never as proof; and this file's paths are
+written as variables (`$HFW_REPO`, `$APP_REPO`, `$BENCHY_STL`, `$CAPTURE_DIR`) rather than as
+home directories, because it is tracked in a public repository.
+
 **This file is a work order, not a status report.** It is written by the pi agent that has been
 working in these repositories, addressed to the next agent (Claude) that will review and continue the
 work. Everything the previous agent learned, could not verify, or got wrong is in here, together with
@@ -10,10 +19,10 @@ Two repositories, one program:
 
 | repo | what it is | relationship |
 | --- | --- | --- |
-| `~/dev/HFW` | the slicing engine, 69 k lines of Rust | owned by this project; pinned by the app |
-| `~/dev/NextLayer-rust` | the desktop application (GPUI + wgpu) | depends on HFW by git revision, never by C ABI |
+| `$HFW_REPO` | the slicing engine, 69 k lines of Rust | owned by this project; pinned by the app |
+| `$APP_REPO` | the desktop application (GPUI + wgpu) | depends on HFW by git revision, never by C ABI |
 
-`~/dev/NextLayer` (Qt/QML) is the **reference**: it runs the same HFW engine, so it is the standard
+`$QT_REPO` (Qt/QML) is the **reference**: it runs the same HFW engine, so it is the standard
 for the *interface* and never for the engine.
 
 ---
@@ -38,12 +47,13 @@ repeatedly:
 Where the project stands today, measured (details and commands in §2 and §3):
 
 - the engine's total on the Benchy is **−0.4 %** of the reference mean, inside their **6.0 %** spread;
-- of the 12 fixtures measured today, **eight** are inside the two references' own spread, **two**
-  are outside it (cube −1.7 % against a 1.0 % spread, stress_gear −1.8 % against 1.4 %), one is
-  level (overhang_tall, 2.1 % against 2.1 %), and one has a single reference (thin_wall); eight of
-  the twelve are within 2 % of the mean, and the worst is bridge30 at −5.3 % against a 5.6 % spread;
-- the two classes that still visibly disagree on the Benchy are **skin (+6.9 %)** and **sparse
-  (−9.0 %)**; walls are **−0.2 %**;
+- two different questions, and this file reported only the loose one until an external review
+  pointed it out. The oracle gates on `|total − mean| / mean ≤ tolerance` (10 %), a symmetric band
+  around the mean. "Between the two references" is stricter: 6 of the 13 rows with two references
+  are between, **7 are below both, none is above both**; median gap **−1.60 %**, mean −1.79 %. The
+  engine is systematically low, not noisy;
+- by class on the Benchy: wall **−0.3 %**, skin **+6.7 %**, sparse **−9.0 %**, thin **−15.1 %** —
+  so the two that disagree are skin, which is over, and sparse plus thin, which are under;
 - the application is at parity on most surfaces and behind on a finite, listed set (§5.5).
 
 The engine is **not** a rewrite candidate and neither is the application. 41 746 lines of Rust in the
@@ -55,7 +65,7 @@ app, 69 523 in the engine, 432 application tests, 724 engine tests, a window tha
 
 ### 1.1 Reading order, and the one document that means "now"
 
-`AGENTS.md` here (repo rules) → `~/.pi/agent/AGENTS.md` (machine rules) → `docs/STATE.md`
+`AGENTS.md` here (repo rules) → `$AGENT_HOME/agent/AGENTS.md` (machine rules) → `docs/STATE.md`
 (**the only file that claims to describe the present**) → `docs/DECISIONS.md` only through
 `docs/INDEX.md` (it is 949 lines; whole-file reads eat the context before the work starts) →
 `docs/ARCHITECTURE.md` / `DEVELOPMENT.md` for the code map and the build.
@@ -66,13 +76,13 @@ from the Qt repository), `BUGS.md` (live defects), `LEARNING-GUIDE.md`.
 
 ### 1.2 The project memory is unreadable to an agent in this sandbox
 
-`AGENTS.md` says to read `~/.pi/agent/projects-memory/nextlayer-rust/MEMORY.md` first and to write
+`AGENTS.md` says to read `$AGENT_HOME/projects-memory/nextlayer-rust/MEMORY.md` first and to write
 findings there "at the moment of discovery". In this harness that path is refused:
 
-    path escapes project root: ~/.pi/agent/projects-memory/nextlayer-rust/MEMORY.md
-    (root: ~/dev/NextLayer-rust). ~/.pi is a protected location …
+    path escapes project root: $AGENT_HOME/projects-memory/nextlayer-rust/MEMORY.md
+    (root: $APP_REPO). $AGENT_HOME is a protected location …
 
-It can be lifted with `lean-ctx allow-path ~/.pi/agent/projects-memory/nextlayer-rust`, which has not
+It can be lifted with `lean-ctx allow-path $AGENT_HOME/projects-memory/nextlayer-rust`, which has not
 been done. Consequence: **the durable memory rule silently does not apply, and every session
 re-derives the same findings** — this is why the same defect was "fixed" twice in the renderer before
 being found in the engine. Until the path is allowed, findings belong in HFW `docs/BUGS.md`,
@@ -100,7 +110,7 @@ click defect (§5.2) is still open.
 
 ### 1.5 Tool cheat sheet (all of these exist today)
 
-    ~/.pi/agent/bin/pi-lsp-clean / pi-lsp-fix     # only after pi update --extensions
+    $AGENT_HOME/agent/bin/pi-lsp-clean / pi-lsp-fix     # only after pi update --extensions
     tools/nl-build gate|test|check|build|release  # memory-capped cargo; gate = fmt+clippy+tests
     tools/nl-cockpit start|cmd|state|run|shot|stop|view|orbit|zoom|frame|reset|camera|select
     tools/docs-index [--check]                    # regenerates docs/INDEX.md; CI checks it
@@ -123,8 +133,8 @@ desktop shell); 16 GB RAM and zram-only swap, so heavy builds go through
 
 | repo | HEAD | tree | remote |
 | --- | --- | --- | --- |
-| `~/dev/HFW` | `06a6f5a` "The island fixture is generated by a script, not by a throwaway" | clean | **pushed** (`origin/master`) |
-| `~/dev/NextLayer-rust` | the newest of three unpushed commits: two HFW pin bumps and a STATE/BUGS correction (`git log --oneline @{u}..HEAD` lists them) | clean | **3 commits unpushed** |
+| `$HFW_REPO` | `06a6f5a` "The island fixture is generated by a script, not by a throwaway" | clean | **pushed** (`origin/master`) |
+| `$APP_REPO` | the newest of its unpushed commits (two HFW pin bumps, a STATE/BUGS correction, the corrected engine table) | clean | **unpushed** — `git log --oneline @{u}..HEAD` lists them |
 
 Gates, run today, read not inferred:
 
@@ -143,7 +153,7 @@ Slice, Benchy, app preset (Voron 2.4 350 / Voron 0.2 / 2.4 ABS), engine at `06a6
 | preview | 84k beads, 10 roles |
 | before today (HFW `f6ccb67`) | 3.70 m / 9.80 g / 100 855 moves |
 
-Captures made today, in `~/pictures/screenshots/` (all of them are full-window, 1920×1080):
+Captures made today, in `$CAPTURE_DIR/` (all of them are full-window, 1920×1080):
 
 - `screenshot-2026-12-08_11-46-27.png` — the owner's report, before anything: everything orange and the
   stern hatch rim apparently floating.
@@ -167,7 +177,7 @@ Captures made today, in `~/pictures/screenshots/` (all of them are full-window, 
 `python3 scripts/oracle.py fixtures/cube.stl fixtures/sphere.stl fixtures/torus.stl
 fixtures/cone.stl fixtures/bridge30.stl fixtures/overhang.stl fixtures/overhang_span.stl
 fixtures/overhang_tall.stl fixtures/stress_gear.stl fixtures/taper_wall.stl
-fixtures/thin_wall.stl ~/downloads/3DBenchy.stl --markdown` → 12/12 `PASS`, mm³ of plastic:
+fixtures/thin_wall.stl $BENCHY_STL --markdown` → 12/12 `PASS`, mm³ of plastic:
 
 | fixture | HFW | Orca | Prusa | vs mean | references agree to |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -182,11 +192,22 @@ fixtures/thin_wall.stl ~/downloads/3DBenchy.stl --markdown` → 12/12 `PASS`, mm
 | stress_gear | 4488.7 | 4537.3 | 4603.1 | −1.8 % | 1.4 % |
 | taper_wall | 539.5 | 543.1 | 585.8 | −4.4 % | 7.3 % (expected divergence: widths below one bead) |
 | thin_wall | 89.0 | — | 90.0 | −1.1 % | one reference only (references substitute a full-width bead for a 0.3 mm wall) |
-| **the Benchy** | **10194.5** | 9913.7 | 10547.2 | **−0.4 %** | **6.0 %** |
+| **the Benchy** | **10194.5** | 9913.7 | 10547.2 | **−0.4 %** | **6.0 %** | between |
+| **plate** (cube+sphere+torus, `--plate`) | 10439.8 | 10396.8 | 10626.7 | −0.7 % | 2.2 % | between |
+| `overhang_tall` **with supports** (`--support`) | 7297.5 | 8299.5 | 7509.4 | −7.7 % | 9.5 % | below both |
 
-Two rows from 2026-12-07 were **not** re-measured today and must be re-run before being quoted: the
-**plate** job (`--plate`, recorded 10504.9 / 10396.8 / 10626.0, −0.1 %, spread 2.2 %, which also tests
-additivity) and the supports row for `overhang_tall` (7319.5 / 8299.5 / 7509.5, −7.4 %, spread 9.5 %).
+Add the last column to the first eleven rows from the same log: sphere, torus, cone, overhang_span and
+the Benchy are between; cube, bridge30, overhang, overhang_tall, stress_gear and taper_wall are below
+both; thin_wall has one reference. The plate is −0.05 % of its three parts sliced alone, which is the
+additivity check.
+
+Three instrument defects in `scripts/oracle.py` were found and fixed while making this table, and the
+reviewing agent must assume the same class of defect exists elsewhere in it: `--layers` printed
+nothing under `--markdown` (the reporter sat inside the other output branch); the buckets knew
+"gap infill" but not PrusaSlicer's "**gap fill**", so 632 mm³ of the Benchy's gap fill was filed as
+`other` and the `thin` row read as if Prusa emitted none; and this engine's own "Overhang wall" and
+"Bridge" matched no bucket, so they were counted in the total and in no class. The table now prints
+`other` whenever it is non-zero so its classes add up to its own total.
 
 ### 3.2 The corpus: six fixed jobs, the drift guard, and what the gate actually enforces
 
@@ -210,10 +231,14 @@ reference mean). `--check` fails on either. It runs inside `fish scripts/test-hf
 
 | class | before | after | Orca | Prusa | after vs mean |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| wall | 5535.2 | **5708.5** | 5651.5 | 5787.8 | **−0.2 %** |
-| skin | 2823.4 | 2828.6 | 2331.5 | 2958.2 | +6.9 % |
+| wall | 5535.2 | **5708.5** | 5667.6 | 5787.8 | **−0.3 %** |
+| skin | 2823.4 | 2888.3 | 2456.8 | 2958.2 | +6.7 % |
 | sparse | 1085.2 | 1089.4 | 1224.3 | 1168.8 | −9.0 % |
-| thin | 499.9 | 508.3 | 565.0 | 0.0 | +79.9 % (a class Prusa does not emit) |
+
+The before column is the 2026-12-08 unpatched run at the same settings for wall/skin/sparse/thin; the
+after column is the single-session run above. The `+79.9 %` this file carried for a day was the
+Prusa "Gap fill" bucket bug, and the true thin figure is −15.1 %.
+| thin | 499.9 | 508.3 | 565.0 | **632.4** | **−15.1 %** |
 | total | 10008.1 | **10194.5** | 9913.7 | 10547.2 | −0.4 % (−2.2 % before) |
 
 ### 3.4 Where today's extra plastic went (app preset, role by `;TYPE:`)
@@ -298,14 +323,14 @@ is a plan question until the plan has been checked, and the plan can be checked 
 
 **What to re-run to confirm all of it:**
 
-    cd ~/dev/HFW
+    cd $HFW_REPO
     ./target/release/hfw-cli fixtures/island_in_hole.stl --z 5 --svg /tmp/island.svg
         # "3 contours", "9 walls" with the pillar; 6 walls with its 12 triangles removed
     scripts/oracle.py fixtures/island_in_hole.stl --density 0.15 --walls 2 --markdown
     scripts/corpus.py --check
     fish scripts/test-hfw.fish
-    cd ~/dev/NextLayer-rust && tools/nl-build gate
-    tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+    cd $APP_REPO && tools/nl-build gate
+    tools/nl-cockpit start --file $BENCHY_STL
     tools/nl-cockpit cmd slice
     tools/nl-cockpit select 1; tools/nl-cockpit frame; tools/nl-cockpit cmd 'zoom 4'
     tools/nl-cockpit cmd 'layer 43'; tools/nl-cockpit shot /tmp/l43.png
@@ -375,7 +400,10 @@ job closes exactly one case (an island in a hole). Nothing tests "the layer's ma
 planned beads", which is what `crates/engine/tests/cabin_base.rs` in HFW measures as a diagnostic —
 it should be a gate case.
 
-### 5.8 The engine's filament accounting and the geometry disagree by 12-25 % (unresolved)
+### 5.8 The engine's filament accounting and the geometry disagree by 13-34 % (unresolved)
+
+Benchy 12 214.6 / 9 098 mm³ = **+34.3 %**; cube 3 103.5 / 2 740 mm³ = **+13.3 %**. The earlier
+heading in this file said 12-25 %, which matched neither row; the review caught it.
 
 See §7b. It decides whether the app's footer, legend masses and `filament used` header are right.
 Not a claim that anything is wrong — a claim that nobody knows which of the three counters is right.
@@ -414,7 +442,7 @@ Not a claim that anything is wrong — a claim that nobody knows which of the th
    actual is 949 lines (≈ 60 KB) and ≈ 4 300 lines across `docs/`.
 9. **`QT-PARITY-SPEC.md`'s reference frames are not in the tree** (`/tmp/qt-model.png`,
    `/tmp/qt-preview.png`). The commands that regenerate them need
-   `~/dev/NextLayer/upstream/build/src/next-layer-qt/next-layer-qt`; they were not run today, so every
+   `$QT_REPO/upstream/build/src/next-layer-qt/next-layer-qt`; they were not run today, so every
    parity number in that document is **unverified as of this commit**.
 10. **The Qt application runs the same HFW** (it prints `engine hfw: 175 settings not offered`), so
     "the Rust app is worse than NextLayer" can only ever be an interface claim. Today's defect was an
@@ -438,7 +466,7 @@ retractions = −1 971.2 mm**. Summing every positive E reads **5 753.9 mm**; th
 201 retractions, 100.5 mm, 8.8 % of a naive sum. I nearly filed a "52 % over-extrusion" defect on
 this. Check `grep -cE '^G1 E-' file.gcode` before believing any E total.
 
-**(b) `path × width × height` and E disagree by 12-25 %, unresolved.** Benchy: the `;WIDTH:`-weighted
+**(b) `path × width × height` and E disagree by 13-34 %, unresolved.** Benchy: the `;WIDTH:`-weighted
 volume is **12 214.6 mm³** against net E **9 098 mm³** (+34 %); cube: **3 103.5** vs **2 740**
 (+13 %). Candidates: the engine under-deposits; the `;WIDTH:` comment is a slot width and the bead is
 narrower; the bead's cross-section is not width × height. **Settle what `;WIDTH:` means before
@@ -462,7 +490,7 @@ desktop shell. Capture with `shot` and stage with `/ss`, never raw grim/slurp.
 **(g) OrcaSlicer 2.5 stores presets in a binary `ZCRO` format.** When the oracle's Orca column reads
 `0.0`, it is comparing one reference with itself; every number before 2026-12-07 was Prusa-only.
 
-**(h) The slice fixture is `~/downloads/3DBenchy.stl`** (225 706 triangles, 60.0 × 31.0 × 48.0 mm) for
+**(h) The slice fixture is `$BENCHY_STL`** (225 706 triangles, 60.0 × 31.0 × 48.0 mm) for
 anything a human will look at. Small shapes for unit tests: `fixtures/cube.stl`, `cone.stl`,
 `fixtures/sphere.stl`.
 
@@ -473,10 +501,17 @@ sliced object by object; the layer slider selects by *height*, not index, on a m
 
 ## 8. What I ran today, and what I did not
 
-**Ran and passed:** HFW gate twice (724/724, 13 skipped, corpus PASS); the oracle over 12 models (12/12
-PASS); corpus `--record` and `--check`; the app gate three times (432/432, 17 skipped); the headless
-`--slice --save-gcode` (exit 0); the window slice and six captures; `tools/docs-index --check`;
-a `git grep` for machine paths over the app tree (clean).
+**Ran and passed:** HFW gate twice (724/724, 13 skipped, corpus PASS); the oracle over 12 models
+(12/12 PASS) and then a single-session run of all fourteen rows including plate and supports; corpus
+`--record` and `--check`; the app gate three times (432/432, 17 skipped); the headless
+`--slice --save-gcode` (exit 0); the window slice and six captures; `tools/docs-index --check`; a
+`git grep` for machine paths over the app tree (clean).
+
+**Changed after the review, and not yet gated or pushed:** three fixes in `$HFW_REPO/scripts/oracle.py`
+(the `--layers` switch, the "gap fill" bucket, the "overhang wall"/"bridge" buckets, and the interval
+clause in every status line). A script is not covered by `test-hfw.fish`; the run above exercises it,
+and `python3 -m py_compile scripts/oracle.py` is the only static check that exists. These are the
+**first unpushed commits in HFW** as well as the app's.
 
 **Ran and failed, deliberately or not:** the new corpus job at +10.26 % (banded, §5.1); the
 `--layers` oracle mode printed only the total table, not the per-layer split I wanted (§10 T9).
@@ -488,7 +523,7 @@ a `git grep` for machine paths over the app tree (clean).
 - The **plate** row of the oracle (`--plate`) and the **supports** row, both from 2026-12-07.
 - The **Qt reference frames** (`--smoke --shot`), so no parity claim in this document is re-verified.
 - Any **pointer-driven** check; this machine cannot inject a pointer.
-- A **print**; that is a gate the owner keeps closed (D127, `~/dev/HFW/docs/PRINT-TESTS.md` is empty on
+- A **print**; that is a gate the owner keeps closed (D127, `$HFW_REPO/docs/PRINT-TESTS.md` is empty on
   purpose and no session should propose printing as a next step).
 
 ---
@@ -526,8 +561,9 @@ material rather than a hole" and "two shells that overlap therefore print their 
 `FillRule::Positive` preserves both *per ring*, but **no test covers either claim**. Build the two
 cases (two overlapping squares; a square inside a square, same winding; plus an island inside an island
 inside a hole) and decide whether `Positive` or `NonZero` is the right rule. Acceptance: the tests
-exist, the chosen rule is stated in a decision, and `fish scripts/test-hfw.fish` is green.
-Record: HFW `docs/BUGS.md` / the commit message.
+exist, the chosen rule is stated in a numbered `docs/DECISIONS.md` entry, HFW `docs/BUGS.md`
+links to that entry, and `fish scripts/test-hfw.fish` is green. A commit message is not the durable
+record.
 
 **T2 — Diagnose and fix HFW B-3** (a 10 mm pillar filled solid; §5.1). Measure the vertical-shell
 threshold on `sphere.stl`, `thin_wall.stl`, `taper_wall.stl` and the island fixture before changing
@@ -582,13 +618,16 @@ with the command in the report.
 
 Everything else is yours to decide. Ask the owner only for:
 
-1. **Pushing a repository.** `~/dev/NextLayer-rust` has **3 unpushed commits** — two HFW pin bumps and
-   the correction of two claims the first of them falsified. HFW was pushed today on instruction; the
-   app repository is public and is only pushed when asked.
+1. **Pushing a repository.** `$APP_REPO` has unpushed commits (two HFW pin bumps, the correction of
+   two claims the first of them falsified, and the corrected engine table) and `$HFW_REPO` has **1
+   unpushed commit** (the oracle instrument fixes). HFW was pushed earlier today on instruction, before this file's review
+   arrived; nothing since then has been pushed. Note the dependency: while the oracle fix is unpushed,
+   the app's pin cannot name it, and the application does not consume it anyway — the script is not
+   part of the engine build.
 2. **Accepting a permanent divergence from libslic3r** where the fix would be a policy choice, not a
    defect (for example B-3 if the vertical-shell rule is judged intentional; or a class-naming
    difference that cannot be reconciled).
-3. **Changing the goal itself** (§0) or opening the printing gate (`~/dev/HFW/docs/PRINT-TESTS.md`,
+3. **Changing the goal itself** (§0) or opening the printing gate (`$HFW_REPO/docs/PRINT-TESTS.md`,
    D127 — closed on purpose).
 
 While waiting on any of those, everything in §10 can proceed.
@@ -620,7 +659,7 @@ Do not summarise this document back; correct it.
 - Do not put machine paths, secrets or live printer addresses in a tracked file; these repositories are
   public. This file is sanitised for that reason — keep it that way if you commit it.
 - Do not `cargo clean` without naming the project, and never delete
-  `~/dev/NextLayer/upstream/build` (HFW rebuild ≈ 1 min; the Qt build is hours).
+  `$QT_REPO/upstream/build` (HFW rebuild ≈ 1 min; the Qt build is hours).
 - Do not run two next-layer builds at once; they share `/tmp/nl-check-*`.
 - Do not `pkill quickshell`, and do not use plain `hyprctl dispatch workspace`.
 - Do not edit a generated file (`docs/INDEX.md`, `corpus/baseline.json`, `fixtures/island_in_hole.stl`)
