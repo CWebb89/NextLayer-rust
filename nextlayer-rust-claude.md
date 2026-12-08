@@ -133,7 +133,7 @@ desktop shell); 16 GB RAM and zram-only swap, so heavy builds go through
 
 | repo | HEAD | tree | remote |
 | --- | --- | --- | --- |
-| `$HFW_REPO` | `e20458a` "The small-island threshold is a size, and 70 mm2 was the wrong size here" | clean | **3 commits unpushed** (`887146c`, `0173e88`, `e20458a`) |
+| `$HFW_REPO` | `a2d926f` "The plan-to-picture question is a measurement now, and it fails the build" | clean | **4 commits unpushed** (`887146c`, `0173e88`, `e20458a`, `a2d926f`) |
 | `$APP_REPO` | the newest of its unpushed commits (two HFW pin bumps, a STATE/BUGS correction, the corrected engine table) | clean | **unpushed** — `git log --oneline @{u}..HEAD` lists them |
 
 Gates, run today, read not inferred:
@@ -501,8 +501,8 @@ sliced object by object; the layer slider selects by *height*, not index, on a m
 
 ## 8. What I ran today, and what I did not
 
-**Ran and passed:** HFW gate four times (724/724, 728/728 with the four resolver tests, 729/729 with
-the threshold test, 13 skipped, corpus PASS each); the whole oracle table (three invocations, one
+**Ran and passed:** HFW gate five times (724/724, 728/728 with the four resolver tests, 729/729 with
+the threshold test, 731/731 with the coverage gate, 13 skipped, corpus PASS each); the whole oracle table (three invocations, one
 sitting, fourteen rows) and `corpus.py --check`/`--record` after the threshold change; the oracle over 12 models
 (12/12 PASS) and then a single-session run of all fourteen rows including plate and supports; corpus
 `--record` and `--check`; the app gate three times (432/432, 17 skipped); the headless
@@ -645,10 +645,43 @@ other.
 7 of 13 rows sit below both references and the mean gap is −1.84 %, which is a systematic
 under-deposit rather than noise. The table is a measurement, not a verdict on why.
 
-**T4 — Move the plan-to-picture question into a gate.** `crates/engine/tests/cabin_base.rs` in HFW
-already measures "the part of the layer no bead covers"; make it a corpus case on the Benchy's deck
-layers (z = 8.6 … 10.6, where the rim lives) and on the island fixture. Acceptance: it fails if a
-feature is dropped and passes on the current plan, and it runs inside `test-hfw.fish`.
+**T4 — DONE 2026-12-08 (HFW `a2d926f`, `DECISION-28`).** The plan-to-picture question is a
+measurement now: *is any point of a planned cross-section further from a bead than a bead and a
+half?* A grid at 0.1 mm, every cell within half its bead's width of a path marked, a two-pass chamfer
+distance transform for the rest, worst distance over the cells inside the layer's own region.
+
+**Measured on the current plan, with the headroom named:**
+
+| case | worst | threshold |
+| --- | ---: | ---: |
+| island fixture, z 4.0–6.0, density 1.0 | **0.100–0.200 mm** | 0.6 mm |
+| the Benchy's deck, z 8.6–10.6 (ten layers) | **0.200–0.300 mm** | 0.6 mm |
+
+Density is 1.0 by design: at the profile's 15 % the interior is air on purpose and every cell of it
+is legitimately far from a bead, so the measure only means something where the layer is meant to be
+solid. That limitation is in the docs, not implied away.
+
+**It fails if a feature is dropped, proved inside the suite.**
+`the_check_notices_a_feature_the_plan_dropped` deletes every path inside the island's 10 × 10 pillar
+and asserts the measure then reports a hole *in that box* — so the gate's own liveness is tested, not
+assumed.
+
+**One thing it cannot catch, said plainly:** a contour the *resolver* drops is missing from the
+region too, so the plan reads as covered. That class belongs to `the_island_fixture_keeps_its_pillar`
+(T1). The two are complements: one asks whether the cross-section is the model's, the other whether
+the plan covers the cross-section.
+
+**In the gate:** the island case is an ordinary `#[test]` (so nextest and `cargo test` both run it;
+a clone gates it with nothing installed). The Benchy's deck is machine-local, so `test-hfw.fish` runs
+the same test with `HFW_CABIN_MODEL`/`HFW_CABIN_Z`/`HFW_CABIN_Z2`, prints the ten per-layer numbers,
+and says "skipped the deck: … not on this machine" when the model is absent instead of passing
+quietly. Gate: **731 tests (729 + 2), 13 skipped, corpus PASS**.
+
+**Two traps met while writing it, both recorded in `DECISION-28` because each nearly produced a false
+number:** a closed path's last vertex joins its first (leaving that segment out read 0.883 mm
+"uncovered" on a plan that covers to 0.1 mm), and the file's older band-subtracting diagnostic
+reports a solid layer's interior as uncovered (550 mm² of 803 mm²) because the "ring" of an open
+polyline has no area.
 
 **T5 — Decide which of the 17 `#[ignore] tests belong in the gate**, starting with
 `roles_on_the_top_layer` (`crates/nextlayer-hfw/src/toolpath.rs:1034`), which is the only check that
@@ -689,8 +722,8 @@ Everything else is yours to decide. Ask the owner only for:
 
 1. **Pushing a repository.** `$APP_REPO` has unpushed commits (two HFW pin bumps, the correction of
    two claims the first of them falsified, the corrected engine table, T1's, T2's and T3's records) and
-   `$HFW_REPO` has **3 unpushed commits** (the oracle instrument fixes, the resolver tests, and the
-   small-island threshold). HFW was pushed earlier today on instruction, before this file's review
+   `$HFW_REPO` has **4 unpushed commits** (the oracle instrument fixes, the resolver tests, the
+   small-island threshold, and the coverage gate). HFW was pushed earlier today on instruction, before this file's review
    arrived; nothing since then has been pushed. Note the dependency: while the oracle fix is unpushed,
    the app's pin cannot name it, and the application does not consume it anyway — the script is not
    part of the engine build.
