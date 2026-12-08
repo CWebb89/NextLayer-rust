@@ -164,20 +164,22 @@ five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolb
 controls against ~16.
 
 `~/dev/HFW` is clean at `e20458a`, three unpushed commits on top of the pin; the five `rev =` lines
-name `06a6f5a`, which is the revision every number in this document was measured at. The third
-unpushed commit changes engine behaviour: the small-island threshold moves from 70 to 64.75 mm², the
-dialect's number expressed at this engine's inset (`DECISION-27`, HFW `docs/BUGS.md` B-3). When the
-pin moves, the island-in-hole job reads −0.7 % instead of +10.3 %, the **cone** row in the table
-below reads **3331.5 (+2.4 %)** instead of 3351.4 (+3.0 %), and the sphere row is unchanged at
-4898.0. A pin bump needs that commit on the remote, which is not pushed.
+name `06a6f5a`. **The table below is measured at `e20458a`, the engine's HEAD.** At the pin, two
+rows differ, because the third unpushed commit moves the small-island threshold from 70 to
+64.75 mm² — the dialect's number expressed at this engine's inset (`DECISION-27`, HFW
+`docs/BUGS.md` B-3): **cone** reads 3351.4 (+3.0 %) and the **Benchy** 10194.5 (−0.4 %), and the
+island-in-hole corpus job reads +10.3 % instead of −0.7 %. A pin bump needs that commit on the
+remote, which is not pushed.
 
 ## Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
 
-One run, one engine revision (`06a6f5a`), both references, fourteen rows. The log carries the
-fixture hashes, the HFW revision and the slicer builds:
+One sitting (14:37 UTC on 2026-12-08), one engine revision (`e20458a`), both references, fourteen
+rows. The log carries the fixture hashes, the HFW revision and the slicer builds:
 
 ```fish
 cd ~/dev/HFW
+git rev-parse --short=9 HEAD   # e20458aba, the revision every number below is from
+sha256sum fixtures/*.stl ~/downloads/3DBenchy.stl
 python3 scripts/oracle.py fixtures/cube.stl fixtures/sphere.stl fixtures/torus.stl \
     fixtures/cone.stl fixtures/bridge30.stl fixtures/overhang.stl fixtures/overhang_span.stl \
     fixtures/overhang_tall.stl fixtures/stress_gear.stl fixtures/taper_wall.stl \
@@ -191,7 +193,7 @@ python3 scripts/oracle.py fixtures/overhang_tall.stl --support --markdown
 | cube | 3233.7 | 3274.7 | 3307.6 | -1.7 % | 1.0 % | below both |
 | sphere | 4898.0 | 4878.0 | 4990.9 | -0.7 % | 2.3 % | between |
 | torus | 2312.9 | 2244.1 | 2328.3 | +1.2 % | 3.6 % | between |
-| cone | 3351.4 | 3152.1 | 3355.9 | +3.0 % | 6.1 % | between |
+| cone | 3331.5 | 3152.1 | 3355.9 | +2.4 % | 6.1 % | between |
 | bridge30 | 2199.9 | 2257.1 | 2391.3 | -5.3 % | 5.6 % | below both |
 | overhang | 2449.5 | 2451.7 | 2527.2 | -1.6 % | 3.0 % | below both |
 | overhang_span | 4655.0 | 4637.9 | 4769.2 | -1.0 % | 2.8 % | between |
@@ -199,7 +201,7 @@ python3 scripts/oracle.py fixtures/overhang_tall.stl --support --markdown
 | stress_gear | 4488.7 | 4537.3 | 4603.1 | -1.8 % | 1.4 % | below both |
 | taper_wall | 539.5 | 543.1 | 585.8 | -4.4 % | 7.3 % | below both |
 | thin_wall | 89.0 | — | 90.0 | -1.1 % | one reference | one reference |
-| **the Benchy** (the integration row) | 10194.5 | 9913.7 | 10547.2 | **-0.4 %** | **6.0 %** | **between** |
+| **the Benchy** (the integration row) | 10190.1 | 9913.7 | 10547.2 | **-0.4 %** | **6.0 %** | **between** |
 | **plate** (cube+sphere+torus) | 10439.8 | 10396.8 | 10626.7 | **-0.7 %** | 2.2 % | between |
 | overhang_tall **with supports** | 7297.5 | 8299.5 | 7509.4 | -7.7 % | 9.5 % | below both |
 
@@ -207,7 +209,7 @@ python3 scripts/oracle.py fixtures/overhang_tall.stl --support --markdown
 (10 % unless a fixture names its own tolerance), which is a symmetric band around the mean; "between
 the two references" is the stricter question of whether this engine's number lies inside the interval
 they bound. Both are printed now. Of the 13 rows with two references, **6 are between, 7 are below
-both, and none is above both**; the median gap is **−1.60 %** and the mean **−1.79 %**. That is not
+both, and none is above both**; the median gap is **−1.60 %** and the mean **−1.84 %**. That is not
 noise around the references — it is a systematic under-deposit, and it is the engine's main open
 parity question after the defect closed today.
 
@@ -232,12 +234,13 @@ OrcaSlicer 2.5 stores its presets in a binary `ZCRO` format the script could not
 then printed `reference spread 0.0%` — one reference compared with itself. Anything read from that
 history is one-sided.
 
-**By class on the Benchy**: wall **−0.3 %**, skin **+6.7 %**, sparse **−9.0 %**, thin **−15.1 %**. Wall
+**By class on the Benchy**: wall **−0.3 %**, skin **+6.4 %**, sparse **−8.8 %**, thin **−15.1 %**. Wall
 was −3.2 % before HFW `6754b07`; the missing hatch rim was 20.9 % of the wall class on the
 `island-in-hole` job and 173.3 mm3 of the Benchy's 186.4 mm3 gain. The old 13.8 % "wall disagreement"
 was itself an instrument fault: PrusaSlicer runs Arachne and OrcaSlicer classic, and under Arachne a
 thin wall is classed as perimeter, so 624 mm3 moved between two rows while the total changed by 0.4 %;
-with `perimeter_generator = classic` on both, the references' walls read 5787.8 against 5651.5. The
+with `perimeter_generator = classic` on both, the references' walls read 5787.8 against 5651.5
+(2026-12-07's run; on the table above, a later run, OrcaSlicer's walls read 5667.6). The
 differences that remain are skin and infill policy, not walls.
 
 **The infill anchor is still the one unexplained mechanism.** Re-measured 2026-12-07 on the torus at

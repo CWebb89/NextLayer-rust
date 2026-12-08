@@ -612,9 +612,37 @@ would be the exact 3-wall number); the 3-wall panel rows bound the cost at 0.0 %
 `crates/infill/src/lib.rs` pins the arithmetic (`the_small_island_threshold_is_a_size_stated_in_this_engines_units`),
 so a return to 70 fails a test rather than only a corpus row.
 
-**T3 — Re-measure the whole oracle table in one sitting**, including the **plate** row and the
-**supports** row, and re-date `docs/STATE.md`'s section. Acceptance: every row in that table is from
-one run, and the document says which command produced it.
+**T3 — DONE 2026-12-08 (measured at HFW `e20458a`).** All fourteen rows re-measured in one
+sitting (14:37 UTC), both references, one engine revision: eleven fixtures in one `oracle.py`
+invocation, the plate with `--plate cube sphere torus`, supports with `overhang_tall --support`. The
+section now names the revision (`git rev-parse --short=9 HEAD` → `e20458aba`), the `sha256sum` line
+that hashes the fixtures, and the three commands, so every row is from one run and reproducible.
+
+**Two rows moved, both from the B-3 threshold and nothing else:**
+
+| row | before | after |
+| --- | ---: | ---: |
+| cone | 3351.4, +3.0 % | **3331.5, +2.4 %** |
+| the Benchy | 10194.5, −0.4 % | **10190.1, −0.4 %** (−4.4 mm³) |
+
+Everything else is identical to the previous table, including the **plate** (10439.8 / 10396.8 /
+10626.7) and **supports** (7297.5 / 8299.5 / 7509.4) rows, which is the check that a re-measurement
+did not drift: those two are the same numbers as before to the tenth of a millimetre.
+
+**The summary statistics were recounted, not copied.** Of the 13 rows with two references, **6 are
+between, 7 are below both, 0 above both** (unchanged); the median gap is **−1.60 %** (unchanged) and
+the mean **−1.84 %** (was −1.79 %). The Benchy's by-class figures moved with the total: skin
+**+6.4 %** (was +6.7 %) and sparse **−8.8 %** (was −9.0 %); wall −0.3 % and thin −15.1 % are
+unchanged, and the plate's additivity claim re-checks (−0.05 % of its three parts sliced alone).
+
+**One stale number was labelled rather than silently rewritten.** The paragraph on the 13.8 % "wall
+disagreement" quotes OrcaSlicer's walls at 5651.5 from the 2026-12-07 run; today's run reads 5667.6.
+Both are real, so the sentence now says which run each belongs to instead of replacing one with the
+other.
+
+**What the table still cannot answer** is unchanged and is still the engine's open parity question:
+7 of 13 rows sit below both references and the mean gap is −1.84 %, which is a systematic
+under-deposit rather than noise. The table is a measurement, not a verdict on why.
 
 **T4 — Move the plan-to-picture question into a gate.** `crates/engine/tests/cabin_base.rs` in HFW
 already measures "the part of the layer no bead covers"; make it a corpus case on the Benchy's deck
