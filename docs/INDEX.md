@@ -54,15 +54,16 @@ D44 | A theme system: matugen when it is there, five schemes when it is not | 92
 
 STATE:20 | Two layers, and why "it is not as good as X" means two different things
 STATE:43 | Run it, gate it, look at it
-STATE:84 | What works — verified by a measurement or a capture
-STATE:107 | What is broken — the list that has to empty before new features
-STATE:125 | Measured against the Qt reference frame, 2026-12-06
-STATE:146 | Where the engine stands against libslic3r, measured 2026-12-06
-STATE:205 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:248 | The plan, in order — and printing is not on it yet
-STATE:345 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:351 | Rules for the next session, to stop the churn
-STATE:361 | How this file was made, and what it replaced
+STATE:86 | What works — verified by a measurement or a capture
+STATE:112 | What is broken — the list that has to empty before new features
+STATE:145 | Measured against the Qt reference frame, 2026-12-06
+STATE:168 | Where the engine stands against libslic3r, measured 2026-12-07 (the Benchy row 2026-12-08)
+STATE:232 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+STATE:296 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:340 | The plan, in order — and printing is not on it yet
+STATE:440 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:446 | Rules for the next session, to stop the churn
+STATE:456 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
@@ -176,7 +177,7 @@ LEARNING-GUIDE:267 | Reading order for a newcomer
 
 BUGS:6 | The legend's rows do not answer a click
 BUGS:26 | A wall standing on a surface floats in mid air
-BUGS:34 | The preview's mesh reads as plates rather than rope
-BUGS:40 | A wall's crest shows one stub per bead
-BUGS:48 | A curved wall shows a rounded tooth at each contour step
+BUGS:40 | The preview's mesh reads as plates rather than rope
+BUGS:46 | A wall's crest shows one stub per bead
+BUGS:54 | A curved wall shows a rounded tooth at each contour step
 

@@ -165,7 +165,7 @@ controls against ~16.
 
 `~/dev/HFW` is clean at `44a5ab7`, which is what the five `rev =` lines name.
 
-## Where the engine stands against libslic3r, measured 2026-12-07
+## Where the engine stands against libslic3r, measured 2026-12-07 (the Benchy row 2026-12-08)
 
 Run today on this machine, not quoted from a document:
 

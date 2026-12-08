@@ -31,6 +31,12 @@ whole foot. The section's foot is a flat face as wide as the bead, and a test no
 describing it. Repro that caught it: `layers 1-86`, iso, `distance 36` — the void under the cabin's wall
 was the wall's own taper.
 
+**Corrected 2026-12-08:** the taper was real and D113 fixed it, but it was not the whole of the
+"cabin floats" report. The Benchy's stern hatch rim was *absent from the plan* between z = 8.6 and
+z = 10.6, so the walls above it started 2 mm in the air; that is HFW's B-2 (`region_from_contours`
+could not express a solid island inside a hole) and is fixed in HFW `6754b07`. Both were real, and
+only the plan one was visible at the window's zoom.
+
 ## The preview's mesh reads as plates rather than rope
 
 **Fixed** in `DECISIONS.md` D113: the section was a rounded rectangle with three flat faces, its mitres
