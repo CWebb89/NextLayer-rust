@@ -215,10 +215,11 @@ both and 1 is above both** (`overhang_span`, by 90.7 mm³ = 1.9 % over PrusaSlic
 noise around the references — it is a systematic under-deposit, and it is the engine's main open
 parity question after the defect closed today.
 
-**Every row above was measured from HFW's working tree at `cec8ff0`; the app still pins `06a6f5a`.**
-The app cannot pin those fixes until HFW is pushed, because cargo fetches a pin from GitHub and nine
-commits are local only. Locally the app builds against them without touching a tracked file, by patching
-the five `hfw-*` crates to their paths under `$HFW_REPO/crates` with `cargo --config`.
+**Every row above is HFW `cec8ff0`, which is what the app pins** (five `rev =` lines in
+`crates/nextlayer-hfw/Cargo.toml`) and what the remote carries. The pin was verified end to end: a build
+against the local crates (`cargo --config` patches) and a build against the pin write byte-identical
+G-code for the Benchy — 240 layers, `filament used = 3854.0 mm (10.20 g, 9270 mm3)` — so the two
+are the same engine, not merely the same revision string.
 
 **Three rows moved again on 2026-12-08, and the second half of HFW's B-4 is the reason.** A bridge over
 air and a bridge resting on sparse fill are now two kinds, and only the first gets the nozzle-tall bead:
