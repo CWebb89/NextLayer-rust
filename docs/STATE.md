@@ -163,7 +163,13 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `0173e88`, two unpushed commits on top of the pin; the five `rev =` lines name `06a6f5a`, which is the newest commit that changes the engine.
+`~/dev/HFW` is clean at `e20458a`, three unpushed commits on top of the pin; the five `rev =` lines
+name `06a6f5a`, which is the revision every number in this document was measured at. The third
+unpushed commit changes engine behaviour: the small-island threshold moves from 70 to 64.75 mm², the
+dialect's number expressed at this engine's inset (`DECISION-27`, HFW `docs/BUGS.md` B-3). When the
+pin moves, the island-in-hole job reads −0.7 % instead of +10.3 %, the **cone** row in the table
+below reads **3331.5 (+2.4 %)** instead of 3351.4 (+3.0 %), and the sphere row is unchanged at
+4898.0. A pin bump needs that commit on the remote, which is not pushed.
 
 ## Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
 

@@ -133,7 +133,7 @@ desktop shell); 16 GB RAM and zram-only swap, so heavy builds go through
 
 | repo | HEAD | tree | remote |
 | --- | --- | --- | --- |
-| `$HFW_REPO` | `0173e88` "The resolver's nesting contract is pinned by four tests, and the rule is written down" | clean | **2 commits unpushed** (`887146c`, `0173e88`) |
+| `$HFW_REPO` | `e20458a` "The small-island threshold is a size, and 70 mm2 was the wrong size here" | clean | **3 commits unpushed** (`887146c`, `0173e88`, `e20458a`) |
 | `$APP_REPO` | the newest of its unpushed commits (two HFW pin bumps, a STATE/BUGS correction, the corrected engine table) | clean | **unpushed** — `git log --oneline @{u}..HEAD` lists them |
 
 Gates, run today, read not inferred:
@@ -501,8 +501,8 @@ sliced object by object; the layer slider selects by *height*, not index, on a m
 
 ## 8. What I ran today, and what I did not
 
-**Ran and passed:** HFW gate three times (724/724, then 728/728 with the four resolver tests, 13
-skipped, corpus PASS both); the oracle over 12 models
+**Ran and passed:** HFW gate four times (724/724, 728/728 with the four resolver tests, 729/729 with
+the threshold test, 13 skipped, corpus PASS each); the oracle over 12 models
 (12/12 PASS) and then a single-session run of all fourteen rows including plate and supports; corpus
 `--record` and `--check`; the app gate three times (432/432, 17 skipped); the headless
 `--slice --save-gcode` (exit 0); the window slice and six captures; `tools/docs-index --check`; a
@@ -576,12 +576,41 @@ clockwise ring as material — a new policy for inverted meshes, not a repair), 
 and `docs/BUGS.md` B-2 links to it. The reviewing agent should re-check the assertions rather than
 trust this row.
 
-**T2 — Diagnose and fix HFW B-3** (a 10 mm pillar filled solid; §5.1). Measure the vertical-shell
-threshold on `sphere.stl`, `thin_wall.stl`, `taper_wall.stl` and the island fixture before changing
-anything; then either fix it or record it as a permanent, named divergence. If it is fixed, remove the
-0.12 band from `corpus/jobs.toml` in the same commit. Acceptance: `corpus --check` green, the oracle
-row for `island-in-hole` inside the references' spread, and no other job's number moved by more than
-the 1 % drift guard.
+**T2 — DONE 2026-12-08 (HFW `e20458a`, `DECISION-27`).** The instruction was to measure the
+vertical-shell threshold before changing anything; measuring it **refuted the hypothesis this file
+and HFW's `docs/BUGS.md` both carried**. With `ensure_vertical_shell_thickness = disabled` the
+pillar's share is *identical*: +696.4 mm3 of skin and +0.0 sparse, against +696.3 with the setting
+on. On a body whose cross-section never changes `band_for` reads a zero recession — `HFW_BAND_PROBE`
+printed `band 0.0000` for both bodies on every layer. What the setting *does* change is the top
+skin's depth (five layers to one), which moved the whole job from +10.3 % to -7.3 %: a different
+question, measured and discarded.
+
+**The real cause is `solid_infill_below_area`, compared against an area the two engines define
+differently.** The dialect compares the region at the perimeter's ink (0.80 mm inside the boundary);
+this engine compares the fillable region (0.96 mm). With the same 70 mm2 the two sides of the step
+are 9.97 mm and 10.29 mm across, and the fixture's pillar is 10.00 mm — it sat between them. Two
+more errors were found in B-3 while doing this: its table printed the pillar's skin share as
++967.4 mm3 when its own rows give **+696.3** (1759.2 - 1062.9), and the number did not add up to the
+total's +959.1; the wrong figure was the one used to argue for the vertical-shell cause.
+
+**Fix:** the threshold is now **64.75 mm2**, the dialect's 70 expressed at this engine's inset
+((9.97 - 1.92)²). Evidence that it is a conversion and not a fit to one row:
+
+| | before | after |
+| --- | ---: | ---: |
+| island-in-hole total | 4201.0, **+10.3 %** | 3782.7, **-0.7 %** (references 3785.5 … 3834.7) |
+| its skin class | 1759.2 | 1200.2 (references 1236.5 … 1267.1) |
+| cone | 3351.4, +3.0 % | **3331.5, +2.4 %** (four of its islands crossed) |
+| sphere | 4898.0, -0.7 % | 4898.0, -0.7 % |
+| every other corpus job | — | **0.00 % drift** |
+
+`corpus/jobs.toml`'s `band = 0.12` is gone: the job is at -0.7 % with every class compared at 1 %,
+and the baseline was re-recorded. The residual is stated in `DECISION-27`: the conversion is exact
+at two walls and 3-wall bodies get slightly more solid than the reference would give them (52.6 mm2
+would be the exact 3-wall number); the 3-wall panel rows bound the cost at 0.0 % and -0.6 %.
+
+`crates/infill/src/lib.rs` pins the arithmetic (`the_small_island_threshold_is_a_size_stated_in_this_engines_units`),
+so a return to 70 fails a test rather than only a corpus row.
 
 **T3 — Re-measure the whole oracle table in one sitting**, including the **plate** row and the
 **supports** row, and re-date `docs/STATE.md`'s section. Acceptance: every row in that table is from
@@ -630,8 +659,9 @@ with the command in the report.
 Everything else is yours to decide. Ask the owner only for:
 
 1. **Pushing a repository.** `$APP_REPO` has unpushed commits (two HFW pin bumps, the correction of
-   two claims the first of them falsified, the corrected engine table, and T1's record) and `$HFW_REPO` has **2
-   unpushed commits** (the oracle instrument fixes and the resolver tests). HFW was pushed earlier today on instruction, before this file's review
+   two claims the first of them falsified, the corrected engine table, T1's and T2's records) and
+   `$HFW_REPO` has **3 unpushed commits** (the oracle instrument fixes, the resolver tests, and the
+   small-island threshold). HFW was pushed earlier today on instruction, before this file's review
    arrived; nothing since then has been pushed. Note the dependency: while the oracle fix is unpushed,
    the app's pin cannot name it, and the application does not consume it anyway — the script is not
    part of the engine build.
