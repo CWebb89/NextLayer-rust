@@ -49,21 +49,106 @@ D41 | Blocky compared to Prusa" was the renderer's bead joins, not the engine | 
 D42 | The download folder is read, not guessed | 873
 D43 | Adopt NextLayer's own design system, starting now | 894
 D44 | A theme system: matugen when it is there, five schemes when it is not | 929
+D45 | The settings surface is HFW's document, and the values live in the slice panel | 973
+D46 | The workspace chrome is a footer and things floating over the viewport | 1027
+D47 | The engine is compiled optimised, even in a dev build | 1081
+D48 | A preset row opens a list, and popups belong to the window | 1112
+D49 | A tool owns its numbers, and a selection is a tint | 1139
+D50 | The application reads this machine's own presets, and a gear edits one scope | 1164
+D51 | A saved preset is this application's own file, never the Qt store's | 1210
+D52 | The default look is NextLayer's, and the canvas belongs to the palette | 1248
+D53 | The settings sidebar is the workspace, and the header is the Qt header | 1282
+D54 | The bed is a plate, and the sidebar draws only the rows on screen | 1324
+D55 | The strip over the viewport, and the gear opens a window | 1358
+D56 | The Qt NextLayer is the reference, not the destination | 1392
+D57 | What the reference frame actually measures: a footer, and pages named after the print | 1435
+D58 | The plate's artwork is a file the owner supplies, not an asset we ship | 1471
+D59 | A number is a stepper, and its increment is the precision it shows | 1514
+D60 | A chevron that opens a menu, and entries that say when they cannot | 1554
+D61 | Every settings row says whether the engine honours it | 1595
+D62 | Auto-orient: score the overhangs, then the height | 1637
+D63 | Arrange: shelves, not an optimiser | 1684
+D64 | The plate selector opens a plate menu, and it says what multi-plate is not | 1715
+D65 | Multi-plate, step one: a plate has an id and a name | 1749
+D66 | The docked sidebar is the process page, and the machine is a printed "Printer" | 1784
+D67 | The process categories, as a strip over the rows | 1825
+D68 | Multi-plate, step two (a): the document holds a plate and delegates to it | 1845
+D69 | Multi-plate, step two (b): a command names the plate it edits | 1883
+D70 | Multi-plate, step two (c): the plate list, and `PLATE_COUNT` is gone | 1924
+D71 | The footer comes back, and it carries the result rather than the toast | 1981
+D72 | Stage 9c, part one: the pages are Qt's, from `settings-layout.json` | 2022
+D73 | Stage 9c, part two: the row is Qt's 227 × 38 cell | 2058
+D74 | Stage 9c, part three: the page row is one row, as Qt's is | 2086
+D75 | Stage 9d, part one: the preview legend, and hiding a line type reaches the beads | 2126
+D76 | Stage 9d, part two: the layer slider, and a range the renderer honours | 2177
+D77 | Stage 9d, part three: the moves slider, scrubbing a layer one extrusion at a time | 2225
+D78 | Stage 9d, part four: the G-code window | 2250
+D79 | Stage 10, part one: `Slice all plates` | 2283
+D80 | The viewport draws every plate, four to a row | 2326
+D81 | The plate options menu, Qt's five, and the lock | 2359
+D82 | A project holds every plate, its name and its lock | 2405
+D83 | The plates' furniture lies on the bed, as Qt's does | 2436
+D84 | Hygiene: no machine paths, a generated docs index, and CI | 2473
+D85 | OD-1 answered: AGPL-3.0-or-later, and .rs/.wgsl/.sh files carry its SPDX line | 2500
+D86 | The shell is a directory, and one file draws one region | 2525
+D87 | A selection holds several objects, and one edit is one undo step | 2559
+D88 | One table of shortcuts, and the window drawn from it | 2601
+D89 | Both dispatchers read the one table | 2649
+D90 | A drag frame: measured, and cheaper | 2672
+D91 | The buttons on the bed: what was wrong, and what a capture showed | 2703
+D92 | WP-04: the objects move on the GPU, and a drag frame is a matrix | 2736
+D93 | The buttons on the bed, again: the pictures are in the plane now | 2806
+D94 | The buttons' glyphs vanished when the camera turned, and the camera card is Qt's | 2876
+D95 | Tooltips: Qt's `Tooltip.qml`, one state for the window and a box each control hangs | 2943
+D96 | The close guard: the application asks before it throws work away | 3069
+D97 | The bed is in the project file | 3179
+D98 | The object drawer, and hiding a part | 3249
+D99 | A part's own print recipe, and the dialog that edits it | 3361
+D100 | The rotate and scale cards, and the handles they need (none) | 3479
+D101 | The project remembers its printer | 3569
+D102 | The toolpath reads as lines, not as slabs | 3631
+D103 | The HFW pin moves to the support fix | 3709
+D104 | The preview in the reference's palette, and what the bead is not yet | 3722
+D105 | The bead is a lidded barrel, and the reference was measured, not guessed | 3820
+D106 | The section is taller than its layer, and a bead stops at its own ends | 3902
+D108 | The camera takes the reference's buttons, and the cockpit gets a workspace | 3976
+D109 | Every line type the reference lists, and two it cannot | 4091
+D110 | The preview carries path identity, so it cannot mitre two loops together | 4136
+D111 | The bead's section gets a flat foot | 4149
+D112 | The preview's mesh is the next piece of work, and it is the only one | 4184
+D113 | The bead is an oval with real normals, mitred without narrowing, under the reference's light | 4251
+D114 | The bar is libslic3r, and here is the first place HFW loses to it | 4355
+D115 | A thin wall gets the beads PrusaSlicer gives it, and the ladder says so where it cannot | 4403
+D116 | The next wall step is not a mode switch, and the measurement says why | 4445
+D117 | A wall between whole beads is beads, not the same bead twice (HFW) | 4485
+D118 | The bead's foot sinks through the chamfer below it, so a wall does not float | 4506
+D119 | The legend is the reference's table of line types, and the plan carries the ones it was missing | 4541
+D120 | An empty plate is a bare bed, and the application has a command | 4575
+D121 | One document is the state; the rest are references | 4613
+D122 | HFW is the only engine; the reference slicers are measuring instruments | 4654
+D123 | Better than libslic3r" is measured one defect at a time, against a pin | 4682
+D124 | The next wall step is a bead width, not the medial axis | 4703
+D125 | The bead width rule landed, and the pin is waiting on a push | 4741
+D126 | The sphere's gap is a declared setting, and the torus is now the defect to chase | 4775
+D127 | Printing is deferred until the measurements are quiet, and the torus is infill | 4808
+D128 | Before a defect, check the settings are equal; three "defects" this session were not | 4845
+D129 | a command-line save ends the process, and reports whether it worked | 4906
+D130 | A diagnostic becomes a gate when its question has a number with a right answer | 4922
 
 ## `docs/STATE.md`
 
 STATE:20 | Two layers, and why "it is not as good as X" means two different things
-STATE:43 | Run it, gate it, look at it
-STATE:86 | What works — verified by a measurement or a capture
-STATE:112 | What is broken — the list that has to empty before new features
-STATE:145 | Measured against the Qt reference frame, 2026-12-06
-STATE:174 | Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
-STATE:261 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
-STATE:325 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:369 | The plan, in order — and printing is not on it yet
-STATE:469 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:475 | Rules for the next session, to stop the churn
-STATE:485 | How this file was made, and what it replaced
+STATE:44 | Run it, gate it, look at it
+STATE:88 | What works — verified by a measurement or a capture
+STATE:114 | What is broken — the list that has to empty before new features
+STATE:147 | Measured against the Qt reference frame, 2026-12-06
+STATE:176 | Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
+STATE:263 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+STATE:327 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:371 | The plan, in order — and printing is not on it yet
+STATE:471 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:477 | Rules for the next session, to stop the churn
+STATE:487 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 

@@ -683,11 +683,48 @@ number:** a closed path's last vertex joins its first (leaving that segment out 
 reports a solid layer's interior as uncovered (550 mm² of 803 mm²) because the "ring" of an open
 polyline has no area.
 
-**T5 — Decide which of the 17 `#[ignore] tests belong in the gate**, starting with
-`roles_on_the_top_layer` (`crates/nextlayer-hfw/src/toolpath.rs:1034`), which is the only check that
-the plan's roles become the right preview colours. Acceptance: each ignored test is either in the gate,
-or named with the reason it cannot be (in a comment on the attribute), and the gate count in
-`STATE.md` is updated.
+**T5 — DONE 2026-12-08 (app `D130`; gate 435 passed, 15 skipped).** The count in this file said 17
+ignored tests; the workspace held **14**, ten of them with no reason on the attribute. All fourteen
+are now decided, one at a time:
+
+**Gated (two, both were the review's examples of what must not stay untested):**
+
+| test | the invariant |
+| --- | --- |
+| `roles_on_the_top_layer` | a solid box's top layer is top surface (61 beads) inside both walls, no sparse fill, no bridge label, and exactly **4** outer-wall beads — one per side. The role *is* the preview's colour, so this is the only test tying a bead's role to the plan. |
+| `how_loops_close` | every wall chain closes to within **0.01 mm** of its own start, and no two consecutive beads reverse by more than **100°** (a reversal is a fold). Cube layer 46: 3 chains, all 0.000 mm, 0 spikes. |
+
+**Plus the palette, which had no test:** `the_preview_palette_is_the_references_value_for_value` pins
+all sixteen rows of `role_color` against Qt's `FeatureColors.hpp`. The renderer's other colour tests
+used `role_color` as their own oracle, so a single wrong row would have gone unseen in every window.
+
+**Named instead (twelve).** Each carries its reason on the attribute now — the eight printing
+diagnostics in `nextlayer-hfw::toolpath` (each names the `NEXTLAYER_DIAG_*` variable it needs), the
+preset-store reader (this machine's store), the real-model slicer, the cabin-roles dump, and the
+renderer's timing harness. The rule applied is in D130: *a diagnostic becomes a gate when its question
+has a number with a right answer.*
+
+**Gate:** `tools/nl-build gate` → **435 passed, 15 skipped**, fmt and clippy clean (was 432/17: two
+gated, one palette test added, none skipped silently). HFW's gate, last run 14:52: **731 tests, 731
+passed, 13 skipped**, corpus PASS.
+
+**What this found, and fixed first, is bigger than the tests.** `docs/DECISIONS.md` was **949 lines**
+and its preamble promises that `D114` means the same thing everywhere it is cited — while **71 cited
+numbers, D47 to D128, had no entry at all**. The cause is in the history: commit `fbd42b0`
+(2026-12-07, "A command-line save ends the process") replaced the file with **a truncated read of
+itself** plus one new entry — 3 990 deleted lines and a literal `[Showing lines 1-931 of 4906 …]`
+marker left in the text. The record is restored from `c30133e:docs/DECISIONS.md` (4 905 lines,
+D1–D128); that commit's own entry is kept as **D129** and this session's decision is **D130**.
+`docs/INDEX.md` is regenerated (D130).
+
+**One gap the repair cannot close:** `D107` is cited four times in `scene.rs` and no revision of the
+file ever held that heading (`git log -S'## D107'` matches nothing) — the number was used in comments
+before the entry existed. It is named in D130 and left unreconstructed rather than invented.
+
+**The reviewer should re-check two things rather than trust the above:** that `grep -rn '#\[ignore'
+crates/` is fourteen lines and each carries a reason, and that the restored `DECISIONS.md` contains
+every `D` cited anywhere (`git log -S` found the loss; a script comparing cited numbers with headings
+should now report only D107).
 
 **T6 — Settle §7b** (what `;WIDTH:` means, and whether the app's filament/mass figures are right).
 Acceptance: a written answer with the command that produced it, and a test if the answer is a bug.

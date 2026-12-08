@@ -1416,6 +1416,51 @@ mod tests {
     use glam::Vec3;
     use nextlayer_core::{ToolpathLayer, ToolpathMove};
 
+    /// The preview's palette is the reference's, value for value.
+    ///
+    /// These are not preferences: Qt's `src/qt/src/FeatureColors.hpp` sets one colour per role and
+    /// D104 says mirror them, because a preview in a different palette is a preview of a different
+    /// application. Nothing else in the crate pins the numbers — the other colour tests use
+    /// `role_color` as their own oracle, so they prove the plumbing and not the palette. A single
+    /// wrong row here is a bead the owner sees in the wrong colour.
+    #[test]
+    fn the_preview_palette_is_the_references_value_for_value() {
+        // Front to back of the reference's own list, hex for hex. The two rows the reference has
+        // that this engine has no role for are its wipe tower (#b58cff) and its grey fallback
+        // (#9aa4b2): this engine's Custom takes the fallback's place at #dcdcdc.
+        let cases = [
+            (ToolpathRole::OuterWall, 0xff6a00),
+            (ToolpathRole::InnerWall, 0xffd400),
+            (ToolpathRole::Overhang, 0xff3ea5),
+            (ToolpathRole::Sparse, 0x7b4bff),
+            (ToolpathRole::Solid, 0xc04bff),
+            (ToolpathRole::TopSolid, 0x00e6a8),
+            (ToolpathRole::BottomSurface, 0x2f6bff),
+            (ToolpathRole::Ironing, 0xb6e600),
+            (ToolpathRole::Bridge, 0x00c2d1),
+            (ToolpathRole::InternalBridge, 0x7fd8e0),
+            (ToolpathRole::GapFill, 0xffb3c1),
+            (ToolpathRole::Support, 0x3bb143),
+            (ToolpathRole::SupportInterface, 0xa4de4a),
+            (ToolpathRole::Skirt, 0x6d8bff),
+            (ToolpathRole::Brim, 0x6d8bff),
+            (ToolpathRole::Custom, 0xdcdcdc),
+        ];
+        for (role, rgb) in cases {
+            let want = [
+                ((rgb >> 16) & 0xff) as f32 / 255.0,
+                ((rgb >> 8) & 0xff) as f32 / 255.0,
+                (rgb & 0xff) as f32 / 255.0,
+            ];
+            assert_eq!(
+                role_color(role),
+                want,
+                "{role:?} is {:02x?} but the reference paints it #{rgb:06x}",
+                role_color(role)
+            );
+        }
+    }
+
     #[test]
     fn reference_scene_has_geometry_to_draw() {
         let scene = Scene::reference(220.0, 220.0);

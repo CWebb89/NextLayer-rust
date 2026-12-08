@@ -379,10 +379,17 @@ mod tests {
     }
 }
 
+// This module was a set of nine `#[ignore]` diagnostics. Two of them are gates now, because what
+// they measured is a rule the plan must obey: `roles_on_the_top_layer` (a solid box's top layer is
+// top surface inside its own walls, never sparse, never a bridge — the role is the preview's colour)
+// and `how_loops_close` (every chain closes to within the join threshold, and no two consecutive
+// beads reverse). The rest print a table a human reads and assert nothing; each says so on its own
+// attribute, with the environment it needs. That decision is D130 in `docs/DECISIONS.md`, and the
+// rule is: a diagnostic becomes a gate when its question has a number with a right answer.
 #[cfg(test)]
 mod diagnose_benchy {
     use crate::load_model;
-    use nextlayer_core::Placement;
+    use nextlayer_core::{Placement, ToolpathRole};
     use std::collections::BTreeMap;
 
     /// How close two bead ends must be to count as one joint, in millimetres: the renderer sweeps one
@@ -401,7 +408,7 @@ mod diagnose_benchy {
     /// A cube has four straight sides, so the spacing between wall loops is readable
     /// directly: the perpendicular offsets of one side's beads, sorted.
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints one side's wall-loop offsets; run by hand with NEXTLAYER_DIAG_MODEL"]
     fn wall_loop_spacing_on_a_cube() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mesh = load_model(diagnostic_model()).expect("the diagnostic model should load");
@@ -458,7 +465,7 @@ mod diagnose_benchy {
     /// `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
     ///  cargo test -p nextlayer-hfw do_beads_tile -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints whether the beads on a side tile exactly; run by hand with NEXTLAYER_DIAG_MODEL"]
     fn do_beads_tile() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mesh = load_model(diagnostic_model()).expect("model");
@@ -536,18 +543,25 @@ mod diagnose_benchy {
     /// How a layer's loops close: the distance from a chain's last end back to its first start,
     /// and the angle between the two, per role.
     ///
-    /// A perimeter that closes should land back on its own start. A tab sticking out of a wall is
-    /// what an overshooting close looks like in a preview, and with an aligned seam it happens at
-    /// the same place on every layer, which is how it reads as a bump.
+    /// How a layer's loops close: the distance from a chain's last end back to its first start,
+    /// and the sharpest turn between two consecutive beads. Gated.
+    ///
+    /// A perimeter that closes should land back on its own start: a close that overshoots draws a
+    /// tab, and with an aligned seam it draws that tab in the same place on every layer, which is
+    /// how it reads as a bump on a wall. Two invariants, both asserted on the cube — every chain
+    /// closes to within the join threshold the renderer sweeps at (0.01 mm), and no two consecutive
+    /// beads reverse by more than 100 degrees, because a reversal is a fold and no bead can follow
+    /// one. It ran as a diagnostic until 2026-12-08, and the cube's table (3 chains, all at
+    /// 0.000 mm, 0 spikes) is what the assertions now hold.
+    ///
+    /// The cube is the fixture and not `diagnostic_model()`: an assertion needs the same model every
+    /// run. The owner's Benchy is where the folds were found (`docs/STATE.md`), and running this
+    /// diagnostic by hand on it is still how a new fold is located.
     #[test]
-    #[ignore]
     fn how_loops_close() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-        let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
-            .ok()
-            .and_then(|text| text.parse().ok())
-            .unwrap_or(46);
-        let mesh = load_model(diagnostic_model()).expect("model");
+        let layer_index: u32 = 46;
+        let mesh = load_model(root.join("models/cube_20mm_binary.stl")).expect("the cube loads");
         let mut document = nextlayer_core::Document::new();
         let id = document.add("model.stl", mesh);
         document.set_placement(
@@ -627,6 +641,22 @@ mod diagnose_benchy {
         for (gap, turn, length) in worst.iter().take(12) {
             println!("  close gap {gap:.3} mm, last-vs-first direction {turn:+.2}, {length} beads");
         }
+        assert!(
+            !chains.is_empty(),
+            "layer {layer_index} planned no wall chain at all"
+        );
+        for (gap, turn, length) in worst.iter() {
+            assert!(
+                *gap <= 0.01,
+                "a {length}-bead chain closes {gap:.3} mm from its own start, which draws a tab \
+                 (last-vs-first direction {turn:+.2})"
+            );
+        }
+        assert_eq!(
+            spikes, 0,
+            "two consecutive beads reverse by more than 100 degrees, which is a fold and no bead \
+             can follow one"
+        );
     }
 
     /// Beads per layer, and per role, to find a layer the plan left empty or short.
@@ -634,7 +664,7 @@ mod diagnose_benchy {
     /// The owner reported "the bottom of the cabin is floating, like it is missing a layer", which
     /// is either a plan with a gap at one height or a drawing that hides one.
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints beads per layer and role to find an empty layer; run by hand with NEXTLAYER_DIAG_MODEL"]
     fn beads_per_layer() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mesh = load_model(diagnostic_model()).expect("model");
@@ -678,7 +708,7 @@ mod diagnose_benchy {
     ///
     /// `NEXTLAYER_DIAG_LAYER` picks the layer (46 by default).
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints beads shorter than a bead is wide; run by hand with NEXTLAYER_DIAG_MODEL and NEXTLAYER_DIAG_LAYER"]
     fn short_beads_on_one_layer() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
@@ -750,7 +780,7 @@ mod diagnose_benchy {
     ///
     /// `NEXTLAYER_DIAG_LAYERS` is `first:last` (default `30:60`).
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints loop counts across a range of layers; run by hand with NEXTLAYER_DIAG_MODEL and NEXTLAYER_DIAG_LAYERS"]
     fn wall_loops_per_layer() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let range = std::env::var("NEXTLAYER_DIAG_LAYERS").unwrap_or_else(|_| "30:60".to_owned());
@@ -840,7 +870,7 @@ mod diagnose_benchy {
     ///
     /// `NEXTLAYER_DIAG_LAYER` picks the layer (54 by default).
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints the turn between consecutive beads; run by hand with NEXTLAYER_DIAG_MODEL and NEXTLAYER_DIAG_LAYER"]
     fn how_sharply_the_walls_turn() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
@@ -944,7 +974,7 @@ mod diagnose_benchy {
     ///
     /// `NEXTLAYER_DIAG_LAYER` picks the layer (54 by default).
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints one layer's heights and chains; run by hand with NEXTLAYER_DIAG_MODEL and NEXTLAYER_DIAG_LAYER"]
     fn one_layer_is_one_height_and_connected() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let layer_index: u32 = std::env::var("NEXTLAYER_DIAG_LAYER")
@@ -1025,16 +1055,24 @@ mod diagnose_benchy {
     /// A preview that shows wall-coloured bars across a filled top surface is either a plan with
     /// walls there or a renderer drawing the layer below through a gap, and the two look the same
     /// in a photograph. This prints the plan's answer for the topmost layer (and the first twelve
-    /// beads, with their coordinates) so the question is settled by data.
+    /// What roles the top layer holds — gated, because the answer is what the preview paints.
     ///
-    /// Run it with
-    /// `NEXTLAYER_DIAG_MODEL=~/downloads/3DBenchy.stl \
-    ///  cargo test -p nextlayer-hfw roles_on_the_top_layer -- --ignored --nocapture`.
+    /// A preview that shows wall-coloured bars across a filled top surface is either a plan with
+    /// walls in it or a renderer drawing the layer below through a gap, and in a photograph the two
+    /// look identical. So the plan's own answer is an assertion now: the topmost layer of a solid
+    /// box is top surface inside its own walls, and it is neither sparse nor a bridge.
+    ///
+    /// This is the only test that ties a bead's role to what the plan planned, and the role is the
+    /// preview's colour (nextlayer_render::role_color), so a plan that mislabels a bead is caught
+    /// here rather than in a photograph. It ran as a diagnostic until 2026-12-08 — ignored, printing
+    /// the table — and the cube's table it printed is what the assertions below check.
+    ///
+    /// The cube is the fixture and not diagnostic_model(): an assertion needs the same model every
+    /// run, and the owner's Benchy is not in the repository.
     #[test]
-    #[ignore]
     fn roles_on_the_top_layer() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-        let mesh = load_model(diagnostic_model()).expect("model");
+        let mesh = load_model(root.join("models/cube_20mm_binary.stl")).expect("the cube loads");
         let mut document = nextlayer_core::Document::new();
         let id = document.add("model.stl", mesh);
         document.set_placement(
@@ -1076,6 +1114,39 @@ mod diagnose_benchy {
                 bead.max_width_mm()
             );
         }
+        let beads: Vec<ToolpathRole> = toolpath
+            .moves
+            .iter()
+            .filter(|bead| bead.layer as usize == top)
+            .map(|bead| bead.role)
+            .collect();
+        let has = |role: ToolpathRole| beads.contains(&role);
+        assert!(
+            has(ToolpathRole::OuterWall) && has(ToolpathRole::InnerWall),
+            "the top layer of a cube must carry both walls, it carries {counts:?}"
+        );
+        assert!(
+            has(ToolpathRole::TopSolid),
+            "the top layer of a cube is not top surface, which is the preview's brightest \
+             colour and the part's visible face: {counts:?}"
+        );
+        assert!(
+            !has(ToolpathRole::Sparse),
+            "the top layer of a cube holds sparse infill, so the surface the part shows would \
+             be drawn in the infill colour and printed with gaps: {counts:?}"
+        );
+        assert!(
+            !has(ToolpathRole::Bridge) && !has(ToolpathRole::InternalBridge),
+            "the top layer of a cube calls itself a bridge, which costs it bridge speed and \
+             full fan: {counts:?}"
+        );
+        // Four sides, four outer-wall beads: a loop that breaks or merges moves this number, and
+        // the cube's top layer is the one place where the count is a fact about the shape.
+        assert_eq!(
+            counts.get("Outer wall").copied().unwrap_or(0),
+            4,
+            "a cube's top layer has one outer-wall bead per side: {counts:?}"
+        );
     }
 
     /// The model a diagnostic slices: `NEXTLAYER_DIAG_MODEL`, else the checked-in cube.
@@ -1089,7 +1160,7 @@ mod diagnose_benchy {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "diagnostic: prints a plan's counts, widths and chains for a human to read; run by hand"]
     fn what_the_plan_looks_like() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let model = diagnostic_model();
