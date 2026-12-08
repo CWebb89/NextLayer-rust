@@ -165,22 +165,19 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `e20458a`, three unpushed commits on top of the pin; the five `rev =` lines
-name `06a6f5a`. **The table below is measured at `e20458a`, the engine's HEAD.** At the pin, two
-rows differ, because the third unpushed commit moves the small-island threshold from 70 to
-64.75 mm² — the dialect's number expressed at this engine's inset (`DECISION-27`, HFW
-`docs/BUGS.md` B-3): **cone** reads 3351.4 (+3.0 %) and the **Benchy** 10194.5 (−0.4 %), and the
-island-in-hole corpus job reads +10.3 % instead of −0.7 %. A pin bump needs that commit on the
-remote, which is not pushed.
+`~/dev/HFW` is clean at `cec8ff0`, which is the pin and the remote's master. **The table below is
+measured at that same revision**, so the "at the pin it reads something else" note is gone: the gap
+it described (cone 3351.4, the island-in-hole corpus job +10.3 %) came from measuring a working tree
+three commits ahead of the pin, and those commits are the pin now.
 
-## Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
+## Where the engine stands against libslic3r, re-measured per change
 
-One sitting (14:37 UTC on 2026-12-08), one engine revision (`e20458a`), both references, fourteen
-rows. The log carries the fixture hashes, the HFW revision and the slicer builds:
+The table is re-measured whenever a change can move it; the last sitting was at engine revision
+`cec8ff0`. One log carries the fixture hashes, the engine revision and the slicer builds:
 
 ```fish
 cd ~/dev/HFW
-git rev-parse --short=9 HEAD   # e20458aba, the revision every number below is from
+git rev-parse --short=9 HEAD   # cec8ff0a5, the revision every number below is from
 sha256sum fixtures/*.stl ~/downloads/3DBenchy.stl
 python3 scripts/oracle.py fixtures/cube.stl fixtures/sphere.stl fixtures/torus.stl \
     fixtures/cone.stl fixtures/bridge30.stl fixtures/overhang.stl fixtures/overhang_span.stl \
