@@ -36,7 +36,7 @@ the confusion:
   libslic3r"), and `docs/NEXT-SESSION`'s successor work — the medial-axis wall — is the
   current step of it.
 
-**Nothing in this repository is a rewrite candidate.** 41 679 lines of Rust, 435 passing
+**Nothing in this repository is a rewrite candidate.** 41 679 lines of Rust, 436 passing
 tests, a window that slices a Benchy and draws its toolpath. What was messy was the record of
 it, not the code — and one piece of that record was not merely messy: `docs/DECISIONS.md` had lost
 71 of its entries to a truncated write in `fbd42b0`, and they are restored (D130).
@@ -49,7 +49,7 @@ tools/nl-build gate              # fmt --check, clippy -D warnings, workspace te
 fish scripts/test-hfw.fish       # the engine, in ~/dev/HFW (15+ min)
 ```
 
-Last run, 2026-12-08 (D130, which gated two diagnostics): `tools/nl-build gate` → **435 passed,
+Last run, 2026-12-08 (D130, which gated two diagnostics): `tools/nl-build gate` → **436 passed,
 15 skipped**, fmt and clippy clean. The engine's own gate, last run 14:52 the same day:
 `fish scripts/test-hfw.fish` → **ALL HFW ENGINE CHECKS PASSED**, 733 tests (733 passed, 13
 skipped), 0 failures, `corpus PASS` over six jobs — exit 0, and it was run six times that day.

@@ -4,7 +4,7 @@
 //! `assets/settings-layout.json` is the Qt application's own data file (23 KB): three
 //! scopes → 8 / 8 / 7 pages → sections → 352 settings, keyed by HFW's setting names. It is
 //! data rather than QML, so it is copied rather than re-derived (`docs/HARVEST.md`), and it
-//! is what turns this panel from 383 rows in the engine's vocabulary into eight pages named
+//! is what turns this panel from 385 rows in the engine's vocabulary into eight pages named
 //! after the part being printed (D72).
 //!
 //! Parsed once at first use and leaked: the file is compiled into this binary, the parse is

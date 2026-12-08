@@ -7,7 +7,7 @@
 //! `surface_table::ROWS` is the same data as Rust constants. This module reads the
 //! **document**, not the constants, because the document also carries the engine's
 //! default value and the sub-category each setting belongs to, and a panel that cannot
-//! show a default or group 383 rows is a panel nobody can use.
+//! show a default or group 385 rows is a panel nobody can use.
 //!
 //! Two rules from HFW carry straight through and are worth repeating:
 //!
@@ -226,7 +226,7 @@ pub fn rows() -> &'static [SettingRow] {
 /// One setting by name.
 ///
 /// The panel draws a page from the layout's names, so it looks settings up by name on every
-/// frame; a linear scan of 383 rows per lookup would be 383 × 44 per page.
+/// frame; a linear scan of 385 rows per lookup would be 385 × 44 per page.
 pub fn row(name: &str) -> Option<&'static SettingRow> {
     static BY_NAME: OnceLock<BTreeMap<&'static str, &'static SettingRow>> = OnceLock::new();
     BY_NAME
@@ -646,6 +646,36 @@ pub fn bundle_profile(
 mod tests {
     use super::*;
 
+    /// The panel's row count is the engine's, and the documents quote the same number.
+    ///
+    /// `README.md`, `settings_page.rs` and six comments in `layout.rs`/`settings.rs` said "383"
+    /// until 2026-12-08 — a number measured before HFW grew the two internal-bridge settings
+    /// (HFW DECISION-22), so every one of them was stale and nothing noticed. A document number
+    /// that no test reads drifts the moment the engine grows, which is what this test exists to
+    /// stop: it fails when HFW's surface changes size, and the message names the files to update.
+    #[test]
+    fn the_row_count_is_the_engines_and_the_documents_quote_it() {
+        let parsed: serde_json::Value =
+            serde_json::from_str(hfw_config::surface::json()).expect("the surface is JSON");
+        let published = parsed["counts"]["settings"]
+            .as_u64()
+            .expect("the surface counts its own settings") as usize;
+        assert_eq!(
+            rows().len(),
+            published,
+            "the panel parsed {} of the {published} settings the engine publishes — one is being \
+             dropped, which hides it from every preset",
+            rows().len()
+        );
+        assert_eq!(
+            published, 385,
+            "the engine publishes {published} settings now. Update the number in README.md, \
+             apps/nextlayer-desktop/src/settings_page.rs, apps/nextlayer-desktop/src/slice_panel.rs, \
+             crates/nextlayer-hfw/src/layout.rs and crates/nextlayer-hfw/src/settings.rs (four \
+             comments), or delete the number from each of them"
+        );
+    }
+
     #[test]
     fn the_surface_parses_into_rows_with_defaults_and_groups() {
         let rows = rows();
@@ -911,10 +941,10 @@ mod tests {
         let values = resolved_values(root, "Demo Klipper 220", "0.20mm Demo", "Demo PLA")
             .expect("the demo bundle should resolve");
         // The checked-in demo presets are deliberately small (a dozen keys each), so
-        // most of the 383 rows will show the engine's default rather than a preset
+        // most of the 385 rows will show the engine's default rather than a preset
         // value. That is the honest shape of a demo bundle, and the panel has to look
         // right with it — which is why the value map is the presets' spelling, not a
-        // filled-in 383-row table.
+        // filled-in 385-row table.
         assert!(
             values.len() >= 20,
             "only {} values came back from the presets",

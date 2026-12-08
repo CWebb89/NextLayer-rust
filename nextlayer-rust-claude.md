@@ -783,9 +783,28 @@ answer. What *was* defective is the record: §7b listed three candidate causes, 
 and none of them was written next to the comment a reader multiplies. HFW's gate: **733 tests
 (731 + 2), 13 skipped, corpus PASS.**
 
-**T7 — Verify the "383 settings" claim** against the current HFW settings surface and pin it with a
-test, or delete the claim from `README.md`, `settings_page.rs` and the four comments. Acceptance: no
-number in the tree that a command does not produce.
+**T7 — DONE 2026-12-08 (app gate 436 passed, 15 skipped).** The claim "383 of HFW's settings" was
+**stale, and the real number is 385** — measured from the pinned engine's own surface, not from HFW's
+HEAD:
+
+```fish
+hfw-cli --settings-surface /tmp/s.json && python3 -c "import json;print(json.load(open('/tmp/s.json'))['counts'])"
+# {'settings': 385, 'applicable': 374, 'applied': 312, 'partial': 5, 'missing': 57, 'not_applicable': 11}
+```
+
+The panel, however, was never wrong: it parses `hfw_config::surface::json()` at runtime, so it has been
+drawing 385 rows while six comments, one README line and two `settings_page` comments said 383. The two
+the review predicted (HFW's `internal_bridge_speed` and `internal_bridge_acceleration`, DECISION-22) are
+exactly what the surface grew.
+
+**Pinned.** `the_row_count_is_the_engines_and_the_documents_quote_it` in
+`crates/nextlayer-hfw/src/settings.rs` asserts two things: the panel parses **every** row the engine
+publishes (so a row can never be silently dropped from every preset), and the published count is the
+number the documents quote — with a failure message that names the six files to update. The number is
+now 385 in all seven places, and the prose is gone: `README.md`, `settings_page.rs` (×3),
+`slice_panel.rs`, `layout.rs`, `settings.rs` (×4).
+
+**Gate:** `tools/nl-build gate` → **436 passed, 15 skipped**, fmt and clippy clean.
 
 **T8 — Restore the Qt reference frames** with the two `--smoke --shot` commands in
 `docs/QT-PARITY-SPEC.md`, compare them with live captures of this app on an empty workspace, and bring

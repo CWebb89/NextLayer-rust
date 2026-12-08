@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The settings page: what will slice the plate, 383 rows of it.
+//! The settings page: what will slice the plate, 385 rows of it.
 //!
 //! The shape is the Qt application's, because it is the shape the reference slicers
 //! settled on and a settings page is not where to be original:
@@ -82,7 +82,7 @@ pub struct SettingsPage {
     /// Whether the search field is showing in the page row. Qt's magnifier swaps it in and out
     /// of that row rather than giving the panel a permanent extra line (D74).
     searching: bool,
-    /// Scrolling state of the row list; a scroll of 383 rows is the page's main surface.
+    /// Scrolling state of the row list; a scroll of 385 rows is the page's main surface.
     scroll: ScrollHandle,
     /// How tall the row list was last frame, so this frame can build only the lines that fit.
     list_height: std::rc::Rc<std::cell::Cell<f32>>,
@@ -1283,7 +1283,7 @@ impl Render for SettingsPage {
             .px(px(Metrics::PANEL_PADDING))
             .pb(px(Metrics::PANEL_PADDING));
         // The spacer above stands in for the lines that are scrolled away, so the scrollbar
-        // describes the whole 383-row page rather than the twenty rows that exist.
+        // describes the whole 385-row page rather than the twenty rows that exist.
         if first > 0 {
             list = list.child(div().flex_none().h(px(first as f32 * line_height)));
         }
