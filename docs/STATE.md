@@ -192,37 +192,40 @@ python3 scripts/oracle.py fixtures/overhang_tall.stl --support --markdown
 
 | fixture | HFW | Orca | Prusa | vs mean | references agree to | between the two references? |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| cube | 3233.7 | 3274.7 | 3307.6 | -1.7 % | 1.0 % | below both |
-| sphere | 4898.0 | 4878.0 | 4990.9 | -0.7 % | 2.3 % | between |
-| torus | 2312.9 | 2244.1 | 2328.3 | +1.2 % | 3.6 % | between |
+| cube | 3220.5 | 3274.7 | 3307.6 | -2.1 % | 1.0 % | below both |
+| sphere | 4875.7 | 4878.0 | 4990.9 | -1.2 % | 2.3 % | below both |
+| torus | 2281.0 | 2244.1 | 2328.3 | -0.2 % | 3.6 % | between |
 | cone | 3331.5 | 3152.1 | 3355.9 | +2.4 % | 6.1 % | between |
-| bridge30 | 2236.8 | 2257.1 | 2391.3 | -3.8 % | 5.6 % | below both |
-| overhang | 2449.5 | 2451.7 | 2527.2 | -1.6 % | 3.0 % | below both |
-| overhang_span | 4771.4 | 4637.9 | 4769.2 | +1.4 % | 2.8 % | above both |
-| overhang_tall | 4550.5 | 4599.4 | 4696.8 | -2.1 % | 2.1 % | below both |
-| stress_gear | 4488.7 | 4537.3 | 4603.1 | -1.8 % | 1.4 % | below both |
-| taper_wall | 539.5 | 543.1 | 585.8 | -4.4 % | 7.3 % | below both |
+| bridge30 | 2273.3 | 2257.1 | 2391.3 | -2.2 % | 5.6 % | between |
+| overhang | 2453.5 | 2451.7 | 2527.2 | -1.4 % | 3.0 % | between |
+| overhang_span | 4859.9 | 4637.9 | 4769.2 | +3.3 % | 2.8 % | above both |
+| overhang_tall | 4554.5 | 4599.4 | 4696.8 | -2.0 % | 2.1 % | below both |
+| stress_gear | 4448.5 | 4537.3 | 4603.1 | -2.7 % | 1.4 % | below both |
+| taper_wall | 539.6 | 543.1 | 585.8 | -4.4 % | 7.3 % | below both |
 | thin_wall | 89.0 | — | 90.0 | -1.1 % | one reference | one reference |
-| **the Benchy** (the integration row) | 10247.7 | 9913.7 | 10547.2 | **+0.2 %** | **6.0 %** | **between** |
-| **plate** (cube+sphere+torus) | 10444.6 | 10396.8 | 10626.7 | **-0.6 %** | 2.2 % | between |
-| overhang_tall **with supports** | 7297.5 | 8299.5 | 7509.4 | -7.7 % | 9.5 % | below both |
+| **the Benchy** (the integration row) | 10191.1 | 9913.7 | 10547.2 | **-0.4 %** | **6.0 %** | **between** |
+| **plate** (cube+sphere+torus) | 10364.3 | 10396.8 | 10626.7 | **-1.4 %** | 2.2 % | below both |
+| overhang_tall **with supports** | 7301.4 | 8299.5 | 7509.4 | -7.6 % | 9.5 % | below both |
 
 **Two questions, and they are not the same.** The oracle gates on `|total − mean| / mean ≤ tolerance`
 (10 % unless a fixture names its own tolerance), which is a symmetric band around the mean; "between
 the two references" is the stricter question of whether this engine's number lies inside the interval
 they bound. Both are printed now. Of the 13 rows with two references, **5 are between, 7 are below
-both and 1 is above both** (`overhang_span`, by 2.2 mm³ = 0.05 % over PrusaSlicer); the median gap is **−1.60 %** and the mean **−1.48 %**. That is not
+both and 1 is above both** (`overhang_span`, by 90.7 mm³ = 1.9 % over PrusaSlicer); the median gap is **−1.40 %** and the mean **−1.53 %**. That is not
 noise around the references — it is a systematic under-deposit, and it is the engine's main open
 parity question after the defect closed today.
 
-**Two rows moved on 2026-12-08, and HFW's B-4 is the reason.** The bridge tag was masking the wrong
-layer: the first plate layer over bridge30's 30 mm gap - 30 000 cells with nothing underneath - was
-refused, while the three layers resting on that plate were tagged. It also called a cantilever's
-underside a bridge. On the right layers bridge30 goes **-5.3 -> -3.8 %**, `overhang_span` goes
-**-1.0 -> +1.4 %** (its 800 mm2 underside is now printed as bridge lines instead of solid infill -
-that is the row sitting 2.2 mm3 above PrusaSlicer) and the Benchy goes **-0.4 -> +0.2 %**. The
-nozzle-tall bridge bead is still off, because it follows the whole internal-bridge class and would
-thicken the sparse-resting layers the references print at one layer; B-4 has the numbers.
+**Every row above was measured from HFW's working tree at `cec8ff0`; the app still pins `06a6f5a`.**
+The app cannot pin those fixes until HFW is pushed, because cargo fetches a pin from GitHub and nine
+commits are local only. Locally the app builds against them without touching a tracked file, by patching
+the five `hfw-*` crates to their paths under `$HFW_REPO/crates` with `cargo --config`.
+
+**Three rows moved again on 2026-12-08, and the second half of HFW's B-4 is the reason.** A bridge over
+air and a bridge resting on sparse fill are now two kinds, and only the first gets the nozzle-tall bead:
+bridge30 **-3.8 -> -2.2 %** (its deck 967.4 against the references' 946.9-1 057.4), torus
+**+1.2 -> -0.2 %**, overhang **-1.6 -> -1.4 %**. The cost is `overhang_span` **+1.4 -> +3.3 %**, the one
+row above both references, because this engine tags its whole 800 mm² underside as a span and they
+tag less of it.
 
 **Three instrument defects were found and fixed while making this table, and each had been shaping a
 published claim.** (1) `--layers` printed nothing when `--markdown` was also given, because the
