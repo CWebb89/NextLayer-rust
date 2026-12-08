@@ -134,6 +134,7 @@ D127 | Printing is deferred until the measurements are quiet, and the torus is i
 D128 | Before a defect, check the settings are equal; three "defects" this session were not | 4845
 D129 | a command-line save ends the process, and reports whether it worked | 4906
 D130 | A diagnostic becomes a gate when its question has a number with a right answer | 4922
+D131 | WIDTH:` names the bead's width, and the deposited section is not a rectangle | 4969
 
 ## `docs/STATE.md`
 
@@ -173,37 +174,38 @@ DEVELOPMENT:55 | Slicing by hand
 DEVELOPMENT:86 | The look, and matugen
 DEVELOPMENT:108 | Driving the window, and photographing it
 DEVELOPMENT:195 | Timing a slice
-DEVELOPMENT:209 | Where the presets come from
-DEVELOPMENT:269 | Moving a model
-DEVELOPMENT:277 | Where things are on screen
-DEVELOPMENT:284 | Changing a setting
-DEVELOPMENT:312 | Opening and saving from the window
-DEVELOPMENT:322 | The object drawer
-DEVELOPMENT:342 | Looking at a slice
-DEVELOPMENT:398 | The transform card and its tools
-DEVELOPMENT:421 | What a project remembers
-DEVELOPMENT:440 | What one object prints differently
-DEVELOPMENT:470 | Unsaved work: the close guard
-DEVELOPMENT:502 | Saving and reopening a plate
-DEVELOPMENT:536 | Manual verification (what "it works" looks like)
-DEVELOPMENT:605 | Machine-specific traps
-DEVELOPMENT:631 | Capturing for review
-DEVELOPMENT:652 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:666 | Speckles on the toolpath
-DEVELOPMENT:673 | Saving fails with "No such file or directory"
-DEVELOPMENT:680 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:687 | Troubleshooting
-DEVELOPMENT:697 | Known state
-DEVELOPMENT:713 | The plate's artwork (a bed picture)
-DEVELOPMENT:736 | Stepping a number
-DEVELOPMENT:751 | Reading one setting without a pointer
-DEVELOPMENT:769 | Auto-orienting a part
-DEVELOPMENT:785 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:814 | The buttons on the bed
-DEVELOPMENT:838 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:868 | The keyboard, and the list of it
-DEVELOPMENT:889 | Selecting more than one object
-DEVELOPMENT:908 | Opening a menu without a pointer
+DEVELOPMENT:209 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
+DEVELOPMENT:237 | Where the presets come from
+DEVELOPMENT:297 | Moving a model
+DEVELOPMENT:305 | Where things are on screen
+DEVELOPMENT:312 | Changing a setting
+DEVELOPMENT:340 | Opening and saving from the window
+DEVELOPMENT:350 | The object drawer
+DEVELOPMENT:370 | Looking at a slice
+DEVELOPMENT:426 | The transform card and its tools
+DEVELOPMENT:449 | What a project remembers
+DEVELOPMENT:468 | What one object prints differently
+DEVELOPMENT:498 | Unsaved work: the close guard
+DEVELOPMENT:530 | Saving and reopening a plate
+DEVELOPMENT:564 | Manual verification (what "it works" looks like)
+DEVELOPMENT:633 | Machine-specific traps
+DEVELOPMENT:659 | Capturing for review
+DEVELOPMENT:680 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:694 | Speckles on the toolpath
+DEVELOPMENT:701 | Saving fails with "No such file or directory"
+DEVELOPMENT:708 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:715 | Troubleshooting
+DEVELOPMENT:725 | Known state
+DEVELOPMENT:741 | The plate's artwork (a bed picture)
+DEVELOPMENT:764 | Stepping a number
+DEVELOPMENT:779 | Reading one setting without a pointer
+DEVELOPMENT:797 | Auto-orienting a part
+DEVELOPMENT:813 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:842 | The buttons on the bed
+DEVELOPMENT:866 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:896 | The keyboard, and the list of it
+DEVELOPMENT:917 | Selecting more than one object
+DEVELOPMENT:936 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 

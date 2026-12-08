@@ -206,6 +206,34 @@ conversion. On this machine, a dev build takes ~8 s of which the planner is ~7 s
 build takes ~6 s. If slicing ever feels slow, this is the measurement to run first — it is
 how the debug-versus-release difference was found (`DECISIONS.md` D47).
 
+## What `;WIDTH:` means, and why path × width × height does not equal the filament figure
+
+`;WIDTH:` is a bead's **nominal width** for the move below it, and the writer turns it into `E`
+through the bead's own cross-section — which is not always `width × height`:
+
+- a **perimeter** bead is a rectangle less the four corners it does not fill, `h²(1 − π/4)`:
+  **10.7 %** of 0.4 × 0.2. Both reference slicers subtract the same term;
+- a **skin or infill** bead keeps the rectangle, because its corners belong to its neighbours;
+- every move also carries a per-vertex `flow` of at most 1 (the scarf at a bead's ends), and a bridge
+  is thinned further by `bridge_span_flow` so a long span does not sag;
+- the comment is re-emitted only when the width moves by more than 0.02 mm.
+
+So `path length × ;WIDTH: × ;HEIGHT:` is an **upper bound** on the plastic, and the `E` values are the
+plastic. Measured on this machine (`G1` moves, arcs excluded): the cube's `fixtures/cube.stl` at
+`profiles/voron_klipper.cfg` reads 3 083.5 mm³ of rectangle against 2 738.3 mm³ of `E` (**1.13**), the
+Benchy 13 697.1 against 9 924 (**1.38**). The header's "filament used", the legend's masses and the
+window's footer all come from the `E` side, and they agree with each other and with the file exactly.
+
+If you need to check one against the other, use the comments rather than inventing the relation:
+
+```fish
+grep -cE '^G1 E-' /tmp/job.gcode    # retractions: net E excludes them, a positive-only sum does not
+grep -m3 'filament used' /tmp/job.gcode
+```
+
+`DECISIONS.md` D131 has the derivation, and the HFW tests `the_width_comment_names_the_bead_the_e_values_deposit`
+and `a_wall_bead_loses_its_corners_and_a_skin_bead_does_not` pin both halves of it.
+
 ## Where the presets come from
 
 ### Looking at the application this one replaces

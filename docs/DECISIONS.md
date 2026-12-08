@@ -4965,3 +4965,54 @@ code and documents — D47 to D128 — had no entry at all. The cause is in the 
 **D129**, and this entry is D130. `docs/INDEX.md` is regenerated with it. The lesson is the same one
 this entry is about: a document is evidence only while something checks it — `tools/docs-index`
 checks the index, nothing checked that a cited `D` existed, and now nothing needs to.
+
+## D131 — `;WIDTH:` names the bead's width, and the deposited section is not a rectangle
+
+An open question in this repository's record — the review's §7b, carried into `nextlayer-rust-claude.md`
+as "§5.8" — said three counters disagree by 13–34 % on the same slice: path length × the file's
+`;WIDTH:` × `;HEIGHT:`, the net `E` of the file, and the header's "filament used". Nobody knew which
+was right, so nobody knew whether the application's footer, legend masses and header could be trusted.
+
+**They are all right, and they are not the same quantity.** In order:
+
+1. **`;WIDTH:` is the bead's nominal width** for that move — the number the writer multiplies into the
+   bead's cross-section to get `E`, not a promise that the section is `width × height`.
+2. **A perimeter's section loses its four corners.** `hfw_toolpath::bead_area` subtracts
+   `h²(1 − π/4)`, which is **10.7 %** of 0.4 × 0.2; both reference slicers subtract the same term,
+   and a profile calibrated without it over-extrudes by exactly that much. Skin and infill beads keep
+   the rectangle, because their corners belong to their neighbours.
+3. **Every move carries a per-vertex flow of at most 1** — the scarf that lets the nozzle land and
+   lift on a continuous bead — and bridges are thinned further by `bridge_span_flow` so a long span
+   does not sag.
+4. **The comment is only re-emitted when the width moves by more than 0.02 mm**, so a move's own width
+   can be up to that far from the last note.
+
+So `path × ;WIDTH: × ;HEIGHT:` is an **upper bound**, and the `E` values are the plastic. The header's
+filament is the file's net `E` exactly (§7a), its mass is that volume × the filament density, and the
+application's footer reads that header — so **the application's figures are the deposited plastic and
+are consistent**. What is wrong is only the assumption behind the third number.
+
+**Measured** (`scripts/oracle.py`'s parsing, `G1` moves only, arcs excluded), on this machine:
+
+| file | path × W × H | net `E` → mm³ | ratio |
+| --- | ---: | ---: | ---: |
+| `fixtures/cube.stl`, `profiles/voron_klipper.cfg` | 3 083.5 | 2 738.3 | 1.126 |
+| `~/downloads/3DBenchy.stl`, same profile | 13 697.1 | 9 924 | 1.380 |
+
+Those are the review's +13 % and +34 % reproduced, and per class the excess is where the model says it
+should be: walls 1.17–1.21 (the corner term plus scarves), solids and top surfaces 1.05 (the note's own
+0.02 mm quantisation), sparse 1.10, bridges 1.11–1.26 (the span thinning).
+
+**The tests, so this cannot be reopened by a reader who multiplies.** `crates/gcode/tests/gcode.rs`
+has `the_width_comment_names_the_bead_the_e_values_deposit`: it writes a job, reads the finished file
+back, and requires that no move deposits more bead than its note declares, and that **every class
+except a bridge reaches its declared width somewhere** — a note the `E` values never approach would be
+a comment carrying a number the writer does not use. Bridges are exempt in writing, with the measured
+0.360 mm against a 0.400 mm note, because `bridge_span_flow` is supposed to thin them.
+`crates/toolpath/src/metrics.rs` has `a_wall_bead_loses_its_corners_and_a_skin_bead_does_not`: the
+10.7 % term, `bead_width` inverting `bead_area`, and a solid bead keeping the rectangle.
+
+**What was actually wrong, then, was the record and not the numbers**: §7b listed three candidate
+causes, all of which are true, and neither the section model nor the delta was written down next to
+the comment that a reader multiplies. Both are now — here, in `docs/DEVELOPMENT.md`, and in the two
+tests above.

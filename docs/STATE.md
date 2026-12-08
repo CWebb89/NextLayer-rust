@@ -51,8 +51,8 @@ fish scripts/test-hfw.fish       # the engine, in ~/dev/HFW (15+ min)
 
 Last run, 2026-12-08 (D130, which gated two diagnostics): `tools/nl-build gate` → **435 passed,
 15 skipped**, fmt and clippy clean. The engine's own gate, last run 14:52 the same day:
-`fish scripts/test-hfw.fish` → **ALL HFW ENGINE CHECKS PASSED**, 731 tests (731 passed, 13
-skipped), 0 failures, `corpus PASS` over six jobs — exit 0, and it was run five times that day.
+`fish scripts/test-hfw.fish` → **ALL HFW ENGINE CHECKS PASSED**, 733 tests (733 passed, 13
+skipped), 0 failures, `corpus PASS` over six jobs — exit 0, and it was run six times that day.
 Re-run both before quoting it; do not copy this line into another document.
 
 A test proves the model. A capture proves the look. A change that was not photographed was

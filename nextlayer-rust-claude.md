@@ -133,7 +133,7 @@ desktop shell); 16 GB RAM and zram-only swap, so heavy builds go through
 
 | repo | HEAD | tree | remote |
 | --- | --- | --- | --- |
-| `$HFW_REPO` | `a2d926f` "The plan-to-picture question is a measurement now, and it fails the build" | clean | **4 commits unpushed** (`887146c`, `0173e88`, `e20458a`, `a2d926f`) |
+| `$HFW_REPO` | `9eb36b3` "The bead's section is the writer's contract, and ;WIDTH: names the bead" | clean | **5 commits unpushed** (`887146c`, `0173e88`, `e20458a`, `a2d926f`, `9eb36b3`) |
 | `$APP_REPO` | the newest of its unpushed commits (two HFW pin bumps, a STATE/BUGS correction, the corrected engine table) | clean | **unpushed** — `git log --oneline @{u}..HEAD` lists them |
 
 Gates, run today, read not inferred:
@@ -400,16 +400,16 @@ job closes exactly one case (an island in a hole). Nothing tests "the layer's ma
 planned beads", which is what `crates/engine/tests/cabin_base.rs` in HFW measures as a diagnostic —
 it should be a gate case.
 
-### 5.8 The engine's filament accounting and the geometry disagree by 13-34 % (unresolved)
+### 5.8 Resolved 2026-12-08: the three counters were never the same quantity
 
-Benchy 12 214.6 / 9 098 mm³ = **+34.3 %**; cube 3 103.5 / 2 740 mm³ = **+13.3 %**. The earlier
-heading in this file said 12-25 %, which matched neither row; the review caught it.
-
-See §7b. It decides whether the app's footer, legend masses and `filament used` header are right.
-Not a claim that anything is wrong — a claim that nobody knows which of the three counters is right.
-
-
----
+The open question was that `path × ;WIDTH: × ;HEIGHT:` disagrees with the file's net `E` by 13–34 %
+(Benchy 12 214.6 / 9 098, cube 3 103.5 / 2 740 — re-measured today at 13 697.1 / 9 924 and
+3 083.5 / 2 738, the same ratios on a different profile). D131 in `docs/DECISIONS.md` is the answer:
+`;WIDTH:` is the bead's *nominal* width, a perimeter's section loses its four corners (10.7 % of
+0.4 × 0.2), every move carries a scarf flow of at most 1, the comment is quantised at 0.02 mm, and a
+bridge is thinned on purpose. The rectangle is the upper bound; the `E` side is the plastic — so the
+window's footer, the legend masses and the header are right, and the arithmetic is written down in
+`docs/DEVELOPMENT.md` ("What `;WIDTH:` means…") with two HFW tests pinning it.
 
 ## 6. Claims in the repositories that are wrong, stale or unverified — every one
 
@@ -466,11 +466,28 @@ retractions = −1 971.2 mm**. Summing every positive E reads **5 753.9 mm**; th
 201 retractions, 100.5 mm, 8.8 % of a naive sum. I nearly filed a "52 % over-extrusion" defect on
 this. Check `grep -cE '^G1 E-' file.gcode` before believing any E total.
 
-**(b) `path × width × height` and E disagree by 13-34 %, unresolved.** Benchy: the `;WIDTH:`-weighted
-volume is **12 214.6 mm³** against net E **9 098 mm³** (+34 %); cube: **3 103.5** vs **2 740**
-(+13 %). Candidates: the engine under-deposits; the `;WIDTH:` comment is a slot width and the bead is
-narrower; the bead's cross-section is not width × height. **Settle what `;WIDTH:` means before
-treating any of the three as truth.** The footer, the legend masses and the header all depend on it.
+**(b) `;WIDTH:` names the bead, the section is not a rectangle, and the app's figures are right.**
+Settled 2026-12-08 (D131, with two HFW tests). `;WIDTH:` is the bead's nominal width for the move —
+the number the writer multiplies into the bead's cross-section to get `E`, not a promise that the
+section is `width × height`. A **perimeter** bead is the rectangle less the four corners it does not
+fill, `h²(1 − π/4)` = **10.7 %** of 0.4 × 0.2 (both reference slicers subtract it); skin and infill
+keep the rectangle, because their corners belong to their neighbours. Every move also carries a
+per-vertex flow ≤ 1 (the scarf), and a bridge is thinned by `bridge_span_flow`. So
+`path × ;WIDTH: × ;HEIGHT:` is an **upper bound**, and `E` is the plastic:
+
+| file, `profiles/voron_klipper.cfg` | path × W × H | net `E` → mm³ | ratio |
+| --- | ---: | ---: | ---: |
+| cube | 3 083.5 | 2 738.3 | 1.126 |
+| 3DBenchy | 13 697.1 | 9 924 | 1.380 |
+
+The review's +13 % and +34 %, reproduced; per class the excess is walls 1.17–1.21, solids 1.05 (the
+comment's own 0.02 mm quantisation), sparse 1.10, bridges 1.11–1.26. The header's filament is the
+file's net `E` exactly, its mass is that volume × density, and the window's footer reads the header —
+**so the app's footer, legend masses and `filament used` are the deposited plastic and are
+consistent**. Nothing was wrong with the numbers; what was missing was the section model next to the
+comment a reader multiplies. HFW `crates/gcode/tests/gcode.rs` now asserts that no move deposits more
+bead than its note and that every class except a bridge reaches its declared width, and
+`crates/toolpath/src/metrics.rs` pins the corner term and the `bead_width`/`bead_area` round trip.
 
 **(c) The two references disagree with themselves by 1-6 %** (9.5 % on supports). Always compare
 against the *spread*, not just the mean: where they differ by 6 % the conformance question is "is the
@@ -501,8 +518,9 @@ sliced object by object; the layer slider selects by *height*, not index, on a m
 
 ## 8. What I ran today, and what I did not
 
-**Ran and passed:** HFW gate five times (724/724, 728/728 with the four resolver tests, 729/729 with
-the threshold test, 731/731 with the coverage gate, 13 skipped, corpus PASS each); the whole oracle table (three invocations, one
+**Ran and passed:** HFW gate six times (724/724, 728/728 with the four resolver tests, 729/729 with
+the threshold test, 731/731 with the coverage gate, 733/733 with the bead-section tests, 13 skipped,
+corpus PASS each); the whole oracle table (three invocations, one
 sitting, fourteen rows) and `corpus.py --check`/`--record` after the threshold change; the oracle over 12 models
 (12/12 PASS) and then a single-session run of all fourteen rows including plate and supports; corpus
 `--record` and `--check`; the app gate three times (432/432, 17 skipped); the headless
@@ -726,8 +744,44 @@ crates/` is fourteen lines and each carries a reason, and that the restored `DEC
 every `D` cited anywhere (`git log -S` found the loss; a script comparing cited numbers with headings
 should now report only D107).
 
-**T6 — Settle §7b** (what `;WIDTH:` means, and whether the app's filament/mass figures are right).
-Acceptance: a written answer with the command that produced it, and a test if the answer is a bug.
+**T6 — DONE 2026-12-08 (D131 in this repository, HFW `9eb36b3` / `DECISION-29`).** The three
+counters were never the same quantity, and none of them was wrong:
+
+- **`;WIDTH:` is the bead's nominal width** for the move — the number the writer multiplies into the
+  bead's cross-section to get `E`, not a promise that the section is `width × height`;
+- a **perimeter** bead is the rectangle less the four corners it does not fill, `h²(1 − π/4)` =
+  **10.7 %** of 0.4 × 0.2 (both reference slicers subtract it); skin and infill keep the rectangle,
+  because their corners belong to their neighbours;
+- every move also carries a per-vertex **scarf flow ≤ 1**, a bridge is thinned further by
+  `bridge_span_flow`, and the comment is only re-emitted when the width moves by more than 0.02 mm.
+
+So `path × ;WIDTH: × ;HEIGHT:` is an **upper bound** and the `E` side is the plastic. The header's
+filament is the file's net `E` exactly, its mass is that volume at the filament's density, and the
+window's footer reads the header — **the app's figures are right and internally consistent.**
+
+**Measured** (`G1` moves, arcs excluded, `profiles/voron_klipper.cfg`) — the review's own ratios,
+reproduced on today's profile:
+
+| file | path × W × H | net `E` → mm³ | ratio |
+| --- | ---: | ---: | ---: |
+| cube | 3 083.5 | 2 738.3 | 1.126 |
+| 3DBenchy | 13 697.1 | 9 924 | 1.380 |
+
+Per class the excess is exactly where the model says: walls 1.17–1.21, solids and top surfaces 1.05
+(the comment's 0.02 mm quantisation), sparse 1.10, bridges 1.11–1.26 (the span thinning).
+
+**Written down, and tested.** `docs/DECISIONS.md` D131 and `docs/DEVELOPMENT.md`'s "What `;WIDTH:`
+means…" carry the derivation and the commands; HFW `crates/gcode/tests/gcode.rs` adds
+`the_width_comment_names_the_bead_the_e_values_deposit` (no move deposits more bead than its note;
+every class except a bridge reaches its declared width, with the bridge's 0.360-of-0.400 exemption
+measured rather than assumed) and `crates/toolpath/src/metrics.rs` adds
+`a_wall_bead_loses_its_corners_and_a_skin_bead_does_not` (the 10.7 % term, and `bead_width`
+inverting `bead_area`, which is what the verifier's written-width check depends on).
+
+**Is it a bug?** No — so the "test if the answer is a bug" branch turned into a test that pins the
+answer. What *was* defective is the record: §7b listed three candidate causes, all three are real,
+and none of them was written next to the comment a reader multiplies. HFW's gate: **733 tests
+(731 + 2), 13 skipped, corpus PASS.**
 
 **T7 — Verify the "383 settings" claim** against the current HFW settings surface and pin it with a
 test, or delete the claim from `README.md`, `settings_page.rs` and the four comments. Acceptance: no
@@ -759,8 +813,8 @@ Everything else is yours to decide. Ask the owner only for:
 
 1. **Pushing a repository.** `$APP_REPO` has unpushed commits (two HFW pin bumps, the correction of
    two claims the first of them falsified, the corrected engine table, T1's, T2's and T3's records) and
-   `$HFW_REPO` has **4 unpushed commits** (the oracle instrument fixes, the resolver tests, the
-   small-island threshold, and the coverage gate). HFW was pushed earlier today on instruction, before this file's review
+   `$HFW_REPO` has **5 unpushed commits** (the oracle instrument fixes, the resolver tests, the
+   small-island threshold, the coverage gate, and the bead-section tests). HFW was pushed earlier today on instruction, before this file's review
    arrived; nothing since then has been pushed. Note the dependency: while the oracle fix is unpushed,
    the app's pin cannot name it, and the application does not consume it anyway — the script is not
    part of the engine build.
