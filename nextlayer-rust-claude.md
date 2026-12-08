@@ -502,7 +502,8 @@ sliced object by object; the layer slider selects by *height*, not index, on a m
 ## 8. What I ran today, and what I did not
 
 **Ran and passed:** HFW gate four times (724/724, 728/728 with the four resolver tests, 729/729 with
-the threshold test, 13 skipped, corpus PASS each); the oracle over 12 models
+the threshold test, 13 skipped, corpus PASS each); the whole oracle table (three invocations, one
+sitting, fourteen rows) and `corpus.py --check`/`--record` after the threshold change; the oracle over 12 models
 (12/12 PASS) and then a single-session run of all fourteen rows including plate and supports; corpus
 `--record` and `--check`; the app gate three times (432/432, 17 skipped); the headless
 `--slice --save-gcode` (exit 0); the window slice and six captures; `tools/docs-index --check`; a
@@ -687,7 +688,7 @@ with the command in the report.
 Everything else is yours to decide. Ask the owner only for:
 
 1. **Pushing a repository.** `$APP_REPO` has unpushed commits (two HFW pin bumps, the correction of
-   two claims the first of them falsified, the corrected engine table, T1's and T2's records) and
+   two claims the first of them falsified, the corrected engine table, T1's, T2's and T3's records) and
    `$HFW_REPO` has **3 unpushed commits** (the oracle instrument fixes, the resolver tests, and the
    small-island threshold). HFW was pushed earlier today on instruction, before this file's review
    arrived; nothing since then has been pushed. Note the dependency: while the oracle fix is unpushed,
