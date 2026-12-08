@@ -163,7 +163,7 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `887146c` (one unpushed commit: the oracle instrument fix); the five `rev =` lines name `06a6f5a`, one commit back and the newest commit that changes the engine.
+`~/dev/HFW` is clean at `0173e88`, two unpushed commits on top of the pin; the five `rev =` lines name `06a6f5a`, which is the newest commit that changes the engine.
 
 ## Where the engine stands against libslic3r, measured 2026-12-08 in one sitting
 
