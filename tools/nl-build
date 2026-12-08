@@ -15,6 +15,7 @@
 #   tools/nl-build gate             fmt --check, clippy, then the tests: the whole gate
 #   tools/nl-build run [args…]      launch the app with args
 #   tools/nl-build bench-slice FILE time a real slice, headless
+#   tools/nl-build prune            drop what a rebuild regenerates and report the space
 #
 # Everything after the verb is passed through, so `tools/nl-build test -p nextlayer-hfw`
 # works the way it reads.
@@ -75,6 +76,18 @@ case "$verb" in
         # Through cargo so the launch matches `cargo run`, and scoped so a slice cannot eat
         # the desktop while it plans.
         scoped cargo run -p nextlayer-desktop "$@"
+        ;;
+    prune)
+        # `target/` reached 92 GB on 2026-12-08: 89 GB of it debug, and 70 GB of that in
+        # `build/<pkg>/<hash>/out` directories - one per distinct build configuration, each
+        # holding a full 866 MB copy of the desktop binary that cargo writes and never
+        # prunes. Incremental directories were another 20 GB. Everything below is rebuilt
+        # on demand, so the only cost is the next build's re-link.
+        before=$(df --output=avail -BG . | tail -1 | tr -dc 0-9)
+        find target -path '*/out/*' -type f -size +20M -delete 2>/dev/null || true
+        rm -rf target/debug/incremental target/release/incremental
+        after=$(df --output=avail -BG . | tail -1 | tr -dc 0-9)
+        echo "freed $((after - before)) GB; $(du -sh target | cut -f1) left in target/"
         ;;
     bench-slice)
         file="${1:?bench-slice needs a model file}"
