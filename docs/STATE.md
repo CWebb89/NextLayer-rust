@@ -48,8 +48,9 @@ tools/nl-build gate              # fmt --check, clippy -D warnings, workspace te
 fish scripts/test-hfw.fish       # the engine, in ~/dev/HFW (15+ min)
 ```
 
-Last run, 2026-12-07: `tools/nl-build gate` → **432 passed, 17 skipped**; the engine own
-`fish scripts/test-hfw.fish` → **716 of 716**, exit 0. Re-run them before
+Last run, 2026-12-08: `tools/nl-build gate` → **432 passed, 17 skipped**; the engine own
+`fish scripts/test-hfw.fish` → **ALL HFW ENGINE CHECKS PASSED**, 0 failures,
+`corpus PASS` over six jobs (exit 0; run twice that day). Re-run them before
 quoting it; do not copy this line into another document.
 
 A test proves the model. A capture proves the look. A change that was not photographed was
@@ -86,14 +87,17 @@ engine, so the two applications differ only above the G-code.
 
 Details, per feature, with the test or command that proves it: `docs/FEATURES.md`.
 
-- **Slicing** the Benchy through the engine: **240 layers at 0.2 mm, 3.65 m of filament, 10.89 g,
-  81 240 moves** — re-measured 2026-12-06 with
-  `timeout 120 ./target/debug/nextlayer-desktop --slice --save-gcode /tmp/b.gcode ~/downloads/3DBenchy.stl`
-  and counted out of the 4.1 MB G-code it wrote (`;LAYER_CHANGE`, positive E under M83, 1.24 g/cm³).
-  It was 3.44 m and 9.10 g before DECISION-18's vertical shell, which is why the plastic went up: the
-  engine now lays the skin under every slope that libslic3r lays it under. The `--slice` run itself
-  does not exit — that is its own bug in `docs/BUGS.md`, and `timeout` is the workaround.
-  81 294 moves, HFW's own verifier accepting the file.
+- **Slicing** the Benchy through the engine: **240 layers at 0.2 mm, 3.78 m of filament, 10.01 g,
+  103 667 moves** — measured 2026-12-08 with `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`
+  then `cmd slice`, reading the window's own footer, and cross-checked against what
+  `./target/debug/nextlayer-desktop --slice --save-gcode /tmp/nb2.gcode ~/downloads/3DBenchy.stl`
+  wrote: 4 269 646 bytes, 240 `;LAYER_CHANGE`, header `filament used = 3782.7 mm (10.01 g, 9098 mm3)`.
+  It was 3.70 m and 9.80 g on HFW `f6ccb67`; the difference is the stern hatch rim that
+  `region_from_contours` used to drop (HFW `44a5ab7`, defect 1 below).
+  **The footer's metres and grams are that header line, not a sum of E.** The file's 2 464 unretract
+  primes of +0.8 mm restore 2 464 retractions of -0.8 mm, so adding every positive E reads
+  5 753.9 mm and is wrong by exactly those 1 971.2 mm. `--slice` exits 0 now; the bug that needed
+  `timeout` is closed. HFW's own verifier accepts the file.
 - **Model workspace**: import STL/3MF/OBJ, the plate and its bed chrome on every plate,
   click selection, move gizmo with snapping, body drag, numeric transform cards, undo/redo,
   object drawer with visibility and rename, per-object settings and layer bands, multi-plate,
@@ -107,18 +111,18 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
 
 ## What is broken — the list that has to empty before new features
 
-1. ~~**A wall's foot reads as a gap at some junctions.**~~ **Not reproducible 2026-12-07, and the
-   geometry is not missing.** The engine's wall path on the Benchy is **32 182 mm of outer wall
-   against OrcaSlicer's 32 593 and PrusaSlicer's 32 386 (-1.3 %)**, and inner wall 46 635 against
-   45 076 - so every wall the references lay, this engine lays. A 9x crop of the stern
-   (`/tmp/c2_big.png`, iso, 48 mm Benchy) shows the cabin's door opening, the roof overhang and the
-   hull's planking drawn cleanly, with no band showing background at a wall's foot. What remains is
-   either the roof overhang seen from below - which is empty by definition, the slicer spans it - or
-   a shading edge, and at the capture resolution the two cannot be told apart. Recorded rather than
-   chased: it is a picture defect with no geometry behind it.
-2. **Walls that start above a cavity are painted as overhang.** HFW measures it correctly
-   (`cabin_base`: `7 wall paths say they hang over air; 0 of them sit on material`); the open
-   question is whether the *plan* should bridge that cavity instead of starting walls in air.
+1. ~~**A wall's foot reads as a gap at some junctions.**~~ **Closed 2026-12-08 — and the 2026-12-07
+   note that said "the geometry is not missing" was wrong.** The geometry *was* missing: HFW's
+   `region_from_contours` partitioned a layer's contours by winding and unioned each group, which
+   cannot express a solid island inside a hole. The Benchy's stern hatch rim is that shape, so it
+   was absent from every layer between z = 8.6 and z = 10.6 and the walls above it began 2 mm in the
+   air. Fixed in HFW `6754b07` (`hfw_kernel::resolve_rings`, one winding-resolved overlay). The
+   captures: `screenshot-2026-12-08_fixed_layer43-z8.6-rim-present.png` against
+   `screenshot-2026-12-08_layer43-z8.6-no-rim.png`; the plan itself, drawn beside OrcaSlicer's and
+   the mesh's own cross-section, is `screenshot-2026-12-08_plan-z9.0-model-vs-hfw-vs-orca.png`.
+2. ~~**Walls that start above a cavity are painted as overhang.**~~ **Closed by the same fix**: the
+   walls were painted overhang because the engine was right that nothing sat under them. With the rim
+   planned the Benchy's overhang wall reads 0.2 % / 234 mm where it read 0.4 % / 456 mm.
 3. ~~**Gap fill is 3.8 % of the Benchy's material where the reference prints walls.**~~
    **Refuted 2026-12-07, by measurement, before any code was written against it**: gap infill is
    6 213 mm of path against OrcaSlicer's 6 158 (**+0.9 %**) and 5.0 % of the model's plastic
@@ -159,8 +163,7 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-Uncommitted in `~/dev/HFW`: `crates/engine/tests/cabin_base.rs` is modified
-(`git status` there). Unexplained work is preserved, never reset.
+`~/dev/HFW` is clean at `44a5ab7`, which is what the five `rev =` lines name.
 
 ## Where the engine stands against libslic3r, measured 2026-12-07
 
@@ -184,7 +187,7 @@ cd ~/dev/NextLayer-rust && tools/nl-build gate
 | stress_gear | 4513.4 | 4537.3 | 4576.0 | -1.0 % | 0.8 % |
 | taper_wall / thin_wall | | | | -5.3 / -11.7 % | 8.9 % / one reference |
 | **plate** (cube+sphere+torus) | 10504.9 | 10396.8 | 10626.0 | **-0.1 %** | 2.2 % |
-| **the Benchy** (the integration row) | 10028.7 | 9913.7 | 10547.2 | **-2.0 %** | **6.0 %** |
+| **the Benchy** (the integration row) | 10194.5 | 9913.7 | 10547.2 | **-0.4 %** | **6.0 %** |
 | overhang_tall **with supports** | 7319.5 | 8299.5 | 7509.5 | -7.4 % | 9.5 % |
 
 **The Orca column is back, and it changed the story.** Until 2026-12-07 the oracle's Orca column
@@ -202,7 +205,8 @@ not "is it close to them". The plate row is the strongest of the set, because it
 additivity: this engine's plate is +0.04 % of its three parts sliced alone.
 
 **Walls specifically**, by class: within 0.5 % of the reference mean on every *primitive* and
-**-3.2 %** on the Benchy. The 13.8 % wall disagreement between the references that this row first
+**-0.2 %** on the Benchy — it read -3.2 % before HFW `6754b07`. The missing hatch rim was 20.9 %
+of the wall class on the new `island-in-hole` job and 173.3 mm3 of the Benchy's 186.4 mm3 gain. The 13.8 % wall disagreement between the references that this row first
 reported was an instrument fault, not an engine one: PrusaSlicer 2.9 runs Arachne and OrcaSlicer
 classic, and under Arachne a thin wall is classed as perimeter, so 624 mm3 moved between two rows
 while the **total** changed by 0.4 %. With `perimeter_generator = classic` on both, the references'
