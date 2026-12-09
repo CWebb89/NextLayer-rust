@@ -208,8 +208,14 @@ fn main() {
                     if let (Some(w), Some(h)) = (numbers.next(), numbers.next())
                         && let (Ok(w), Ok(h)) = (w.parse::<i32>(), h.parse::<i32>())
                     {
-                        window_for_commands.set_default_size(w, h);
+                        // resize(), not set_default_size(): an offscreen window that is never
+                        // shown again keeps its old allocation otherwise, and the page stays at
+                        // the size it first loaded at (measured: a resize that changed nothing).
+                        window_for_commands.resize(w, h);
                         web_for_commands.set_size_request(w, h);
+                        while gtk::events_pending() {
+                            gtk::main_iteration_do(false);
+                        }
                     }
                     continue;
                 }

@@ -5923,3 +5923,27 @@ and status line above it.
 it is a second view on the same printer, and until (1)–(4) are done it is the only one whose input
 is known to work.
 
+### D152, second pass: the page was laid out at 1100 x 1200 and then stretched — that was the whole of "the UI looks big"
+
+Measured, not guessed: while the Device screen was up, the frame the helper wrote was **1100 x 1200**
+(`/dev/shm/nextlayer-page-<pid>.frame`, first 12 bytes), and the panel it was drawn into is about
+1848 x 880. The screen drew that frame with `ObjectFit::Fill`, so the page was magnified 1.68x
+horizontally and squashed vertically — "the UI looks big and you cannot use it" is exactly what that
+produces. It also explains why scrolling did nothing: a 1200 px page laid out 1200 px tall has
+nothing to scroll.
+
+**The resize never reached the view.** The app sends `resize W H` from the canvas bounds it captures,
+and the helper called `set_default_size()`, which an offscreen window that is never shown again does
+not honour. The helper now calls `resize()` and pumps the loop, and it is measured working:
+`./target/debug/nextlayer-webview --width 1600 --height 820` writes a **1600 x 820** frame.
+
+So the page should now be laid out at the panel's own size — right-sized text, and real content
+below the fold for the scroll path to move. That path is the next thing to verify end to end; the
+verbs to do it are already there (`page click X Y`, `page scroll N`, `page type TEXT`, `page key NAME`).
+
+**On "is there a Rust package for this"**: there is no crate that puts a browser inside a wgpu
+window. `wry` on Linux is GTK+WebKitGTK and always makes its own window; Servo's embedding API is
+not ready for this; CEF offscreen rendering is the real alternative and it is a ~1 GB binary
+distribution plus a compositor of its own. What this repository has — WebKitGTK offscreen, frames
+over shared memory, input over a socket — is the same technique most embedders use when the host
+renderer is not GTK, and it is now inside the window rather than beside it.
