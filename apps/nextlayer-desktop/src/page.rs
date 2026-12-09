@@ -129,6 +129,19 @@ impl Page {
         }
     }
 
+    /// Frames the engine painted, and the seconds they span: its rate, not this window's.
+    pub fn paint_stats(&self) -> (u64, f64) {
+        match self {
+            Page::Bridge(_) => (0, 0.0),
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => chromium
+                .surface
+                .as_ref()
+                .map(PageSurface::paint_stats)
+                .unwrap_or((0, 0.0)),
+        }
+    }
+
     /// The size the page is laid out at, as the engine laid it out.
     pub fn size(&self) -> (u32, u32) {
         match self {
@@ -258,9 +271,14 @@ impl Chromium {
     fn poll(&mut self) -> Option<Arc<RenderImage>> {
         let frame = self.surface.as_mut()?.take_frame()?;
         let (width, height) = frame.size;
-        let buffer =
-            image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, frame.rgba())
-                .expect("a frame is exactly width * height * 4 bytes");
+        // `into_rgba` takes the frame, so the channel swap happens in the buffer Chromium painted
+        // into instead of in a second copy made here (D159).
+        let buffer = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
+            width,
+            height,
+            frame.into_rgba(),
+        )
+        .expect("a frame is exactly width * height * 4 bytes");
         Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
     }
 }

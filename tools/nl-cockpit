@@ -7,7 +7,7 @@ answers in plain text. This is the client: it starts the application **on a work
 own**, sends commands, prints the answers, and captures the window so a change can be *looked
 at* rather than assumed.
 
-    nl-cockpit start [--file PATH] [--release] [--theme NAME] [--features LIST]
+    nl-cockpit start [--file PATH] [--release] [--theme NAME] [--features LIST] [--bridge]
     nl-cockpit cmd <command…>            one command, its answer printed
     nl-cockpit state                     everything the window knows
     nl-cockpit run <script|->            one command per line, answers echoed
@@ -219,7 +219,9 @@ def send(command: str, timeout: float = 300.0) -> str:
 def start(args: list[str]) -> int:
     file_path = None
     release = False
-    features = ""
+    # The engine the machine can run, unless a caller says otherwise (D159): CEF at CEF_PATH
+    # means Chromium draws the page inside the window, and no CEF means the WebKit bridge.
+    features = "cef" if os.environ.get("CEF_PATH") and os.path.isdir(os.environ["CEF_PATH"]) else ""
     extra: list[str] = []
     index = 0
     while index < len(args):
@@ -230,6 +232,10 @@ def start(args: list[str]) -> int:
             continue
         if argument == "--release":
             release = True
+            index += 1
+            continue
+        if argument == "--bridge":
+            features = ""
             index += 1
             continue
         if argument == "--features":

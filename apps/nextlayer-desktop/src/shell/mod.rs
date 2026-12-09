@@ -2386,8 +2386,14 @@ impl Shell {
                     "info" => {
                         let bounds = self.page_bounds.get();
                         let laid_out = page.size();
+                        let (paints, seconds) = page.paint_stats();
+                        let rate = if seconds > 0.0 {
+                            format!("{:.1} fps", paints as f64 / seconds)
+                        } else {
+                            "no frames yet".to_owned()
+                        };
                         format!(
-                            "page {}x{} at {}, url {}, now {}",
+                            "page {}x{} at {}, url {}, now {}, {} frame(s) in {:.1} s = {}",
                             laid_out.0,
                             laid_out.1,
                             match bounds {
@@ -2400,6 +2406,9 @@ impl Shell {
                             },
                             page.url(),
                             page.location().unwrap_or_else(|| "unknown".to_owned()),
+                            paints,
+                            seconds,
+                            rate,
                         )
                     }
                     "click" => {

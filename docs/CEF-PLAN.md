@@ -186,29 +186,36 @@ Proved on the owner's Voron 2.4: `tools/nl-cockpit start --features cef`, `cmd d
 clients` listed no window of ours while it ran. Captures: `/tmp/cef-device2.png` (the dashboard) and
 `/tmp/screenshot-2026-12-09_cef-console-2.png` (the console); their PSNR is 19.65 dB.
 
+## Step 3: the engine follows the machine — landed 2026-12-09 (D159)
+
+`tools/nl-run` and `tools/nl-cockpit start` add `--features cef` when `CEF_PATH` exists, `--bridge`
+forces the WebKit bridge, and the application prints `page engine …` at startup so a capture says
+which one it is. The gate still builds without the feature (CI and a clone need no CEF).
+
+Wayland was the other half of this step and the measurement refused it: with Mainsail's dashboard
+painting ~9 frames a second, X11 costs **9.8 %** of one core and Wayland **38.6 %**, both idle under
+1 % with the page closed. X11 stays the default, `--wayland` stays available, and the reason is
+recorded as performance rather than as a surface that must be hosted (D159).
+
+**The rate is the real complaint.** 7-13 frames a second is Chromium rasterising 1856x907 in
+software; our plumbing answers a click in 82-200 ms on ordinary pages. That makes accelerated OSR the
+next piece of work rather than a deferred optimisation.
+
 ## Next concrete step
 
-Six things stand between this and "the printer's page, exactly as Qt has it". In the order they cost
-a person something:
-
-1. **The feature should not need remembering.** Either the CEF distribution is a documented
-   prerequisite of the shipped build (`cef` on by default, with `CEF_PATH` checked once at startup
-   and a sentence that names the fix) or it stays a developer flag — that is a decision, not a
-   default. Today a person who builds without it gets the WebKit bridge and no hint why the page
-   looks different.
-2. **The window can go back to Wayland.** X11 is the default only because a Wayland client cannot
-   host another client's surface (D153); a page made of pixels has no such need. One capture on
-   `--wayland` decides it, and `GPUI_X11_SCALE_FACTOR`'s workaround goes with it.
-3. **Popups.** `on_popup_show` / `on_popup_size` / `on_paint` with `PaintElementType::POPUP`: a
-   `<select>` in Mainsail's settings is invisible today. Needs a second rectangle drawn over the page
-   at the popup's own bounds — the Device screen has one image where it would need two.
-4. **The page's own status.** `PageStatus` already carries `loading`/`http`/`error`; the screen still
-   shows Moonraker's sentence for both. Plan step 5: the `"loading"` word Qt shows while a navigation
-   runs, and the notice Qt prints when a render process dies
-   (`on_render_process_terminated`).
-5. **DPI.** `device_scale_factor` is 1.0. Ask the window for its scale and pass it, or the page is
-   laid out at half size on a HiDPI seat.
-6. **`Printer's page`** is a second view of the same page (D151's Chromium app window). Decide what
-   Qt's third button should do now that the panel *is* the printer's page.
-
-`accelerated_osr` stays last: software OSR has cost nothing measurable so far.
+1. **Accelerated OSR**, the one thing that changes the rate: `shared_texture_enabled` with
+   `on_accelerated_paint`, and a `wgpu` texture imported from what Chromium hands over (on Linux, a
+   dmabuf or a shared-texture handle). Accept: the same page above **20 frames a second** with the
+   CPU no worse, `accelerated` named in `page info`, and the click test still passing. The software
+   path stays as the fallback, because the headless probe and CI have no GPU.
+2. **The GPUI Wayland question**, which is now a number rather than a guess: find why presenting a
+   6.7 MB image eight times a second costs 29 points more of a core on Wayland than on X11. It is the
+   only thing between this application and a native Wayland window, and it may be an upstream report
+   rather than our fix.
+3. **Popups** (`on_popup_show`/`on_popup_size`/`POPUP` paint): a `<select>` in Mainsail's settings is
+   invisible today.
+4. **The page's own status**: the `loading` word while a navigation runs, and the notice for
+   `on_render_process_terminated`.
+5. **DPI**: `device_scale_factor` is hardcoded 1.0.
+6. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
+   in the tab.

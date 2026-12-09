@@ -158,6 +158,7 @@ D155 | A windowless Chromium renders into memory we own: the probe, and the thre
 D156 | The page is one windowless browser, handed out by revision | 6159
 D157 | A verb is proved by its effect, and a cancelled load is not an error | 6199
 D158 | The Device tab is a Chromium page drawn in our own window | 6230
+D159 | The engine is chosen by what the machine has, and Wayland is measured before it is chosen | 6281
 
 ## `docs/STATE.md`
 
@@ -166,9 +167,9 @@ STATE:38 | Run it, gate it, look at it
 STATE:65 | What works, and what proves it
 STATE:95 | What is broken, or differs and is not yet closed
 STATE:133 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:211 | Then, in order (biggest visible difference per hour)
-STATE:225 | Rules for the next session
-STATE:236 | Where the history went
+STATE:215 | Then, in order (biggest visible difference per hour)
+STATE:229 | Rules for the next session
+STATE:240 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

@@ -6277,3 +6277,55 @@ CEF's event API, Mainsail's router moved to the console. `hyprctl clients` while
 D153 said the X11 child surface could not be. Two captures of the same screen differ by **19.65 dB**
 (`ffmpeg -filter_complex psnr`; identical frames answer `inf`), i.e. the panel really repainted.
 Captures: `/tmp/screenshot-2026-12-09_cef-console-2.png`, `/tmp/cef-device2.png`.
+
+## D159 — The engine is chosen by what the machine has, and Wayland is measured before it is chosen
+
+Two questions came out of D158: a build without the CEF feature silently keeps the WebKit bridge,
+and the window still asks for X11 for a reason that no longer exists. The first was decided; the
+second was measured, and the measurement said no.
+
+**What changed.**
+
+- **The engine follows the machine, not a flag.** `tools/nl-run` and `tools/nl-cockpit start` add
+  `--features cef` when `CEF_PATH` names a directory that exists, so `next-layer-rust` and every
+  capture get Chromium on a machine with the distribution and the WebKit bridge on one without.
+  `--bridge` forces the bridge anyway. The gate is untouched: it still builds and tests without the
+  feature, so CI and a clone need no CEF.
+- **The application says which engine it got**, one line at startup:
+  `nextlayer: page engine chromium (CEF, drawn into this window)`. The two look identical until
+  something is missing, and a capture that does not say which one it is, is a capture nobody can
+  compare.
+- **The frame path lost a copy.** `PageFrame::into_rgba` takes the frame and swaps the channels in
+  the buffer Chromium painted into; `frame_since` hands the frame over instead of cloning it, so the
+  consuming caller is the only holder. Measured effect on the numbers below: **none** — the copy was
+  never the cost. Kept because it is strictly less work, not because it was the fix.
+
+**The Wayland measurement, which is why the default did not move.** Same page (Mainsail's dashboard,
+1856x907), same paint rate, same window, X11 versus Wayland, `/proc/<pid>/stat` over 10 s:
+
+| | paints | CPU |
+| --- | --- | --- |
+| X11 (`GPUI_X11_SCALE_FACTOR=1`) | 8.9 fps | **9.8 % of one core** |
+| Wayland (native, `xwayland False`) | 9.0 fps | **38.6 % of one core** |
+| X11, Device screen closed | — | 0.6 % |
+| Wayland, Device screen closed | — | 0.4 % |
+
+So the 29-point difference appears only while a 6.7 MB frame is being replaced eight times a second:
+it is the cost of presenting a constantly changing image on GPUI's Wayland path, not of Wayland, and
+not of the page. X11 stays the default until that is understood; `--wayland` remains available and
+now prints the number beside its flag. The old reason for X11 (hosting another client's surface,
+D153) is gone — a page rendered into our own buffer needs no surface — so this is a performance
+choice, recorded as one, and it is the only thing standing between the application and a native
+Wayland window.
+
+**What is slow, in the owner's words, and what it is.** Mainsail in the Device tab paints **7-13
+frames a second**, and that is Chromium rasterising a 1856x907 page in software (CEF's windowless
+renderer, `accelerated_osr` untested). Our plumbing is not the bottleneck: a click reaches the page
+and the page's router answers in **82-200 ms** on the console and file pages, and **~2 s** when the
+click leaves Mainsail's dashboard, which is a 2-second DOM teardown inside CEF. The fix for the rate
+is accelerated OSR — Chromium compositing on the GPU and handing us a shared texture — which D155
+deferred for want of a measurement. This is that measurement.
+
+**What still differs.** Unchanged from D158: popups unpainted, `device_scale_factor` fixed at 1,
+`Printer's page` a second view, software OSR only, the page's own `loading` word and the
+`on_render_process_terminated` notice not drawn.

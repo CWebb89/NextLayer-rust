@@ -12,6 +12,13 @@
 # It prints which binary it launched and when that binary was built. Half of one session
 # went on "this looks like an older version": without that line there is no way to tell a
 # window that is missing a feature from a window that is running yesterday's build.
+#
+# The page engine is chosen by what the machine has, not by what a person remembers to type
+# (D159): with a CEF distribution at CEF_PATH the build gets `--features cef` and Chromium draws
+# the page inside the window; without one it keeps the WebKit frame bridge. The application
+# prints which engine it got, so a capture is never ambiguous about it.
+#
+#     tools/nl-run --bridge     force the WebKit bridge even when CEF is installed
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -20,13 +27,25 @@ if [ "${1-}" = "--release" ]; then
   profile=release
   shift
 fi
+engine=auto
+if [ "${1-}" = "--bridge" ]; then
+  engine=bridge
+  shift
+fi
+
+features=""
+if [ "$engine" = auto ] && [ -n "${CEF_PATH-}" ] && [ -d "${CEF_PATH-}" ]; then
+  features="--features cef"
+fi
 
 if [ "$profile" = release ]; then
   bin=target/release/nextlayer-desktop
-  cargo build --release -p nextlayer-desktop
+  # shellcheck disable=SC2086
+  cargo build --release -p nextlayer-desktop $features
 else
   bin=target/debug/nextlayer-desktop
-  cargo build -p nextlayer-desktop
+  # shellcheck disable=SC2086
+  cargo build -p nextlayer-desktop $features
 fi
 
 if [ ! -x "$bin" ]; then

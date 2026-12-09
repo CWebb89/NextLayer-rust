@@ -199,10 +199,14 @@ e. **The printer's own page inside this window — in progress, and it is what t
    and Chromium's frames are inside the tab — `cmd "page info"` answers `page 1856x907 … now
    http://HOST/`, and `cmd "page click 27 178"` moves Mainsail's own router to `/console`. No window
    of ours appears on the desktop while it runs. Captures:
-   `/tmp/cef-device2.png`, `/tmp/screenshot-2026-12-09_cef-console-2.png`. Without the feature the
-   WebKit frame bridge (D152) is what runs, so a clone still has a Device screen. Still differing:
-   popups are not painted, DPI is fixed at 1, `Printer's page` is a second view, and the window still
-   asks for X11 for a reason that no longer exists — items 1-6 of `docs/CEF-PLAN.md`'s next step.
+   `/tmp/cef-device2.png`, `/tmp/screenshot-2026-12-09_cef-console-2.png`. The engine is chosen by
+   the machine (D159): `tools/nl-run` and `nl-cockpit start` add `--features cef` when `CEF_PATH`
+   exists, `--bridge` forces the WebKit fallback, and the window prints `page engine …` so a capture
+   is never ambiguous. Still differing: popups are not painted, DPI is fixed at 1, `Printer's page`
+   is a second view, and a Mainsail dashboard runs at **7-13 frames a second** because Chromium is
+   rasterising 1856x907 in software — the one number that decides the next piece of work
+   (accelerated OSR). X11 is still the window's backend because Wayland measured **38.6 %** of one
+   core against **9.8 %** for the same page.
 
 **Not in scope, deliberately:** the camera stream, Klipper console, accounts or cloud. Mainsail/Fluid
 inside this window was listed here until D155 proved a windowless browser renders into our own

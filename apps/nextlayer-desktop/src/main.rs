@@ -65,16 +65,24 @@ fn main() {
         println!("  --settings           open with the settings page showing");
         println!("  --set NAME=VALUE     change one setting, as the settings page does");
         println!("  --control SOCKET     listen for text commands on a Unix socket");
-        println!("  --wayland            run as a native Wayland client (no embedded device page)");
+        println!(
+            "  --wayland            run as a native Wayland client; measured 4x the CPU while a
+                       page is painting (D159)"
+        );
         println!("  --save-gcode FILE    write the G-code there when the slice finishes");
         println!("  --save-project FILE  write the plate as a project when the slice finishes");
         return;
     }
     // Which display server the window asks for. Wayland is the default; X11 is here because a
-    // native Wayland client cannot host another client's surface, and the printer's page is a
-    // WebKit window that has to live inside ours (see the Device screen).
-    // X11 by default: the Device screen embeds the printer's page as a child window, which a
-    // Wayland client cannot host (D153). `--wayland` keeps the native Wayland backend.
+    // native Wayland client cannot host another client's surface, and the printer's page was a
+    // WebKit window that had to live inside ours (the Device screen).
+    // X11 stays the default, no longer for the reason D153 gave. Measured on this machine, with a
+    // Device page painting 9 frames a second: **9.8 %** of one core on X11, **38.6 %** on
+    // Wayland — same page, same rate, same window, and both backends idle under 1 % with the page
+    // closed. The cost is in presenting a 6.7 MB frame that keeps changing, on GPUI's Wayland path,
+    // so the slower backend is not made the default until that is understood (D159). A page
+    // rendered into our own buffer needs no surface, so X11 is not *required* any more — it is
+    // simply cheaper here today, where D153 needed it.
     let x11_backend = !arguments.iter().any(|argument| argument == "--wayland");
     let slice_on_start = arguments.iter().any(|argument| argument == "--slice");
     let settings_on_start = arguments.iter().any(|argument| argument == "--settings");
@@ -144,6 +152,10 @@ fn main() {
     platform
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
+            // Which engine draws the Device screen's page. Said out loud because the two look the
+            // same until something is missing: a build without the feature silently keeps the
+            // WebKit bridge, and a person comparing captures deserves to know which one they got.
+            eprintln!("nextlayer: page engine {}", page_engine());
             // The look is a global so every panel reads the same tokens without a chain
             // of parameters; the header's selector replaces it at run time.
             let theme = theme::Theme::load();
@@ -169,4 +181,16 @@ fn main() {
             );
             cx.activate(true);
         });
+}
+
+/// Which engine this build gives the Device screen, in one sentence.
+fn page_engine() -> &'static str {
+    #[cfg(feature = "cef")]
+    {
+        "chromium (CEF, drawn into this window)"
+    }
+    #[cfg(not(feature = "cef"))]
+    {
+        "the webkit frame bridge (built without --features cef)"
+    }
 }

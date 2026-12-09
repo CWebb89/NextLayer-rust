@@ -44,12 +44,24 @@ impl PageFrame {
     /// Chromium's alpha is not wanted here: a page is not a cut-out, and premultiplied alpha would
     /// darken every antialiased edge against this application's background (measured in the frame
     /// bridge, D152).
-    pub fn rgba(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.bgra.len());
-        for [b, g, r, _] in self.bgra.as_chunks::<4>().0.iter().copied() {
-            out.extend_from_slice(&[r, g, b, 255]);
+    /// This frame as RGBA with an opaque alpha — consuming it, and **in place** when it is the
+    /// last reference.
+    ///
+    /// Taking the frame rather than borrowing it is the point: the caller holds the only copy, so
+    /// the channel swap rewrites the buffer it was handed instead of allocating a second 6.7 MB for
+    /// every frame the page paints. Mainsail paints 7-13 frames a second at this panel's size, and
+    /// that second pass used to run on the window's own thread.
+    pub fn into_rgba(self) -> Vec<u8> {
+        let mut bytes = match Arc::try_unwrap(self.bgra) {
+            Ok(bytes) => bytes,
+            // Someone still holds the pixels; only possible if a caller kept a clone.
+            Err(shared) => (*shared).clone(),
+        };
+        for pixel in bytes.as_chunks_mut::<4>().0.iter_mut() {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
         }
-        out
+        bytes
     }
 }
 
@@ -77,6 +89,14 @@ pub struct PageState {
 struct Inner {
     frame: Option<PageFrame>,
     status: PageStatus,
+    /// How many frames Chromium has painted, and when the first one landed. A page's own animation
+    /// rate is the first thing to measure when a screen holding it feels slow, and it is not a
+    /// number a caller can infer from the frames it happens to take.
+    paints: u64,
+    first_paint: Option<std::time::Instant>,
+    /// The last revision handed out, kept apart from the frame: a frame is moved out when a caller
+    /// takes it, and counting revisions off the frame present would restart them at every take.
+    revision: u64,
 }
 
 impl std::fmt::Debug for PageState {
@@ -102,10 +122,12 @@ impl PageState {
             return;
         }
         let mut inner = self.lock();
-        let revision = inner
-            .frame
-            .as_ref()
-            .map_or(1, |frame| frame.revision.saturating_add(1));
+        inner.revision = inner.revision.saturating_add(1);
+        let revision = inner.revision;
+        inner.paints += 1;
+        inner
+            .first_paint
+            .get_or_insert_with(std::time::Instant::now);
         inner.frame = Some(PageFrame {
             size,
             bgra: Arc::new(bgra.to_vec()),
@@ -113,19 +135,34 @@ impl PageState {
         });
     }
 
-    /// The current frame, if it is newer than the revision the caller already drew.
+    /// The newest frame, handed over rather than borrowed, if it is newer than the revision the
+    /// caller has already drawn.
+    ///
+    /// It is *taken*: the caller becomes the only holder, which is what lets an image view convert
+    /// in place instead of copying. A frame nobody draws is a frame lost, and that is the right
+    /// trade for a screen that draws every frame it is given — a page paints again.
     pub fn frame_since(&self, seen: u64) -> Option<PageFrame> {
-        let inner = self.lock();
-        inner
-            .frame
-            .as_ref()
-            .filter(|frame| frame.revision > seen)
-            .cloned()
+        let mut inner = self.lock();
+        if inner.revision <= seen {
+            return None;
+        }
+        inner.frame.take()
     }
 
     /// The size the browser is painting at, once it has painted at all.
     pub fn size(&self) -> Option<(u32, u32)> {
         self.lock().frame.as_ref().map(|frame| frame.size)
+    }
+
+    /// How many frames were painted, and over how long: the page's own rate, not the rate a
+    /// caller drew at.
+    pub fn paint_stats(&self) -> (u64, f64) {
+        let inner = self.lock();
+        let seconds = inner
+            .first_paint
+            .map(|first| first.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+        (inner.paints, seconds)
     }
 
     /// The load's own state: loading, HTTP status, error.
@@ -170,6 +207,19 @@ mod surface;
 #[cfg(feature = "cef")]
 pub use surface::{PageSurface, shutdown};
 
+/// Is this process one of Chromium's helpers, and if so what does it exit with?
+///
+/// Call this **first thing** in main, before argument parsing, logging or any window: Chromium's
+/// renderer, GPU and utility processes are this same binary re-executed with --type=..., and a
+/// helper that becomes a second copy of the application is the mistake D153 already paid for once.
+/// Nothing back means "carry on, you are the application".
+#[cfg(feature = "cef")]
+pub fn run_as_helper() -> Option<i32> {
+    let args = cef::args::Args::new();
+    let code = cef::execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
+    (code >= 0).then_some(code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,7 +238,7 @@ mod tests {
         let first = state.frame_since(0).expect("the first frame");
         assert_eq!(first.revision, 1);
         assert_eq!(first.size, (2, 1));
-        assert!(state.frame_since(1).is_none(), "a drawn frame is not new");
+        assert!(state.frame_since(0).is_none(), "a frame is handed out once");
 
         state.put_frame((2, 1), &bytes_for((2, 1)));
         let second = state.frame_since(1).expect("the second frame");
@@ -210,7 +260,7 @@ mod tests {
         // Two pixels: (b, g, r, a) = (1, 2, 3, 4) and (5, 6, 7, 8).
         state.put_frame((2, 1), &[1, 2, 3, 4, 5, 6, 7, 8]);
         let frame = state.frame_since(0).expect("a frame");
-        assert_eq!(frame.rgba(), vec![3, 2, 1, 255, 7, 6, 5, 255]);
+        assert_eq!(frame.into_rgba(), vec![3, 2, 1, 255, 7, 6, 5, 255]);
     }
 
     #[test]
@@ -244,17 +294,4 @@ mod tests {
             "a new load is not the old failure"
         );
     }
-}
-
-/// Is this process one of Chromium's helpers, and if so what does it exit with?
-///
-/// Call this **first thing** in main, before argument parsing, logging or any window: Chromium's
-/// renderer, GPU and utility processes are this same binary re-executed with --type=..., and a
-/// helper that becomes a second copy of the application is the mistake D153 already paid for once.
-/// Nothing back means "carry on, you are the application".
-#[cfg(feature = "cef")]
-pub fn run_as_helper() -> Option<i32> {
-    let args = cef::args::Args::new();
-    let code = cef::execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
-    (code >= 0).then_some(code)
 }

@@ -363,6 +363,11 @@ impl PageSurface {
         (width.max(0) as u32, height.max(0) as u32)
     }
 
+    /// How many frames the page painted, and over how long (the engine's rate).
+    pub fn paint_stats(&self) -> (u64, f64) {
+        self.state.paint_stats()
+    }
+
     /// What the page last said about itself.
     pub fn status(&self) -> PageStatus {
         self.state.status()
