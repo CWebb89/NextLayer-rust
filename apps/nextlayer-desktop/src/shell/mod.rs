@@ -200,6 +200,8 @@ pub struct Shell {
     object_list_scroll: gpui::ScrollHandle,
     /// The legend's row list, which scrolls when every line type does not fit the viewport.
     legend_scroll: gpui::ScrollHandle,
+    /// The Home screen's own scroll, which is the page rather than one list in it (D145).
+    home_scroll: gpui::ScrollHandle,
     /// Qt's `ObjectSettingsDialog` (D99): what the selected object prints differently from the
     /// plate. Held by the shell because it is a few fields over the document, not a model.
     object_settings: object_settings::ObjectSettingsState,
@@ -333,7 +335,7 @@ impl Shell {
         // goes on it exactly as one opened from the dialog does (D144).
         let mut recents = crate::recents::Recents::load();
         if let Some(path) = model {
-            recents.push(&path);
+            recents.record(&path);
             let _ = recents.save();
             viewport.update(cx, |viewport, cx| {
                 if let Err(message) = viewport.load_model(&path, cx) {
@@ -407,6 +409,7 @@ impl Shell {
             renaming: None,
             object_list_scroll: gpui::ScrollHandle::new(),
             legend_scroll: gpui::ScrollHandle::new(),
+            home_scroll: gpui::ScrollHandle::new(),
             object_settings: object_settings::ObjectSettingsState::default(),
             tooltip: crate::tooltip::Tooltip::new(),
             control: None,
@@ -748,7 +751,7 @@ impl Shell {
                 // A file that opened is a file "recently opened": the Home screen's list is the
                 // one place that fact is worth keeping, and it is written now rather than on exit,
                 // so a crash costs nothing (D144).
-                self.recents.push(&path);
+                self.recents.record(&path);
                 let _ = self.recents.save();
                 self.note_opened(&path, cx);
                 self.notice = Some(message);

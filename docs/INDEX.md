@@ -148,6 +148,7 @@ D141 | The legend's header is a picker, and two of Qt's thirteen views are real 
 D142 | The strip over the viewport is Qt's, control for control | 5479
 D143 | The machine catalogue, and the printer row's second button | 5518
 D144 | Home is a mode, and the plate the window remembers | 5537
+D145 | Home is Qt's page, section for section, and it says when a file was opened | 5565
 
 ## `docs/STATE.md`
 

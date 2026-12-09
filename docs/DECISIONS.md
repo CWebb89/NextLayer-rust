@@ -5561,3 +5561,35 @@ list unreadable after a crash mid-write. A missing file is an empty list, not an
   (`DeviceView.qml`), with an editable address. This application has no web engine and no printer
   host, so the chip is left out rather than drawn dead — the same rule the tool rail and D142's
   `add_box` follow.
+
+## D145 — Home is Qt's page, section for section, and it says when a file was opened
+
+The first Home pass was a stack of cards: no pitch, no rules, no machine block, no stamps. The
+owner's words: *"it looks nothing like nextlayer-qt's."* So the reference was opened and its Home
+captured — a click could not drive the Qt window from this machine, so the frame came from its own
+headless path with a copy of `main.qml` whose starting mode is `homeMode`:
+
+```fish
+sed 's|property string mode: .*|property string mode: root.homeMode|' \
+    src/qt/qml/main.qml > src/qt/qml/main-capture.qml      # deleted afterwards
+QT_QPA_PLATFORM=eglfs build/src/next-layer-qt/next-layer-qt \
+    --qml ../src/qt/qml/main-capture.qml --smoke --shot /tmp/qt-home-capture.png
+```
+
+**What the frame shows, and what this now draws**: the pitch (eyebrow in the accent, a 38 px
+headline, a paragraph, three promise chips); **Start** with its rule-headed cards, each an icon in
+its own well, a title, a subtitle and a chevron; **Recently opened** with `Clear all` and one row
+per file — the name, `model · /path`, and when; **This machine**, three rows and the count of what
+the library holds; and the version line. Qt's own wide two-column form is drawn only when it has
+hero artwork (`wide: width >= 1240 && root.heroSource !== ""`), which this application has not, so
+it draws Qt's *narrow* column, centred, at 720 px — the layout the reference itself falls back to.
+
+**Stamps are stored now.** `recents.txt` holds `path<TAB>unix-seconds`; an entry written by the
+previous build has no tab and simply shows no stamp. The stamp is **relative** ("just now",
+"3h ago") rather than Qt's absolute `2026-12-09 11:34`, because an absolute one needs the local
+time zone and this application has no time-zone source it can trust; a relative one is exact
+without one. That is the one visible difference on the page, and it is deliberate.
+
+**Photographed**: `/tmp/home-new.png` and `/tmp/home-stamps.png` — the pitch, both action cards, the
+recents rows with `just now` on the file opened this session, `This machine` resolved to `Voron 2.4
+350 / Voron 0.2 / 2.4 ABS`, and `4 printers · 6 processes · 35 filaments available`.

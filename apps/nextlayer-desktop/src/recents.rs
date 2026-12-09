@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The recently opened list on the Home screen (D144).
+//! The recently opened list on the Home screen (D144, D145).
 //!
-//! Qt's `HomeView` reads `root.recentFiles` and offers "Clear all" beside the heading
-//! (`HomeView.qml:161-183`): six rows, newest first, with the name, whether it is a project or a
-//! model, the path and when it was opened. This is that list's storage — **one path per line**, in
-//! the application's data directory, newest first, deduplicated by path.
+//! Qt's `HomeView` reads `root.recentFiles`: name, whether it is a project or a model, the path
+//! and **when** it was opened (`HomeView.qml:226-330`). This is that list's storage — one entry per
+//! line, `path<TAB>unix-seconds`, newest first, deduplicated by path, written the moment a file
+//! opens.
 //!
-//! One path per line rather than JSON: the contents are paths and nothing else, and a format that
-//! cannot fail to parse cannot leave the list unreadable after a crash mid-write. A line whose file
-//! is gone simply fails to open, which the open path already reports.
+//! One line per entry rather than JSON: the contents are a path and a number, and a format that
+//! cannot fail to parse cannot leave the list unreadable after a crash mid-write. A line written by
+//! an older build has no tab and simply carries no time.
 //!
-//! A list that lives only in memory empties itself every launch, which is not "recently opened" in
-//! any sense a person means, so it is written at the moment a file opens.
+//! The stamp is **relative** ("3h ago") rather than Qt's absolute "2026-12-09 11:34". An absolute
+//! stamp needs the local time zone, and this application has no time-zone source it can trust; a
+//! relative one is exact without one. The difference is recorded in D145.
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many entries the list keeps. Qt shows six and keeps the rest for the wider rail.
 pub const RECENT_LIMIT: usize = 8;
@@ -33,17 +35,50 @@ pub fn recents_path() -> PathBuf {
     data_dir().join("recent.txt")
 }
 
+/// One file that has been opened, and when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub path: PathBuf,
+    /// Seconds since the Unix epoch, or `None` for an entry written before times were kept.
+    pub at: Option<u64>,
+}
+
+impl Entry {
+    /// The name a Home row leads with: the file's own name.
+    pub fn name(&self) -> String {
+        self.path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.path.display().to_string())
+    }
+
+    /// Whether this is a saved project rather than a model, which is what the row's second column
+    /// says (`model · /path` against `project · /path`).
+    pub fn is_project(&self) -> bool {
+        nextlayer_hfw::project::is_container(&self.path)
+    }
+
+    /// `project` or `model`, Qt's own words.
+    pub fn kind(&self) -> &'static str {
+        if self.is_project() {
+            "project"
+        } else {
+            "model"
+        }
+    }
+}
+
 /// Paths recently opened, newest first.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recents {
-    paths: Vec<PathBuf>,
+    entries: Vec<Entry>,
 }
 
 impl Recents {
     /// Reads the list, or an empty one when the file is missing or unreadable.
     ///
-    /// A damaged list is not an error worth a dialog: it is a convenience, and the alternative is
-    /// an application that will not start because a cache file has a stray byte in it.
+    /// A missing list is not an error worth a dialog: it is a convenience, and an application that
+    /// will not start because a cache file is absent would be a worse one.
     pub fn load() -> Self {
         Self::from_file(&recents_path())
     }
@@ -54,36 +89,53 @@ impl Recents {
             return Self::default();
         };
         Self {
-            paths: body
+            entries: body
                 .lines()
                 .map(str::trim)
                 .filter(|line| !line.is_empty())
-                .map(PathBuf::from)
+                .map(|line| match line.split_once('\t') {
+                    Some((path, time)) => Entry {
+                        path: PathBuf::from(path),
+                        at: time.trim().parse::<u64>().ok(),
+                    },
+                    None => Entry {
+                        path: PathBuf::from(line),
+                        at: None,
+                    },
+                })
                 .take(RECENT_LIMIT)
                 .collect(),
         }
     }
 
-    /// Puts a path at the front, removes any earlier copy of it, and trims the tail.
-    pub fn push(&mut self, path: &Path) {
-        self.paths.retain(|existing| existing != path);
-        self.paths.insert(0, path.to_path_buf());
-        self.paths.truncate(RECENT_LIMIT);
+    /// Puts a path at the front, stamped now, removes any earlier copy of it, and trims the tail.
+    pub fn record(&mut self, path: &Path) {
+        self.push_entry(Entry {
+            path: path.to_path_buf(),
+            at: Some(now()),
+        });
+    }
+
+    /// The same, with the time given: what the tests use, so a stamp is checkable.
+    pub fn push_entry(&mut self, entry: Entry) {
+        self.entries.retain(|existing| existing.path != entry.path);
+        self.entries.insert(0, entry);
+        self.entries.truncate(RECENT_LIMIT);
     }
 
     /// Forgets everything, as "Clear all" does.
     pub fn clear(&mut self) {
-        self.paths.clear();
+        self.entries.clear();
     }
 
     /// The list, newest first.
-    pub fn paths(&self) -> &[PathBuf] {
-        &self.paths
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
     }
 
     /// True when nothing has been opened yet, which is what the empty state says.
     pub fn is_empty(&self) -> bool {
-        self.paths.is_empty()
+        self.entries.is_empty()
     }
 
     /// Writes the list, creating the directory if it is not there.
@@ -97,13 +149,42 @@ impl Recents {
             std::fs::create_dir_all(parent)?;
         }
         let mut body = self
-            .paths
+            .entries
             .iter()
-            .map(|path| path.display().to_string())
+            .map(|entry| match entry.at {
+                Some(at) => format!("{}\t{at}", entry.path.display()),
+                None => entry.path.display().to_string(),
+            })
             .collect::<Vec<_>>()
             .join("\n");
         body.push('\n');
         std::fs::write(path, body)
+    }
+}
+
+/// Seconds since the Unix epoch.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// `at` as a person reads it: "just now", "12m ago", "3h ago", "2d ago".
+///
+/// Absolute time is Qt's (`2026-12-09 11:34`); a relative stamp needs no time zone and cannot be
+/// wrong by the offset of one. A clock that went backwards is reported as "just now" rather than as
+/// a negative age.
+pub fn stamp(at: Option<u64>, now: u64) -> String {
+    let Some(at) = at else {
+        return String::new();
+    };
+    let seconds = now.saturating_sub(at);
+    match seconds {
+        0..=59 => "just now".to_string(),
+        60..=3_599 => format!("{}m ago", seconds / 60),
+        3_600..=86_399 => format!("{}h ago", seconds / 3_600),
+        _ => format!("{}d ago", seconds / 86_400),
     }
 }
 
@@ -113,28 +194,32 @@ mod tests {
 
     fn written() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "nextlayer-recent-{}-{}.json",
+            "nextlayer-recent-{}-{}.txt",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
                 .map(|time| time.as_nanos())
                 .unwrap_or(0)
         ))
     }
 
+    fn at(path: &str, when: u64) -> Entry {
+        Entry {
+            path: PathBuf::from(path),
+            at: Some(when),
+        }
+    }
+
     #[test]
     fn the_newest_file_is_first_and_an_old_entry_moves_up() {
         let mut recents = Recents::default();
-        recents.push(Path::new("/models/a.stl"));
-        recents.push(Path::new("/models/b.stl"));
-        recents.push(Path::new("/models/a.stl"));
+        recents.push_entry(at("/models/a.stl", 10));
+        recents.push_entry(at("/models/b.stl", 20));
+        recents.push_entry(at("/models/a.stl", 30));
         assert_eq!(
-            recents.paths(),
-            [
-                PathBuf::from("/models/a.stl"),
-                PathBuf::from("/models/b.stl")
-            ],
-            "opening a again must not leave two copies of it"
+            recents.entries(),
+            [at("/models/a.stl", 30), at("/models/b.stl", 20)],
+            "opening a again must not leave two copies of it, and it moves to the front"
         );
     }
 
@@ -142,32 +227,56 @@ mod tests {
     fn the_list_stops_at_its_limit() {
         let mut recents = Recents::default();
         for index in 0..(RECENT_LIMIT + 4) {
-            recents.push(Path::new(&format!("/models/{index}.stl")));
+            recents.push_entry(at(&format!("/models/{index}.stl"), index as u64));
         }
-        assert_eq!(recents.paths().len(), RECENT_LIMIT);
-        assert_eq!(recents.paths()[0], PathBuf::from("/models/11.stl"));
+        assert_eq!(recents.entries().len(), RECENT_LIMIT);
+        assert_eq!(recents.entries()[0].path, PathBuf::from("/models/11.stl"));
     }
 
     #[test]
-    fn a_saved_list_comes_back_and_a_damaged_one_is_empty() {
+    fn a_saved_list_comes_back_with_its_times_and_a_missing_one_is_empty() {
         let path = written();
         let mut recents = Recents::default();
-        recents.push(Path::new("/models/a.stl"));
-        recents.push(Path::new("/models/b.stl"));
+        recents.push_entry(at("/models/a.stl", 1_700_000_000));
+        recents.push_entry(Entry {
+            path: PathBuf::from("/models/old.stl"),
+            at: None,
+        });
         recents.save_to(&path).expect("the list is written");
-        assert_eq!(Recents::from_file(&path), recents);
+        assert_eq!(Recents::from_file(&path), recents, "times survive the file");
 
-        // A missing file is an empty list, not a failure: the application starts either way.
         let _ = std::fs::remove_file(&path);
         assert_eq!(Recents::from_file(&path), Recents::default());
     }
 
     #[test]
+    fn a_stamp_reads_as_an_age() {
+        let now = 1_700_000_000u64;
+        assert_eq!(stamp(Some(now - 5), now), "just now");
+        assert_eq!(stamp(Some(now - 12 * 60), now), "12m ago");
+        assert_eq!(stamp(Some(now - 3 * 3_600), now), "3h ago");
+        assert_eq!(stamp(Some(now - 2 * 86_400), now), "2d ago");
+        assert_eq!(
+            stamp(Some(now + 500), now),
+            "just now",
+            "a clock that went back"
+        );
+        assert_eq!(stamp(None, now), "", "an entry from before times were kept");
+    }
+
+    #[test]
+    fn a_row_says_whether_it_is_a_project_or_a_model() {
+        assert_eq!(at("/models/a.stl", 0).kind(), "model");
+        assert!(!at("/models/a.stl", 0).is_project());
+        assert_eq!(at("/models/a.stl", 0).name(), "a.stl");
+    }
+
+    #[test]
     fn clearing_forgets_everything() {
         let mut recents = Recents::default();
-        recents.push(Path::new("/models/a.stl"));
+        recents.push_entry(at("/models/a.stl", 1));
         recents.clear();
         assert!(recents.is_empty());
-        assert_eq!(recents.paths(), Vec::<PathBuf>::new());
+        assert_eq!(recents.entries(), []);
     }
 }
