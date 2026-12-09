@@ -229,8 +229,8 @@ This is the current application-parity list, most visible first. It is *not* an 
 | # | difference | where it is fixed |
 | --- | --- | --- |
 | 1 | ~~Settings row labels are the engine's keys, not the reference's titles.~~ **Fixed 2026-12-07** (HFW `c651608`, HR-1): the surface carries `label` and `full_label` per setting, read from the reference's own definition table, and the Layer height section now draws `First layer height`, `Layer height`, `Max`, `Min` — the reference's rows. Confirmed in `/tmp/labels.png`. | done |
-| 2 | No **Home / Preview / Device** in the header; Qt has four mode buttons, we have two. | stage 13 (`PARITY-PLAN.md`) |
-| 3 | The preset rows carry one button (a gear); Qt carries a **second icon** on the printer row (`grid_view`, “All machines”), which opens a machine catalogue this application has not got. | the catalogue surface |
+| 2 | ~~No **Home / Preview / Device** in the header.~~ **Partly fixed 2026-12-09** (D144): the header draws **Home / Model / Preview** and Home is a real screen with the recently-opened list (stored, `recent.txt`). **Device** is still absent — Qt's is an embedded Chromium view of the printer's front end and there is no web engine here. | Device: stage 12/13 (`PARITY-PLAN.md`) |
+| 3 | ~~The preset rows carry one button (a gear); Qt carries a **second icon** on the printer row.~~ **Fixed 2026-12-09** (D143): the printer row's `grid_view` opens the machine catalogue — a card of the store's own machines, the one in force ticked, its source directory named. | done |
 | 4 | The category strip **wraps to two lines** (`Surface … Adhesion` then `Multi-tool Output Advanced`); Qt fits one row and ends with a chevron. | `shell/sidebar.rs` |
 | 5 | The tool rail draws **3 tools in 2 groups with no dividers**; Qt draws 11 in 5 groups. | stage 9e |
 | 6 | ~~The plate toolbar carries 7 controls; Qt carries ~16.~~ **Fixed 2026-12-09** (D142): Qt's row was opened and measured — the bar now draws 15 of Qt's 16, in Qt's order with Qt's hints; the missing one is `add_box` (no primitive shapes or modifier volumes yet). | done |

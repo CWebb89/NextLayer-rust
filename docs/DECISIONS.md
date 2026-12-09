@@ -5514,3 +5514,50 @@ work the plan does not carry (HR-4/HR-5 and beyond), which is why the rail draws
 of four and stops. The printer row's second button in Qt (`grid_view`, "All machines") opens a
 machine catalogue; this application has no catalogue surface, so that button waits for it rather
 than duplicating the row's own list.
+
+## D143 — The machine catalogue, and the printer row's second button
+
+STATE's parity row 3 named it and never closed it: *"The preset rows carry one button (a gear);
+Qt carries a second icon per row."* Read from the reference, the second icon is on the **printer**
+row only — `grid_view`, hint "All machines (the catalogue and your own)"
+(`SettingsPanel.qml:356-372`) — and it does not open a second list beside the combo: it reopens
+the printer step of Qt's setup flow, which is a browsable catalogue of machines.
+
+So the button is real only when there is a catalogue to open. `shell/catalogue.rs` is that
+surface: a card over the window with Qt's anatomy — a title, the count, a scrolling list of the
+store's machines with the one in force ticked, and a footer naming the directory they came from.
+A press applies that machine through the same `choose_preset` the row's list uses, so there is one
+path to "this is the printer now". It opens from the new `grid_view` button on the printer row and
+from `catalogue open|close` on the channel.
+
+**Photographed**: `cmd catalogue open` on the Benchy — `Machines`, `4 machines`, `Voron 0.2`,
+`Voron 1.8`, `✓ Voron 2.4 350`, `Voron 2.4 350 (0.6 nozzle)`, `from
+~/.local/share/next-layer/presets/local/next-layer-custom`.
+
+## D144 — Home is a mode, and the plate the window remembers
+
+Qt's header carries four chips — `Home`, `Model`, `Preview`, `Device` — and this application drew
+two. The third is now drawn and works: `Home` is an overlay over the plate (`HomeView.qml`, `z: 8`),
+so leaving it is a mode change and nothing is rebuilt, and it carries Qt's own sections — a one-
+line pitch, **Start** with its action cards, **Recently opened** with a "Clear all" and an empty
+state that says `Nothing opened yet`.
+
+**Recently opened is stored**, not remembered in memory: `src/recents.rs` keeps eight paths, newest
+first, deduplicated, **one path per line** in `~/.local/share/nextlayer-rust/recent.txt`, written
+the moment a file opens and by the launch argument too. One path per line rather than JSON because
+the contents are paths and nothing else, and a format that cannot fail to parse cannot leave the
+list unreadable after a crash mid-write. A missing file is an empty list, not an error.
+
+**What is deliberately different, and why:**
+
+- **The window still starts on the plate, not on Home.** Qt lands on Home; changing that here would
+  put an overlay in front of the viewport for every existing test and every `nl-cockpit` capture
+  that begins with `--file`. It is a one-line change once the capture loop is taught to close it,
+  and it is recorded rather than smuggled in.
+- **Two Start cards, not three.** Qt has `New project`, `Open project` and `Open model`; this has
+  one `Open a model or project` because its open dialog takes both, and two cards that do the same
+  thing is a worse lie than one card that says what it does. `New project` clears the active plate.
+- **No `Device` chip.** Qt's Device tab is an embedded Chromium view of the printer's own front end
+  (`DeviceView.qml`), with an editable address. This application has no web engine and no printer
+  host, so the chip is left out rather than drawn dead — the same rule the tool rail and D142's
+  `add_box` follow.

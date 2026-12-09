@@ -146,6 +146,8 @@ D139 | A piece of plate furniture behind the camera ate every press in the viewp
 D140 | The face under the pointer is tinted before the press, and the sliders own their bands | 5394
 D141 | The legend's header is a picker, and two of Qt's thirteen views are real | 5439
 D142 | The strip over the viewport is Qt's, control for control | 5479
+D143 | The machine catalogue, and the printer row's second button | 5518
+D144 | Home is a mode, and the plate the window remembers | 5537
 
 ## `docs/STATE.md`
 

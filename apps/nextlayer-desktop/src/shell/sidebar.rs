@@ -117,6 +117,28 @@ impl Shell {
                                     .update(cx, |slice, cx| slice.open_menu_for(kind, anchor, cx));
                             })),
                     )
+                    // Qt's printer row carries a **second** button before the gear: grid_view,
+                    // hint "All machines (the catalogue and your own)" (SettingsPanel.qml:356-372),
+                    // and it opens the machine catalogue rather than the combo's short list (D143).
+                    // The other two rows have one button each, which is what Qt draws.
+                    .when(kind == PresetKind::Machine, |row| {
+                        row.child(
+                            div()
+                                .id("sidebar-machines")
+                                .w(px(Metrics::CONTROL_HEIGHT))
+                                .h(px(Metrics::CONTROL_HEIGHT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(Metrics::RADIUS_SMALL))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(palette.surface_container)))
+                                .child(icons::icon("grid_view", 18.0, palette.text_dim))
+                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.open_catalogue(cx);
+                                })),
+                        )
+                    })
                     .child(
                         // The gear beside a row opens the settings *behind that preset*: the
                         // Qt application's behaviour, and the reason a location is showing at

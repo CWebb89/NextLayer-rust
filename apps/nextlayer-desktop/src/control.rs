@@ -188,6 +188,10 @@ pub enum Command {
     PlaceOnBed,
     /// Shows or hides one line type in the preview legend, by its label.
     Legend(String),
+    /// The machine catalogue: Qt's second button on the printer row (D143).
+    Catalogue(String),
+    /// The Home screen (D144).
+    Home,
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
     ///
     /// Qt's header is a `ComboBox` of thirteen view types; these are the three this engine can
@@ -485,6 +489,12 @@ impl Command {
             "place-on-bed" => Command::PlaceOnBed,
             "legend" => Command::Legend(rest.trim().to_owned()),
             "legend-view" => Command::LegendView(need("legend-view")?),
+            "home" => Command::Home,
+            "catalogue" => Command::Catalogue(if rest.trim().is_empty() {
+                "open".to_owned()
+            } else {
+                rest.trim().to_lowercase()
+            }),
             // `roles` is the legend's state as data: a look that depends on which line types are
             // showing cannot be reproduced without it (D108).
             "roles" => Command::Roles,
@@ -565,6 +575,8 @@ impl Command {
             "roles                     every line type, and whether it is drawn",
             "legend ROLE               show or hide one line type in the preview legend",
             "legend-view feature|height|width   what the legend colours beads by",
+            "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",
+            "home                      the Home screen: start, recently opened",
             "layers A-B|all            the layer range the preview draws",
             "layer-mode                cycle RANGE / ALL / 1 LAYER",
             "layer N                   cut the model at layer N (1-based)",

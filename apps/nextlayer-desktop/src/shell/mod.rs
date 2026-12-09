@@ -10,9 +10,11 @@
 //! drawing of each region lives in the module named after it. The split mirrors
 //! the Qt application's `views/` and `components/` (WP-02).
 
+mod catalogue;
 mod close_guard;
 mod footer;
 mod header;
+mod home;
 mod menus;
 mod object_drawer;
 mod object_settings;
@@ -177,6 +179,11 @@ pub struct Shell {
     legend_collapsed: bool,
     /// Whether the legend's view picker is open: Qt's `ComboBox` list, under the header (D141).
     legend_view_open: bool,
+    /// Whether the machine catalogue is up (D143).
+    catalogue_open: bool,
+    /// Whether the Home screen is over the plate (D144), and the files it lists.
+    home_open: bool,
+    recents: crate::recents::Recents,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Which handle a press on the track is dragging: the cut, or the bottom of the range.
@@ -322,7 +329,12 @@ impl Shell {
         // placed on the bed it will actually be printed on: a Voron 0.2 is 120 mm and the
         // default document plate is 220, so the other order put the model off the plate
         // before anyone had a chance to slice it.
+        // The Home screen's list is loaded once, here, and a file opened by the launch argument
+        // goes on it exactly as one opened from the dialog does (D144).
+        let mut recents = crate::recents::Recents::load();
         if let Some(path) = model {
+            recents.push(&path);
+            let _ = recents.save();
             viewport.update(cx, |viewport, cx| {
                 if let Err(message) = viewport.load_model(&path, cx) {
                     // The viewport keeps the message for the status bar; the terminal
@@ -367,6 +379,9 @@ impl Shell {
             _panel_events: panel_events,
             legend_collapsed: false,
             legend_view_open: false,
+            catalogue_open: false,
+            home_open: false,
+            recents,
             layer_track: Default::default(),
             layer_drag: None,
             moves_track: Default::default(),
@@ -730,6 +745,11 @@ impl Shell {
                         .update(cx, |slice, cx| slice.adopt_print_setup(&setup, cx));
                     message = format!("{message} — {said}");
                 }
+                // A file that opened is a file "recently opened": the Home screen's list is the
+                // one place that fact is worth keeping, and it is written now rather than on exit,
+                // so a crash costs nothing (D144).
+                self.recents.push(&path);
+                let _ = self.recents.save();
                 self.note_opened(&path, cx);
                 self.notice = Some(message);
                 Ok(())
@@ -1490,6 +1510,8 @@ impl Render for Shell {
             .child(self.footer(cx))
             // Qt's object settings popup is a window-level layer: centred over the window, with
             // no dim behind it (`dim: false`). Below the questions, above the workspace (D99).
+            .child(self.machine_catalogue(cx))
+            .child(self.home_screen(cx))
             .child(self.object_settings_dialog(window, cx))
             .child(self.name_prompt_modal(cx))
             .child(self.preset_popup(cx))
@@ -2170,6 +2192,21 @@ impl Shell {
                     self.preview.read(cx).top_layer_z().unwrap_or(0.0)
                 )
             }
+            Command::Home => {
+                self.open_home(cx);
+                "ok home".to_owned()
+            }
+            Command::Catalogue(state) => match state.as_str() {
+                "open" => {
+                    self.open_catalogue(cx);
+                    "ok catalogue open".to_owned()
+                }
+                "close" | "shut" => {
+                    self.close_catalogue(cx);
+                    "ok catalogue shut".to_owned()
+                }
+                other => format!("catalogue takes open or close, not '{other}'"),
+            },
             Command::LegendView(name) => {
                 let Some(view) = LegendValue::from_id(&name) else {
                     return format!("error unknown view '{name}' (feature, height, width)");
@@ -2205,6 +2242,7 @@ impl Shell {
                 "ok preview".to_owned()
             }
             Command::Mode(preview) => {
+                self.home_open = false;
                 if self.preview.read(cx).toolpath().is_none() {
                     return "error nothing sliced yet".to_owned();
                 }
@@ -4063,6 +4101,79 @@ mod tests {
         });
         window.draw();
         assert!(window.read(|shell, _| shell.legend_view_open));
+    }
+
+    #[test]
+    fn the_machine_catalogue_opens_from_the_channel_and_shuts_again() {
+        // Qt's printer row carries a second button beside the gear — grid_view, "All machines"
+        // (SettingsPanel.qml:356-372) — and it opens the machine catalogue (D143). The channel
+        // drives the same card, so what the button does can be checked without a pointer.
+        let (_app, mut window) = open_shell();
+        let answer = window
+            .update(|shell, _window, cx| shell.execute(Command::Catalogue("open".to_owned()), cx));
+        assert_eq!(answer, "ok catalogue open");
+        window.draw();
+        assert!(window.read(|shell, _| shell.catalogue_is_open()));
+
+        let machines =
+            window.read(|shell, cx| shell.slice.read(cx).preset_names_for(PresetKind::Machine));
+        assert!(!machines.is_empty(), "the fixture bundle ships machines");
+
+        // Picking a machine is the same command the card's own row sends.
+        let chosen = machines.last().expect("a machine").clone();
+        let picked = window.update(|shell, _window, cx| {
+            shell.execute(
+                Command::Preset {
+                    kind: "machine".to_owned(),
+                    name: chosen.clone(),
+                },
+                cx,
+            )
+        });
+        assert!(picked.starts_with("ok"), "{picked}");
+        assert_eq!(
+            window.read(|shell, cx| shell
+                .slice
+                .read(cx)
+                .preset_name(PresetKind::Machine)
+                .to_owned()),
+            chosen
+        );
+
+        let shut = window
+            .update(|shell, _window, cx| shell.execute(Command::Catalogue("close".to_owned()), cx));
+        assert_eq!(shut, "ok catalogue shut");
+        assert!(!window.read(|shell, _| shell.catalogue_is_open()));
+
+        // And a word it does not know is refused by name rather than silently ignored.
+        let refused = window.update(|shell, _window, cx| {
+            shell.execute(Command::Catalogue("browse".to_owned()), cx)
+        });
+        assert!(refused.contains("not 'browse'"), "{refused}");
+    }
+
+    #[test]
+    fn the_home_screen_is_a_mode_and_playing_with_a_plate_leaves_it() {
+        // Qt's header has Home beside Model and Preview, and Home is an overlay over the plate
+        // (`HomeView.qml`, `z: 8`) rather than a screen the plate is rebuilt for (D144).
+        let (_app, mut window) = open_shell();
+        assert!(!window.read(|shell, _| shell.home_is_open()));
+        assert_eq!(
+            window.update(|shell, _window, cx| shell.execute(Command::Home, cx)),
+            "ok home"
+        );
+        window.draw();
+        assert!(window.read(|shell, _| shell.home_is_open()));
+
+        // Choosing a plate mode puts Home away, the way a mode chip does.
+        window.update(|shell, _window, cx| {
+            shell.execute(Command::Mode(false), cx);
+        });
+        window.draw();
+        assert!(
+            !window.read(|shell, _| shell.home_is_open()),
+            "Home stayed up over the model screen"
+        );
     }
 }
 

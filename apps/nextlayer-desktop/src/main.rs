@@ -22,6 +22,7 @@ mod name_prompt;
 mod picker;
 mod preset_card;
 mod preview;
+mod recents;
 mod settings_page;
 mod shell;
 mod slice_panel;

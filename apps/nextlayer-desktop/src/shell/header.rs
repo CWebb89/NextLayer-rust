@@ -177,63 +177,93 @@ fn mode_wants_switch(showing_preview: bool, target: bool) -> bool {
 }
 
 impl Shell {
-    /// `Model | Preview`: which of the two the viewport shows. The Qt header has four of these
-    /// (Home, Model, Preview, Device); the two this application has are the two that do
-    /// something, because a switch that does nothing is a lie about progress.
+    /// `Home | Model | Preview`: which screen the window shows (D144).
+    ///
+    /// Qt's header carries four chips — `Home`, `Model`, `Preview`, `Device` (`Header.qml`, and the
+    /// reference frame itself). This draws the three whose screens exist. `Device` is Qt's embedded
+    /// browser pointed at the printer's own front end (`DeviceView.qml`, Chromium): there is no web
+    /// engine in this application and no printer host to point one at, so the chip is not drawn
+    /// rather than drawn dead — the tool rail's rule, applied to the header.
     pub(super) fn mode_switch(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let has_preview = self.preview.read(cx).toolpath().is_some();
         let showing = self.preview.read(cx).show();
-        let mut group = div()
+        let home = self.home_open;
+        let chip = |id: &'static str, label: &'static str, active: bool, enabled: bool| {
+            div()
+                .id(id)
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .flex()
+                .items_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(palette.surface_container))
+                .border_1()
+                .border_color(rgb(if active {
+                    palette.primary
+                } else {
+                    palette.edge_strong
+                }))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if !enabled {
+                    palette.text_muted
+                } else if active {
+                    palette.text
+                } else {
+                    palette.text_dim
+                }))
+                .when(enabled, |button| button.cursor_pointer())
+                .child(label)
+        };
+        div()
             .flex()
             .flex_row()
             .items_center()
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .border_1()
-            .border_color(rgb(palette.edge));
-        for (id, label, active, target) in [
-            ("mode-model", "Model", has_preview && !showing, false),
-            ("mode-preview", "Preview", has_preview && showing, true),
-        ] {
-            group = group.child(
+            .gap(px(Metrics::SPACING))
+            // Home is always available: it is where a plate is chosen, not a mode of the plate.
+            .child(
                 div()
-                    .id(id)
-                    .h(px(Metrics::CONTROL_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .items_center()
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .bg(rgb(if active {
-                        palette.surface_high
-                    } else {
-                        palette.surface
+                    .id("mode-home")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.open_home(cx);
                     }))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if active {
-                        palette.text
-                    } else {
-                        palette.text_dim
+                    .child(chip("mode-home", "Home", home, true)),
+            )
+            .child(
+                div()
+                    .id("mode-model")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.close_home(cx);
+                        // A switch **sets** the mode; it does not toggle (D137).
+                        if mode_wants_switch(this.preview.read(cx).show(), false) {
+                            this.viewport
+                                .update(cx, |viewport, cx| viewport.toggle_preview(cx));
+                        }
+                        cx.notify();
                     }))
-                    .when(has_preview, |button| button.cursor_pointer())
-                    .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    .child(chip("mode-model", "Model", !home && !showing, true)),
+            )
+            .child(
+                div()
+                    .id("mode-preview")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         if this.preview.read(cx).toolpath().is_none() {
                             return;
                         }
-                        // A switch **sets** the mode; it does not toggle. The first version asked
-                        // "is the toolpath showing?" and only acted when it was, so pressing
-                        // Preview while the model was on screen did nothing at all -- and pressing
-                        // Model from Preview was the only way through. A real click found it; the
-                        // channel never could (D137).
-                        if mode_wants_switch(this.preview.read(cx).show(), target) {
+                        this.close_home(cx);
+                        if mode_wants_switch(this.preview.read(cx).show(), true) {
                             this.viewport
                                 .update(cx, |viewport, cx| viewport.toggle_preview(cx));
-                            cx.notify();
                         }
-                    })),
-            );
-        }
-        group
+                        cx.notify();
+                    }))
+                    .child(chip(
+                        "mode-preview",
+                        "Preview",
+                        !home && has_preview && showing,
+                        has_preview,
+                    )),
+            )
     }
 }
 

@@ -546,6 +546,17 @@ impl SlicePanel {
         }
     }
 
+    /// Where the presets came from, for a catalogue that names its own source.
+    ///
+    /// `None` when the library could not be read at all: a catalogue with no rows has to say
+    /// that it has no rows rather than show an empty box.
+    pub fn library_source(&self) -> Option<String> {
+        self.library
+            .as_ref()
+            .ok()
+            .map(|library| library.root().display().to_string())
+    }
+
     /// The name in force for one row.
     pub fn preset_name(&self, kind: PresetKind) -> &str {
         match kind {
