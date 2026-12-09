@@ -691,6 +691,44 @@ widths are uniform and loop spacing equals the width, the plan tiles and the pic
 the renderer's problem (joins, layer steps, colour); if beads are thinner than their
 spacing, the profile is asking for a sparse fill.
 
+For one layer's grouping into paths — whether a break in a drawn wall is the plan's or the
+renderer's — use the contiguity dump, which also prints the widest path bead by bead:
+
+```fish
+NEXTLAYER_CABIN_MODEL=~/downloads/3DBenchy.stl NEXTLAYER_CABIN_LAYER=160 \
+  cargo test -p nextlayer-hfw --test path_contiguity -- --ignored --nocapture
+```
+
+`gaps-in-path 0` means every bead of a path starts where the last ended, so the plan is
+contiguous and nothing is being dropped. Measured on layer 160: outer wall 44 beads in 1
+path, inner wall 50 in 4, gap fill 92 in 28.
+
+### The same plan, drawn by OrcaSlicer
+
+The reference application is the second opinion, and it will draw this engine's own file —
+which is the cleanest way to separate the plan from the renderer:
+
+```fish
+orca-slicer /tmp/nb2.gcode     # opens straight into Preview
+```
+
+Pointer input works on this machine (`/dev/uinput` carries an ACL for the logged-in user,
+so `nohup ydotoold &` is enough; no root and no group change). Three things cost a session to
+learn:
+
+- **Absolute coordinates are half the screen.** `ydotool mousemove --absolute -x 806 -y 50` puts
+  the pointer at screen `1612, 100`; check with `hyprctl cursorpos` rather than trusting the sum.
+- **`ydotool click 0x00` is not a click** — it selects the left button and does nothing else.
+  A click is `0xC0`; a drag is `0x40` (down), a run of `ydotool mousemove -x -5 -y -2`, then
+  `0x80` (up).
+- **The canvas needs one click before it takes the wheel**, and the wheel's sign is not reliable,
+  so capture between steps. Zoom is `ydotool mousemove --wheel -x 0 -y 1`; over Orca's
+  right-hand slider the wheel scrubs layers instead.
+
+Focus the workspace with `hyprctl dispatch 'hl.dsp.focus({workspace=8})'` first and restore it
+afterwards — the owner works on workspace 1, and a capture of the wrong workspace photographs
+their terminal.
+
 ## Speckles on the toolpath
 
 The preview is 4x multisampled and beads overlap their joints by a micrometre. If

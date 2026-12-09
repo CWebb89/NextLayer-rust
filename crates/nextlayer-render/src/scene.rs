@@ -22,33 +22,29 @@ pub const TEST_CUBE_MM: f32 = 30.0;
 pub const AXIS_LENGTH_MM: f32 = 60.0;
 
 /// The smallest overlap a bead keeps, in millimetres: a hair of vertical slack so two sections
-/// that are meant to touch cannot open a sub-micron seam through rounding.
+/// that are meant to touch cannot open a sub-micron seam through rounding. One micron is above the
+/// depth buffer's resolution at preview range (0.24 µm), so the hair cannot z-fight either.
 const BEAD_CAP_MIN_MM: f32 = 0.001;
 
 /// How many layers tall a bead's section is drawn, as a fraction of its layer (D106, D132).
 ///
-/// The reference draws one box per move, exactly one layer tall, and consecutive layers touch face
-/// to face. Two per cent of a layer of overlap keeps those faces from being *coplanar*, which is
-/// not a look but a depth-buffer defect: two faces at the same depth z-fight wherever the buffer
-/// cannot separate them. 4 µm of shared material settles it and moves no silhouette.
-pub const BEAD_BULGE: f32 = 1.02;
+/// Exactly one layer, as the reference draws it: consecutive boxes touch face to face and stack
+/// into a wall with no gap and no overlap. The overlap used to be 6 % and then 2 %, to close a
+/// groove that only existed because the section tapered; a box cannot leave that groove, and any
+/// overlap at all makes two *exposed* faces coplanar over a sliver — which z-fights into a dotted
+/// line along every layer seam (D132).
+pub const BEAD_BULGE: f32 = 1.0;
 
-/// How much wider than its extruded width a bead is drawn, as a fraction of that width, each
-/// side (D105).
+/// How much wider than its extruded width a bead is drawn, as a fraction of that width, each side
+/// (D105, D132).
 ///
-/// Every bead tiles exactly with its neighbour — measured on the Benchy's top surface, the
-/// perpendicular gap between adjacent beads of one role is `-0.000` mm — so with a domed
-/// cross-section two neighbours meet along a *line* at the base plane and curve away above it.
-/// That line is where the valley bottoms out, and if the two bases only touch, the valley is
-/// open to the layer below for a whole layer's height: you look down into a perimeter loop of the
-/// previous layer and see its colour, which reads as bars of the wrong role across a filled top
-/// (D104's open question, answered).
-///
-/// One per cent of the width each side — 4 µm on a 0.4 mm bead — closes the valley floor without
-/// moving the silhouette. Two beads then overlap by 8 µm, which is smaller than the depth buffer
-/// can resolve at preview range, so the shared surface does not z-fight; and where it does, the
-/// two surfaces are the same colour.
-pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
+/// **Zero**, and that is the reference's choice too: every bead tiles exactly with its neighbour —
+/// measured on the Benchy's top surface, the perpendicular gap between adjacent beads of one role
+/// is `-0.000` mm — and a box is full width down to its foot, so two neighbours meet along a
+/// full-height face. There is no valley to seal, which is what this fraction was for while the
+/// section was domed. Widening the bead instead put two *exposed* top faces in one plane over an
+/// 8 µm strip, and that strip z-fights into a dotted line along every bead of a filled top.
+pub const BEAD_OVERLAP_FRACTION: f32 = 0.0;
 
 /// How sharp a turn a chain will mitre through: the cosine of the largest angle allowed between two
 /// consecutive beads (D107). Below this the plan has doubled back, and a mitre would stand the
@@ -68,6 +64,25 @@ pub const BEAD_CORNERS: usize = 4;
 /// meant to coincide always do, coarse enough that float noise in a G-code coordinate cannot split
 /// a chain in two.
 pub const JOIN_MM: f32 = 0.01;
+
+/// How far one chain may **step over** to reach its next bead, in millimetres (D133).
+///
+/// Two things need it. The seam's reversal bead is dropped (`FOLD_SKIP_FRACTION`), and the material
+/// either side of it is 0.02–0.05 mm apart rather than touching; and the plan itself leaves a
+/// hairline between two beads of one path in places. A chain that refused every step at all split a
+/// wall at its seam once a layer, and a split chain draws a flat lid at each end — which, on a seam
+/// that is aligned, is a row of teeth standing out of a corner.
+///
+/// Half a bead's width: long enough to span a dropped reversal, short enough that two beads the plan
+/// really did separate stay separate.
+pub const BRIDGE_MM: f32 = 0.2;
+
+/// How short a bead has to be, as a fraction of its own width, for a fold through it to be the plan
+/// doubling back rather than a stroke turning around (D133).
+///
+/// The Benchy's seam reversals are 0.02–0.05 mm on a 0.4 mm bead; a fill stroke doubling back at the
+/// end of a line is a bead or more. Below this the bead is dropped and the chain steps over it.
+pub const FOLD_SKIP_FRACTION: f32 = 0.5;
 
 /// The direction a bead runs in, in the plate plane, or `None` for a degenerate one.
 fn direction(bead: &ToolpathMove) -> Option<Vec3> {
@@ -712,19 +727,18 @@ impl Scene {
         for bead in beads {
             // A bead with no direction has no section to sweep: it would be a disc lying on the
             // plate, which is the black speck this used to draw.
-            let Some(along) = direction(bead) else {
-                continue;
-            };
-            // Nor does a bead shorter than a quarter of its own width. It is not material: it is
-            // the plan doubling back on itself, and it happens twice a layer at the Benchy's seam
-            // (HFW `docs/BUGS.md`, "A perimeter can reverse direction at the seam"). Swept, such a
-            // bead is a disc standing across the wall — one per layer, aligned, so a reader sees a
-            // row of teeth up the hull. The length is measured against the width so it scales with
-            // the profile, and nothing visible is lost: at 0.2 mm the path is only a hair out.
-            if (bead.end - bead.start).length() < 0.25 * bead.max_width_mm() {
+            if direction(bead).is_none() {
                 continue;
             }
-            let _ = along;
+            // A bead is **not** dropped for being short — only for being a fold, below. It used to
+            // be: anything under a quarter of its width was skipped, which on a 0.4 mm bead is
+            // anything under 0.1 mm, and that is 27 of the 186 outer-wall beads of one Benchy layer.
+            // Those are real corner material: the plan rounds a bend with one or two 0.05–0.1 mm
+            // chords (OrcaSlicer's own G-code has 18 of them on the same layer). Skipping one left a
+            // hole straight through the wall and, because a chain could not step over it, a flat lid
+            // on either side — one pair per layer, aligned with the seam's corner, which is the row
+            // of teeth up the cabin's corners the owner photographed (D133).
+            let mut skip = false;
             let continues = chain.last().is_some_and(|previous: &&ToolpathMove| {
                 // The plan says where a path starts and stops. Joining across that boundary
                 // mitres two different loops through a point they happen to share, which on a
@@ -738,19 +752,35 @@ impl Scene {
                 if previous.path != bead.path {
                     return false;
                 }
-                if previous.end.distance(bead.start) >= JOIN_MM {
+                // A hairline is a step, not a break: see `BRIDGE_MM`.
+                if previous.end.distance(bead.start) >= BRIDGE_MM {
                     return false;
                 }
-                // A fold is not a joint. Where the plan doubles back on itself — which it does at
-                // the seam, twice a layer on the Benchy — the bisector of the two directions is
-                // perpendicular to both, so mitring there turns a 0.2 mm reversal into a tooth
-                // standing out of the wall. Two separate tubes cap the fold with flat ends and
-                // leave it inside the material.
                 let (Some(before), Some(after)) = (direction(previous), direction(bead)) else {
                     return false;
                 };
-                before.dot(after) > FOLD_COS
+                // A fold is not a joint. Where the plan doubles back on itself — which it does at
+                // the seam, twice a layer on the Benchy — the bisector of the two directions is
+                // perpendicular to both, so mitring there turns the reversal into a tooth standing
+                // out of the wall. A reversal *stroke* (a fill line turning back at the end of a
+                // line) ends the chain and gets its flat lid. A reversal bead shorter than
+                // `FOLD_SKIP_FRACTION` of its width is not material at all: it is dropped and the
+                // chain steps over it, so the two real beads either side stay one tube.
+                if before.dot(after) <= FOLD_COS {
+                    if (bead.end - bead.start).length() <= FOLD_SKIP_FRACTION * bead.max_width_mm()
+                    {
+                        skip = true;
+                    }
+                    return false;
+                }
+                true
             });
+            if skip {
+                if diag {
+                    stats[5] += 1;
+                }
+                continue;
+            }
             if diag {
                 if continues {
                     stats[0] += 1;
@@ -761,7 +791,7 @@ impl Scene {
                         2
                     } else if previous.path != bead.path {
                         3
-                    } else if previous.end.distance(bead.start) >= JOIN_MM {
+                    } else if previous.end.distance(bead.start) >= BRIDGE_MM {
                         4
                     } else {
                         5
@@ -838,8 +868,10 @@ impl Scene {
         let color = role_color(first.role);
         let count = beads.len();
         // A path is closed when its own last end meets its own first start; the plan has already
-        // said which paths are loops, so this is a check rather than a guess.
-        let closed = count > 2 && beads[0].start.distance(beads[count - 1].end) < JOIN_MM;
+        // said which paths are loops, so this is a check rather than a guess. The tolerance is the
+        // bridge's, not the joint's: HFW closes a perimeter with its last bead's end 0.02–0.05 mm
+        // from its first bead's start, and calling that open drew two lids at the seam (D133).
+        let closed = count > 2 && beads[0].start.distance(beads[count - 1].end) < BRIDGE_MM;
 
         // One ring per vertex: the two ends, plus the joint between each pair of beads.
         let mut rings: Vec<Vec<Corner>> = Vec::with_capacity(count + 1);
@@ -2130,9 +2162,10 @@ mod tests {
 
     #[test]
     fn a_beads_section_is_one_layer_tall_and_lands_on_the_layer_below() {
-        // The reason the preview is opaque, and the fix for a wall that looked like it floated on
-        // nothing (D106, D132): the section is a hair taller than its layer, so the layer above and
-        // the layer below both interpenetrate it rather than meeting it along a plane.
+        // The reason the preview is opaque (D106, D132): the section is exactly its layer tall,
+        // plus a micron of slack, so a stack of them has no gap to see through and no overlap to
+        // z-fight. The bulge it used to carry was there to close a groove a *tapered* section left;
+        // a box leaves none.
         let mut scene = Scene::default();
         let toolpath = Toolpath {
             layers: vec![ToolpathLayer {
@@ -2168,8 +2201,13 @@ mod tests {
             "the foot must clear the layer bottom by the same hair: {low}"
         );
         assert!(
-            high > 0.4 && low < 0.2,
-            "the section must be taller than its layer: {low}..{high}"
+            low <= 0.2 + 1e-4 && high >= 0.4 - 1e-4,
+            "the section must span its whole layer, or two layers leave a gap: {low}..{high}"
+        );
+        assert!(
+            ((high - low) - (0.2 + BEAD_CAP_MIN_MM)).abs() < 1e-5,
+            "the section is one layer tall plus the micron of slack: {}",
+            high - low
         );
         // The normals are radial, so the box shades as a tube: the crest corners tilt outward
         // rather than facing straight up, and the side corners tilt up rather than facing sideways.
@@ -2274,6 +2312,106 @@ mod tests {
             scene.mesh.len(),
             2 * BEAD_VERTICES + 4 * LID_VERTICES,
             "two beads"
+        );
+    }
+
+    #[test]
+    fn a_short_corner_chord_is_drawn_rather_than_left_as_a_hole() {
+        // D133. The plan rounds a bend with one or two chords 0.05–0.1 mm long — one Benchy layer
+        // has 27 of them on its outer wall, and OrcaSlicer's own G-code 18 — and this renderer used
+        // to skip anything under a quarter of the bead's width. Each skip left a hole through the
+        // wall with a flat lid either side, one pair per layer at the aligned seam's corner: the row
+        // of teeth up the cabin the owner photographed.
+        //
+        // The measurement: three beads, the middle one a 0.05 mm chord through a 90° bend, drawn as
+        // **one** chain — 4 rings, no lid — so the wall's surface runs through the corner.
+        let bend = |start: Vec3, end: Vec3| ToolpathMove {
+            start,
+            end,
+            width_start_mm: 0.4,
+            width_end_mm: 0.4,
+            role: ToolpathRole::OuterWall,
+            layer: 0,
+            path: 0,
+        };
+        let toolpath = toolpath_of(vec![
+            bend(Vec3::new(0.0, 0.0, 0.2), Vec3::new(5.0, 0.0, 0.2)),
+            bend(Vec3::new(5.0, 0.0, 0.2), Vec3::new(5.05, 0.05, 0.2)),
+            bend(Vec3::new(5.05, 0.05, 0.2), Vec3::new(5.05, 5.0, 0.2)),
+        ]);
+        let mut scene = Scene::default();
+        scene.push_toolpath(&toolpath, 1);
+        assert_eq!(
+            scene.mesh.len(),
+            3 * BEAD_VERTICES + 2 * LID_VERTICES,
+            "three beads swept as one chain — one lid at each end of it, and none between them, \
+             so the corner is material rather than a cap"
+        );
+    }
+
+    #[test]
+    fn the_seams_own_reversal_is_stepped_over_instead_of_capping_the_wall() {
+        // D133. HFW closes a perimeter by sending the bead back along itself for 0.02–0.05 mm at the
+        // seam (HFW `docs/BUGS.md`, "A perimeter can reverse direction at the seam"). Swept, that
+        // reversal is a tooth standing out of the wall; capped, the two ends either side of it are
+        // two flat lids 0.02 mm apart. So it is dropped and the chain steps over it.
+        let bead = |start: Vec3, end: Vec3| ToolpathMove {
+            start,
+            end,
+            width_start_mm: 0.4,
+            width_end_mm: 0.4,
+            role: ToolpathRole::OuterWall,
+            layer: 0,
+            path: 0,
+        };
+        let toolpath = toolpath_of(vec![
+            bead(Vec3::new(0.0, 0.0, 0.2), Vec3::new(5.0, 0.0, 0.2)),
+            // the reversal: 0.03 mm back along the wall
+            bead(Vec3::new(5.0, 0.0, 0.2), Vec3::new(4.97, 0.0, 0.2)),
+            // and on again, 0.03 mm from where the reversal ended
+            bead(Vec3::new(4.97, 0.0, 0.2), Vec3::new(9.0, 0.0, 0.2)),
+        ]);
+        let mut scene = Scene::default();
+        scene.push_toolpath(&toolpath, 1);
+        assert_eq!(
+            scene.mesh.len(),
+            2 * BEAD_VERTICES + 2 * LID_VERTICES,
+            "the reversal is dropped and the two real beads are one chain: one lid at each end of \
+             it, and none across the seam"
+        );
+        // And the tube spans the whole wall, including the 0.03 mm the reversal covered.
+        let xs: Vec<f32> = scene.mesh.iter().map(|v| v.position[0]).collect();
+        let high = xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (high - 9.0).abs() < 1e-4,
+            "the chain must reach the far bead's end, not stop at the seam: {high}"
+        );
+    }
+
+    #[test]
+    fn a_real_reversal_breaks_the_chain_so_a_fill_stroke_can_turn_around() {
+        // A fill line that turns back on itself is a bead or more long, and it is material: the chain
+        // ends, each stroke gets its own lid, and the two strokes are separate tubes (D133). This is
+        // the case the seam rule must not swallow.
+        let bead = |start: Vec3, end: Vec3| ToolpathMove {
+            start,
+            end,
+            width_start_mm: 0.4,
+            width_end_mm: 0.4,
+            role: ToolpathRole::Sparse,
+            layer: 0,
+            path: 0,
+        };
+        let toolpath = toolpath_of(vec![
+            bead(Vec3::new(0.0, 0.0, 0.2), Vec3::new(10.0, 0.0, 0.2)),
+            bead(Vec3::new(10.0, 0.0, 0.2), Vec3::new(0.0, 0.5, 0.2)),
+        ]);
+        let mut scene = Scene::default();
+        scene.push_toolpath(&toolpath, 1);
+        assert_eq!(
+            scene.mesh.len(),
+            2 * BEAD_VERTICES + 4 * LID_VERTICES,
+            "two strokes at a real reversal are two chains, so two lids each"
         );
     }
 

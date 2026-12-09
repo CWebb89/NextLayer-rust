@@ -41,6 +41,48 @@ tests, a window that slices a Benchy and draws its toolpath. What was messy was 
 it, not the code — and one piece of that record was not merely messy: `docs/DECISIONS.md` had lost
 71 of its entries to a truncated write in `fbd42b0`, and they are restored (D130).
 
+## The comparison that settled it, 2026-12-09
+
+The owner's standing bar is *"as buttery as Orca"*, and there are **two different questions**
+behind it. Both are answered with Orca, and they are not the same measurement:
+
+1. **"Is the plan good?"** Give Orca *this engine's own* file. `orca-slicer /tmp/nb2.gcode` opens
+   straight into Preview, and it draws that plan as smooth shells — rounded bows, continuous
+   ribbons, no teeth. That is what proved the "planks and flat lids" were the renderer's
+   (`push_chains` dropped every bead under a quarter of its width and capped the hole; fixed,
+   D133) and **not** the engine's.
+2. **"How should it look?"** Let Orca slice it *itself*: `orca-slicer ~/downloads/3DBenchy.stl`,
+   then Slice plate. Drifting between the two is a mistake that cost a session: the first
+   comparison says the plan is fine, the second says where it is not, and only the second is a
+   reference for appearance.
+
+Pointer input is available on this machine now: `/dev/uinput` already carries an ACL for the
+logged-in user, so `nohup ydotoold &` is the whole setup — no root, no group change. With it
+Orca's camera zooms and orbits, and a reference view can be chosen instead of borrowed from a
+staged screenshot. The recipe is in `docs/DEVELOPMENT.md`, "The same plan, drawn by OrcaSlicer".
+
+At the zoom the reference frames use, the two are now close: our shell reads as one solid shell —
+the hull, the cabin and the top surfaces all hold together, no teeth and no flat lids — where it
+used to read as planks. What still differs is **shading, not geometry**: five times closer, our
+walls show a ripple per layer that Orca's wear softer, because our beads carry radial normals and
+Orca's carry something gentler. That is the next look item, and it is ours.
+
+What is still the plan's own is written down as **HR-2** and **HR-3** in
+`docs/HFW-REQUESTS.md`:
+
+- **HR-2**: five 0.300 mm beads on layer 160's outer wall that step the wall sideways by one line
+  width instead of travelling (~`(-7.718,-3.313) -> (-7.418,-3.324)`), and a corner chord budget
+  of 3–5 chords where the reference uses 2.
+- **HR-3**, the one a reader sees first: a fill bead's centre line lands **on** a perimeter's —
+  layer 33, 0.000 mm apart, clearance `-0.400` mm, 56 of 60 fill beads overlapping a wall bead by
+  more than 0.05 mm; layer 120's top surface is 7.1 % over the wall band by area. libslic3r
+  overlaps the fill into the perimeter deliberately, but by 15 % of a width (0.06 mm), so its
+  preview shows the fill bounded by a continuous inner-wall ring instead of the fill's colour
+  reaching the outer wall.
+
+**Do not change the engine on the strength of the look alone** — re-run the commands in the two
+entries and say which of them the difference is.
+
 ## Run it, gate it, look at it
 
 ```fish
@@ -104,8 +146,11 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
   click selection, move gizmo with snapping, body drag, numeric transform cards, undo/redo,
   object drawer with visibility and rename, per-object settings and layer bands, multi-plate,
   arrange, orient, bed-boundary warnings.
-- **Preview**: role-coloured beads drawn as real extrusions, the Feature type card, the layer
-  slider, the moves slider, the G-code window, zoom on the control channel.
+- **Preview**: role-coloured beads drawn as real extrusions — a box per bead one layer tall with
+  normals radial from its centre line, which is exactly how the reference draws them, so a wall reads
+  as stacked rounded ribbons rather than as planks (D132); every bead is drawn however short, so a
+  corner is corner material and not a hole with a cap either side (D133) — the Feature type card, the
+  layer slider, the moves slider, the G-code window, zoom on the control channel.
 - **Settings**: 383 of HFW's settings in Qt's pages, `− value unit +` cells, per-row revert,
   overrides that reach the G-code.
 - **Files**: project save/open (HFW 3MF, manifest v3, plate beds and print setup), G-code
@@ -165,11 +210,10 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `4d049a0`, and the app pins `cec8ff0` — the same engine, because the only
-commit after it is documentation (HFW's `docs/BUGS.md` B-5). **The table below is measured at
-`cec8ff0`**, so the "at the pin it reads something else" note is gone: the gap it described (cone
-3351.4, the island-in-hole corpus job +10.3 %) came from measuring a working tree ahead of the pin, and
-those commits are the pin now.
+`~/dev/HFW` is clean at `084874f`, which is the pin and the remote's master. **The table below is
+measured at that revision**, so there is no "at the pin it reads something else" note any more: the gap
+it once described (cone 3351.4, the island-in-hole corpus job +10.3 %) came from measuring a working
+tree ahead of the pin, and those commits are the pin now.
 
 ## Where the engine stands against libslic3r, re-measured per change
 
@@ -219,6 +263,15 @@ against the local crates (`cargo --config` patches) and a build against the pin 
 G-code for the Benchy — 240 layers, `filament used = 3854.0 mm (10.20 g, 9270 mm3)` — so the two
 are the same engine, not merely the same revision string.
 
+**Gap fill had an unprintable bead in it, and that is closed.** The gap pass measures the gap at every
+sample and the writer takes the width per point, but the lane count is cut from the piece's mean, so a
+local pinch left a single bead at that width: on the Benchy this engine emitted gap-fill beads **1.15 mm**
+wide, which is 2.9 line widths, against PrusaSlicer's widest 0.68 and OrcaSlicer's 0.65. Each point
+width is now clamped to `w_max` and a test holds it; no panel row moved by more than 0.1 %. **What is
+still open is which strips count as a gap**: the Benchy's thin class is 502.6 mm³ against 565.0 and
+632.4, taper_wall's is 19.0 against 59.3 and 65.2, and the torus's is 19.1 against 4.5 and 7.0 — two
+errors in opposite directions that one number cannot tune. HFW's `docs/BUGS.md` B-6 has the tables.
+
 **The one short layer of a boxy part is an internal bridge, and it stays short for now.** On the cube
 z = 19.20 is the only layer outside 1.6 % of the reference mean (77.86 against 106.22), and it is the
 one layer of that shape this engine prints as an internal bridge. Both references squash an internal
@@ -257,7 +310,7 @@ OrcaSlicer 2.5 stores its presets in a binary `ZCRO` format the script could not
 then printed `reference spread 0.0%` — one reference compared with itself. Anything read from that
 history is one-sided.
 
-**By class on the Benchy**: wall **−0.3 %**, skin **+6.4 %**, sparse **−8.8 %**, thin **−15.1 %**. Wall
+**By class on the Benchy**: wall **−0.3 %**, skin **+6.5 %**, sparse **−8.8 %**, thin **−16.0 %**. Wall
 was −3.2 % before HFW `6754b07`; the missing hatch rim was 20.9 % of the wall class on the
 `island-in-hole` job and 173.3 mm3 of the Benchy's 186.4 mm3 gain. The old 13.8 % "wall disagreement"
 was itself an instrument fault: PrusaSlicer runs Arachne and OrcaSlicer classic, and under Arachne a

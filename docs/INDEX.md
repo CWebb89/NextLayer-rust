@@ -135,21 +135,25 @@ D128 | Before a defect, check the settings are equal; three "defects" this sessi
 D129 | a command-line save ends the process, and reports whether it worked | 4906
 D130 | A diagnostic becomes a gate when its question has a number with a right answer | 4922
 D131 | WIDTH:` names the bead's width, and the deposited section is not a rectangle | 4969
+D132 | The bead's roundness is in its normals, not its section | 5020
+D133 | A short bead is a corner, not a speck: the walls were being punched and capped | 5088
+D134 | The oracle for "is the render good?" is Orca opened on our own file | 5155
 
 ## `docs/STATE.md`
 
 STATE:20 | Two layers, and why "it is not as good as X" means two different things
-STATE:44 | Run it, gate it, look at it
-STATE:88 | What works — verified by a measurement or a capture
-STATE:114 | What is broken — the list that has to empty before new features
-STATE:147 | Measured against the Qt reference frame, 2026-12-06
-STATE:174 | Where the engine stands against libslic3r, re-measured per change
-STATE:284 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
-STATE:348 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:392 | The plan, in order — and printing is not on it yet
-STATE:492 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:498 | Rules for the next session, to stop the churn
-STATE:508 | How this file was made, and what it replaced
+STATE:44 | The comparison that settled it, 2026-12-09
+STATE:86 | Run it, gate it, look at it
+STATE:130 | What works — verified by a measurement or a capture
+STATE:159 | What is broken — the list that has to empty before new features
+STATE:192 | Measured against the Qt reference frame, 2026-12-06
+STATE:218 | Where the engine stands against libslic3r, re-measured per change
+STATE:337 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+STATE:401 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:445 | The plan, in order — and printing is not on it yet
+STATE:545 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:551 | Rules for the next session, to stop the churn
+STATE:561 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
@@ -191,21 +195,21 @@ DEVELOPMENT:564 | Manual verification (what "it works" looks like)
 DEVELOPMENT:633 | Machine-specific traps
 DEVELOPMENT:659 | Capturing for review
 DEVELOPMENT:680 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:694 | Speckles on the toolpath
-DEVELOPMENT:701 | Saving fails with "No such file or directory"
-DEVELOPMENT:708 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:715 | Troubleshooting
-DEVELOPMENT:725 | Known state
-DEVELOPMENT:741 | The plate's artwork (a bed picture)
-DEVELOPMENT:764 | Stepping a number
-DEVELOPMENT:779 | Reading one setting without a pointer
-DEVELOPMENT:797 | Auto-orienting a part
-DEVELOPMENT:813 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:842 | The buttons on the bed
-DEVELOPMENT:866 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:896 | The keyboard, and the list of it
-DEVELOPMENT:917 | Selecting more than one object
-DEVELOPMENT:936 | Opening a menu without a pointer
+DEVELOPMENT:732 | Speckles on the toolpath
+DEVELOPMENT:739 | Saving fails with "No such file or directory"
+DEVELOPMENT:746 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:753 | Troubleshooting
+DEVELOPMENT:763 | Known state
+DEVELOPMENT:779 | The plate's artwork (a bed picture)
+DEVELOPMENT:802 | Stepping a number
+DEVELOPMENT:817 | Reading one setting without a pointer
+DEVELOPMENT:835 | Auto-orienting a part
+DEVELOPMENT:851 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:880 | The buttons on the bed
+DEVELOPMENT:904 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:934 | The keyboard, and the list of it
+DEVELOPMENT:955 | Selecting more than one object
+DEVELOPMENT:974 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 

@@ -46,3 +46,109 @@ the heading `Layer height`, and `Default`, `Perimeters`, `External perimeters` u
 table already renames reference keys onto engine keys (`dialect_table.rs`), so it is the same
 table that knows the reference's own titles. A panel that guesses from the key will drift from
 the reference the first time a key is renamed.
+
+## HR-2 — a wall path that steps sideways one line width, and how short a corner chord may be  **open**
+
+Written 2026-12-09 after the viewport stopped looking blocky. **The blockiness was not the plan**:
+OrcaSlicer, opened on *this engine's own* G-code (`orca-slicer /tmp/nb2.gcode`), draws the same
+plan as smooth shells with no teeth — so the corner artefacts chased all day were the renderer's
+(D133 in `docs/DECISIONS.md`), and the engine is not being blamed for them here. What follows is
+what is left over, measured, and offered as a question rather than a demand.
+
+**Measured**, one Benchy layer at a time:
+
+```fish
+NEXTLAYER_CABIN_MODEL=$HOME/downloads/3DBenchy.stl NEXTLAYER_CABIN_LAYER=160 \
+    cargo test -p nextlayer-hfw --test path_contiguity -- --ignored --nocapture
+```
+
+`layer 100: 613 beads` — outer wall 182 beads in 5 paths, inner wall 258 in 20, gap fill 143 in 32,
+internal solid infill 5 in 5, top surface 25 in 25; gaps inside a path 0 everywhere; 23 beads
+under 0.1 mm on the outer wall, 12 under a quarter of their width.
+`layer 160: 186 beads` — outer wall 44 beads in 1 path, inner wall 50 in 4, gap fill 92 in 28;
+19 gap-fill beads under 0.1 mm.
+
+Two things in those numbers are properties of the plan that a renderer cannot fix by drawing
+better:
+
+1. **A path that moves sideways by exactly one line width.** Layer 160's single outer-wall path
+   contains five beads of 0.300 mm that turn the path perpendicular to itself:
+   `(-7.718,-3.313) -> (-7.418,-3.324)`, `(-1.515,-7.723) -> (-1.522,-8.024)`,
+   `(5.615,-8.420) -> (5.642,-8.121)`, `(12.658,-6.550) -> (12.958,-6.550)`,
+   `(12.657,6.550) -> (12.958,6.550)`. Each one is one extrusion width, so it reads as the wall
+   stepping half a bead to the side and carrying on — the transition between two parallel wall
+   segments is being printed instead of travelled. libslic3r keeps each perimeter its own path
+   and travels between them, which is why the reference's wall is one clean ribbon per loop.
+   **Wanted**: either the transition as a travel between two paths, or a bead that continues the
+   wall rather than crossing it.
+
+2. **The chord budget at a bend.** HFW rounds a corner with 3–5 chords between 0.05 and 0.17 mm
+   (layer 160, the bow: 0.109, 0.166, 0.067, 0.115 along one bend). A renderer draws those as
+   five quads angled a few degrees apart, and the shorter they are the more the ribbon's own
+   outline shows. The reference uses 2 chords for the same fillet. **Wanted**: a coarser chord
+   budget, or a stated tolerance a caller can pass, because 23 sub-0.1 mm beads on one layer is a
+   lot of geometry for a 0.4 mm nozzle.
+
+**Who calls it**: `nextlayer_render`'s ribbon builder in `crates/nextlayer-render/src/scene.rs`,
+which has to decide what to do with a bead shorter than a pixel (`push_chains`), and
+`docs/DEVELOPMENT.md`'s "Is a bad-looking preview the plan or the renderer?" section, which this
+entry answers for the next person.
+
+**What happens today**: the renderer draws every bead, including these, because dropping them left
+flat lids on both sides of the hole (the 5.1 % of wall beads under 0.1 mm that made the corner look
+cut). Nothing is worked around; the application is honest about what the plan contains and the
+difference is visible on a close-up.
+
+**Status**: open and unproven-by-eye. Both items are small enough that Orca's own render of the
+same file looks clean at the zooms that matter, so neither is urgent — but a wall that is one path
+without a sideways step is what "buttery" means, and it belongs to the plan.
+
+
+## HR-3 — a fill bead lands on the perimeter, where the reference only overlaps it by 15 %
+
+Measured 2026-12-09 after the owner compared the preview against **OrcaSlicer's own slice of the
+same STL** (`orca-slicer ~/downloads/3DBenchy.stl`, Voron 2.4 350, `0.20mm Standard @Voron`,
+Generic PLA — sliced by libslic3r, not by this engine). The owner's words: *"the green top layer
+looks like it's overlapping the perimeters, in orca it doesn't look like this at all."* Two
+instruments, both in this repository, say he is describing the plan.
+
+**Area of a fill role lying inside the wall band**, rasterised at 0.05 mm from this engine's own
+G-code (`python3 /tmp/roleover.py /tmp/nb2.gcode 33,120,165,200`):
+
+| layer | role | area | over a wall bead |
+| --- | --- | --- | --- |
+| 33 | sparse infill | 105.95 mm² | 1.17 mm² (1.1 %) |
+| 120 | top surface | 11.31 mm² | 0.81 mm² (**7.1 %**) |
+| 120 | gap infill | 42.40 mm² | 3.65 mm² (8.6 %) |
+| 165 | gap infill | 29.60 mm² | 3.12 mm² (10.6 %) |
+
+and from the plan directly, one bead at a time
+(`NEXTLAYER_CABIN_MODEL=$HOME/downloads/3DBenchy.stl NEXTLAYER_CABIN_LAYERS=33,34,120,165,200
+cargo test -p nextlayer-hfw --test role_overlap -- --ignored --nocapture`): internal solid infill
+is **16.0 % / 16.6 %** over a wall on layers 33 and 34, gap fill **32.8 %** on layer 120 and
+**54.1 %** on layer 165.
+
+**Bead to bead**, the worst pair on the layer (`python3 /tmp/clearance.py /tmp/nb2.gcode
+33,120,165,200`): on layer 33 the centre line of a sparse-infill bead lies **0.000 mm** from the
+centre line of an outer-wall bead — clearance `-0.400` mm, i.e. the fill's material sits across
+the whole wall bead — and 56 of that layer's 60 fill beads overlap a wall bead by more than
+0.05 mm. Layer 165 is worse in kind: a 0.72 mm gap-fill bead against a 0.38 mm inner wall at
+0.032 mm centre to centre, clearance `-0.520` mm.
+
+**What the reference does**: libslic3r deliberately overlaps solid fill into the perimeter by
+`infill_overlap`, 15 % of the extrusion width by default — 0.06 mm on a 0.4 mm bead, a fifth of
+what this engine does at its worst — and its preview shows the fill bounded by a continuous
+inner-wall ring, which is what the owner is looking at.
+
+**Wanted**: fill regions clipped to the inside of the *inner* wall, overlapping it by the width the
+profile's `infill_overlap` asks for (default 15 %), instead of a bead being emitted with its centre
+line on the wall's.
+
+**Also seen, not claimed as a defect**: this engine's preview ledger puts **15.9 %** of the print in
+solid + top surface against the reference's **8.5 %** on the same model, which is either a
+top-shell-layer difference between the two profiles or a region that is being labelled solid when
+it is not. Worth checking before the words "too much top surface" are used.
+
+**Who calls it**: `crates/nextlayer-render` draws a bead at the width the plan gives it, and the
+application's legend counts what the plan says — nothing in this repository can inset a region.
+

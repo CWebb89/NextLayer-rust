@@ -5016,3 +5016,176 @@ a comment carrying a number the writer does not use. Bridges are exempt in writi
 causes, all of which are true, and neither the section model nor the delta was written down next to
 the comment that a reader multiplies. Both are now — here, in `docs/DEVELOPMENT.md`, and in the two
 tests above.
+
+## D132 — The bead's roundness is in its normals, not its section
+
+The owner, twice in one session: *"it looks blocky and not like round lines"*, *"the nextlayer qt
+version looked a lot better than this rust version … make this look as good as orca"*. OrcaSlicer's
+preview and the Qt application both draw beads that read as rounded ribbons; this application's read
+as a stack of planks. The difference is not the palette, the light or the camera — the light rig was
+already the Qt application's own numbers (D113) — and it is not the *shape* either, which was rounder
+than the reference's.
+
+**It is the normals, and the reference's shape is a box.** The Qt application renders its toolpath
+with libvgcode (~/dev/NextLayer/upstream/src/libvgcode, reached from its GcodeView.cpp), whose
+segment shader builds each extrusion as an **eight-corner box** — half width either side of the path,
+half height above and below — and gives every corner the normal **from the segment's centre line out
+to that corner**. A shaded box with radial normals *is* a tube: across the top face the normal sweeps
+from 63° left to 63° right, and down a side it sweeps from 27° above horizontal to 27° below, so the
+surface reads as a curve even though the silhouette is square. Mirror that file's own numbers:
+`cross_section()` in `ObjExport.cpp` places right/top/left/bottom at ±½·width·right and
+±½·height·up, and `segments.vs` computes `eye_normal = normalize(view_normal_matrix * (pos -
+endpoint_pos))`.
+
+This application had it exactly the wrong way round. `Scene::section` drew a **ten-point rounded
+rectangle** — a flat crest over 55 % of the half-width, straight sides, two interior points per corner
+arc — with **true surface normals**: straight up on the crest, sideways on the sides, and a hard
+crease between them in one or two facets. A 0.4 × 0.2 mm bead is about 14 pixels wide at the zoom a
+reader uses, so that crease is a visible edge and the flat crest is a bright plank with a dark side
+below it. Ten corners bought no roundness at all; they bought 2.5× the vertices (5.0 M instead of
+2.0 M on the Benchy's 84 000 beads).
+
+**What changed, in `crates/nextlayer-render/src/scene.rs`:**
+
+1. **The section is a four-corner box** — flat foot, flat crest, full width from one to the other —
+   with each corner's normal radial from the bead's axis, computed from the *unstretched* offset so a
+   mitre moves the surface without changing its colour. That is this decision in one sentence.
+2. **`BEAD_BULGE` 1.06 → 1.0 and `BEAD_OVERLAP_FRACTION` 0.01 → 0.0.** Both existed to close a
+   groove a *tapered* section left: consecutive layers interpenetrated so their rounded feet could not
+   open air, and side-by-side beads overlapped so their valley floor was sealed. A box leaves neither
+   groove — neighbours meet along a full-height face and layers along a full-width one — and any
+   overlap at all puts two **exposed** faces in the same plane over a sliver, which z-fights. That was
+   not theory: at 1.02 / 0.01 the walls and top surfaces carried a dotted seam along every bead and
+   every layer, plainly visible at 10× (/tmp/nl-z2-wallzoom.png). With the overlap gone the dither is
+   gone (/tmp/nl-v3-wall.png, /tmp/nl-v3-px.png). The only slack left is `BEAD_CAP_MIN_MM`, one
+   micron, which is above the depth buffer's resolution at preview range.
+3. **The shader stops clamping the light before the highlight.** `mesh.wgsl` computed
+   `min(ambient + diffuse, 1.0) + specular`; the reference multiplies by `ambient + diffuse +
+   specular` and lets the framebuffer clip. The clamp flattened every surface steeper than it into one
+   colour — on a bead, the whole crest, the one part of it that has to read as a curve.
+
+**The captures.** Before: /tmp/nl-prev1.png (the owner's framing, iso) and /tmp/nl-front.png (front,
+20 mm from the target) — flat bright crests, near-black sides, a stair of planks on every sloped
+surface. After: /tmp/nl-v3-mid.png (same framing) and its 4× crops /tmp/nl-v3-wall.png and
+/tmp/nl-v3-px.png — the walls now read as stacked rounded ribbons with a soft crest line, which is
+what the Qt application's own preview and OrcaSlicer 2.5.3's show (/tmp/orca-1.png, its 5× crops
+/tmp/orca-z-hull.png and /tmp/orca-z-roof.png; Orca's are from its own libslic3r slice of the same
+Benchy, `python3 ~/dev/HFW/scripts/oracle.py ~/downloads/3DBenchy.stl --keep`).
+
+**The tests, so a later section cannot drift back.**
+`a_bead_is_a_box_whose_normals_make_it_shade_round` requires the foot and the crest each to be one
+flat face of the bead's whole width, and every body normal to equal the radial direction from the
+bead's axis and to be neither straight up nor straight sideways — the two directions a flat face has,
+which is the look this replaces. `two_layers_share_material_without_air_or_a_coplanar_face`
+requires the upper foot to reach into the layer below by a hair and no more, landing on a crest that is
+still full width. `a_beads_section_is_one_layer_tall_and_lands_on_the_layer_below` pins the height at
+one layer plus the micron, and `a_mitre_does_not_narrow_the_bead` still holds the mitre stretch.
+
+D113's section and D112's ten corners are history, not a description: the section is the reference's
+box now, and the roundness those decisions looked for in geometry is where the reference puts it — in
+the normals.
+
+## D133 — A short bead is a corner, not a speck: the walls were being punched and capped
+
+The owner, after D132: *"This looks better but not good enough at all … look at the corners of the
+cabin, it looks very bad"*, and the question that has to be answerable: *"is this the renderer or
+HFW?"* Both, and the corners were the renderer's.
+
+**What the corners were.** `Scene::push_chains` dropped every bead shorter than a quarter of its own
+width, and then — because a chain may not step over a gap — capped the material either side of the
+hole with a flat lid. On the Benchy at 0.2 mm / 0.4 mm that rule threw away **3 360 of the 65 315
+wall beads, 5.1 %**, and the worst layer lost 143 of them (`python3 /tmp/count_short.py`, parsing
+`/tmp/nb2.gcode`, the file `--slice --save-gcode` writes). Those beads are not specks. HFW rounds a
+bend with three to five chords of 0.05–0.17 mm — one outer-wall path of layer 160 is
+`(-7.718,3.313) → (-7.418,-3.324) → … → (-7.394,-7.225) → (-7.291,-7.355) → (-7.232,-7.387) →
+(-7.119,-7.412) → (-1.515,-7.723)` — and OrcaSlicer's own G-code for the same layer carries 18 beads
+under 0.1 mm on its outer wall. So each dropped bead left a hole straight through the wall with a
+flat plate on each side, one pair per layer, aligned with the seam's corner: the column of teeth the
+owner photographed.
+
+**Three changes, all in `push_chains`/`push_chain`:**
+
+1. **A bead is dropped only for being a fold, never for being short.** `FOLD_SKIP_FRACTION` (half a
+   width) decides: a reversal through a bead that short is the plan doubling back at the seam (HFW's
+   own `docs/BUGS.md`, "A perimeter can reverse direction at the seam") and is not material; a
+   reversal through a longer bead is a fill stroke turning around, which ends the chain and gets its
+   lid. Everything else is swept, however short.
+2. **A chain may step over `BRIDGE_MM` = 0.2 mm.** The seam's reversal is dropped, so the material
+   either side of it is 0.02–0.05 mm apart rather than touching; refusing every gap above
+   `JOIN_MM` (0.01 mm) split a wall at its seam once a layer. The loop-closure test uses the same
+   tolerance, because HFW closes a perimeter 0.02–0.05 mm short of where it started.
+3. Nothing else. The mitre, the lids and the radial normals (D132) are unchanged.
+
+**A new diagnostic answers "plan or renderer?" in a number.** `crates/nextlayer-hfw/tests/path_contiguity.rs`
+slices the Benchy and prints, per layer and per role, how many beads there are, how many paths the
+plan grouped them into, whether a path's beads are contiguous, and how many are short:
+
+```
+NEXTLAYER_CABIN_MODEL=~/downloads/3DBenchy.stl NEXTLAYER_CABIN_LAYER=100 \
+    cargo test -p nextlayer-hfw --test path_contiguity -- --ignored --nocapture
+=== 3DBenchy.stl layer 100: 613 beads ===
+  Outer wall             beads  182  paths    5  gaps-in-path   0  short<0.25w  12  tiny<0.1mm  23
+  Inner wall             beads  258  paths   20  gaps-in-path   0  short<0.25w   6  tiny<0.1mm  10
+  Gap fill               beads  143  paths   32  gaps-in-path   0  short<0.25w   1  tiny<0.1mm  10
+  Top surface            beads   25  paths   25  gaps-in-path   0  short<0.25w   0  tiny<0.1mm   0
+```
+
+So the plan is sound where it matters for this defect: an outer wall is **one path of 44–186
+contiguous beads**, not a scatter, and the short beads in it are corner chords.
+
+**Where the engine does make the renderer's job harder, measured on the same layer:** HFW's
+top-surface and solid-infill strokes are **0.8–1.6 mm** where OrcaSlicer's are **6.1–6.9 mm**, and
+each is its own path in both; HFW closes its perimeter with a 0.30 mm jog where Orca uses a 0.38 mm
+chord. Draw those honestly and a wall shows more joints than Orca's does — but joints, not holes.
+The renderer's job is to make a joint invisible, and a dropped bead is not a joint.
+
+**The captures.** `/tmp/nl-fix2.png` (iso, whole cabin), `/tmp/nl-look-a.png` (shallow angle on the
+cabin's side wall, layers about 10 px apart), `/tmp/nl-top160.png` (top view at layer 160 with the
+range set to `1-160`), and their crops `/tmp/nl-fix2-corner.png`, `/tmp/nl-top160-wall.png`. The
+teeth are gone and the walls read as continuous stacked ribbons; the arch's staircase is the model's
+own 45° overhang.
+
+**The tests.** `a_short_corner_chord_is_drawn_rather_than_left_as_a_hole` sweeps a 0.05 mm chord
+through a 90° bend and requires one chain — no lid in the corner.
+`the_seams_own_reversal_is_stepped_over_instead_of_capping_the_wall` requires a 0.03 mm reversal to
+be dropped while the two real beads either side stay one tube.
+`a_real_reversal_breaks_the_chain_so_a_fill_stroke_can_turn_around` is the case the seam rule must
+not swallow: a full-length reversal is material, so it ends the chain.
+
+## D134 — The oracle for "is the render good?" is Orca opened on our own file
+
+The owner asked for a way to drive OrcaSlicer's camera. It turned out to need no privilege:
+`/dev/uinput` on this machine already carries an ACL for the logged-in user
+(`getfacl /dev/uinput` → `user:cwebb:rw-`), so `nohup ydotoold &` is the whole setup, and
+`ydotool mousemove/click` then zoom and orbit Orca's preview. Earlier sessions recorded "Orca's
+camera cannot be driven here" as a limitation; it was a missing daemon, not a missing permission.
+
+**Why this matters more than a nicer screenshot.** Opened on a Benchy written by *this* engine —
+`orca-slicer /tmp/nb2.gcode`, which lands straight in Preview — Orca draws the plan as smooth
+shells: rounded bows, continuous ribbons, no teeth. That is a second renderer reading the same
+beads, and it splits every "our preview looks bad" into two answerable halves:
+
+- **the renderer's**, when Orca is clean and we are not (D133 was exactly this: 3 360 wall beads
+  under 0.1 mm were being dropped and capped);
+- **the plan's**, when both draw the same artefact, which is then a `HR-<n>` in
+  `docs/HFW-REQUESTS.md` and nothing in this repository.
+
+**The two commands**, and they are the standard from here:
+
+```fish
+tools/nl-cockpit start --file ~/downloads/3DBenchy.stl   # slice, then save the G-code
+orca-slicer /tmp/nb2.gcode                                 # same beads, the reference renderer
+```
+
+The pointer recipe (canvas needs one click before the wheel, the wheel's sign is not reliable, the
+wheel over Orca's right-hand slider scrubs layers instead of zooming) is in `docs/DEVELOPMENT.md`,
+"The same plan, drawn by OrcaSlicer".
+
+**What it did not settle.** Two plan-side differences are on record as **HR-2**: five 0.300 mm
+beads on layer 160's outer wall that move the wall sideways by one line width rather than
+travelling between parallel segments (`(-7.718,-3.313) -> (-7.418,-3.324)` and four more), and a
+3–5 chord budget per bend where libslic3r uses 2. Both are small enough that Orca's own render of
+the same file looks clean at the zooms that matter, so neither is claimed as the reason anything
+looks worse — the claim is only that they are the plan's, not ours, and that "buttery" is a
+property of the path before it is a property of the shader.
+
