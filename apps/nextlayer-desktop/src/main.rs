@@ -32,6 +32,7 @@ mod theme;
 mod tooltip;
 mod transform_panel;
 mod viewport_view;
+mod webview;
 
 use std::path::PathBuf;
 

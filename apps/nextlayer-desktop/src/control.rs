@@ -205,8 +205,10 @@ pub enum Command {
     Screen(String),
     /// send [print]: the export menu's Send to printer... / Send and print (D150).
     Send(bool),
-    /// page: the printer's own front end, opened in a window of its own (D151).
+    /// page: the printer's own front end (D151), and the embedded page's own input (D152).
     Page,
+    /// page <click X Y | scroll N | type TEXT | key NAME>: drive the embedded page.
+    PageInput(String),
     /// One row of the legend's Options group: the kind and whether it is drawn (D147).
     Option { kind: String, on: bool },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
@@ -407,7 +409,14 @@ impl Command {
                     ));
                 }
             },
-            "page" => Command::Page,
+            "page" => {
+                let rest = rest.trim();
+                if rest.is_empty() {
+                    Command::Page
+                } else {
+                    Command::PageInput(rest.to_owned())
+                }
+            }
             "send" => match rest {
                 "" => Command::Send(false),
                 "print" => Command::Send(true),
@@ -644,6 +653,7 @@ impl Command {
             "mode home|model|preview|device      which screen the window shows",
             "send [print]                       send the slice to the printer, optionally starting it",
             "page                              the printer's own front end, in its own window",
+            "page click X Y | scroll N | type TEXT | key NAME   drive the embedded page",
             "device connect HOST[:PORT]          the address field's Connect, without a pointer",
             "device state                       the panel's line, temperatures and file count",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",

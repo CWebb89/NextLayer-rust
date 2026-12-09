@@ -1,0 +1,18 @@
+[package]
+name = "nextlayer-webview"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The printer's page for the Device screen: WebKitGTK offscreen, frames and commands over a socket (D152)"
+
+[dependencies]
+# GTK3 + WebKitGTK 4.1: the system's own web engine, the same engine the Qt application links as
+# QtWebEngine. Software GL only, because this process renders offscreen.
+gtk = "0.18"
+webkit2gtk = "2"
+cairo-rs = { version = "0.18", features = ["png"] }
+# The text a page is typed into is embedded in JavaScript, so it is quoted by a real JSON encoder
+# rather than by hand.
+serde_json.workspace = true

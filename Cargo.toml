@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "apps/nextlayer-desktop",
+    "apps/nextlayer-webview",
     "crates/nextlayer-core",
     "crates/nextlayer-hfw",
     "crates/nextlayer-render",

@@ -5874,3 +5874,52 @@ queue with the `3DBenchy.gcode` this application had just uploaded, Toolhead and
 child surface composited into a wgpu window, or a toolkit that has one. It is not a control, and it
 is not scheduled here.
 
+### D152 — a web view of our own: WebKitGTK offscreen, frames into GPUI
+
+The owner's requirement, twice stated: *"I want mainsail and or layer inside of nextlayer-rust, not
+its own window."* D151 answered that with a Chromium app window because `gpui-ce` has no web-view
+element. That was not enough, and it should not have been: the toolkit has no element, but the
+application can own one.
+
+**The shape**: a second binary, `apps/nextlayer-webview`, runs a GTK `OffscreenWindow` with a
+`WebKitWebView` — the system's own web engine, version 2.54 here, the same engine the Qt
+application links as QtWebEngine. It snapshots the page every 40 ms into a frame file
+(`/dev/shm/nextlayer-page-<pid>.frame`, header + BGRA rows, written `.tmp` and renamed so a reader
+never sees half a frame) and takes commands on a Unix socket: `navigate`, `resize`, `click X Y`,
+`move X Y`, `scroll N`, `type TEXT`, `key NAME`, `quit`. `apps/nextlayer-desktop/src/webview.rs`
+spawns it, polls the frame file on a 40 ms ticker, and turns each frame into a
+`gpui::RenderImage`; `shell/device.rs` draws it with `img(ImageSource::Render(..))`, captures the
+canvas bounds so a window click becomes page coordinates, and forwards typed characters and the
+scroll wheel.
+
+**Why a process**: WebKitGTK wants a GTK main loop and, on this machine, software GL — the
+accelerated path aborts the process when there is no surface to bind to (`LIBGL_ALWAYS_SOFTWARE=1`
+and `WEBKIT_DISABLE_COMPOSITING_MODE=1` are set inside the helper). None of that belongs in a window
+that must keep drawing at 60 fps.
+
+**Measured before it was built**, in a throwaway probe, because a plan that cannot render is not a
+plan: 10 fps of 900 × 700 snapshots with software GL; a JS click at a point reached the page
+(`document.elementFromPoint(100,60).click()` flipped a listener's state); the page rendered is the
+real Mainsail, temperatures and job list live.
+
+**What works now** (`/tmp/device-page.png`): the Device screen shows the printer's own front end —
+Mainsail's header with Upload & Print and Emergency Stop, the Standby job list with
+`3DBenchy.gcode`, and Temperatures with live readings — inside this window, with Qt's address row
+and status line above it.
+
+**What does not work yet, said plainly**:
+
+1. **Scrolling the page.** `page scroll N` and the wheel reach the helper, but Mainsail scrolls an
+   inner element that the script's walk-up has not found; the screen does not move. Next step is to
+   scroll the element under the pointer, and to fall back to synthesising a wheel event.
+2. **The page is laid out at a fixed 1100 × 1200 and stretched to the panel** (`ObjectFit::Fill`), so
+   its text is squashed. The `resize` command and the bounds plumbing exist; the frame has not yet
+   come back at the new size, so this is unfinished rather than working.
+3. **Clicks** go through the same path as the probe's successful click, but a click on the embedded
+   page has not been photographed changing the page. The verbs exist: `page click X Y`.
+4. **Typing** into a page input is wired (characters and Backspace/Enter/Escape) and unverified.
+
+**Kept from D151**: `Printer's page` still opens the page in a Chromium app window. It costs nothing,
+it is a second view on the same printer, and until (1)–(4) are done it is the only one whose input
+is known to work.
+

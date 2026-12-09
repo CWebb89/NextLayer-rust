@@ -27,6 +27,7 @@ nextlayer-core = { path = "../../crates/nextlayer-core" }
 nextlayer-hfw = { path = "../../crates/nextlayer-hfw" }
 nextlayer-render = { path = "../../crates/nextlayer-render" }
 nextlayer-viewport = { path = "../../crates/nextlayer-viewport" }
+image = "0.25"
 
 [dev-dependencies]
 # Headless windows + simulated input, so the viewport's input handling is testable

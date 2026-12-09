@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use gpui::{
     App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
-    Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
-    prelude::FluentBuilder, px, relative, rgb,
+    Pixels, Point, Render, StatefulInteractiveElement, Styled, StyledImage, Subscription, Window,
+    div, prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
@@ -204,6 +204,14 @@ pub struct Shell {
     /// The Device panel's own scroll: the printer can hold hundreds of files, and the screen shows
     /// a screenful at a time (D151).
     device_scroll: gpui::ScrollHandle,
+    /// The printer's own page, embedded: the helper process, its last frame, and where that frame
+    /// is drawn so a click can be turned into page coordinates (D152).
+    page: Option<crate::webview::WebView>,
+    page_frame: Option<std::sync::Arc<gpui::RenderImage>>,
+    page_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    page_focus: gpui::FocusHandle,
+    page_focused: bool,
+    page_ticking: bool,
     recents: crate::recents::Recents,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -422,6 +430,12 @@ impl Shell {
             device_ticking: false,
             upload: None,
             device_scroll: gpui::ScrollHandle::new(),
+            page: None,
+            page_frame: None,
+            page_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            page_focus: cx.focus_handle(),
+            page_focused: false,
+            page_ticking: false,
             recents,
             layer_track: Default::default(),
             layer_drag: None,
@@ -2328,6 +2342,45 @@ impl Shell {
                 }
                 other => format!("error mode has no screen '{other}'"),
             },
+            Command::PageInput(command) => {
+                let Some(page) = self.page.as_mut() else {
+                    return "error the page is not open — press Device first".to_owned();
+                };
+                let mut parts = command.splitn(2, ' ');
+                let verb = parts.next().unwrap_or_default();
+                let argument = parts.next().unwrap_or_default().trim();
+                match verb {
+                    "click" => {
+                        let mut numbers = argument.split_whitespace();
+                        match (numbers.next(), numbers.next()) {
+                            (Some(x), Some(y)) => match (x.parse::<f32>(), y.parse::<f32>()) {
+                                (Ok(x), Ok(y)) => {
+                                    page.click(x, y);
+                                    format!("ok page click {x} {y}")
+                                }
+                                _ => "error page click wants two numbers".to_owned(),
+                            },
+                            _ => "error page click wants X Y".to_owned(),
+                        }
+                    }
+                    "scroll" => match argument.parse::<f32>() {
+                        Ok(lines) => {
+                            page.scroll(lines);
+                            format!("ok page scroll {lines}")
+                        }
+                        Err(_) => "error page scroll wants a number".to_owned(),
+                    },
+                    "type" => {
+                        page.type_text(argument);
+                        format!("ok page type {argument}")
+                    }
+                    "key" => {
+                        page.key(argument);
+                        format!("ok page key {argument}")
+                    }
+                    other => format!("error page wants click, scroll, type or key, not '{other}'"),
+                }
+            }
             Command::Page => {
                 self.open_printer_page(cx);
                 self.notice.clone().unwrap_or_else(|| "ok page".to_owned())

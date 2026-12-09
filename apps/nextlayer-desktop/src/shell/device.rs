@@ -133,6 +133,8 @@ impl Shell {
         let failure_colour = is_failure(&line);
         let files = device.files.clone();
         let files_error = device.files_error.clone();
+        // The frame the page last painted, if the helper has produced one.
+        let page_frame = self.page_frame.clone();
         let field_text = device.field.text().to_owned();
         let typing = !field_text.is_empty() && field_text != config.host;
 
@@ -505,26 +507,94 @@ impl Shell {
                         )
                     }),
             )
-            // 3. The panel: the numbers, the error, and the files.
-            .child(
-                div()
-                    .id("device-panel")
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(Metrics::SPACING * 2.0))
-                    .p(px(Metrics::PANEL_PADDING * 2.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.device_scroll)
-                    .rounded(px(Metrics::RADIUS_MEDIUM))
-                    .bg(rgb(palette.surface_container))
-                    .border_1()
-                    .border_color(rgb(palette.edge))
-                    .child(body)
-                    .when(configured, |panel| panel.child(file_list)),
-            )
+            // 3. The page, or the panel while there is no page to show (D152).
+            .when_some(page_frame.clone(), |screen, frame| {
+                let report = self.page_bounds.clone();
+                screen.child(
+                    div()
+                        .id("device-page-image")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .overflow_hidden()
+                        .rounded(px(Metrics::RADIUS_MEDIUM))
+                        .border_1()
+                        .border_color(rgb(palette.edge))
+                        .cursor_pointer()
+                        .track_focus(&self.page_focus)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                                this.page_focused = true;
+                                window.focus(&this.page_focus, cx);
+                                this.page_click(event.position, cx);
+                            }),
+                        )
+                        .on_scroll_wheel(cx.listener(
+                            |this, event: &gpui::ScrollWheelEvent, _window, cx| {
+                                let lines = match event.delta {
+                                    gpui::ScrollDelta::Lines(delta) => delta.y,
+                                    gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y) / 20.0,
+                                };
+                                if let Some(page) = this.page.as_mut() {
+                                    page.scroll(-lines);
+                                }
+                                cx.notify();
+                            },
+                        ))
+                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                            if !this.page_focused {
+                                return;
+                            }
+                            if let Some(page) = this.page.as_mut() {
+                                match crate::text_field::typed(event) {
+                                    crate::text_field::Typed::Character(character) => {
+                                        page.type_text(&character.to_string());
+                                    }
+                                    crate::text_field::Typed::Backspace => page.key("Backspace"),
+                                    crate::text_field::Typed::Accept => page.key("Enter"),
+                                    crate::text_field::Typed::Cancel => page.key("Escape"),
+                                    crate::text_field::Typed::Other => {}
+                                }
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            gpui::canvas(
+                                move |bounds, _window, _cx| report.set(Some(bounds)),
+                                |_bounds, _prepared, _window, _cx| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
+                        .child(
+                            gpui::img(gpui::ImageSource::Render(frame))
+                                .object_fit(gpui::ObjectFit::Fill)
+                                .size_full(),
+                        ),
+                )
+            })
+            .when(page_frame.is_none(), |screen| {
+                screen.child(
+                    div()
+                        .id("device-panel")
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(Metrics::SPACING * 2.0))
+                        .p(px(Metrics::PANEL_PADDING * 2.0))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.device_scroll)
+                        .rounded(px(Metrics::RADIUS_MEDIUM))
+                        .bg(rgb(palette.surface_container))
+                        .border_1()
+                        .border_color(rgb(palette.edge))
+                        .child(body)
+                        .when(configured, |panel| panel.child(file_list)),
+                )
+            })
             .when(typing, |screen| {
                 // The stored host and the typed one differ: say which one Connect will store, so a
                 // half-typed address is never mistaken for the printer.
@@ -573,6 +643,7 @@ impl Shell {
         self.device.seed(&Config::load());
         self.device_refresh(cx);
         self.start_device_ticker(cx);
+        self.start_page(cx);
         // The field takes the keyboard only when it is pressed: opening the screen must leave the
         // shortcut table in charge, or the first key typed goes into an empty address.
         self.device_focused = false;
@@ -584,6 +655,9 @@ impl Shell {
         self.device_open = false;
         // The panel is the wheel's while it is up: the camera behind it must not zoom (D151).
         self.legend_hover.set(false);
+        self.page = None;
+        self.page_frame = None;
+        self.page_focused = false;
         self.device_focused = false;
         self.device.loading = false;
         cx.notify();
@@ -643,6 +717,12 @@ impl Shell {
             return;
         }
         self.device.field.set(config.host.clone());
+        // The page follows the address: a new host means a new page, not the old printer's.
+        if let Some(page) = self.page.as_mut() {
+            page.navigate(&config.page_url());
+        } else {
+            self.start_page(cx);
+        }
         self.device.files.clear();
         self.device.files_error = None;
         self.device_refresh(cx);
@@ -685,6 +765,99 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// The printer's own page, embedded (D152): spawn the helper, then pull a frame whenever the
+    /// page has painted something new.
+    fn start_page(&mut self, cx: &mut Context<Self>) {
+        let config = Config::load();
+        if !config.configured() {
+            self.page = None;
+            self.page_frame = None;
+            return;
+        }
+        let url = config.page_url();
+        let mut page = crate::webview::WebView::open(&url);
+        // The first frame arrives a moment later; the screen shows the native panel until then,
+        // which is honest (a blank rectangle would look broken).
+        if let Some(failure) = &page.failure {
+            self.notice = Some(failure.clone());
+        }
+        // Nothing to draw yet: the first frame lands on the ticker's next turn.
+        let _ = page.poll();
+        self.page = Some(page);
+        self.page_frame = None;
+        self.start_page_ticker(cx);
+        cx.notify();
+    }
+
+    /// Frames come at the helper's own pace (about 25 a second); this reads the frame file and
+    /// only asks for a repaint when the pixels actually changed.
+    fn start_page_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.page_ticking {
+            return;
+        }
+        self.page_ticking = true;
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(40))
+                    .await;
+                let alive = shell
+                    .update(cx, |shell, cx| {
+                        let Some(page) = shell.page.as_mut() else {
+                            return false;
+                        };
+                        // The page is laid out at the size it is drawn at, or its text is
+                        // stretched: the bounds come from the canvas the frame is painted in.
+                        if let Some(bounds) = shell.page_bounds.get() {
+                            let width = f32::from(bounds.size.width).round().max(1.0) as u32;
+                            let height = f32::from(bounds.size.height).round().max(1.0) as u32;
+                            if (page.size.0.abs_diff(width) > 8 || page.size.1.abs_diff(height) > 8)
+                                && width > 100
+                                && height > 100
+                            {
+                                page.send(&format!("resize {width} {height}"));
+                            }
+                        }
+                        if page.poll() {
+                            shell.page_frame = page.page.clone();
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+            let _ = shell.update(cx, |shell, _| shell.page_ticking = false);
+        })
+        .detach();
+    }
+
+    /// A click on the page: window pixels to page pixels, using the bounds the image was drawn in.
+    pub(super) fn page_click(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.page_bounds.get() else {
+            return;
+        };
+        let Some(page) = self.page.as_mut() else {
+            return;
+        };
+        let width = f32::from(bounds.size.width).max(1.0);
+        let height = f32::from(bounds.size.height).max(1.0);
+        let x = (f32::from(position.x) - f32::from(bounds.origin.x)) * (page.size.0 as f32 / width);
+        let y =
+            (f32::from(position.y) - f32::from(bounds.origin.y)) * (page.size.1 as f32 / height);
+        if x < 0.0 || y < 0.0 || x > page.size.0 as f32 || y > page.size.1 as f32 {
+            return;
+        }
+        page.click(x, y);
+        cx.notify();
     }
 
     /// Qt's five-second timer, only while the screen is visible. A refresh with nothing typed and
