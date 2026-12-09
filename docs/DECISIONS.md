@@ -5839,3 +5839,38 @@ stub test asserts `print: false` goes out for `Send to printer…`, and the valu
 - `mode home|device` joins `mode model|preview`, and `send [print]` drives both new rows, so a
   capture or a script can reach every screen and the send without a pointer (D108).
 
+### D151 — the printer's own page opens in its own window, and why it cannot be inside the Device screen
+
+The owner's words after using step (b): *"The device tab doesn't show full mainsail … I want it to. Also the
+reload button opens a file picker window?"* Both were real. The second was a bug; the first is a
+limit, and it gets answered as far as this toolkit allows rather than refused.
+
+**The file picker.** An open popup keeps painting over whatever screen is up, and the Export menu's
+rows sit at the same height as the Device screen's control row. A press meant for `Reload` landed on
+`Export G-code…`, which opens the portal's save dialog. A screen change now closes every popup
+(`Shell::close_popups`), and the test `opening_the_device_screen_puts_the_menus_away` pins it.
+Two more defects of the same family were found on the way: the `Connect` and `Reload` chips shared
+a widget id with their own wrappers (GPUI routes by id, so a duplicate is a coin toss), and the panel
+clipped its list instead of scrolling, so a printer with 88 files showed a screenful with no way to
+see the rest.
+
+**Full Mainsail.** Qt embeds the printer's page in a `QtWebEngine` view inside the Device tab. This
+application draws with GPUI over wgpu; `gpui-ce 0.3` has no web-view element and no foreign-surface
+path, so a page cannot be composited into this window at all. What it can do — and now does — is
+open that page in **Chromium's app window**: `chromium --app=<page>`, which has no address bar, no
+tabs and no menu, is titled with the printer, and shows the whole front end. `Printer's page` (Qt's
+third button) and `cmd page` open it, from the stored address, with `xdg-open` as the fallback.
+
+**What that costs, said out loud**: it is a second window, not a tab; it does not follow the app's
+theme; and closing the app does not close it. What it gains: the real Mainsail — job queue,
+temperatures, toolhead, macros, console, gcode preview — which no native panel in this repository
+was ever going to match, and which is what the owner asked for.
+
+`/tmp/mainsail3.png` is the real page against the owner's Voron: `Voron 2.4 R2`, Standby, the job
+queue with the `3DBenchy.gcode` this application had just uploaded, Toolhead and Extruder.
+`/tmp/device-scrolled.png` is the native panel scrolling its full file list.
+
+**If it must be inside the window**, that is a web-view decision with its own bill: a GTK/WebKit
+child surface composited into a wgpu window, or a toolkit that has one. It is not a control, and it
+is not scheduled here.
+

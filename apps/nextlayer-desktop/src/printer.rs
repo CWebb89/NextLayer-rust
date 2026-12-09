@@ -57,6 +57,31 @@ impl Config {
         if port.is_empty() { DEFAULT_PORT } else { port }
     }
 
+    /// The printer's own front end: what Mainsail or Fluid serve on port 80. A typed port that is
+    /// not Moonraker's is taken as where that front end is, which is what Qt's normaliser does
+    /// with a typed address; an explicit device_url wins over both.
+    pub fn page_url(&self) -> String {
+        let typed = self.device_url.trim();
+        if !typed.is_empty() {
+            let url = if typed.starts_with("http") {
+                typed.to_owned()
+            } else {
+                format!("http://{typed}")
+            };
+            return if url.ends_with('/') {
+                url
+            } else {
+                format!("{url}/")
+            };
+        }
+        let port = self.port.trim();
+        if port.is_empty() || port == DEFAULT_PORT {
+            format!("http://{}/", self.host.trim())
+        } else {
+            format!("http://{}:{port}/", self.host.trim())
+        }
+    }
+
     /// The one request this module makes. The four objects are the four facts the line prints:
     /// the job's state and file, its progress, and the two temperatures.
     pub fn query_url(&self) -> String {

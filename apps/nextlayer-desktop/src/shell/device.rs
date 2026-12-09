@@ -138,9 +138,8 @@ impl Shell {
 
         // One control, in Qt's own anatomy: the field is a bordered 38 px cell, the buttons are
         // the header's chips.
-        let button = |id: &'static str, label: &'static str, enabled: bool| {
+        let button = |_id: &'static str, label: &'static str, enabled: bool| {
             div()
-                .id(id)
                 .h(px(Metrics::CONTROL_HEIGHT))
                 .px(px(Metrics::CONTROL_PADDING_X))
                 .flex()
@@ -455,6 +454,16 @@ impl Shell {
                                 this.device_refresh(cx);
                             }))
                             .child(button("device-reload", "Reload", config.configured())),
+                    )
+                    // The third button of Qt's row. There it re-points the embedded browser; here
+                    // the printer's own front end opens in a window of its own (D151).
+                    .child(
+                        div()
+                            .id("device-page")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.open_printer_page(cx);
+                            }))
+                            .child(button("device-page", "Printer's page", config.configured())),
                     ),
             )
             // 2. The status row: a dot, the sentence, and Qt's `loading`.
@@ -499,6 +508,7 @@ impl Shell {
             // 3. The panel: the numbers, the error, and the files.
             .child(
                 div()
+                    .id("device-panel")
                     .flex_1()
                     .min_h(px(0.0))
                     .w_full()
@@ -506,7 +516,8 @@ impl Shell {
                     .flex_col()
                     .gap(px(Metrics::SPACING * 2.0))
                     .p(px(Metrics::PANEL_PADDING * 2.0))
-                    .overflow_hidden()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.device_scroll)
                     .rounded(px(Metrics::RADIUS_MEDIUM))
                     .bg(rgb(palette.surface_container))
                     .border_1()
@@ -556,6 +567,9 @@ impl Shell {
     pub fn open_device(&mut self, cx: &mut Context<Self>) {
         self.home_open = false;
         self.device_open = true;
+        // A menu left open would sit over this screen and take its presses: pressing Reload once
+        // landed on an open Export row and opened the portal's save dialog (D151).
+        self.close_popups(cx);
         self.device.seed(&Config::load());
         self.device_refresh(cx);
         self.start_device_ticker(cx);
@@ -568,8 +582,43 @@ impl Shell {
     /// The control channel's `device close`, and the Home button's effect on it.
     pub fn close_device(&mut self, cx: &mut Context<Self>) {
         self.device_open = false;
+        // The panel is the wheel's while it is up: the camera behind it must not zoom (D151).
+        self.legend_hover.set(false);
         self.device_focused = false;
         self.device.loading = false;
+        cx.notify();
+    }
+
+    /// Open the printer's own front end — Mainsail, Fluid, whatever the host serves — in a
+    /// browser window of its own.
+    ///
+    /// The honest shape of "full Mainsail": this application draws with GPUI over wgpu and has no
+    /// web-view element, so the page cannot sit inside the Device screen (D148). Chromium's
+    /// --app window has no address bar, no tabs and no menu, which is the closest thing to
+    /// embedded there is, and it is titled with the address so it is obviously that printer's
+    /// page. Without Chromium the URL goes to the desktop's own handler.
+    pub fn open_printer_page(&mut self, cx: &mut Context<Self>) {
+        let config = Config::load();
+        if !config.configured() {
+            self.notice = Some("no printer is configured — type its address first".to_owned());
+            cx.notify();
+            return;
+        }
+        let url = config.page_url();
+        let opened = std::process::Command::new("chromium")
+            .arg(format!("--app={url}"))
+            .arg("--class=nextlayer-printer")
+            .arg("--new-window")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        self.notice = Some(match opened {
+            Ok(_) => format!("the printer's page is open: {url}"),
+            Err(_) => match std::process::Command::new("xdg-open").arg(&url).spawn() {
+                Ok(_) => format!("the printer's page is open: {url}"),
+                Err(error) => format!("the printer's page could not be opened: {error}"),
+            },
+        });
         cx.notify();
     }
 

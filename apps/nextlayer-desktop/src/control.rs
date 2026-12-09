@@ -205,6 +205,8 @@ pub enum Command {
     Screen(String),
     /// send [print]: the export menu's Send to printer... / Send and print (D150).
     Send(bool),
+    /// page: the printer's own front end, opened in a window of its own (D151).
+    Page,
     /// One row of the legend's Options group: the kind and whether it is drawn (D147).
     Option { kind: String, on: bool },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
@@ -405,6 +407,7 @@ impl Command {
                     ));
                 }
             },
+            "page" => Command::Page,
             "send" => match rest {
                 "" => Command::Send(false),
                 "print" => Command::Send(true),
@@ -640,6 +643,7 @@ impl Command {
             "device [open|close]                 the Device screen",
             "mode home|model|preview|device      which screen the window shows",
             "send [print]                       send the slice to the printer, optionally starting it",
+            "page                              the printer's own front end, in its own window",
             "device connect HOST[:PORT]          the address field's Connect, without a pointer",
             "device state                       the panel's line, temperatures and file count",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",

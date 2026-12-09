@@ -201,6 +201,9 @@ pub struct Shell {
     /// A file on its way to the printer: its name, the byte counters, and whether it starts the
     /// print when it lands (D150).
     upload: Option<UploadJob>,
+    /// The Device panel's own scroll: the printer can hold hundreds of files, and the screen shows
+    /// a screenful at a time (D151).
+    device_scroll: gpui::ScrollHandle,
     recents: crate::recents::Recents,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -418,6 +421,7 @@ impl Shell {
             device_focus: cx.focus_handle(),
             device_ticking: false,
             upload: None,
+            device_scroll: gpui::ScrollHandle::new(),
             recents,
             layer_track: Default::default(),
             layer_drag: None,
@@ -537,6 +541,16 @@ impl Shell {
     /// The loop is an ordinary GPUI task: it polls the channel, does the work on this thread
     /// (it touches entities), and answers the client. Polling rather than blocking because a
     /// `recv()` would park the UI thread.
+    /// Puts every popup away. A screen switch does this: an open menu over a screen takes its
+    /// presses, and a menu row that opened a file dialog is how "Reload" looked broken (D151).
+    pub(super) fn close_popups(&mut self, cx: &mut Context<Self>) {
+        self.file_menu = false;
+        self.split_menu = None;
+        self.legend_view_open = false;
+        self.preset_card_open = false;
+        cx.notify();
+    }
+
     fn start_control(&mut self, cx: &mut Context<Self>) {
         if self.control_polling || self.control.is_none() {
             return;
@@ -2314,6 +2328,10 @@ impl Shell {
                 }
                 other => format!("error mode has no screen '{other}'"),
             },
+            Command::Page => {
+                self.open_printer_page(cx);
+                self.notice.clone().unwrap_or_else(|| "ok page".to_owned())
+            }
             Command::Send(start_print) => {
                 self.send_to_printer(start_print, cx);
                 // The upload runs on the background executor; the answer says whether it started,
@@ -4424,6 +4442,23 @@ mod tests {
             shell.execute(Command::Catalogue("browse".to_owned()), cx)
         });
         assert!(refused.contains("not 'browse'"), "{refused}");
+    }
+
+    #[test]
+    fn opening_the_device_screen_puts_the_menus_away() {
+        // The owner pressed Reload and got a file dialog: an open Export menu was sitting over the
+        // Device screen with a row at that height, and it took the press (D151). A screen change
+        // closes every popup now.
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.file_menu = true;
+            shell.split_menu = Some(SplitMenu::Export);
+            shell.open_device(cx);
+        });
+        window.draw();
+        assert!(window.read(|shell, _| !shell.file_menu));
+        assert!(window.read(|shell, _| shell.split_menu.is_none()));
+        assert!(window.read(|shell, _| shell.device_open));
     }
 
     #[test]
