@@ -202,6 +202,8 @@ pub enum Command {
     /// Qt's header is a `ComboBox` of thirteen view types; these are the three this engine can
     /// answer from the plan it already has.
     LegendView(String),
+    /// legend-rows all|folded: whether the row list shows every line type or the five busiest.
+    LegendRows(String),
     /// The layer range the preview draws: `layers 20-40`, or `layers all`.
     Layers(String),
     /// Cycles the layer slider's chip: `RANGE`, `ALL`, `1 LAYER`.
@@ -494,6 +496,7 @@ impl Command {
             "place-on-bed" => Command::PlaceOnBed,
             "legend" => Command::Legend(rest.trim().to_owned()),
             "legend-view" => Command::LegendView(need("legend-view")?),
+            "legend-rows" => Command::LegendRows(need("legend-rows")?),
             "home" => Command::Home,
             "kinds" => Command::Kinds,
             "option" => {
@@ -595,6 +598,7 @@ impl Command {
             "roles                     every line type, and whether it is drawn",
             "legend ROLE               show or hide one line type in the preview legend",
             "legend-view feature|height|width   what the legend colours beads by",
+            "legend-rows all|folded              every line type, or the five that printed",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",
             "home                      the Home screen: start, recently opened",
             "kinds                     moves per kind: beads, travel, wipe, retract, unretract, seam",

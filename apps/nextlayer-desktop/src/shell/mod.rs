@@ -179,6 +179,10 @@ pub struct Shell {
     legend_collapsed: bool,
     /// Whether the legend's view picker is open: Qt's `ComboBox` list, under the header (D141).
     legend_view_open: bool,
+    /// Whether the row list shows every line type or only the five that did the printing. Qt's
+    /// legend spends 21 rows over the model; a card that size is a panel, so it starts folded and
+    /// opens on the row that says how many are hidden (D147).
+    legend_rows_expanded: bool,
     /// Whether the machine catalogue is up (D143).
     catalogue_open: bool,
     /// Whether the Home screen is over the plate (D144), and the files it lists.
@@ -200,6 +204,8 @@ pub struct Shell {
     object_list_scroll: gpui::ScrollHandle,
     /// The legend's row list, which scrolls when every line type does not fit the viewport.
     legend_scroll: gpui::ScrollHandle,
+    /// Whether the pointer is on the legend card, which holds the wheel for its own list (D147).
+    legend_hover: std::rc::Rc<std::cell::Cell<bool>>,
     /// The Home screen's own scroll, which is the page rather than one list in it (D145).
     home_scroll: gpui::ScrollHandle,
     /// Qt's `ObjectSettingsDialog` (D99): what the selected object prints differently from the
@@ -237,7 +243,15 @@ impl Shell {
     ) -> Self {
         let document = cx.new(|_| Document::new());
         let preview = cx.new(|_| ToolpathState::new());
-        let viewport = cx.new(|cx| ViewportView::new(cx, document.clone(), preview.clone()));
+        // The legend card is drawn over the plate, so the camera must not take the wheel while
+        // the pointer is on it: the card scrolls its own list (D147).
+        let legend_hover: std::rc::Rc<std::cell::Cell<bool>> =
+            std::rc::Rc::new(std::cell::Cell::new(false));
+        let hover_for_viewport = legend_hover.clone();
+        let viewport = cx.new(|cx| {
+            ViewportView::new(cx, document.clone(), preview.clone())
+                .with_chrome_wheel(hover_for_viewport)
+        });
 
         let panel = cx.new(|cx| TransformPanel::new(cx, document.clone()));
         // A press on a plate's number badge asks for that plate; the window is what switches,
@@ -381,6 +395,7 @@ impl Shell {
             _panel_events: panel_events,
             legend_collapsed: false,
             legend_view_open: false,
+            legend_rows_expanded: false,
             catalogue_open: false,
             home_open: false,
             recents,
@@ -409,6 +424,7 @@ impl Shell {
             renaming: None,
             object_list_scroll: gpui::ScrollHandle::new(),
             legend_scroll: gpui::ScrollHandle::new(),
+            legend_hover,
             home_scroll: gpui::ScrollHandle::new(),
             object_settings: object_settings::ObjectSettingsState::default(),
             tooltip: crate::tooltip::Tooltip::new(),
@@ -2238,6 +2254,20 @@ impl Shell {
                 }
                 other => format!("catalogue takes open or close, not '{other}'"),
             },
+            Command::LegendRows(word) => {
+                // A look that depends on how many rows the legend shows cannot be reproduced
+                // from a photograph, so the fold is addressable like the view is (D108, D147).
+                let expanded = match word.trim().to_lowercase().as_str() {
+                    "all" | "open" | "expanded" | "on" => true,
+                    "folded" | "few" | "short" | "off" => false,
+                    other => {
+                        return format!("error legend-rows wants all or folded, not '{other}'");
+                    }
+                };
+                self.legend_rows_expanded = expanded;
+                cx.notify();
+                format!("ok legend-rows {}", if expanded { "all" } else { "folded" })
+            }
             Command::LegendView(name) => {
                 let Some(view) = LegendValue::from_id(&name) else {
                     return format!("error unknown view '{name}' (feature, height, width)");
@@ -4094,6 +4124,33 @@ mod tests {
             assert_eq!(shell.notice.as_deref(), Some(error.as_str()));
         });
     }
+    #[test]
+    fn the_legend_folds_to_five_rows_and_opens_on_a_word() {
+        // The card starts folded so it is a legend beside the print rather than a panel over it,
+        // and the fold is addressable over the channel for the same reason every other look is:
+        // a photograph cannot say whether the row list was open when it was taken (D108, D147).
+        let (_app, mut window) = open_shell();
+        assert!(!window.read(|shell, _| shell.legend_rows_expanded));
+
+        let opened = window
+            .update(|shell, _window, cx| shell.execute(Command::LegendRows("all".to_owned()), cx));
+        assert_eq!(opened, "ok legend-rows all");
+        assert!(window.read(|shell, _| shell.legend_rows_expanded));
+        window.draw();
+
+        let folded = window.update(|shell, _window, cx| {
+            shell.execute(Command::LegendRows("folded".to_owned()), cx)
+        });
+        assert_eq!(folded, "ok legend-rows folded");
+        assert!(!window.read(|shell, _| shell.legend_rows_expanded));
+
+        // A word that is neither is refused by name rather than quietly ignored.
+        let refused = window.update(|shell, _window, cx| {
+            shell.execute(Command::LegendRows("maybe".to_owned()), cx)
+        });
+        assert!(refused.starts_with("error"), "{refused}");
+    }
+
     #[test]
     fn the_legend_s_view_is_a_picker_and_not_a_label() {
         // Qt's header is a ComboBox of view types (`PreviewLegend.qml:80-142`); this application

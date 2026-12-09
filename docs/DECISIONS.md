@@ -5681,3 +5681,28 @@ is the same tension the reference's right-hand column has.
 
 `/tmp/legend-merged3.png`: the row list after the change — Skirt, Brim, … Custom, and the five
 kinds below them in the same table.
+
+### D147, second pass: the legend folds to five rows, and it keeps the wheel
+
+Two things were wrong with the 21-row list. It was a panel over the print rather than a legend
+beside it, and the wheel over it reached the camera, so reading the list zoomed the model.
+
+- **Folded by default.** The list shows the five line types that laid down the most plastic, in
+  the table's own order, and a last row reading `Show all 21 ▾`. Pressing it opens every line
+  type plus the writer's five kinds and prints `Show fewer ▴`; the row is only drawn when there
+  is something hidden. Folded height 168 px, open 560 px.
+- **The card holds the wheel.** `ViewportView::with_chrome_wheel` takes the shell's
+  pointer-on-the-card flag (`Rc<Cell<bool>>`, set by the card's own hover listener) and the
+  camera's wheel listener returns while it is true. The list under the pointer scrolls; the
+  model behind it does not zoom.
+- **The fold is addressable**: `legend-rows all|folded` over the control channel, because a
+  photograph cannot say whether the list was open when it was taken (D108).
+
+Tests that hold this: `shell::tests::the_legend_folds_to_five_rows_and_opens_on_a_word`
+(the verb and its refusal) and
+`viewport_view::tests::a_card_over_the_plate_holds_the_wheel_instead_of_the_camera` (cameras
+must not zoom under the card, and must zoom again once the pointer leaves it). Pointer input
+cannot be injected on this machine, so the wheel half is proven by that test and by the flag,
+not by a photograph.
+
+`/tmp/folded-final.png` (five rows and `Show all 21 ▾`) and `/tmp/expanded-final.png` (all 21).

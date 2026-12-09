@@ -70,6 +70,10 @@ impl Shell {
     /// options sat in their own group; the five rows moved into this list, so the bound moved with
     /// them, or the rows a person just asked for would start below the fold.
     pub(super) const LEGEND_LIST_HEIGHT: f32 = 560.0;
+    /// How many line types the folded list shows, and how tall that list is: five rows and the
+    /// row that opens the rest, at the reference's own row height (D147).
+    pub(super) const LEGEND_FOLDED_ROWS: usize = 5;
+    pub(super) const LEGEND_FOLDED_HEIGHT: f32 = 168.0;
 
     /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
     pub(super) fn legend_length(mm: f64) -> String {
@@ -118,6 +122,21 @@ impl Shell {
             .map(|entry| entry.volume_mm3 / 1000.0 * density.unwrap_or(0.0))
             .sum();
         let total_length: f64 = stats.iter().map(|entry| entry.length_mm).sum();
+        // Folded, the list is the five line types that laid down the most plastic, in the table's
+        // own order; open, it is every row including the writer's own moves. A card carrying 21
+        // rows over the print is a panel, not a legend, and Qt's own is that size (D147).
+        let folded = !self.legend_rows_expanded;
+        let option_rows = preview.option_rows();
+        let row_count = stats.len() + option_rows.len();
+        let shown_stats: Vec<_> = if folded {
+            let mut used: Vec<_> = stats.iter().collect();
+            used.sort_by_key(|entry| std::cmp::Reverse(entry.moves));
+            used.truncate(Self::LEGEND_FOLDED_ROWS);
+            used.sort_by_key(|entry| entry.role.index());
+            used
+        } else {
+            stats.iter().collect()
+        };
         // The same arithmetic the footer's cost line uses, from the same result: one number,
         // one place it is computed.
         let total_grams = slice
@@ -158,6 +177,12 @@ impl Shell {
         // splits the same two hit areas (`PreviewLegend.qml:80-142`): the `ComboBox` opens the
         // list of view types, the chevron folds the card. One press for both would lose the card
         // every time a view is chosen.
+        // The card holds the wheel while the pointer is on it: the list under it scrolls, and
+        // the camera behind it does not zoom (D147).
+        let hover = self.legend_hover.clone();
+        card.interactivity()
+            .on_hover(move |hovered: &bool, _window, _cx| hover.set(*hovered));
+
         card = card.child(
             div()
                 .id("legend-header")
@@ -345,10 +370,14 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .max_h(px(Self::LEGEND_LIST_HEIGHT))
+                .max_h(px(if folded {
+                    Self::LEGEND_FOLDED_HEIGHT
+                } else {
+                    Self::LEGEND_LIST_HEIGHT
+                }))
                 .overflow_y_scroll()
                 .track_scroll(&self.legend_scroll);
-            for entry in &stats {
+            for entry in &shown_stats {
                 let colour = nextlayer_render::scene::role_color(entry.role);
                 let rgb_colour = ((colour[0] * 255.0) as u32) << 16
                     | ((colour[1] * 255.0) as u32) << 8
@@ -460,7 +489,7 @@ impl Shell {
             // The writer's own moves belong to the same list: Orca's legend — which this
             // table is copied from — has travel, wipe, the retractions and the seam as rows
             // under Feature type, not in a group of their own (D147, corrected).
-            for (kind, count, _) in preview.option_rows() {
+            for (kind, count, _) in option_rows.iter().copied().filter(|_| !folded) {
                 let visible = preview.kind_visible(kind);
                 let colour = nextlayer_render::scene::kind_color(kind);
                 let rgb_colour = ((colour[0] * 255.0) as u32) << 16
@@ -536,6 +565,30 @@ impl Shell {
                                     .child(if visible { "◉" } else { "○" }),
                             ),
                     );
+            }
+            // The row that opens the rest: a count, so a person knows what is hidden rather than
+            // pressing to find out.
+            if row_count > Self::LEGEND_FOLDED_ROWS {
+                let label = if folded {
+                    format!("Show all {row_count} \u{25be}")
+                } else {
+                    "Show fewer \u{25b4}".to_string()
+                };
+                list = list.child(
+                    div()
+                        .id("legend-rows-toggle")
+                        .h(px(Metrics::ROW_HEIGHT))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.legend_rows_expanded = !this.legend_rows_expanded;
+                            cx.notify();
+                        }))
+                        .child(caption(label, palette.primary, false)),
+                );
             }
             card = card.child(list);
         }

@@ -515,6 +515,10 @@ impl ObjectDragState {
 }
 
 pub struct ViewportView {
+    /// Set while the pointer is over a card the shell draws on top of the plate. The wheel
+    /// zooms the camera, so a card that can scroll its own list has to hold the wheel first or
+    /// the model zooms under a list a person is trying to read (D147).
+    chrome_wheel: std::rc::Rc<std::cell::Cell<bool>>,
     /// The plate. Shared with the panels, which is why it is an entity.
     document: Entity<Document>,
     _document_subscription: Subscription,
@@ -607,6 +611,13 @@ pub struct ViewportView {
 }
 
 impl ViewportView {
+    /// Shares the shell's pointer-over-card flag with the camera, so the two cannot both answer
+    /// the wheel (D147).
+    pub fn with_chrome_wheel(mut self, flag: std::rc::Rc<std::cell::Cell<bool>>) -> Self {
+        self.chrome_wheel = flag;
+        self
+    }
+
     pub fn new(
         cx: &mut Context<Self>,
         document: Entity<Document>,
@@ -641,6 +652,7 @@ impl ViewportView {
         let bed = document.read(cx).bed();
         Self {
             document,
+            chrome_wheel: std::rc::Rc::new(std::cell::Cell::new(false)),
             _document_subscription: subscription,
             preview,
             _preview_subscription: preview_subscription,
@@ -2513,6 +2525,14 @@ impl Render for ViewportView {
                                 {
                                     return;
                                 }
+                                // A card drawn over the plate takes the wheel for its own list;
+                                // without this the camera zoomed under the legend (D147).
+                                let over_card = view
+                                    .update(cx, |view, _| view.chrome_wheel.get())
+                                    .unwrap_or(false);
+                                if over_card {
+                                    return;
+                                }
                                 let _ = view.update(cx, |view, cx| {
                                     view.apply_zoom(event);
                                     cx.notify();
@@ -3413,6 +3433,46 @@ mod tests {
         assert!(
             end.distance() < start.distance(),
             "scrolling up did not zoom in"
+        );
+    }
+
+    #[test]
+    fn a_card_over_the_plate_holds_the_wheel_instead_of_the_camera() {
+        // The legend card is drawn over the plate and scrolls its own list. While the pointer is
+        // on it the camera must not zoom, or reading the list moves the model underneath (D147).
+        let (_app, mut window, _document, _preview) = open_viewport();
+        window.update(|view, _, _| {
+            view.chrome_wheel.set(true);
+        });
+        let start = window.read(|view, _| view.camera());
+
+        window.simulate_mouse_move(point(px(300.0), px(300.0)));
+        window.simulate_event(ScrollWheelEvent {
+            position: point(px(300.0), px(300.0)),
+            delta: ScrollDelta::Lines(point(0.0, 3.0)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        });
+
+        assert_eq!(
+            start,
+            window.read(|view, _| view.camera()),
+            "the camera zoomed while a card held the wheel"
+        );
+
+        // Off the card, the same wheel is the camera's again.
+        window.update(|view, _, _| {
+            view.chrome_wheel.set(false);
+        });
+        window.simulate_event(ScrollWheelEvent {
+            position: point(px(300.0), px(300.0)),
+            delta: ScrollDelta::Lines(point(0.0, 3.0)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+        });
+        assert!(
+            window.read(|view, _| view.camera()).distance() < start.distance(),
+            "the wheel stopped zooming once the pointer left the card"
         );
     }
 
