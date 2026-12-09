@@ -1,4 +1,4 @@
-# CEF plan (D154)
+# CEF plan (D153's conclusion; D155 is the probe that proves it renders)
 
 Why: D153's third pass measured that an X11 child surface is presented by the
 compositor as its own window, so the Device page pops out of the tab. CEF renders
@@ -47,7 +47,8 @@ Signatures read out of the crate's own bindings:
 - `cef::execute_process(Option<&MainArgs>, Option<&mut App>, *mut u8) -> i32`
   — `-1` (or < 0) means "not a subprocess, continue"; `>= 0` is the helper's exit code.
 - `cef::args::Args::new()` then `.as_main_args()`; `MainArgs` itself is private.
-- `cef::initialize(Some(&MainArgs), Some(&mut Settings), Option<&mut App>, *mut u8) -> i32`,
+- `cef::initialize(Some(&MainArgs), Some(&Settings), Option<&mut App>, *mut u8) -> i32`
+  (the settings are read, not written: a plain `&Settings` is what the signature takes),
   `0` = refused. Settings fields used: `no_sandbox`, `windowless_rendering_enabled`,
   `browser_subprocess_path`, `resources_dir_path`, `locales_dir_path`, `root_cache_path`
   (all required on Linux; missing resources fails silently).
@@ -66,14 +67,66 @@ Signatures read out of the crate's own bindings:
 - `ImplRenderHandler::on_paint(&self, browser, type_: PaintElementType, dirty_rects: Option<&[Rect]>,
   buffer: *const u8, width: i32, height: i32)` — BGRA, stride `width * 4`.
 - `cef::do_message_loop_work()` pumps one iteration; call it in a loop.
-- `cef::wrap_client! { struct C { render_handler: RenderHandler } impl Client {} }` — the field
-  named `render_handler` is what `get_render_handler` returns.
+- `cef::wrap_client! { struct C { render_handler: RenderHandler } impl Client { ... } }` — a
+  field is only a constructor argument. `get_render_handler` answers from the `fn
+  render_handler(&self) -> Option<RenderHandler>` declared **inside the impl block**; a client
+  that declares no such method is a client with no render handler, and windowless rendering
+  refuses it by name ("Windowless rendering requires a CefRenderHandler implementation"). The
+  same holds for every other handler.
+- `cef::api_hash(cef::sys::CEF_API_VERSION, 0)` must be the first call into the library, before
+  `initialize`. It is what *configures* the API version; until it happens `cef_api_version()`
+  answers `-1`, and the library's C-to-C++ adapters dispatch on that number. The first object
+  handed across the boundary (the `Client`, inside `browser_host_create_browser_sync`) then dies
+  in a `LOG(FATAL)` that prints nothing — no message, no log line, only SIGTRAP in the middle of
+  browser creation. `CEF_API_VERSION` is `999999` in this crate (its bindings are the unversioned
+  ones), which is above every numbered struct version, so the current layouts are used.
+- `ImplRenderHandler::view_rect` and `screen_info` are what make the page the size it was asked
+  for: write `rect.width/height` from the desired size and answer `device_scale_factor = 1.0`
+  (set `ScreenInfo.size` to `size_of::<ScreenInfo>()`). Measured: 1856x907 in, 1856x907 painted
+  out, byte-identical across two runs.
+
+## Step 0: the probe renders — landed 2026-12-09
+
+`crates/nextlayer-page/src/bin/nextlayer-cef-page.rs` (probe, `required-features = ["cef"]`):
+windowless browser at 1856x907, `on_paint` copies the buffer, `do_message_loop_work` in a loop for
+N seconds, the last frame written as PPM (`P6`, RGB). It reports paints, size, lit share, the mean
+colour and the load's HTTP status, because "CEF said nothing" is also what a blank page says.
+
+Measured on this machine, two runs:
+
+- a local test page: **1 paint, 1856x907, mean rgb 19.9/53.3/86.0** against a `#123456` background
+  (18/52/86) — the exact page, byte-identical PPM across two runs;
+- `http://<the owner's Voron>/` (Mainsail, dark theme): **217 paints, 1856x907, load ended http 200**,
+  the dominant colours `#1e1e1e` / `#272727` / `#121212` (`#121212` is the page's own
+  `theme-color`) and 2 988 distinct colours in the frame. Capture:
+  `/tmp/screenshot-2026-12-09_cef-mainsail.png`; nothing was opened on screen — the compositor was
+  not asked for a window.
+
+So the question this step existed to answer is answered yes: a page renders into memory we own, at
+the panel's own size, with no second window.
+
+The CEF code is behind `--features cef`, so `tools/nl-build gate` does not compile it. The command
+that does, and what a change to it must pass:
+
+```fish
+set -x CEF_PATH $HOME/.local/share/cef
+cargo clippy -p nextlayer-page --features cef --all-targets -- -D warnings
+cargo run  -p nextlayer-page --features cef --bin nextlayer-cef-page -- \
+    --url http://127.0.0.1:8080/ --out /tmp/page.ppm --seconds 6
+```
 
 ## Next concrete step
 
-`crates/nextlayer-page/src/bin/nextlayer-cef-page.rs` (probe, `required-features = ["cef"]`):
-windowless browser at 1856x907, `on_paint` writes the buffer into a `Vec<u8>`, loop
-`do_message_loop_work` for N seconds, dump PPM (`P6`, RGB) to a path. Verify with Mainsail's URL:
-the PPM must show the Mainsail UI. Only then move the buffer into `PageSurface` and the Device
-screen.
+Move the buffer into `PageSurface` and give the Device screen a texture. In order, each with its
+own accept:
+
+1. `PageSurface::new(url, size)` owns the browser and its handlers; `paint()` hands back the
+   latest frame plus a revision number, so a caller can tell "same frame" from "new frame".
+   Accept: a unit test drives the state machine with no GPU (tests here have no device, D92's
+   lesson: keep the decision separate from the driver call).
+2. Software OSR first (the buffer this probe already has), uploaded to a `wgpu::Texture` once per
+   revision, drawn where D152 drew the frame image. `accelerated_osr` (`on_accelerated_paint` +
+   `osr_texture_import`) is the second pass, only if the copy shows in a measurement — the probe
+   has not needed it yet.
+3. Input and status: plan steps 4 and 5, unchanged.
 

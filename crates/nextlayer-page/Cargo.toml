@@ -17,3 +17,11 @@ cef = ["dep:cef"]
 name = "nextlayer-cef-helper"
 path = "src/bin/nextlayer-cef-helper.rs"
 required-features = ["cef"]
+
+# The probe from docs/CEF-PLAN.md: a windowless browser at the Device panel's size, its frames
+# written to a PPM. Not shipped, not run by the application — it answers "does a page render into
+# memory here" before the Device screen is allowed to depend on CEF at all.
+[[bin]]
+name = "nextlayer-cef-page"
+path = "src/bin/nextlayer-cef-page.rs"
+required-features = ["cef"]

@@ -6118,3 +6118,40 @@ lock file. Gate: **`cargo fmt --check`, clippy and 491 tests all pass** (`tools/
 The slice figures in `docs/STATE.md` (240 layers, 3.69 m, 9.75 g) were read on `e488ff5` and are still
 labelled that way; two engine changes have moved them since, so re-reading them is a `bench-slice` run
 rather than a number to be guessed.
+
+## D155 — A windowless Chromium renders into memory we own: the probe, and the three facts it cost
+
+The question the CEF plan had to settle before any of the Device screen could depend on it
+(`docs/CEF-PLAN.md`): **does a page render offscreen here, at the panel's own size, with no window
+appearing?** `crates/nextlayer-page/src/bin/nextlayer-cef-page.rs` answers it — windowless browser,
+`on_paint` into a `Vec<u8>`, `do_message_loop_work` in a loop, last frame out as a PPM.
+
+**What changed.** The probe exists and prints the numbers that distinguish a render from a blank:
+paints, size, lit share, mean colour, and the load's HTTP status. Measured: a local page came back
+**1856x907, mean rgb 19.9/53.3/86.0** against a `#123456` background — byte-identical PPMs from two
+runs — and the owner's Mainsail came back **217 paints, 1856x907, http 200**, in its own dark palette
+(`#121212` is the page's `theme-color`), 2 988 distinct colours in the frame. Nothing was opened on
+the compositor: no window, no X11 handle, no reparent.
+
+Three things cost the session and are now written into the plan rather than rediscovered:
+
+1. `cef::api_hash(CEF_API_VERSION, 0)` must be the first call into the library. It *configures* the
+   API version; before it, `cef_api_version()` answers `-1`, and the library's C-to-C++ adapters
+   dispatch on that number — the first `Client` handed across the boundary dies in a `LOG(FATAL)`
+   that prints **nothing**, so the symptom is "SIGTRAP in the middle of browser creation" and nothing
+   else. Reading the library's own wrapper sources (`~/.local/share/cef/libcef_dll/ctocpp/`) is what
+   made it a five-minute fix instead of a guess.
+2. A field in `wrap_client!` is a constructor argument and nothing more. `get_render_handler`
+   answers from the `fn render_handler(&self)` declared *inside the impl block*; without it the
+   client has no render handler, and the library refuses to create the windowless browser by name.
+   The plan's earlier note ("the field named `render_handler` is what `get_render_handler`
+   returns") was wrong and is corrected there.
+3. `view_rect` + `screen_info` are what make the page the size it was asked for, with
+   `device_scale_factor = 1.0`; the panel's size is not implied by `WindowInfo::bounds`.
+
+**What still differs.** CEF is not in the application. `PageSurface` is still a stub with a URL and
+a size; there is no texture, no input forwarding, no loading-state line, and the Device screen still
+draws the frame bridge (D152) / opens the printer's own page in a Chromium app window (D151). This
+pass also used **software** OSR: the frame is a bitmap copied through memory, and `accelerated_osr`
+(`on_accelerated_paint` plus `osr_texture_import`) has not been exercised at all — it is the second
+pass, and only if a copy measures badly.

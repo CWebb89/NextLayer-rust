@@ -45,7 +45,7 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 477 passed, 17 skipped**.
+Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 491 passed, 17 skipped**.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
 recorded run passed everything, and it is re-run before any engine claim, never quoted from here.
 
@@ -187,9 +187,18 @@ d. **Thumbnails** (the other half of stage 12): 512 × 512 and 32 × 32 `; thumb
    captured from the viewport at slice time, padded square, replaced on re-embed. Accept: a sliced
    file carries two blocks a decoder can read, and Mainsail shows the picture.
 
-**Not in scope, deliberately:** Mainsail/Fluid in-app, camera stream, Klipper console, accounts or
-cloud. If the owner wants the printer's own page inside this window later, that is a web-view
-decision, and it is recorded as one.
+e. **The printer's own page inside this window — in progress, and it is what the next session is
+   on.** D151 put Mainsail in a Chromium app window of its own, and D153's third pass measured why it
+   could not be embedded the other way: an X11 child surface is presented by the compositor as a
+   window. The road out is CEF (D155): Chromium renders into a texture this application owns, so no
+   second window can exist. **The probe renders**: `crates/nextlayer-page/src/bin/nextlayer-cef-page.rs`
+   drew Mainsail at 1856x907 into a buffer, 217 paints, http 200, nothing on screen — and wrote
+   `/tmp/screenshot-2026-12-09_cef-mainsail.png`. Nothing is wired into the Device screen yet;
+   `docs/CEF-PLAN.md` is the order and `PageSurface` is the next piece.
+
+**Not in scope, deliberately:** the camera stream, Klipper console, accounts or cloud. Mainsail/Fluid
+inside this window was listed here until D155 proved a windowless browser renders into our own
+memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 

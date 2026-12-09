@@ -39,7 +39,7 @@ fn main() {
     // program, which is Windows and macOS machinery, not ours.
     let cef_path = std::env::var("CEF_PATH").unwrap_or_default();
     let exe = std::env::current_exe().unwrap_or_default();
-    let mut settings = cef::Settings {
+    let settings = cef::Settings {
         no_sandbox: 1,
         windowless_rendering_enabled: 1,
         browser_subprocess_path: exe.to_string_lossy().as_ref().into(),
@@ -52,7 +52,7 @@ fn main() {
     };
     let ok = cef::initialize(
         Some(main_args.as_main_args()),
-        Some(&mut settings),
+        Some(&settings),
         None,
         std::ptr::null_mut(),
     );
