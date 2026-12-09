@@ -25,16 +25,13 @@ pub const AXIS_LENGTH_MM: f32 = 60.0;
 /// that are meant to touch cannot open a sub-micron seam through rounding.
 const BEAD_CAP_MIN_MM: f32 = 0.001;
 
-/// How many layers tall a bead's section is drawn: 1.4 puts its crest a fifth of a layer above the
-/// layer's top and its foot as far below the bottom (D106).
+/// How many layers tall a bead's section is drawn, as a fraction of its layer (D106, D132).
 ///
-/// The printed bead *is* taller than its layer — the nozzle presses it into the one below — and the
-/// preview has to draw it that way, because a section that fitted inside its own layer tapered to a
-/// line at both of the layer's boundaries. Two such beads met along a line, and a line has no
-/// width: along the foot of every wall, and wherever a wall starts on a horizontal surface, that
-/// left a groove whose floor was the layer below — which reads as a wall floating on nothing.
-/// Overlapping sections meet in a concave crease instead, which is what the reference shows.
-pub const BEAD_BULGE: f32 = 1.06;
+/// The reference draws one box per move, exactly one layer tall, and consecutive layers touch face
+/// to face. Two per cent of a layer of overlap keeps those faces from being *coplanar*, which is
+/// not a look but a depth-buffer defect: two faces at the same depth z-fight wherever the buffer
+/// cannot separate them. 4 µm of shared material settles it and moves no silhouette.
+pub const BEAD_BULGE: f32 = 1.02;
 
 /// How much wider than its extruded width a bead is drawn, as a fraction of that width, each
 /// side (D105).
@@ -58,14 +55,14 @@ pub const BEAD_OVERLAP_FRACTION: f32 = 0.01;
 /// section up as a tooth — so the chain breaks and both ends get a flat lid instead.
 pub const FOLD_COS: f32 = -0.17;
 
-/// The corners of a bead's section (D112, D113): a rounded rectangle in ten points — two on the flat
-/// foot, two at the top of the vertical sides, two interior points on each corner arc, and two at
-/// the ends of the flat crest.
+/// The corners of a bead's section: a rectangle, four of them (D107, D132).
 ///
-/// Six was the same outline with the arcs cut down to one straight chamfer each, and at preview
-/// scale a 0.4 × 0.2 mm bead is 26 × 9 pixels: three flat faces with three normals *is* the bead,
-/// which is why a wall read as a stack of plates.
-pub const BEAD_CORNERS: usize = 2 + 2 + 2 * (3 - 1) + 2;
+/// It was ten — a rounded rectangle with a flat crest and arc corners — because the section was
+/// believed to be where the roundness lived. It is not: the roundness is in the **normals**,
+/// and the reference proves it: libvgcode draws every extrusion as a four-corner box and its
+/// beads read as rounded tubes. Ten corners drew the same look with 2.5 times the vertices:
+/// 84 000 beads on the Benchy is 5.0 M vertices at ten and 2.0 M at four.
+pub const BEAD_CORNERS: usize = 4;
 
 /// How close two bead ends must be to count as one joint, in millimetres. Fine enough that ends
 /// meant to coincide always do, coarse enough that float noise in a G-code coordinate cannot split
@@ -85,96 +82,47 @@ pub struct Corner {
     pub normal: Vec3,
 }
 
-/// One ring of a bead's section: a **rounded rectangle** `BEAD_CORNERS` points round — a flat
-/// foot, vertical sides, arc corners and a flat crest — with real arc normals, so the shading
-/// sweeps across the bead instead of stepping between faces (D112, D113).
+/// One ring of a bead's section: a rectangle, shaded as if it were round (D132).
 ///
-/// The foot is the part that must not be a point. A section that tapers to a point at the layer's
-/// bottom leaves a wedge of air along the foot of every wall that starts on a surface — the cabin
-/// standing on the deck — and a wedge of air reads as the wall floating in mid air, which is what
-/// happened when this was an oval (D111 fixed it once; D113 broke it again and this restores it).
+/// The shape is a box — full width from the foot to the crest — and that is deliberate, twice
+/// over. A stacked wall has to be full width *at its own boundary*: the bead above lands on the
+/// flat crest of the one below, so a section that had already rounded away by then leaves a wedge
+/// of air all round the foot of every wall (the cabin standing on the deck, D111, D113).
 ///
-/// The crest is flat for [`TOP_FLAT_FRACTION`] of the bead's half-width, because a printed bead is
-/// flattened where the nozzle passed: the flat top of one layer meets the flat foot of the next and
-/// the groove between them is a thin re-entrant line, which is the crease the reference shows. A
-/// section with no flat part — the oval this replaces — dives to the centreline at every layer and
-/// the wall reads as a stack of cones.
+/// And the roundness belongs in the **normals**, which is the reference's own trick. Each corner's
+/// normal points from the bead's axis out to that corner, so a face's shading sweeps across it
+/// instead of jumping from one face to the next. The Qt application renders its toolpath with
+/// libvgcode, whose segment shader computes exactly this — the normal is the vector from the
+/// segment's centre line to the vertex — and it is why a ribbon of 0.4 × 0.2 mm beads reads as a
+/// rounded line rather than as a line of chips. True surface normals — sideways on the sides, up
+/// on the crest, nothing in between — are what made this look blocky (D132).
 ///
-/// The widest extent is the vertical sides, a *band* rather than a line, so the crease is where the
-/// upper bead's foot overhangs the lower bead's chamfer, and not a place where the section is a
-/// knife edge.
+/// The foot is clamped to the bed so the first layer sits on it rather than in it.
 fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<Corner> {
     let across = Vec3::new(-along.y, along.x, 0.0);
     let top = mid_z + rise;
-    let height = (2.0 * rise).max(1e-6);
-    let shoulder = top - height * RIM_FRACTION;
-    // The foot reaches *through* the chamfer of the bead below it, and this is the number the whole
-    // section exists for. A bead's own chamfer climbs the last `RIM_FRACTION` of its height, so the
-    // bead it is standing on is only full width up to `layer bottom - RIM_FRACTION · height`. A foot
-    // that stopped at the layer's bottom — which is what `BEAD_BULGE` alone gives, six thousandths of
-    // a millimetre — would hang over that chamfer and leave a wedge of air all round the bottom of
-    // every wall: the deck's top surface under the cabin's wall, drawn as a dark line, and the cabin
-    // reading as though it floated. So the foot sinks by exactly the chamfer's depth and the two
-    // sections meet in a concave crease instead of enclosing air.
-    // Twice the chamfer, not once: at exactly the chamfer's depth the foot *touches* the bead
-    // below along the line of its shoulder, and a touch is not an overlap — a hairline of air
-    // survives it, which is what still reads as a gap at the bottom of a wall. Twice puts the
-    // foot a chamfer deep inside the full-width band of the bead below, so the two sections
-    // share material the way two printed extrusions do.
-    let squash = 2.0 * height * RIM_FRACTION;
-    let bottom = (mid_z - rise - squash).max(0.0);
-    let flat = half * TOP_FLAT_FRACTION;
-    // The corner arc: from the side (`half`, `shoulder`) to the flat crest (`flat`, `top`).
-    let (radius_x, radius_y) = ((half - flat).max(1e-6), (top - shoulder).max(1e-6));
-    // Two interior points per corner, and `BEAD_CORNERS - 6` must stay 4.
-    const ARC_STEPS: usize = 3;
-    let place = |across_mm: f32, z: f32, normal_across: f32, normal_up: f32| {
+    let bottom = (mid_z - rise).max(0.0);
+    let place = |across_mm: f32, z: f32| {
         let position = Vec3::new(
             center.x + across.x * across_mm,
             center.y + across.y * across_mm,
             z,
         );
-        let normal = (across * normal_across + Vec3::Z * normal_up).normalize_or_zero();
+        // Radial from the bead's axis: the shading half of the section, and the whole of the
+        // roundness. Computed from the *unstretched* offset, so a mitre moves the surface without
+        // changing its colour.
+        let normal = (across * across_mm + Vec3::Z * (z - mid_z)).normalize_or_zero();
         Corner { position, normal }
     };
-    let mut corners = Vec::with_capacity(BEAD_CORNERS);
-    // Up the right side, over the crest, down the left side; the closing segment is the flat foot.
-    corners.push(place(half, bottom, 1.0, -1.0));
-    corners.push(place(half, shoulder, 1.0, 0.0));
-    for step in 1..ARC_STEPS {
-        let phi = std::f32::consts::FRAC_PI_2 * step as f32 / ARC_STEPS as f32;
-        let (sin, cos) = phi.sin_cos();
-        corners.push(place(
-            flat + radius_x * cos,
-            shoulder + radius_y * sin,
-            cos / radius_x,
-            sin / radius_y,
-        ));
-    }
-    corners.push(place(flat, top, 0.0, 1.0));
-    corners.push(place(-flat, top, 0.0, 1.0));
-    for step in (1..ARC_STEPS).rev() {
-        let phi = std::f32::consts::FRAC_PI_2 * step as f32 / ARC_STEPS as f32;
-        let (sin, cos) = phi.sin_cos();
-        corners.push(place(
-            -flat - radius_x * cos,
-            shoulder + radius_y * sin,
-            -cos / radius_x,
-            sin / radius_y,
-        ));
-    }
-    corners.push(place(-half, shoulder, -1.0, 0.0));
-    corners.push(place(-half, bottom, -1.0, -1.0));
-    corners
+    // Up the right side, across the flat crest, down the left side; the closing segment is the
+    // flat foot.
+    vec![
+        place(half, bottom),
+        place(half, top),
+        place(-half, top),
+        place(-half, bottom),
+    ]
 }
-
-/// How much of the section's height the corner arc takes: a third leaves the sides straight where
-/// one bead meets the next across a wall, and rounds only the part that catches the light (D113).
-pub const RIM_FRACTION: f32 = 0.34;
-
-/// The crest's flat width, as a fraction of the bead's half-width. The reference's own bead is a
-/// flattened profile, and it is the flat that keeps the groove between two layers thin.
-pub const TOP_FLAT_FRACTION: f32 = 0.55;
 
 /// The vertices one bead contributes: one quad per segment of the section (D107).
 pub const BEAD_VERTICES: usize = BEAD_CORNERS * 6;
@@ -859,9 +807,10 @@ impl Scene {
     ///
     /// The pieces that make a preview read as a print rather than as plastic blocks:
     ///
-    /// 1. **An elliptical section** [`BEAD_BULGE`] taller than its layer (D105, D106), so
-    ///    consecutive layers interpenetrate and meet in a crease instead of along a line of no
-    ///    width, and side-by-side beads of one layer seal along their widest lines.
+    /// 1. **A rectangular section** [`BEAD_BULGE`] a hair taller than its layer (D105, D106, D132),
+    ///    shaded with radial normals so it reads as a rounded bead. Rectangular because the bead
+    ///    above lands on this one's flat crest: a section already rounded away by then leaves a
+    ///    wedge of air along the foot of every wall.
     /// 2. **One section per vertex, not two per bead.** A chain of beads is a polyline; the section
     ///    at an interior vertex is shared by the bead arriving and the bead leaving it, and points
     ///    along the bisector of the two directions. Two coincident rings close the turn, so a bend
@@ -1741,24 +1690,45 @@ mod tests {
         }
     }
 
+    /// The width at a height, over the vertices that sit there: the measurement that says whether
+    /// a face is a full-width flat or a taper.
+    fn width_at(vertices: &[MeshVertex], z: f32) -> (f32, f32) {
+        let mut low = f32::INFINITY;
+        let mut high = f32::NEG_INFINITY;
+        for vertex in vertices.iter().filter(|v| (v.position[2] - z).abs() < 1e-4) {
+            low = low.min(vertex.position[1]);
+            high = high.max(vertex.position[1]);
+        }
+        (low, high)
+    }
+
     #[test]
-    fn a_bead_has_a_flat_foot_so_a_wall_does_not_float() {
-        // D111, D113. The section's foot is the part that must not be a point: an oval tapers to
-        // one, and a point under a wall that starts on a surface leaves a wedge of air along the
-        // whole foot — the cabin standing on the deck read as floating in mid air. The foot is a
-        // flat face at the bed for the first layer, and below the layer's bottom for every layer
-        // above it (see `two_layers_meet_with_a_crease_and_no_air_between_them`).
+    fn a_bead_is_a_box_whose_normals_make_it_shade_round() {
+        // D132. Two things have to be true at once, and the section before this had the first and
+        // not the second.
+        //
+        // The **shape** is a rectangle: the foot and the crest are both flat faces as wide as the
+        // bead, so the bead above lands on a full-width crest and no wedge of air is left along the
+        // foot of a wall (D111, D113 — the cabin floating on the deck).
+        //
+        // The **shading** is a tube: every corner's normal is the radial direction out from the
+        // bead's axis. That is what the Qt application's own renderer does (libvgcode's segment
+        // shader computes the normal as the vector from the segment's centre line to the vertex),
+        // and it is why the reference's beads read as rounded lines. True surface normals — straight
+        // up on the crest, sideways on the sides, nothing in between — are what made this look
+        // blocky.
+        // The bead runs along X, so its width is spread in Y and `width_at` measures it.
         let toolpath = toolpath_of(vec![straight(
             Vec3::new(0.0, 0.0, 0.2),
             Vec3::new(10.0, 0.0, 0.2),
         )]);
         let mut scene = Scene::default();
         scene.push_toolpath(&toolpath, 1);
-        let bead: Vec<&MeshVertex> = scene.mesh.iter().collect();
+        let bead: Vec<MeshVertex> = scene.mesh.clone();
         assert_eq!(
             bead.len(),
             BEAD_VERTICES + 2 * LID_VERTICES,
-            "one quad per facet, plus a lid at each end of the chain"
+            "one quad per side of the box, plus a lid at each end of the chain"
         );
 
         let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
@@ -1766,98 +1736,76 @@ mod tests {
             .iter()
             .map(|vertex| vertex.position[2])
             .fold(f32::INFINITY, f32::min);
-        // A first layer's foot sits *on* the bed: it sinks through the layer's own bottom plane,
-        // but not through the plate. Its height is the chamfer's depth plus `BEAD_BULGE`'s slack,
-        // which is what makes the layer above it meet it in a crease rather than across an air gap.
         assert!(
             foot.abs() < 1e-6,
             "a first layer's foot must sit on the bed, not below it or above it: {foot}"
         );
-        // Every vertex on that bottom line spans the bead's whole width: the foot is a `flat` face,
-        // not a point. This is the measurement that was missing when the oval shipped.
-        let mut on_the_foot: Vec<f32> = bead
-            .iter()
-            .filter(|vertex| (vertex.position[2] - foot).abs() < 1e-4)
-            .map(|vertex| vertex.position[1])
-            .collect();
-        on_the_foot.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        // The foot and the crest must each be one flat face of the bead's whole width.
+        let (foot_low, foot_high) = width_at(&bead, foot);
         assert!(
-            (on_the_foot.first().copied().unwrap_or(0.0) + half).abs() < 1e-4
-                && (on_the_foot.last().copied().unwrap_or(0.0) - half).abs() < 1e-4,
-            "the foot must be as wide as the bead: {on_the_foot:?}"
+            (foot_low + half).abs() < 1e-4 && (foot_high - half).abs() < 1e-4,
+            "the foot must be as wide as the bead: {foot_low}..{foot_high}"
         );
-
-        // The crest is a *flat* strip too, and it clears the layer's top by half of `BEAD_BULGE`'s
-        // excess, so the layer above's own flat foot sinks into it (D106).
         let crest = bead
             .iter()
             .map(|vertex| vertex.position[2])
             .fold(f32::NEG_INFINITY, f32::max);
-        let expected_top = 0.2 + 0.5 * 0.201 * (BEAD_BULGE - 1.0);
+        let height = 0.2 + BEAD_CAP_MIN_MM;
+        let expected_top = 0.2 - 0.5 * height + 0.5 * height * BEAD_BULGE;
         assert!(
-            (crest - expected_top).abs() < 1e-4,
-            "the crest must sit above the layer top: {crest} vs {expected_top}"
+            (crest - expected_top).abs() < 1e-5,
+            "the crest clears the layer top by the bulge: {crest} vs {expected_top}"
         );
-        let on_the_crest: Vec<f32> = bead
-            .iter()
-            .filter(|vertex| (vertex.position[2] - crest).abs() < 1e-4)
-            .map(|vertex| vertex.position[1])
-            .collect();
-        let crest_width = on_the_crest
-            .iter()
-            .cloned()
-            .fold(f32::NEG_INFINITY, f32::max);
+        let (crest_low, crest_high) = width_at(&bead, crest);
         assert!(
-            (crest_width - half * TOP_FLAT_FRACTION).abs() < 1e-4,
-            "the crest's flat runs to `TOP_FLAT_FRACTION` of the half-width: {on_the_crest:?}"
+            (crest_low + half).abs() < 1e-4 && (crest_high - half).abs() < 1e-4,
+            "the crest must be as wide as the bead, or the layer above lands on a taper: \
+             {crest_low}..{crest_high}"
         );
 
-        // The widest extent is a *band* — the vertical sides — and not a single line. A section
-        // widest at one height is the oval again, and an oval's crease is where it dives to the
-        // centreline, which reads as a stack of cones.
-        let mut widest: Vec<f32> = bead
+        // The widest extent is the whole height — a band, not one line — so the side of a wall is
+        // flush from one layer to the next.
+        let widest: Vec<f32> = bead
             .iter()
-            .filter(|vertex| (vertex.position[1] - half).abs() < 1e-4)
+            .filter(|vertex| (vertex.position[1].abs() - half).abs() < 1e-4)
             .map(|vertex| vertex.position[2])
             .collect();
-        widest.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        widest.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
-        assert_eq!(widest.len(), 2, "the widest extent is a band: {widest:?}");
+        let low = widest.iter().cloned().fold(f32::INFINITY, f32::min);
+        let high = widest.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (high - low - (crest - foot)).abs() < 1e-4,
+            "the sides must be full width from the foot to the crest: {low}..{high}"
+        );
 
-        // The normals sweep: up over the flat crest, sideways down the sides, down under the foot.
-        let normals: Vec<[f32; 3]> = bead.iter().map(|vertex| vertex.normal).collect();
-        assert!(
-            normals.iter().any(|normal| normal[2] > 0.99),
-            "the crest must face straight up"
-        );
-        assert!(
-            normals.iter().any(|normal| normal[1].abs() > 0.99),
-            "the sides must face sideways"
-        );
-        // Two beads side by side overlap: the drawn width exceeds the extrusion on each side, so
-        // the valley between them is closed rather than open to the layer below.
-        assert!(
-            half > 0.4 * 0.5,
-            "the bead must be wider than its extrusion"
-        );
+        // And the shading: each corner's normal is radial from the bead's axis, which is the whole
+        // of the roundness. No body normal is straight up or straight sideways — those are the two
+        // directions a flat face has, and they are what a plank looks like.
+        let axis_z = 0.2 - 0.5 * height;
+        for vertex in &bead[..BEAD_VERTICES] {
+            let offset = Vec3::new(0.0, vertex.position[1], vertex.position[2] - axis_z);
+            let radial = offset.normalize_or_zero();
+            let normal = Vec3::from(vertex.normal);
+            assert!(
+                normal.distance(radial) < 1e-3,
+                "every corner's normal must point out from the bead's axis: {normal:?} vs {radial:?}"
+            );
+            assert!(
+                normal.z.abs() < 0.99 && normal.y.abs() < 0.99,
+                "a normal along an axis is a flat face, which is the look this replaces: {normal:?}"
+            );
+        }
     }
 
     #[test]
-    fn two_layers_meet_with_a_crease_and_no_air_between_them() {
-        // The defect this is written for: the deck's top surface under the cabin's wall read as a
-        // dark line all round the cabin, and the cabin as standing in mid air. The section's foot
-        // used to stop at the layer's own bottom — six thousandths of a millimetre below it — and
-        // the bead underneath is only full width up to its `RIM_FRACTION` chamfer, which is a third
-        // of a layer. So all round the foot of every wall there was a wedge of air 0.062 mm deep
-        // and 0.09 mm wide: invisible at plate scale, a dark line at the zoom a reader uses.
+    fn two_layers_share_material_without_air_or_a_coplanar_face() {
+        // The deck's top surface under the cabin's wall once read as a dark line all round the
+        // cabin, and the cabin as standing in mid air: the section's foot stopped at the layer's
+        // own bottom and the bead underneath had already rounded away by then, so a wedge of air
+        // ran along the foot of every wall (D111, D113).
         //
-        // The measurement: the layer above's foot must reach at or below the shoulder of the layer
-        // below — the height where the bead underneath is still full width. Then the two sections
-        // overlap in their full-width bands and the air wedge has nowhere to be.
-        let below_z = 0.2;
-        let above_z = 0.4;
-        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
-        let height_of = |z: f32| z * BEAD_BULGE; // one layer of 0.2 mm, drawn 1.06 tall
+        // A box cannot do that — it is full width right at its own boundary — so what is left to
+        // check is that the two layers *meet*: the upper foot below the lower crest, by a hair, and
+        // not exactly on it, because two coplanar faces at the same depth z-fight (D132).
         let extents = |z: f32| {
             let toolpath = toolpath_of(vec![straight(
                 Vec3::new(0.0, 0.0, z),
@@ -1865,36 +1813,37 @@ mod tests {
             )]);
             let mut scene = Scene::default();
             scene.push_toolpath(&toolpath, 1);
-            let foot = scene
-                .mesh
+            let vertices: Vec<MeshVertex> = scene.mesh.clone();
+            let foot = vertices
                 .iter()
                 .map(|vertex| vertex.position[2])
                 .fold(f32::INFINITY, f32::min);
-            let top = scene
-                .mesh
+            let top = vertices
                 .iter()
                 .map(|vertex| vertex.position[2])
                 .fold(f32::NEG_INFINITY, f32::max);
-            (foot, top)
+            (vertices, foot, top)
         };
-        let (below_foot, below_top) = extents(below_z);
-        let (above_foot, _) = extents(above_z);
-        let below_height = height_of(below_z);
-        let below_shoulder = below_top - below_height * RIM_FRACTION;
-        assert!(
-            above_foot <= below_shoulder + 1e-6,
-            "the layer above's foot ({above_foot}) must reach the layer below's full-width band \
-             (its shoulder is {below_shoulder}), or air is left all round the foot of a wall"
-        );
-        // And the two sections do overlap rather than merely touch.
-        assert!(
-            above_foot < below_top - 1e-3,
-            "the two layers must share material, not meet at a plane: {above_foot} vs {below_top}"
-        );
-        // The foot is still one flat face of the bead's whole width, which is what makes the
-        // overlap a surface and not a point.
+        let (below, below_foot, below_top) = extents(0.2);
+        let (_, above_foot, _) = extents(0.4);
         assert!(below_foot < below_top, "a bead is taller than its layer");
-        assert!(half > 0.0);
+        assert!(
+            above_foot < below_top - 1e-4,
+            "the layer above's foot ({above_foot}) must reach into the layer below, whose crest is \
+             {below_top}, or the two meet along a plane of no depth"
+        );
+        assert!(
+            above_foot > below_top - 0.02,
+            "the overlap is a hair, not a squash: {above_foot} vs {below_top}"
+        );
+        // The crest the upper foot lands on is a full-width face, not a taper.
+        let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
+        let (low, high) = width_at(&below, below_top);
+        assert!(
+            (low + half).abs() < 1e-4 && (high - half).abs() < 1e-4,
+            "the crest must still be the bead's whole width where the next layer lands: \
+             {low}..{high}"
+        );
     }
 
     #[test]
@@ -2180,10 +2129,10 @@ mod tests {
     }
 
     #[test]
-    fn a_beads_section_overlaps_the_layers_either_side_of_it() {
+    fn a_beads_section_is_one_layer_tall_and_lands_on_the_layer_below() {
         // The reason the preview is opaque, and the fix for a wall that looked like it floated on
-        // nothing (D106): the section is taller than its layer, so the layer above and the layer
-        // below both interpenetrate it rather than meeting it along a line of no width.
+        // nothing (D106, D132): the section is a hair taller than its layer, so the layer above and
+        // the layer below both interpenetrate it rather than meeting it along a plane.
         let mut scene = Scene::default();
         let toolpath = Toolpath {
             layers: vec![ToolpathLayer {
@@ -2214,29 +2163,34 @@ mod tests {
             (high - (mid + rise)).abs() < 1e-5,
             "the crest must clear the layer top: {high}"
         );
-        // The foot is not merely below the layer's bottom: it reaches through the *chamfer* of the
-        // bead underneath, which is `RIM_FRACTION` of a layer deep. Stopping at the bottom leaves a
-        // wedge of air all round it (see
-        // `two_layers_meet_with_a_crease_and_no_air_between_them`).
-        let squash = 2.0 * (2.0 * rise) * RIM_FRACTION;
         assert!(
-            (low - (mid - rise - squash)).abs() < 1e-5,
-            "the foot must clear the layer bottom by twice the chamfer's depth: {low}"
+            (low - (mid - rise)).abs() < 1e-5,
+            "the foot must clear the layer bottom by the same hair: {low}"
         );
         assert!(
             high > 0.4 && low < 0.2,
             "the section must be taller than its layer: {low}..{high}"
         );
-        // The dome's normals: crest up, the base facing sideways.
-        let normals: Vec<[f32; 3]> = scene.mesh.iter().map(|v| v.normal).collect();
-        assert!(normals.iter().any(|normal| normal[2] > 0.9), "no crest");
+        // The normals are radial, so the box shades as a tube: the crest corners tilt outward
+        // rather than facing straight up, and the side corners tilt up rather than facing sideways.
+        let normals: Vec<Vec3> = scene.mesh.iter().map(|v| Vec3::from(v.normal)).collect();
         assert!(
-            normals.iter().any(|normal| normal[1] < -0.9),
-            "no flank facing -Y"
+            normals
+                .iter()
+                .any(|normal| normal.z > 0.3 && normal.z < 0.95 && normal.y.abs() > 0.3),
+            "a crest corner must tilt outward, which is what rounds the bead"
         );
         assert!(
-            normals.iter().any(|normal| normal[1] > 0.9),
-            "no flank facing +Y"
+            normals
+                .iter()
+                .any(|normal| normal.y < -0.5 && normal.z.abs() > 0.2),
+            "no flank facing -Y and slightly up"
+        );
+        assert!(
+            normals
+                .iter()
+                .any(|normal| normal.y > 0.5 && normal.z.abs() > 0.2),
+            "no flank facing +Y and slightly up"
         );
     }
 

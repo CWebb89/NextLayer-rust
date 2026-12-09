@@ -89,6 +89,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         albedo = textureSample(plate_artwork, plate_sampler, input.uv).rgb;
     }
 
-    let light = min(lit, 1.0) + highlight;
+    // No clamp between the diffuse and the highlight, and none on the diffuse itself: the
+    // reference multiplies by ambient + diffuse + specular and lets the framebuffer clip. Clamping
+    // `lit` first flattened every surface steeper than the clamp into one colour — on a bead that
+    // is its whole crest, which is the one part of it that has to read as a curve (D132).
+    let light = lit + highlight;
     return vec4<f32>(min(albedo * light, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
 }

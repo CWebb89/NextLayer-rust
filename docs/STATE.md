@@ -165,10 +165,11 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `cec8ff0`, which is the pin and the remote's master. **The table below is
-measured at that same revision**, so the "at the pin it reads something else" note is gone: the gap
-it described (cone 3351.4, the island-in-hole corpus job +10.3 %) came from measuring a working tree
-three commits ahead of the pin, and those commits are the pin now.
+`~/dev/HFW` is clean at `4d049a0`, and the app pins `cec8ff0` — the same engine, because the only
+commit after it is documentation (HFW's `docs/BUGS.md` B-5). **The table below is measured at
+`cec8ff0`**, so the "at the pin it reads something else" note is gone: the gap it described (cone
+3351.4, the island-in-hole corpus job +10.3 %) came from measuring a working tree ahead of the pin, and
+those commits are the pin now.
 
 ## Where the engine stands against libslic3r, re-measured per change
 
@@ -217,6 +218,16 @@ parity question after the defect closed today.
 against the local crates (`cargo --config` patches) and a build against the pin write byte-identical
 G-code for the Benchy — 240 layers, `filament used = 3854.0 mm (10.20 g, 9270 mm3)` — so the two
 are the same engine, not merely the same revision string.
+
+**The one short layer of a boxy part is an internal bridge, and it stays short for now.** On the cube
+z = 19.20 is the only layer outside 1.6 % of the reference mean (77.86 against 106.22), and it is the
+one layer of that shape this engine prints as an internal bridge. Both references squash an internal
+bridge to a nozzle-diameter bead — measured off their own G-code, 0.1284 and 0.1256 mm³/mm against this
+engine's 0.0800 — so squashing it here closes the cube to −0.7 %. It was measured and **not shipped**:
+the same change takes the torus to +4.9 %, the coupon to +4.0 % and the Benchy to +4.1 %, because this
+engine tags four torus layers (32-35) as bridges and both references tag none — a shell band 1 mm deep
+against the cube's 7 mm. HFW's `docs/BUGS.md` B-5 has the tables, the ruled-out causes and the question
+that settles it.
 
 **Three rows moved again on 2026-12-08, and the second half of HFW's B-4 is the reason.** A bridge over
 air and a bridge resting on sparse fill are now two kinds, and only the first gets the nozzle-tall bead:
