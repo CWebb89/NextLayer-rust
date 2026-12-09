@@ -67,6 +67,14 @@ fn main() {
 
     // The engine pumps its own message loop (CEF's browser-process UI thread), so there is nothing
     // to call here: this only waits, and takes whatever frame arrived.
+    // A press, once the page has had a moment to lay out: the point is in page pixels, the same
+    // space a click from the control socket uses.
+    if let Some((x, y)) = args.click {
+        std::thread::sleep(Duration::from_millis(1500));
+        page.click(x, y);
+        eprintln!("nextlayer-cef-page: pressed {x},{y}");
+    }
+
     let deadline = Instant::now() + Duration::from_secs_f64(args.seconds);
     let mut frame = None;
     let mut paints = 0u64;
@@ -78,6 +86,17 @@ fn main() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    let (popup_rect, popup_visible, popup_frames) = page.popup();
+    let where_ = popup_rect.map_or_else(
+        || "nowhere".to_owned(),
+        |rect| format!("{},{} {}x{}", rect.x, rect.y, rect.width, rect.height),
+    );
+    eprintln!(
+        "nextlayer-cef-page: popup {}, {} frame(s), at {}",
+        if popup_visible { "showing" } else { "hidden" },
+        popup_frames,
+        where_
+    );
     let accelerated = page.accelerated_frames();
     eprintln!(
         "nextlayer-cef-page: accelerated {} frame(s), first: {}",
@@ -186,6 +205,8 @@ struct Args {
     selftest: bool,
     /// Ask the engine for GPU frames (a DMA-BUF on Linux) instead of pixels.
     accelerated: bool,
+    /// A point to press after the page has loaded, for checking that a popup opens and answers.
+    click: Option<(f32, f32)>,
 }
 
 fn parse_args() -> Args {
@@ -197,6 +218,7 @@ fn parse_args() -> Args {
         seconds: 10.0,
         selftest: false,
         accelerated: false,
+        click: None,
     };
     let raw = std::env::args().skip(1).collect::<Vec<_>>();
     let mut i = 0;
@@ -219,6 +241,14 @@ fn parse_args() -> Args {
             ("--accelerated", _) => {
                 args.accelerated = true;
                 i += 1;
+            }
+            ("--click", Some(v)) => {
+                if let Some((x, y)) = v.split_once(',')
+                    && let (Ok(x), Ok(y)) = (x.trim().parse(), y.trim().parse())
+                {
+                    args.click = Some((x, y));
+                }
+                i += 2;
             }
             ("--then", Some(v)) => {
                 args.then = Some(v);

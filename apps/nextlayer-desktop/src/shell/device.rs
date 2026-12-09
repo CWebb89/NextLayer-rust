@@ -135,6 +135,9 @@ impl Shell {
         let files_error = device.files_error.clone();
         // The frame the page last painted, if the helper has produced one.
         let page_frame = self.page_frame.clone();
+        // A list the page opened over itself — a `<select>`'s options, a date picker. CEF paints it
+        // as a second surface at its own size, so it is drawn as a rectangle over the page (D161).
+        let page_popup = self.page_popup.clone().filter(|_| self.page.is_some());
         let field_text = device.field.text().to_owned();
         let typing = !field_text.is_empty() && field_text != config.host;
 
@@ -572,7 +575,25 @@ impl Shell {
                             gpui::img(gpui::ImageSource::Render(frame))
                                 .object_fit(gpui::ObjectFit::Fill)
                                 .size_full(),
-                        ),
+                        )
+                        // The popup, last so it is over the page, at the page's own coordinates:
+                        // the rectangle CEF reports is in view space, the same space clicks use.
+                        .when_some(page_popup.clone(), |screen, (image, rect)| {
+                            screen.child(
+                                div()
+                                    .id("device-page-popup")
+                                    .absolute()
+                                    .left(px(rect.0.0 as f32))
+                                    .top(px(rect.0.1 as f32))
+                                    .w(px(rect.1.0 as f32))
+                                    .h(px(rect.1.1 as f32))
+                                    .child(
+                                        gpui::img(gpui::ImageSource::Render(image))
+                                            .object_fit(gpui::ObjectFit::Fill)
+                                            .size_full(),
+                                    ),
+                            )
+                        }),
                 )
             })
             .when(page_frame.is_none(), |screen| {
@@ -877,6 +898,25 @@ impl Shell {
                         if let Some(frame) = page.poll() {
                             shell.page_frame = Some(frame);
                             cx.notify();
+                        }
+                        // The popup: a picture and a place. Its place is only meaningful while the
+                        // page says it is showing, and a closed list must not leave its pixels on
+                        // the screen over the page.
+                        let place = page.popup_place();
+                        let fresh = page.poll_popup();
+                        match (place, fresh, shell.page_popup.clone()) {
+                            (Some(place), Some(image), _) => {
+                                shell.page_popup = Some((image, place));
+                                cx.notify();
+                            }
+                            (Some(place), None, Some((image, _))) => {
+                                shell.page_popup = Some((image, place));
+                            }
+                            (None, _, Some(_)) => {
+                                shell.page_popup = None;
+                                cx.notify();
+                            }
+                            _ => {}
                         }
                         true
                     })

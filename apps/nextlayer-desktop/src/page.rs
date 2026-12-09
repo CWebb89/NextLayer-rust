@@ -107,6 +107,32 @@ impl Page {
         }
     }
 
+    /// A new popup picture, if the page opened a list over itself since the last call.
+    ///
+    /// The popup is a second surface with its own size, not a part of the page: it is drawn where
+    /// `popup_place()` says, which is the page's own coordinate space (D161).
+    pub fn poll_popup(&mut self) -> Option<Arc<RenderImage>> {
+        match self {
+            Page::Bridge(_) => None,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => chromium.poll_popup(),
+        }
+    }
+
+    /// Where the popup is, in page pixels, and whether the page says it is showing.
+    pub fn popup_place(&self) -> Option<((i32, i32), (u32, u32))> {
+        match self {
+            Page::Bridge(_) => None,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                let surface = chromium.surface.as_ref()?;
+                let (rect, visible, _frames) = surface.popup();
+                let rect = rect?;
+                visible.then_some(((rect.x, rect.y), (rect.width, rect.height)))
+            }
+        }
+    }
+
     /// The address the page is showing.
     pub fn url(&self) -> String {
         match self {
@@ -270,15 +296,24 @@ impl Page {
 impl Chromium {
     fn poll(&mut self) -> Option<Arc<RenderImage>> {
         let frame = self.surface.as_mut()?.take_frame()?;
-        let (width, height) = frame.size;
-        // `into_rgba` takes the frame, so the channel swap happens in the buffer Chromium painted
-        // into instead of in a second copy made here (D159).
-        let buffer = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
-            width,
-            height,
-            frame.into_rgba(),
-        )
-        .expect("a frame is exactly width * height * 4 bytes");
-        Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])))
+        Some(picture(frame))
     }
+
+    fn poll_popup(&mut self) -> Option<Arc<RenderImage>> {
+        let frame = self.surface.as_mut()?.take_popup()?;
+        Some(picture(frame))
+    }
+}
+
+/// One frame of the page as an image view can draw it.
+///
+/// `into_rgba` takes the frame, so the channel swap happens in the buffer Chromium painted into
+/// instead of in a second copy made here (D159).
+#[cfg(feature = "cef")]
+fn picture(frame: nextlayer_page::PageFrame) -> Arc<RenderImage> {
+    let (width, height) = frame.size;
+    let buffer =
+        image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(width, height, frame.into_rgba())
+            .expect("a frame is exactly width * height * 4 bytes");
+    Arc::new(RenderImage::new(vec![Frame::new(buffer)]))
 }

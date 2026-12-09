@@ -147,6 +147,25 @@ wrap_render_handler! {
             1
         }
 
+        // The page wants a popup shown or hidden — a `<select>` opening or closing.
+        fn on_popup_show(&self, _browser: Option<&mut Browser>, show: std::os::raw::c_int) {
+            self.shared.state.set_popup_visible(show != 0);
+        }
+
+        // Where that popup sits, in view coordinates — the same space every click is sent in, so
+        // the screen can place it without knowing anything about the page's layout.
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            let Some(rect) = rect else {
+                return;
+            };
+            self.shared.state.set_popup_rect(crate::PopupRect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width.max(0) as u32,
+                height: rect.height.max(0) as u32,
+            });
+        }
+
         // The GPU path: instead of pixels, Chromium hands over a buffer it composited on the
         // GPU — on Linux a DMA-BUF: file descriptors, strides, a format and a DRM modifier.
         // Recorded, not drawn, by this step; whether it arrives at all decides what comes next.
@@ -197,22 +216,24 @@ wrap_render_handler! {
             width: std::os::raw::c_int,
             height: std::os::raw::c_int,
         ) {
-            // The popup view is the second surface CEF can paint (a select opening). The page is the
-            // view; a popup over it is not drawn by this crate yet.
-            if type_ != PaintElementType::VIEW || buffer.is_null() {
-                return;
-            }
-            let (width, height) = (width.max(0) as usize, height.max(0) as usize);
-            let len = width * height * 4;
-            if len == 0 {
+            // Two surfaces arrive here: the view (the page) and the popup (a `<select>` opening,
+            // a date picker). They are different sizes and different pictures, so they are kept
+            // apart and drawn as two rectangles (D161).
+            let (element, width, height) = (type_, width.max(0), height.max(0));
+            let len = width as usize * height as usize * 4;
+            if buffer.is_null() || len == 0 {
                 return;
             }
             // SAFETY: CEF documents the buffer as width * height * 4 bytes of BGRA for the duration
             // of this call, and it is checked non-null and non-empty above.
             let bgra = unsafe { std::slice::from_raw_parts(buffer, len) };
-            self.shared
-                .state
-                .put_frame((width as u32, height as u32), bgra);
+            let size = (width as u32, height as u32);
+            match element {
+                PaintElementType::VIEW => self.shared.state.put_frame(size, bgra),
+                PaintElementType::POPUP => self.shared.state.put_popup_frame(size, bgra),
+                // Any other element is not one of the two this application draws.
+                _ => {}
+            }
         }
     }
 }
@@ -330,6 +351,8 @@ pub struct PageSurface {
     /// The last revision this surface handed out, so a caller that ticks does not convert the same
     /// five megabytes twice.
     seen: u64,
+    /// The same, for the popup's own surface.
+    popup_seen: u64,
 }
 
 impl PageSurface {
@@ -407,6 +430,7 @@ impl PageSurface {
             url,
             _client: client,
             seen: 0,
+            popup_seen: 0,
         })
     }
 
@@ -427,6 +451,23 @@ impl PageSurface {
     /// How many frames the page painted, and over how long (the engine's rate).
     pub fn paint_stats(&self) -> (u64, f64) {
         self.state.paint_stats()
+    }
+
+    /// The popup the page opened over itself, if it has one: its rectangle in page coordinates,
+    /// whether it is showing, and how many frames of it have arrived.
+    pub fn popup(&self) -> (Option<crate::PopupRect>, bool, u64) {
+        (
+            self.state.popup_rect(),
+            self.state.popup_visible(),
+            self.state.popup_frames(),
+        )
+    }
+
+    /// The newest popup frame, or nothing when it has not painted since the last call.
+    pub fn take_popup(&mut self) -> Option<PageFrame> {
+        let frame = self.state.popup_since(self.popup_seen)?;
+        self.popup_seen = frame.revision;
+        Some(frame)
     }
 
     /// GPU frames the engine handed over, and the shape of the first.

@@ -99,6 +99,30 @@ struct Inner {
     revision: u64,
     /// What Chromium handed over when it was asked for GPU frames instead of pixels.
     accelerated: AcceleratedFrames,
+    /// The popup the page opened over itself: a `<select>`'s list, a date picker. It is a second
+    /// surface CEF paints separately, positioned in *view* coordinates.
+    popup: Option<PageFrame>,
+    popup_revision: u64,
+    popup_rect: Option<PopupRect>,
+    popup_visible: bool,
+    /// How many popup frames arrived, so "the list is drawn" is checkable rather than assumed.
+    popup_frames: u64,
+}
+
+/// A popup the page opened over itself, in the page's own coordinates.
+///
+/// CEF reports the rectangle in *view* coordinates (`cef_render_handler.h`: "the new location and
+/// size in view coordinates"), which is exactly the space this application's clicks are in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PopupRect {
+    /// Left edge, in page pixels.
+    pub x: i32,
+    /// Top edge, in page pixels.
+    pub y: i32,
+    /// Width of the popup's own surface.
+    pub width: u32,
+    /// Height of the popup's own surface.
+    pub height: u32,
 }
 
 /// GPU frames Chromium handed over, and the shape of the first one.
@@ -147,6 +171,57 @@ impl PageState {
             bgra: Arc::new(bgra.to_vec()),
             revision,
         });
+    }
+
+    /// Store a popup frame. Same contract as `put_frame`, on the second surface CEF paints.
+    pub fn put_popup_frame(&self, size: (u32, u32), bgra: &[u8]) {
+        let (width, height) = (size.0 as usize, size.1 as usize);
+        if width == 0 || height == 0 || bgra.len() != width * height * 4 {
+            return;
+        }
+        let mut inner = self.lock();
+        inner.popup_revision = inner.popup_revision.saturating_add(1);
+        let revision = inner.popup_revision;
+        inner.popup_frames += 1;
+        inner.popup = Some(PageFrame {
+            size,
+            bgra: Arc::new(bgra.to_vec()),
+            revision,
+        });
+    }
+
+    /// Show or hide the popup.
+    pub fn set_popup_visible(&self, visible: bool) {
+        self.lock().popup_visible = visible;
+    }
+
+    /// Move the popup, in view coordinates.
+    pub fn set_popup_rect(&self, rect: PopupRect) {
+        self.lock().popup_rect = Some(rect);
+    }
+
+    /// Where the popup is, when the page has one.
+    pub fn popup_rect(&self) -> Option<PopupRect> {
+        self.lock().popup_rect
+    }
+
+    /// Whether the page says the popup is showing.
+    pub fn popup_visible(&self) -> bool {
+        self.lock().popup_visible
+    }
+
+    /// How many popup frames arrived.
+    pub fn popup_frames(&self) -> u64 {
+        self.lock().popup_frames
+    }
+
+    /// The newest popup frame, handed over, if it is newer than what the caller has drawn.
+    pub fn popup_since(&self, seen: u64) -> Option<PageFrame> {
+        let mut inner = self.lock();
+        if inner.popup_revision <= seen || !inner.popup_visible {
+            return None;
+        }
+        inner.popup.take()
     }
 
     /// The newest frame, handed over rather than borrowed, if it is newer than the revision the
@@ -255,6 +330,48 @@ mod tests {
     /// A frame's bytes, counted out so a test can tell one pixel from another.
     fn bytes_for(size: (u32, u32)) -> Vec<u8> {
         (0..size.0 * size.1 * 4).map(|byte| byte as u8).collect()
+    }
+
+    #[test]
+    fn a_popup_is_only_handed_out_while_it_is_showing() {
+        let state = PageState::default();
+        state.set_popup_rect(PopupRect {
+            x: 20,
+            y: 119,
+            width: 320,
+            height: 95,
+        });
+        state.put_popup_frame((2, 1), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(
+            state.popup_since(0).is_none(),
+            "a list nobody opened is not drawn"
+        );
+        assert_eq!(
+            state.popup_rect(),
+            Some(PopupRect {
+                x: 20,
+                y: 119,
+                width: 320,
+                height: 95
+            }),
+            "the rectangle is in page coordinates"
+        );
+
+        state.set_popup_visible(true);
+        let frame = state.popup_since(0).expect("the list, once shown");
+        assert_eq!(frame.size, (2, 1));
+        assert_eq!(state.popup_frames(), 1);
+        assert!(
+            state.popup_since(frame.revision).is_none(),
+            "a popup frame is handed out once"
+        );
+
+        state.set_popup_visible(false);
+        state.put_popup_frame((2, 1), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(
+            state.popup_since(0).is_none(),
+            "a closed list paints nothing"
+        );
     }
 
     #[test]

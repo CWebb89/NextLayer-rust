@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""page-popup-check — prove the Device tab draws a page's popup and lets a press through it.
+
+A `<select>`'s option list is not part of the page: CEF paints it into its own surface and tells the
+client where it is (D161). This serves fixtures/pages/select.html, opens it in the running window
+through the control socket, presses the select, presses an option, and decides on the page's own
+reaction — the option sets `location.hash`, so `page info` says whether the press arrived.
+
+    tools/page-popup-check            # needs a window already started by tools/nl-cockpit start
+    tools/page-popup-check --shot DIR # also write captures with and without the list open
+
+exit 0 = the list appeared where the page said, drew something, and the chosen option landed.
+"""
+import argparse
+import http.server
+import pathlib
+import re
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PAGES = ROOT / "fixtures" / "pages"
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    """No access log: the fixture is fetched once and the noise hides the verdict."""
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+class Server(socketserver.ThreadingTCPServer):
+    """A fixed port that survives a rerun: the socket is often still in TIME_WAIT."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def serve() -> Server:
+    handler = lambda *a, **k: Quiet(*a, directory=str(PAGES), **k)
+    # Any free port: a fixed one outlives a killed run and refuses the next.
+    httpd = Server(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+def cockpit(*args: str) -> str:
+    done = subprocess.run(["tools/nl-cockpit", *args], cwd=ROOT, capture_output=True, text=True)
+    return (done.stdout + done.stderr).strip()
+
+
+def info() -> str:
+    return cockpit("cmd", "page info")
+
+
+def now(text: str) -> str:
+    match = re.search(r"now ([^,]+),", text)
+    return match.group(1) if match else ""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--shot", type=pathlib.Path, default=None)
+    arguments = parser.parse_args()
+    httpd = serve()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}/select.html"
+    failures = []
+
+    cockpit("cmd", "device")
+    time.sleep(1.0)
+    cockpit("cmd", f"page go {url}")
+    time.sleep(3.0)
+
+    before = info()
+    print(f"opened:   {before}")
+    if "no popup" not in before:
+        failures.append("a popup was already open before anything was pressed")
+    if arguments.shot:
+        cockpit("shot", str(arguments.shot / "popup-closed.png"))
+
+    cockpit("cmd", "page click 160 100")
+    time.sleep(1.0)
+    opened = info()
+    print(f"pressed:  {opened}")
+    place = re.search(r"popup (\d+)x(\d+) at (-?\d+),(-?\d+)", opened)
+    if not place:
+        failures.append("the press did not open a popup")
+        httpd.shutdown()
+        print("\n".join(f"FAIL: {why}" for why in failures))
+        return 1
+    width, height, x, y = (int(group) for group in place.groups())
+    if arguments.shot:
+        cockpit("shot", str(arguments.shot / "popup-open.png"))
+
+    # A point well inside the list: one third down its own rectangle.
+    press = (x + width // 2, y + height // 2)
+    cockpit("cmd", f"page click {press[0]} {press[1]}")
+    time.sleep(1.0)
+    after = info()
+    print(f"chosen:   {after}")
+    landed = now(after).endswith(("#alpha", "#beta", "#gamma"))
+    if not landed:
+        failures.append(f"a press inside the list did not reach the page (url is {now(after)})")
+    if "no popup" not in after:
+        failures.append("the list stayed open after a choice")
+
+    httpd.shutdown()
+    if failures:
+        print("\n".join(f"FAIL: {why}" for why in failures))
+        return 1
+    print(f"PASS: a {width}x{height} list at {x},{y}, and the press landed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

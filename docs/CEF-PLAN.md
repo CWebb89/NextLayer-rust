@@ -227,22 +227,36 @@ Reproduce the frame shape:
 **Unblocking condition, if it is ever wanted:** a GPUI-CE that draws with wgpu 30, or one that lets an
 application add Vulkan device extensions. Then `osr_texture_import` is usable as written.
 
+## Step 5: popups — landed 2026-12-10 (D161)
+
+A `<select>` in the printer's page was invisible: CEF paints it into its own surface and the screen
+dropped every paint that was not the view. `on_popup_show`/`on_popup_size`/`type = POPUP` now feed a
+second surface in the engine (`PageSurface::popup()`, `take_popup()`) and a second rectangle in the
+screen, at the page's own coordinates.
+
+Proven by the page's own reaction, not by a rectangle appearing:
+
+    page go http://127.0.0.1:18089/popup/select.html
+    page click 160 100   ->  popup 320x95 at 20,119
+    page click 160 190   ->  now …/select.html#gamma, no popup   (the press went into the list)
+
+and by the capture: open-versus-closed differs in a 322x138 region at screen (42, 218) whose mean
+colour goes 97/97/97 -> 224/201/184. Script: `/tmp/popup-test.sh`, page: a local `<select>` whose
+`onchange` sets `location.hash` so the choice is checkable from `page info` alone.
+
+Not yet seen: a select from Mainsail's own settings screen — same code path, but nobody has opened one.
+
 ## Next concrete step
 
-The rate is not the lever, so these are ordered by what a person can see. Each is small, and each is
-checkable by a capture.
-
-1. **Popups.** A `<select>` in Mainsail's settings is invisible today: CEF paints it into its own
-   "other popup" surface, which `on_paint` filters out by `type_ != PaintElementType::VIEW`. Needs
-   `on_popup_show`/`on_popup_size` and a second rectangle drawn over the page at the popup's bounds.
-   Accept: a capture of an opened `<select>`.
-2. **The page's own status.** `PageStatus` already carries `loading`/`http`/`error` and the screen
+1. **The page's own status.** `PageStatus` already carries `loading`/`http`/`error` and the screen
    shows Moonraker's sentence instead. Qt shows the word "loading" while a navigation runs, and a
    notice when the render process dies (`on_render_process_terminated`). Accept: a capture mid-load.
-3. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
+2. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
    laid out at the wrong size. Accept: `--wayland` on a scaled seat, or a forced scale.
-4. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
+3. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
    in the tab — either point it at something else or remove it.
-5. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
+4. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
    more of a core on Wayland than on X11. Still the only thing between this application and a native
    Wayland window; likely an upstream report.
+5. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
+   written down, so the day it unblocks the work is an import, not an investigation.

@@ -203,7 +203,9 @@ e. **The printer's own page inside this window — in progress, and it is what t
    the machine (D159): `tools/nl-run` and `nl-cockpit start` add `--features cef` when `CEF_PATH`
    exists, `--bridge` forces the WebKit fallback, and the window prints `page engine …` so a capture
    is never ambiguous. Still differing: popups are not painted, DPI is fixed at 1, `Printer's page`
-   is a second view. X11 is still the window's backend because Wayland measured **38.6 %** of one
+   is a second view; since D161 a `<select>` the page opens is drawn over it and takes the press
+   (`page click` on one prints `popup 320x95 at 20,119`, a second press picks an option). X11 is
+   still the window's backend because Wayland measured **38.6 %** of one
    core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
    lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need
    `VK_EXT_image_drm_format_modifier`, which wgpu 29 — what GPUI-CE draws with — does not enable; and

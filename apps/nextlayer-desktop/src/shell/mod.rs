@@ -85,6 +85,10 @@ enum SliderHandle {
     Lower,
 }
 
+/// A list the page opened over itself — a `<select>`'s options, a date picker — as the screen
+/// draws it: the picture, and where it sits in the page's own pixel coordinates (D161).
+type PagePopup = (std::sync::Arc<gpui::RenderImage>, ((i32, i32), (u32, u32)));
+
 pub struct Shell {
     document: Entity<Document>,
     viewport: Entity<ViewportView>,
@@ -210,6 +214,8 @@ pub struct Shell {
     /// helper's frames otherwise (D152, D155). The screen talks to `crate::page::Page` only.
     page: Option<crate::page::Page>,
     page_frame: Option<std::sync::Arc<gpui::RenderImage>>,
+    /// The page's popup: its picture, and where it sits in page pixels (D161).
+    page_popup: Option<PagePopup>,
     page_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     page_focus: gpui::FocusHandle,
     page_focused: bool,
@@ -449,6 +455,7 @@ impl Shell {
             device_scroll: gpui::ScrollHandle::new(),
             page: None,
             page_frame: None,
+            page_popup: None,
             page_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             page_focus: cx.focus_handle(),
             page_focused: false,
@@ -2392,8 +2399,14 @@ impl Shell {
                         } else {
                             "no frames yet".to_owned()
                         };
+                        let popup = match page.popup_place() {
+                            Some((at, size)) => {
+                                format!("popup {}x{} at {},{}", size.0, size.1, at.0, at.1)
+                            }
+                            None => "no popup".to_owned(),
+                        };
                         format!(
-                            "page {}x{} at {}, url {}, now {}, {} frame(s) in {:.1} s = {}",
+                            "page {}x{} at {}, url {}, now {}, {} frame(s) in {:.1} s = {}, {}",
                             laid_out.0,
                             laid_out.1,
                             match bounds {
@@ -2409,6 +2422,7 @@ impl Shell {
                             paints,
                             seconds,
                             rate,
+                            popup,
                         )
                     }
                     "click" => {
@@ -2431,6 +2445,10 @@ impl Shell {
                         }
                         Err(_) => "error page scroll wants a number".to_owned(),
                     },
+                    "go" => {
+                        page.navigate(argument);
+                        format!("ok page go {argument}")
+                    }
                     "type" => {
                         page.type_text(argument);
                         format!("ok page type {argument}")

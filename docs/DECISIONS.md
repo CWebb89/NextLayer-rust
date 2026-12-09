@@ -6401,3 +6401,46 @@ requested and no importer, the page disappears, and a blank tab is worse than a 
 **What this changes in the plan.** The rate is not the lever, so the ordering in `docs/CEF-PLAN.md`
 changed: popups, the page's own status, DPI and the duplicate `Printer's page` come first, and
 accelerated OSR waits for a wgpu 30 in GPUI-CE with its measurement already written down.
+
+## D161 — A popup is a second surface, and the page is what says where it goes
+
+A `<select>` in the printer's page was invisible in the Device tab: CEF paints a popup into its own
+surface, and this application dropped every paint that was not the view. It is now drawn, at the
+position the page gives, and a press inside it reaches the list.
+
+**What says what.** Three CEF calls, each with one job, and none of them needing to know anything
+about the page's layout:
+
+- `on_popup_show(browser, show)` — the list opened or closed.
+- `on_popup_size(browser, rect)` — where it is, in **view coordinates**. That is the same space every
+  click is sent in, which is why the screen can place it with no conversion at all.
+- `on_paint(type = POPUP, …)` — its own picture, at its own size, which is not the page's size.
+
+So the engine keeps two surfaces instead of one: `PageState` grew `popup`/`popup_rect`/`popup_visible`
+with the same take-once contract as the page (`popup_since`), and `PageSurface` grew `popup()` and
+`take_popup()`. A popup frame is only handed out while `popup_visible` is true — a closed list must
+not leave its pixels on the screen — and closing it clears the picture in the screen.
+
+**What the screen does.** `Shell::page_popup` holds the picture and its rectangle; the Device screen
+draws it as one absolutely positioned image inside the page's own container, after the page image so
+it sits on top, and inside `overflow_hidden` so it cannot spill out of the tab.
+
+**Checked by its effect, not by its presence.** `tools/page-popup-check` serves
+`fixtures/pages/select.html` — a `<select>` whose `onchange` sets `location.hash` — and drives
+it through the window's control channel, so the check lives in the repository rather than in a
+session. The run below is that tool's own output:
+
+    page go http://127.0.0.1:18089/popup/select.html
+    page click 160 100   →  ... now http://…/select.html, popup 320x95 at 20,119
+    page click 160 190   →  ... now http://…/select.html#gamma, no popup
+
+The second press is *inside the popup*, and the page's own hash changed to `gamma`: the popup took the
+click. And it is drawn: the difference between a capture with the list open and one with it closed is
+a **322x138** region whose mean colour goes from 97/97/97 (page) to 224/201/184 (list) — 322 px wide
+against the 320 px CEF reported, at screen (42, 218), which is the page's origin plus the reported
+(20, 119) offset. Captures: `/tmp/screenshot-2026-12-10_popup-open.png` and `…-popup-chosen.png`.
+
+**What still differs.** The popup has no shadow and no rounded corners of its own (Chromium draws
+both *inside* the surface, so this is only true of the rectangle we place). A popup that extends past
+the page's edge is clipped by the tab rather than shown over the window, which matches Qt's own OSR
+behaviour but is worth knowing. Everything else in `docs/CEF-PLAN.md`'s next step is unchanged.

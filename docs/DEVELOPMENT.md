@@ -138,6 +138,17 @@ tools/nl-cockpit run tools/cockpit-demo.conf # a whole session
 tools/nl-cockpit stop
 ```
 
+Two checks drive the Device tab's Chromium page rather than the plate, and both decide on the
+*page's* own reaction instead of on a rectangle appearing:
+
+```fish
+tools/page-popup-check                      # a select's option list: opens, draws, takes a press
+tools/page-popup-check --shot /tmp/shots     # the same, with captures either side
+```
+
+It serves `fixtures/pages/select.html`, presses the `<select>`, then presses an option, and
+passes only if `page info` shows the URL hash the option set (D161).
+
 The camera is part of that surface, because a capture is only as good as the view it was taken
 from (`DECISIONS.md` D108):
 

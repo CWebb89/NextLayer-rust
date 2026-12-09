@@ -1,0 +1,17 @@
+<!doctype html>
+<!--
+  A page whose <select> is the point: the option list is not part of the page, it is a CEF popup
+  surface, and choosing an option sets the URL hash so a test can see the choice from `page info`
+  alone (D161). Served and driven by tools/page-popup-check.
+-->
+<html><head><meta charset="utf-8"><title>popup fixture</title></head>
+<body style="margin:0;background:#1e1e1e;color:#eee;font:16px sans-serif">
+<h1 style="margin:20px">Popup fixture</h1>
+<label style="margin:20px;display:block">
+  <select id="pick" style="font-size:20px;padding:8px;width:320px"
+          onchange="location.hash = this.value">
+    <option>alpha</option><option>beta</option><option>gamma</option>
+  </select>
+</label>
+<p style="margin:20px">The list is a CEF popup surface, not part of the page.</p>
+</body></html>
