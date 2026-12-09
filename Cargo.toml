@@ -5,6 +5,7 @@ members = [
     "apps/nextlayer-webview",
     "crates/nextlayer-core",
     "crates/nextlayer-hfw",
+    "crates/nextlayer-page",
     "crates/nextlayer-render",
     "crates/nextlayer-viewport",
 ]
