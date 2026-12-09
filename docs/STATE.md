@@ -22,7 +22,8 @@ quote three different counts.
 ## Two layers
 
 This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`4e6534e`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`).
+`e488ff5`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`). That pin is HFW's
+skin-anchor fix, which is HR-3 below.
 
 - **Against the Qt NextLayer** the engine is the *same*, so every remaining difference is an
   interface claim, and every interface claim is checked against `docs/QT-PARITY-SPEC.md` and two
@@ -92,10 +93,13 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
 
 **Engine-side, measured, waiting on the owner or on HFW** (none of it blocks the application):
 
-1. **A fill bead's centre line lands on a wall bead's — HR-3.** Layer 33: 56 of 60 fill beads
-   overlap a wall bead by more than 0.05 mm, clearance `-0.400` mm; the reference laps by 15 % of
-   a width (0.06 mm). This is the visible difference the owner described as "the top layer
-   overlapping the perimeters" (`docs/HFW-REQUESTS.md` HR-3 has the tables).
+1. **HR-3 — closed by this pass's pin `e488ff5`; kept here for its numbers.** A fill bead's centre
+   line landed on a wall bead's: layer 33, 56 of 60 fill beads overlapped a wall bead by more than
+   0.05 mm, clearance `-0.400` mm, where the reference laps by 15 % of a width (0.06 mm). The cause
+   was HFW anchoring solid skin into the shell (it is a sparse-fill setting); `role_overlap` at the
+   new pin measures internal solid fill **14.1 / 13.7 %** of its area over the wall band (the 15 % it
+   asks for) and sparse **0.4 %**, against 16.0 / 16.6 % and the 0.000 mm centre-line pair.
+   `docs/HFW-REQUESTS.md` HR-3 has the before and after tables.
 2. **A curved wall shows a rounded tooth per contour step, and an aligned seam shows a column of
    them.** Both are the plan's (HFW's staircased contours, its seam reversal), drawn honestly —
    not renderer defects. HFW `docs/BUGS.md` B-7.

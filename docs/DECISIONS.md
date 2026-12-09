@@ -5658,6 +5658,32 @@ this application can attribute, where a time would have to be invented.
 has never drawn a travel move would fill with fifteen thousand hairlines the first time it is
 opened. The default is one line in `ToolpathState::new`, and flipping it is the whole change.
 
+## D148 — The pin moves to HFW `e488ff5`, where skin fill stops landing on the walls
+
+HR-3 is answered by the engine (HFW `docs/BUGS.md` B-10): the dialect's `infill_anchor` is a
+*sparse-fill* setting, and the engine had applied it to every solid skin family, so each skin line
+reached 0.15–0.2 mm into the shell. The pin moves `4e6534e → e488ff5` and **no application source
+changes**: the adapter already reads the plan, and the plan is now built without the skin anchor,
+with the sparse anchor capped at half a bead and the overlap at the reference's 15 % (stored as a
+ratio, so it follows a width change).
+
+Measured on the Benchy (`role_overlap`, same environment), internal solid infill goes **16.0 /
+16.6 → 14.1 / 13.7 %** of its area over the wall band — the 15 % the reference laps by — sparse
+**0.4 %** (the 0.000 mm centre-line pair is gone), and bead-level over-wall **48.3 → 6.5 %**, against
+OrcaSlicer's 12.0 % and PrusaSlicer's 50.1 %. Gap fill over the wall band moved the other way (8.6 →
+38.5 % on layer 120, 10.6 → 55.6 % on 165): the band the anchored skin ends used to cover is now a
+real gap and the gap pass fills it, abutting the wall by construction. The total is +0.4 % of the
+reference mean, so this is a role difference at the line ends, not extra plastic.
+
+The pin also closes a determinism defect the old finish arithmetic hid: the threaded job and the
+synchronous slice differed by 0.025 mm on every infill line. HFW derives the finish in one function
+now (B-10), and the adapter needed nothing.
+
+Gate: `tools/nl-build gate` — fmt, clippy, 467 tests, 17 skipped — passes at the new pin.
+
+**Reverses** by moving the five `rev =` lines back; the diagnostic to watch is `role_overlap`'s
+solid row, which returns to Prusa-like over-wall if the anchor comes back.
+
 Photographed with travel on (`/tmp/options-on.png`): the rows read `Travel 15232 ◉`, `Wipe 0 ○`,
 `Retract 2457 ○`, `Unretract 2457 ○`, `Seam 1803 ○`, and the viewport draws the travel hairlines.
 

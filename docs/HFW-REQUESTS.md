@@ -119,7 +119,7 @@ bead count nor the chord lengths on that layer, so they are not an arc-fitting a
 What made either look wrong was the renderer, which no longer drops beads (D133). HFW's
 `docs/BUGS.md` B-7 carries the same table on the engine side.
 
-## HR-3 — a fill bead lands on the perimeter, where the reference only overlaps it by 15 %
+## HR-3 — a fill bead lands on the perimeter, where the reference only overlaps it by 15 %  **done 2026-12-09**
 
 Measured 2026-12-09 after the owner compared the preview against **OrcaSlicer's own slice of the
 same STL** (`orca-slicer ~/downloads/3DBenchy.stl`, Voron 2.4 350, `0.20mm Standard @Voron`,
@@ -166,6 +166,27 @@ it is not. Worth checking before the words "too much top surface" are used.
 
 **Who calls it**: `crates/nextlayer-render` draws a bead at the width the plan gives it, and the
 application's legend counts what the plan says — nothing in this repository can inset a region.
+
+**Closed by HFW `e488ff5` (2026-12-09).** The engine applied the dialect's `infill_anchor` — a
+*sparse-fill* setting — to every solid skin family, so each skin line reached 0.15–0.2 mm into the
+shell (up to two bead widths at a shallow angle). Skin is now built unanchored, the sparse anchor is
+capped at half a bead, the overlap default is the reference's **15 %** kept as a ratio, and the
+arithmetic that derives overlap/skin-resolution/step from the width is one function (a threaded job
+and the synchronous slice of the same plate used to differ by 0.025 mm per infill line).
+
+Same command, new pin: internal solid infill **14.1 / 13.7 %** of its area over the wall band, which
+is the 15 % the reference laps by — not the 16.0 / 16.6 % of before — and sparse **0.4 %** (the
+0.000 mm centre-line pair is gone). Bead to bead, HFW measured solid-fill beads overlapping a wall by
+more than 0.06 mm at **48.3 → 6.5 %**, median clearance −0.050 → −0.013 mm, against OrcaSlicer's
+12.0 % and PrusaSlicer's 50.1 % on the same model. The Benchy's total sits between the references
+(10021.7 mm³; Orca 9913.7, Prusa 10547.2).
+
+One row moved the other way: **gap fill over the wall band, 8.6 → 38.5 %** on layer 120 and
+**10.6 → 55.6 %** on layer 165. That band is what the anchored skin ends used to cover; without the
+anchor it is a real gap, and the gap pass fills it — a gap bead abuts the wall by construction. The
+total is +0.4 % of the reference mean, so this is a role difference at the line ends, not extra
+plastic. If the preview should paint those ends solid, it is a role question for HFW, not a pin
+question.
 
 
 ## HR-4 — the moves that do not extrude: travel, wipe, retract, unretract, seam  **done 2026-12-09**
