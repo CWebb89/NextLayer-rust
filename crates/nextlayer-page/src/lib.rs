@@ -245,3 +245,16 @@ mod tests {
         );
     }
 }
+
+/// Is this process one of Chromium's helpers, and if so what does it exit with?
+///
+/// Call this **first thing** in main, before argument parsing, logging or any window: Chromium's
+/// renderer, GPU and utility processes are this same binary re-executed with --type=..., and a
+/// helper that becomes a second copy of the application is the mistake D153 already paid for once.
+/// Nothing back means "carry on, you are the application".
+#[cfg(feature = "cef")]
+pub fn run_as_helper() -> Option<i32> {
+    let args = cef::args::Args::new();
+    let code = cef::execute_process(Some(args.as_main_args()), None, std::ptr::null_mut());
+    (code >= 0).then_some(code)
+}

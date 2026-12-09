@@ -60,7 +60,10 @@ shift || true
 
 case "$verb" in
     check)   car check --workspace --all-targets "$@" ;;
-    build)   car build --workspace "$@" ;;
+    # With arguments the call is passed through whole, so a feature build is
+    # `tools/nl-build build -p nextlayer-desktop --features cef` rather than a
+    # whole-workspace build with one crate's features forced on every member.
+    build)   if [ $# -gt 0 ]; then car build "$@"; else car build --workspace; fi ;;
     release) car build --workspace --release "$@" ;;
     test)    tests "$@" ;;
     clippy)  car clippy --workspace --all-targets -- -D warnings "$@" ;;

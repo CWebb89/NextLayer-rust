@@ -7,7 +7,7 @@ answers in plain text. This is the client: it starts the application **on a work
 own**, sends commands, prints the answers, and captures the window so a change can be *looked
 at* rather than assumed.
 
-    nl-cockpit start [--file PATH] [--release] [--theme NAME]
+    nl-cockpit start [--file PATH] [--release] [--theme NAME] [--features LIST]
     nl-cockpit cmd <command…>            one command, its answer printed
     nl-cockpit state                     everything the window knows
     nl-cockpit run <script|->            one command per line, answers echoed
@@ -219,6 +219,7 @@ def send(command: str, timeout: float = 300.0) -> str:
 def start(args: list[str]) -> int:
     file_path = None
     release = False
+    features = ""
     extra: list[str] = []
     index = 0
     while index < len(args):
@@ -229,6 +230,12 @@ def start(args: list[str]) -> int:
             continue
         if argument == "--release":
             release = True
+            index += 1
+            continue
+        if argument == "--features":
+            index += 1
+            if index < len(args):
+                features = args[index]
             index += 1
             continue
         if argument == "--theme":
@@ -258,8 +265,13 @@ def start(args: list[str]) -> int:
     # incremental: when nothing changed this is under a second, and what the loop photographs
     # is then always what the tree says.
     verb = "release" if release else "build"
+    # A feature build is the same verbs with the crate and its features named, so the
+    # capture loop stays one tool: `tools/nl-cockpit start --features cef`.
+    build_command = [str(REPO / "tools" / "nl-build"), verb]
+    if features:
+        build_command += ["-p", "nextlayer-desktop", "--features", features]
     built = subprocess.run(
-        [str(REPO / "tools" / "nl-build"), verb],
+        build_command,
         cwd=REPO,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

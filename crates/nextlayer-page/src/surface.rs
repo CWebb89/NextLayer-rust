@@ -405,11 +405,113 @@ impl PageSurface {
         }
     }
 
+    /// The address the page is *showing*, which is not the address it was given: a link, a
+    /// redirect or the page's own router can all take it somewhere else.
+    pub fn location(&self) -> Option<String> {
+        let browser = self.browser()?;
+        let frame = browser.main_frame()?;
+        // CEF hands the address back as an owned UTF-16 string, and the UTF-8 wrapper is what
+        // implements Display, so it goes through both conversions.
+        let url: CefStringUserfreeUtf16 = frame.url();
+        let utf16 = CefStringUtf16::from(&url);
+        Some(CefStringUtf8::from(&utf16).to_string())
+    }
+
     /// Reload the page as it is.
     pub fn reload(&mut self) {
         if let Some(browser) = self.browser() {
             browser.reload();
         }
+    }
+
+    /// A press at (x, y) in the page's own pixels.
+    ///
+    /// The pointer is moved there first and the page is given focus: a page accepts a click only at
+    /// a point it has seen the pointer reach, and an unfocused window's clicks are the sort of thing
+    /// a browser drops on purpose.
+    pub fn click(&mut self, x: f32, y: f32) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        let event = MouseEvent {
+            x: x.round() as i32,
+            y: y.round() as i32,
+            modifiers: 0,
+        };
+        host.set_focus(1);
+        host.send_mouse_move_event(Some(&event), 0);
+        host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
+        host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
+    }
+
+    /// A wheel turn in lines, positive for up — the direction a GPUI `delta.y` comes in.
+    ///
+    /// Chromium measures a wheel in pixels, and a line is the usual hundred pixels of scroll.
+    pub fn scroll_lines(&mut self, lines: f32) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        let event = MouseEvent {
+            x: 0,
+            y: 0,
+            modifiers: 0,
+        };
+        host.send_mouse_wheel_event(Some(&event), 0, (lines * 100.0).round() as i32);
+    }
+
+    /// Typed text as a keyboard delivers it: key down, the character, key up, per character.
+    ///
+    /// A page that is given only the character refuses some fields (a search box that listens for
+    /// the raw key), which is why CEF's own samples send all three.
+    pub fn type_text(&mut self, text: &str) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        for character in text.chars() {
+            let unit = character as u32 as u16;
+            let mut event = KeyEvent {
+                type_: KeyEventType::RAWKEYDOWN,
+                focus_on_editable_field: 1,
+                ..Default::default()
+            };
+            host.send_key_event(Some(&event));
+            event.type_ = KeyEventType::CHAR;
+            event.character = unit;
+            event.unmodified_character = unit;
+            host.send_key_event(Some(&event));
+            event.type_ = KeyEventType::KEYUP;
+            event.character = 0;
+            event.unmodified_character = 0;
+            host.send_key_event(Some(&event));
+        }
+    }
+
+    /// One named key: the three the Device screen sends. A page hears key down, then key up, and
+    /// identifies the key by its Windows virtual key code.
+    pub fn key(&mut self, key: &str) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        let code = match key {
+            "Backspace" => 0x08,
+            "Enter" => 0x0d,
+            "Escape" => 0x1b,
+            _ => return,
+        };
+        for type_ in [KeyEventType::RAWKEYDOWN, KeyEventType::KEYUP] {
+            let event = KeyEvent {
+                type_,
+                windows_key_code: code,
+                focus_on_editable_field: 1,
+                ..Default::default()
+            };
+            host.send_key_event(Some(&event));
+        }
+    }
+
+    /// The browser, once CEF has created it. Nothing may be sent to it before that.
+    fn host(&self) -> Option<BrowserHost> {
+        self.browser()?.host()
     }
 
     /// The browser, once CEF has created it. Nothing may be sent to it before that.

@@ -206,7 +206,9 @@ pub struct Shell {
     device_scroll: gpui::ScrollHandle,
     /// The printer's own page, embedded: the helper process, its last frame, and where that frame
     /// is drawn so a click can be turned into page coordinates (D152).
-    page: Option<crate::webview::WebView>,
+    /// The engine behind the page: Chromium through CEF when the `cef` feature is on, the WebKit
+    /// helper's frames otherwise (D152, D155). The screen talks to `crate::page::Page` only.
+    page: Option<crate::page::Page>,
     page_frame: Option<std::sync::Arc<gpui::RenderImage>>,
     page_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     page_focus: gpui::FocusHandle,
@@ -2383,10 +2385,11 @@ impl Shell {
                 match verb {
                     "info" => {
                         let bounds = self.page_bounds.get();
+                        let laid_out = page.size();
                         format!(
-                            "page {}x{} at {}, url {}",
-                            page.size.0,
-                            page.size.1,
+                            "page {}x{} at {}, url {}, now {}",
+                            laid_out.0,
+                            laid_out.1,
                             match bounds {
                                 Some(bounds) => format!(
                                     "{:.0}x{:.0}",
@@ -2395,7 +2398,8 @@ impl Shell {
                                 ),
                                 None => "unmeasured".to_owned(),
                             },
-                            page.url,
+                            page.url(),
+                            page.location().unwrap_or_else(|| "unknown".to_owned()),
                         )
                     }
                     "click" => {

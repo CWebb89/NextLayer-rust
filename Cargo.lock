@@ -4421,6 +4421,7 @@ dependencies = [
  "image",
  "nextlayer-core",
  "nextlayer-hfw",
+ "nextlayer-page",
  "nextlayer-render",
  "nextlayer-viewport",
  "raw-window-handle",

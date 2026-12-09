@@ -157,31 +157,32 @@ D154 | The pin moves to HFW `3480362`, where a solid surface reaches into the sh
 D155 | A windowless Chromium renders into memory we own: the probe, and the three facts it cost | 6122
 D156 | The page is one windowless browser, handed out by revision | 6159
 D157 | A verb is proved by its effect, and a cancelled load is not an error | 6199
+D158 | The Device tab is a Chromium page drawn in our own window | 6230
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:38 | Run it, gate it, look at it
-STATE:63 | What works, and what proves it
-STATE:93 | What is broken, or differs and is not yet closed
-STATE:131 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:203 | Then, in order (biggest visible difference per hour)
-STATE:217 | Rules for the next session
-STATE:228 | Where the history went
+STATE:65 | What works, and what proves it
+STATE:95 | What is broken, or differs and is not yet closed
+STATE:133 | The next piece of work: the Device screen, as a native Moonraker surface
+STATE:211 | Then, in order (biggest visible difference per hour)
+STATE:225 | Rules for the next session
+STATE:236 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
 ARCHITECTURE:6 | Three projects
 ARCHITECTURE:19 | What is built (Stages 1–4B)
-ARCHITECTURE:95 | Data flow of one frame
-ARCHITECTURE:293 | Camera surface (Stage 3)
-ARCHITECTURE:314 | Coordinate system
-ARCHITECTURE:332 | Scene contents (Stage 2)
-ARCHITECTURE:343 | Planned direction (Stages 5+)
-ARCHITECTURE:368 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
-ARCHITECTURE:385 | Verification today
-ARCHITECTURE:412 | The look
-ARCHITECTURE:421 | Open questions
+ARCHITECTURE:100 | Data flow of one frame
+ARCHITECTURE:298 | Camera surface (Stage 3)
+ARCHITECTURE:319 | Coordinate system
+ARCHITECTURE:337 | Scene contents (Stage 2)
+ARCHITECTURE:348 | Planned direction (Stages 5+)
+ARCHITECTURE:373 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
+ARCHITECTURE:390 | Verification today
+ARCHITECTURE:417 | The look
+ARCHITECTURE:426 | Open questions
 
 ## `docs/DEVELOPMENT.md`
 

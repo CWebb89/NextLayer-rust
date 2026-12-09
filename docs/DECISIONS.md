@@ -6226,3 +6226,54 @@ screen it showed before this work began. The selftest is a diagnostic, not a fea
 1856x907 in 80 ms; resize repainted at 1000x600; navigate changed mean rgb 20/54/87 → 111/31/141;
 reload repainted again 111/31/141 → 151/31/111 with two `GET /tick.html` in the fixture log;
 `ERR_CONNECTION_REFUSED (http://127.0.0.1:18099/)`; exit 0, six checks, none failed.
+
+## D158 — The Device tab is a Chromium page drawn in our own window
+
+D155 proved a windowless browser renders into memory; D156 made it a surface; D157 checked its verbs.
+This puts it in the application, which is the point of the whole exercise: Qt's Device tab contains
+the printer's own front end, and until now this one could not.
+
+**What changed.**
+
+- `apps/nextlayer-desktop` has a `cef` feature (off by default, forwarding to `nextlayer-page/cef`),
+  and `main()` now calls `nextlayer_page::run_as_helper()` **before it reads argv**: Chromium's
+  helpers are this binary re-executed with `--type=…`, and a helper that gets as far as the window is
+  a second application. Without the feature the line is not compiled.
+- `apps/nextlayer-desktop/src/page.rs` is the screen's one page API: `open`, `poll`, `size`,
+  `location`, `resize`, `navigate`, `click`, `scroll`, `type_text`, `key`, `place`, `embedded`,
+  `failure`. Two engines behind it — Chromium (CEF) and the WebKit frame bridge (D152) — so the
+  Device screen stopped knowing which one it has.
+- Input goes through CEF's own event API: `send_focus_event`/`set_focus`, `send_mouse_move_event`,
+  `send_mouse_click_event` (down then up), `send_mouse_wheel_event`, `send_key_event` (raw key down,
+  character, key up — a page that is given only the character refuses some fields).
+- `page info` reports `now`, the address the page is *showing* (`frame.url()`), not the address it was
+  given: a link, a redirect or the page's own router can move it, and without that number a click
+  could not be checked at all.
+- `tools/nl-cockpit start --features LIST` and `tools/nl-build build <args>` now pass a crate's
+  features through, so the capture loop is the same tool for both builds; the whole-workspace
+  feature build it used to do was both wrong and 19 minutes long.
+
+**What still differs.**
+
+- `Printer's page` still opens the same page in a Chromium app window (D151). Qt's third button
+  re-points the embedded view; here the view is already the printer's page, so the button is a second
+  view of the same thing until someone decides what it should be. Not silently changed.
+- Popups are dropped: a `select` opening paints into CEF's "other popup" surface, which `on_paint`
+  ignores, so a dropdown is invisible.
+- `device_scale_factor` is fixed at `1.0`. A HiDPI seat would lay the page out at the wrong size;
+  untested, and this machine is at scale 1.
+- Software OSR only: every frame is a bitmap copied through memory (`accelerated_osr` untouched).
+- The window still asks for the X11 backend by default, which existed only because a Wayland client
+  cannot host another client's surface (D153). With CEF that reason is gone, so the default should
+  go back to Wayland — its own change, its own capture.
+- Nothing draws the page's own `loading` word or an `on_render_process_terminated` notice (plan
+  step 5).
+
+**Measured, on the owner's Voron 2.4.** `tools/nl-cockpit start --features cef`, `cmd device`,
+`cmd "page info"` → `page 1856x907 at 1856x907, url http://HOST/, now http://HOST/` — the page laid
+out at the panel's own size. `cmd "page click 27 178"` → `now http://HOST/console`: a press through
+CEF's event API, Mainsail's router moved to the console. `hyprctl clients` while it ran listed
+`nextlayer-rust` and no window owned by it — the page is pixels in this window, which is exactly what
+D153 said the X11 child surface could not be. Two captures of the same screen differ by **19.65 dB**
+(`ffmpeg -filter_complex psnr`; identical frames answer `inf`), i.e. the panel really repainted.
+Captures: `/tmp/screenshot-2026-12-09_cef-console-2.png`, `/tmp/cef-device2.png`.

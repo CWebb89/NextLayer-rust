@@ -19,6 +19,7 @@ mod icons;
 mod keymap;
 mod model;
 mod name_prompt;
+mod page;
 mod picker;
 mod preset_card;
 mod preview;
@@ -32,6 +33,9 @@ mod theme;
 mod tooltip;
 mod transform_panel;
 mod viewport_view;
+// The WebKit frame bridge (D152). With `cef` on it is not constructed — Chromium renders the page
+// instead — but it stays compiled, because it is what a build without the CEF distribution runs.
+#[cfg_attr(feature = "cef", allow(dead_code))]
 mod webview;
 
 use std::path::PathBuf;
@@ -39,6 +43,15 @@ use std::path::PathBuf;
 use gpui::{App, QuitMode};
 
 fn main() {
+    // FIRST, before anything else reads argv or opens a window. Chromium runs its renderer, GPU and
+    // utility processes by re-executing this same binary with --type=...; if that re-executed copy
+    // gets any further than this line it starts a second application (the mistake D153 paid for in
+    // the WebKit path). Without the cef feature this is not compiled at all.
+    #[cfg(feature = "cef")]
+    if let Some(code) = nextlayer_page::run_as_helper() {
+        std::process::exit(code);
+    }
+
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if arguments
         .iter()

@@ -46,6 +46,8 @@ tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
 Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 495 passed, 17 skipped**.
+The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
+`cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
 recorded run passed everything, and it is re-run before any engine claim, never quoted from here.
 
@@ -192,9 +194,15 @@ e. **The printer's own page inside this window — in progress, and it is what t
    could not be embedded the other way: an X11 child surface is presented by the compositor as a
    window. The road out is CEF (D155): Chromium renders into a texture this application owns, so no
    second window can exist. **The probe renders**: `crates/nextlayer-page/src/bin/nextlayer-cef-page.rs`
-   drew Mainsail at 1856x907 into a buffer, 217 paints, http 200, nothing on screen — and wrote
-   `/tmp/screenshot-2026-12-09_cef-mainsail.png`. Nothing is wired into the Device screen yet;
-   `docs/CEF-PLAN.md` is the order and `PageSurface` is the next piece.
+   drew Mainsail at 1856x907 into a buffer, 217 paints, http 200, nothing on screen.
+   **The Device tab now draws that page itself** (D158): build with `--features cef`, open Device,
+   and Chromium's frames are inside the tab — `cmd "page info"` answers `page 1856x907 … now
+   http://HOST/`, and `cmd "page click 27 178"` moves Mainsail's own router to `/console`. No window
+   of ours appears on the desktop while it runs. Captures:
+   `/tmp/cef-device2.png`, `/tmp/screenshot-2026-12-09_cef-console-2.png`. Without the feature the
+   WebKit frame bridge (D152) is what runs, so a clone still has a Device screen. Still differing:
+   popups are not painted, DPI is fixed at 1, `Printer's page` is a second view, and the window still
+   asks for X11 for a reason that no longer exists — items 1-6 of `docs/CEF-PLAN.md`'s next step.
 
 **Not in scope, deliberately:** the camera stream, Klipper console, accounts or cloud. Mainsail/Fluid
 inside this window was listed here until D155 proved a windowless browser renders into our own

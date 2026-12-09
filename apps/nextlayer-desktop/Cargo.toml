@@ -29,7 +29,17 @@ nextlayer-core = { path = "../../crates/nextlayer-core" }
 nextlayer-hfw = { path = "../../crates/nextlayer-hfw" }
 nextlayer-render = { path = "../../crates/nextlayer-render" }
 nextlayer-viewport = { path = "../../crates/nextlayer-viewport" }
+# The Device screen's page: one windowless Chromium into a buffer this application draws (D155).
+# The `cef` feature below is what turns it on; without it the crate is a state machine with a test
+# and the Device screen keeps the WebKit frame bridge (D152).
+nextlayer-page = { path = "../../crates/nextlayer-page" }
 image = "0.25"
+
+[features]
+# Chromium renders the printer's page inside the Device tab instead of into a window of its own.
+# Off by default because it needs a CEF distribution on the machine (`CEF_PATH`), which a clone, CI
+# and a package without the 150-250 MB runtime do not have.
+cef = ["nextlayer-page/cef"]
 
 [dev-dependencies]
 # Headless windows + simulated input, so the viewport's input handling is testable

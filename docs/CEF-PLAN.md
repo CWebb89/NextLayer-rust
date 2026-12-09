@@ -173,20 +173,42 @@ Two things this found, which is the point of writing it:
   would have passed while testing a different rule. The dead host is now a high port
   (`18099`) that Chromium will happily try.
 
+## Step 2: the page is drawn in the Device tab — landed 2026-12-09 (D158)
+
+`apps/nextlayer-desktop` gained the `cef` feature, `main()` calls `run_as_helper()` before it reads
+argv, `apps/nextlayer-desktop/src/page.rs` became the screen's one page API over two engines, and
+input went through CEF's own event API (focus, move, click, wheel, keys). `page info` reports `now`,
+the address the page is showing.
+
+Proved on the owner's Voron 2.4: `tools/nl-cockpit start --features cef`, `cmd device`,
+`cmd "page info"` → `page 1856x907 at 1856x907 … now http://HOST/`; `cmd "page click 27 178"` →
+`now http://HOST/console` — Mainsail's own router moved after a press through CEF. `hyprctl
+clients` listed no window of ours while it ran. Captures: `/tmp/cef-device2.png` (the dashboard) and
+`/tmp/screenshot-2026-12-09_cef-console-2.png` (the console); their PSNR is 19.65 dB.
+
 ## Next concrete step
 
-The Device screen draws the frame. Three things, one accept each:
+Six things stand between this and "the printer's page, exactly as Qt has it". In the order they cost
+a person something:
 
-1. The desktop crate gets a `cef` feature forwarding to `nextlayer-page/cef`, and **its `main()`
-   calls `cef::execute_process` as the first statement** — Chromium's helpers are this binary
-   re-executed with `--type=…`, and a helper that becomes a second copy of the application is the
-   mistake D153 already paid for once. Off by default, so a clone still builds.
-2. The Device screen keeps a `PageSurface` instead of a `WebView` when the feature is on, ticks it,
-   and turns a new frame into `RenderImage` (`PageFrame::rgba()` is exactly that conversion), drawn
-   where D152 draws the frame image: the canvas that measures the panel already exists and is what
-   gives `resize()` its size.
-3. Assert what a capture can prove: `mode device`, the page drawn inside the tab, and a click on
-   Mainsail's CONSOLE reaching `/console` through `send_mouse_click_event` (plan step 4).
+1. **The feature should not need remembering.** Either the CEF distribution is a documented
+   prerequisite of the shipped build (`cef` on by default, with `CEF_PATH` checked once at startup
+   and a sentence that names the fix) or it stays a developer flag — that is a decision, not a
+   default. Today a person who builds without it gets the WebKit bridge and no hint why the page
+   looks different.
+2. **The window can go back to Wayland.** X11 is the default only because a Wayland client cannot
+   host another client's surface (D153); a page made of pixels has no such need. One capture on
+   `--wayland` decides it, and `GPUI_X11_SCALE_FACTOR`'s workaround goes with it.
+3. **Popups.** `on_popup_show` / `on_popup_size` / `on_paint` with `PaintElementType::POPUP`: a
+   `<select>` in Mainsail's settings is invisible today. Needs a second rectangle drawn over the page
+   at the popup's own bounds — the Device screen has one image where it would need two.
+4. **The page's own status.** `PageStatus` already carries `loading`/`http`/`error`; the screen still
+   shows Moonraker's sentence for both. Plan step 5: the `"loading"` word Qt shows while a navigation
+   runs, and the notice Qt prints when a render process dies
+   (`on_render_process_terminated`).
+5. **DPI.** `device_scale_factor` is 1.0. Ask the window for its scale and pass it, or the page is
+   laid out at half size on a HiDPI seat.
+6. **`Printer's page`** is a second view of the same page (D151's Chromium app window). Decide what
+   Qt's third button should do now that the panel *is* the printer's page.
 
-`accelerated_osr` (`on_accelerated_paint` + `osr_texture_import`) stays the second pass: software OSR
-has cost nothing measurable yet.
+`accelerated_osr` stays last: software OSR has cost nothing measurable so far.

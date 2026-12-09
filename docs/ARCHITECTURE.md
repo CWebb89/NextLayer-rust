@@ -52,6 +52,11 @@ apps/nextlayer-desktop        GPUI-CE application
 │   ├── shortcuts.rs          the ? window drawing keymap.rs
 │   ├── menus.rs              File, split, preset and plate popups
 │   └── footer.rs             the footer strip and the toast
+├── page.rs                   the Device screen's page: Chromium through CEF, or the WebKit
+│                             bridge, behind one API (D158)
+├── printer.rs                Moonraker: the stored printer, its sentence, one GET, one upload
+├── webview.rs                the WebKit frame bridge: helper process, socket, frame file (D152)
+├── upload.rs                 the multipart send to Moonraker
 ├── transform_panel.rs        numeric position/rotation/scale fields (entity)
 └── viewport_view.rs          the 3D panel: GPU context, gizmo drag, paint_surface
 
@@ -64,7 +69,7 @@ crates/nextlayer-render       wgpu pipelines: bed, grid, axes, model mesh, toolp
 crates/nextlayer-hfw          HFW adapter: import, slicing (plate -> G-code ->
                               verification) and project save/open
 crates/nextlayer-page         the printer's own page: one windowless CEF browser, behind the
-                              `cef` feature (D155, D156)
+                              `cef` feature (D155, D156); the Device screen's only engine
 ├── src/lib.rs                PageState: the last frame + its revision, and the load's state —
                               no CEF types, so it is unit-tested with nothing installed
 └── src/surface.rs            PageSurface: the browser, its handlers, resize, navigate

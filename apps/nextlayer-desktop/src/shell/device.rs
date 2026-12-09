@@ -789,28 +789,22 @@ impl Shell {
             return;
         }
         let url = config.page_url();
-        let mut page = match self.window_x11 {
-            // X11: the page goes inside this window, painted by WebKit and driven by the X
-            // server, so there is no frame to copy (D153).
-            Some(xid) => {
-                let (left, top, width, height) = match self.page_bounds.get() {
-                    Some(bounds) => (
-                        f32::from(bounds.origin.x).round() as i32,
-                        f32::from(bounds.origin.y).round() as i32,
-                        f32::from(bounds.size.width).round().max(1.0) as u32,
-                        f32::from(bounds.size.height).round().max(1.0) as u32,
-                    ),
-                    None => (0, 0, 1024, 640),
-                };
-                self.page_placed = Some((left, top, width, height));
-                crate::webview::WebView::open_embedded(xid, left, top, width, height, &url)
-            }
-            None => crate::webview::WebView::open(&url),
+        // The page is laid out at the panel's own size, which is only known once the canvas has
+        // drawn once; until then the measured panel (D152) stands in.
+        let panel = match self.page_bounds.get() {
+            Some(bounds) => (
+                f32::from(bounds.size.width).round().max(1.0) as u32,
+                f32::from(bounds.size.height).round().max(1.0) as u32,
+            ),
+            None => nextlayer_page::PANEL,
         };
+        let (mut page, placed) = crate::page::Page::open(&url, self.window_x11, panel);
+        // An embedded page (the WebKit helper on X11) is placed over the panel rather than drawn.
+        self.page_placed = placed;
         // The first frame arrives a moment later; the screen shows the native panel until then,
         // which is honest (a blank rectangle would look broken).
-        if let Some(failure) = &page.failure {
-            self.notice = Some(failure.clone());
+        if let Some(failure) = page.failure() {
+            self.notice = Some(failure);
         }
         // Nothing to draw yet: the first frame lands on the ticker's next turn.
         let _ = page.poll();
@@ -839,7 +833,7 @@ impl Shell {
                         };
                         // The page is laid out at the size it is drawn at, or its text is
                         // stretched: the bounds come from the canvas the frame is painted in.
-                        if page.embedded {
+                        if page.embedded() {
                             // The page is a child window: keep it exactly over the panel.
                             if let Some(bounds) = shell.page_bounds.get() {
                                 let rect = (
@@ -856,8 +850,9 @@ impl Shell {
                         } else if let Some(bounds) = shell.page_bounds.get() {
                             let width = f32::from(bounds.size.width).round().max(1.0) as u32;
                             let height = f32::from(bounds.size.height).round().max(1.0) as u32;
+                            let laid_out = page.size();
                             let wants =
-                                page.size.0.abs_diff(width) > 8 || page.size.1.abs_diff(height) > 8;
+                                laid_out.0.abs_diff(width) > 8 || laid_out.1.abs_diff(height) > 8;
                             if wants && width > 100 && height > 100 {
                                 // Ask once, then a few times a second apart: the helper applies
                                 // the size on the loop pass its command handler pumps, and a
@@ -870,17 +865,17 @@ impl Shell {
                                 };
                                 if asked.is_none() {
                                     shell.page_resize = Some((width, height, 0));
-                                    page.send(&format!("resize {width} {height}"));
+                                    page.resize(width, height);
                                 } else if tries < 6 {
                                     shell.page_resize = Some((width, height, tries + 1));
-                                    page.send(&format!("resize {width} {height}"));
+                                    page.resize(width, height);
                                 }
                             } else {
                                 shell.page_resize = None;
                             }
                         }
-                        if page.poll() {
-                            shell.page_frame = page.page.clone();
+                        if let Some(frame) = page.poll() {
+                            shell.page_frame = Some(frame);
                             cx.notify();
                         }
                         true
@@ -909,10 +904,10 @@ impl Shell {
         };
         let width = f32::from(bounds.size.width).max(1.0);
         let height = f32::from(bounds.size.height).max(1.0);
-        let x = (f32::from(position.x) - f32::from(bounds.origin.x)) * (page.size.0 as f32 / width);
-        let y =
-            (f32::from(position.y) - f32::from(bounds.origin.y)) * (page.size.1 as f32 / height);
-        if x < 0.0 || y < 0.0 || x > page.size.0 as f32 || y > page.size.1 as f32 {
+        let laid_out = page.size();
+        let x = (f32::from(position.x) - f32::from(bounds.origin.x)) * (laid_out.0 as f32 / width);
+        let y = (f32::from(position.y) - f32::from(bounds.origin.y)) * (laid_out.1 as f32 / height);
+        if x < 0.0 || y < 0.0 || x > laid_out.0 as f32 || y > laid_out.1 as f32 {
             return;
         }
         page.click(x, y);
