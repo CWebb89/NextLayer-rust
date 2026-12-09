@@ -5793,3 +5793,49 @@ above them — the same way Qt's page keeps its last render rather than going wh
 `Timer` calls its (synchronous) link; ours must not block the frame thread, because this
 application draws the whole window on it.
 
+### D150 — sending to the printer: two menu rows instead of a dialog, and the file that arrives is the file that was checked
+
+Step (c) of D148. Qt's path is `Export G-code ▾ ▸ Send to printer…` → `PrintHostDialog` (host,
+kind, API key, Test, Send, Send-and-print) → libslic3r's `PrintHost`. Here the address is already
+stored — the Device screen's `Connect` writes it — so the dialog has nothing left to ask. The two
+actions become **two rows**: `Send to printer…` and `Send and print`.
+
+**What is sent** is `slice.result().gcode`: the text HFW's verifier accepted and the same string
+`--save-gcode` writes. It goes as Moonraker's `POST /server/files/upload`, a hand-built multipart
+body (`printer::upload_body`) — one `file` part and one `print` field — because the bytes are then
+a value a test can compare, and because a helper's boundary choice would be a hidden variable.
+
+**The acceptance is a hash, and it was taken against the owner's real Voron 2.4**, not a stub:
+
+```
+./target/debug/nextlayer-desktop --slice --save-gcode /tmp/nb-verify.gcode ~/downloads/3DBenchy.stl
+curl -o /tmp/nb-from-printer.gcode .../server/files/gcodes/3DBenchy.gcode
+sha256sum /tmp/nb-verify.gcode /tmp/nb-from-printer.gcode
+fb593f9...  both
+```
+
+4 300 162 bytes each way. The printer's own file count went 88 → 89, and the app's Device screen
+listed it without a reload.
+
+**Progress** is `(sent, total)` from a `Read` wrapper ureq pulls through, so the footer's bar
+reports what has actually gone down the wire rather than a timer's guess; the body is sent chunked
+because its length is not known to the transport until it is done. The footer shows
+`sending 3DBenchy.gcode — 2.1 / 4.1 MiB` with a bar, and the toast reports the stored name the
+printer answered with.
+
+**Not tested, and said so**: `Send and print` sends `print=true` and was not run against the real
+machine — starting a 1 h 10 m job is the owner's press, not a test's. The field is in the body, the
+stub test asserts `print: false` goes out for `Send to printer…`, and the value is one argument.
+
+**Also in this change**, because the Device screen exposed them:
+
+- The header's four chips laid out into a second row when `Device` was added — the new chip was
+  appended inside the Preview chip's wrapper instead of beside it, and the groups had no
+  `flex_none`, so the row overflowed the 40 px bar. Now one row, one accented chip per screen:
+  captured in all four modes.
+- The Device screen's five-second refresh loop used to exit when the screen closed while its
+  "running" flag could still be set; reopening it a moment later then left a screen that never
+  refreshed. One loop now lives for the window's life and does nothing while the screen is shut.
+- `mode home|device` joins `mode model|preview`, and `send [print]` drives both new rows, so a
+  capture or a script can reach every screen and the send without a pointer (D108).
+

@@ -24,6 +24,7 @@ mod preview_chrome;
 mod shortcuts;
 mod sidebar;
 mod tool_rail;
+mod upload;
 
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,7 @@ use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
 use crate::transform_panel::{Tool, TransformPanel};
 use crate::viewport_view::{PlateAction, ViewportEvent, ViewportView};
+use upload::UploadJob;
 
 use menus::{SplitMenu, chevron_pressed};
 use plate_toolbar::plate_list_rows;
@@ -196,6 +198,9 @@ pub struct Shell {
     device_focus: gpui::FocusHandle,
     /// The five-second refresh loop is running, so a second one is not started.
     device_ticking: bool,
+    /// A file on its way to the printer: its name, the byte counters, and whether it starts the
+    /// print when it lands (D150).
+    upload: Option<UploadJob>,
     recents: crate::recents::Recents,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -412,6 +417,7 @@ impl Shell {
             device_focused: false,
             device_focus: cx.focus_handle(),
             device_ticking: false,
+            upload: None,
             recents,
             layer_track: Default::default(),
             layer_drag: None,
@@ -2296,6 +2302,36 @@ impl Shell {
                 cx.notify();
                 format!("ok printer {}:{}", config.host, config.api_port())
             }
+
+            Command::Screen(name) => match name.trim().to_lowercase().as_str() {
+                "home" => {
+                    self.open_home(cx);
+                    "ok mode home".to_owned()
+                }
+                "device" => {
+                    self.open_device(cx);
+                    "ok mode device".to_owned()
+                }
+                other => format!("error mode has no screen '{other}'"),
+            },
+            Command::Send(start_print) => {
+                self.send_to_printer(start_print, cx);
+                // The upload runs on the background executor; the answer says whether it started,
+                // and presses while one is in flight are refused with their own notice.
+                if self.upload.is_some() {
+                    format!(
+                        "ok sending{}",
+                        if start_print { " and printing" } else { "" }
+                    )
+                } else {
+                    format!(
+                        "error {}",
+                        self.notice
+                            .clone()
+                            .unwrap_or_else(|| "the upload did not start".to_owned())
+                    )
+                }
+            }
             Command::Device(word) => match word.split_once(' ').map(|(a, b)| (a, b.trim())) {
                 None if word.is_empty() || word == "open" => {
                     self.open_device(cx);
@@ -2396,6 +2432,7 @@ impl Shell {
             }
             Command::Mode(preview) => {
                 self.home_open = false;
+                self.close_device(cx);
                 if self.preview.read(cx).toolpath().is_none() {
                     return "error nothing sliced yet".to_owned();
                 }
@@ -2941,7 +2978,7 @@ fn preset_kind(text: &str) -> Option<PresetKind> {
 
 #[cfg(test)]
 mod tests {
-    use super::menus::split_entries;
+    use super::menus::{SendTo, split_entries, split_entries_with_host};
     use super::*;
     use gpui::TestApp;
     use std::path::Path;
@@ -2964,6 +3001,62 @@ mod tests {
             app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
         window.draw();
         (app, window)
+    }
+
+    #[test]
+    fn the_send_rows_need_both_a_host_and_a_file() {
+        // Qt's PrintHostDialog offers Send and Send-and-print. Here they are two rows, and both
+        // are pressable only when there is a host to send to and a slice to send (D150).
+        let no_host = split_entries_with_host(
+            SplitMenu::Export,
+            1,
+            true,
+            false,
+            true,
+            false,
+            SendTo {
+                host: "",
+                can_send: false,
+            },
+        );
+        assert_eq!(no_host[1].2, "no printer host yet");
+        assert!(!no_host[1].3, "send was pressable with no host");
+        assert!(!no_host[2].3, "send-and-print was pressable with no host");
+
+        let nothing_sliced = split_entries_with_host(
+            SplitMenu::Export,
+            1,
+            true,
+            false,
+            false,
+            false,
+            SendTo {
+                host: "10.0.0.22",
+                can_send: false,
+            },
+        );
+        assert_eq!(nothing_sliced[1].2, "slice the plate first");
+        assert!(!nothing_sliced[1].3);
+
+        let ready = split_entries_with_host(
+            SplitMenu::Export,
+            1,
+            true,
+            false,
+            true,
+            false,
+            SendTo {
+                host: "10.0.0.22",
+                can_send: true,
+            },
+        );
+        assert_eq!(ready[1].0, "export-send");
+        assert_eq!(ready[2].0, "export-send-print");
+        assert!(
+            ready[1].3 && ready[2].3,
+            "the send rows were dead with a host and a file"
+        );
+        assert_eq!(ready[1].2, "the stored printer");
     }
 
     #[test]

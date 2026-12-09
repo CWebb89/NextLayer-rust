@@ -19,7 +19,15 @@ impl Shell {
     /// application put it when it believed Qt had no footer (D55, corrected by D57).
     pub(super) fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        let (text, error) = self.slice.read(cx).footer_line(cx);
+        let (slice_text, error) = self.slice.read(cx).footer_line(cx);
+        // A file on its way to the printer outranks the last slice's cost: it is happening now,
+        // and it is the only thing in the window that can fail on another machine (D150).
+        let upload = self.upload_line();
+        let fraction = self.upload_fraction();
+        let (text, error) = match upload {
+            Some(upload) => (upload, false),
+            None => (slice_text, error),
+        };
         let layer_z = self.preview.read(cx).top_layer_z();
         div()
             .flex_none()
@@ -49,6 +57,25 @@ impl Shell {
                     }))
                     .child(text),
             )
+            // The bar sits beside the sentence, at the same height as the text: a footer that
+            // grows a second row pushes the plate up by 8 px mid-slice.
+            .when(self.upload.is_some(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .w(px(160.0))
+                        .h(px(6.0))
+                        .rounded(px(3.0))
+                        .bg(rgb(palette.surface_high))
+                        .child(
+                            div()
+                                .h(px(6.0))
+                                .rounded(px(3.0))
+                                .bg(rgb(palette.primary))
+                                .w(relative(fraction)),
+                        ),
+                )
+            })
             .child(
                 div()
                     .w(px(92.0))

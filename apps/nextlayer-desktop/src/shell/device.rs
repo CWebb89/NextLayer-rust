@@ -559,6 +559,9 @@ impl Shell {
         self.device.seed(&Config::load());
         self.device_refresh(cx);
         self.start_device_ticker(cx);
+        // The field takes the keyboard only when it is pressed: opening the screen must leave the
+        // shortcut table in charge, or the first key typed goes into an empty address.
+        self.device_focused = false;
         cx.notify();
     }
 
@@ -642,24 +645,26 @@ impl Shell {
             return;
         }
         self.device_ticking = true;
+        // One loop for the window's life. It used to exit when the screen closed, and the flag that
+        // said "running" could still be set when the screen was reopened a moment later, so the
+        // reopened screen never refreshed again. A timer that does nothing while the screen is shut
+        // is cheaper than that bug.
         cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(5))
                     .await;
-                let open = shell
+                if shell
                     .update(cx, |shell, cx| {
                         if shell.device_open {
                             shell.device_refresh(cx);
                         }
-                        shell.device_open
                     })
-                    .unwrap_or(false);
-                if !open {
+                    .is_err()
+                {
                     break;
                 }
             }
-            let _ = shell.update(cx, |shell, _| shell.device_ticking = false);
         })
         .detach();
     }
@@ -667,6 +672,9 @@ impl Shell {
     /// Typing in the address field. Enter connects, Escape leaves it, printable characters are the
     /// address — the same reduced key handling `TextField` gives every other field.
     pub(super) fn device_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !self.device_open || !self.device_focused {
+            return;
+        }
         match crate::text_field::typed(event) {
             crate::text_field::Typed::Character(character) => {
                 // An address is host characters only: no spaces, nothing a URL would escape.

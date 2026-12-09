@@ -169,10 +169,14 @@ b. **The Device screen — landed 2026-12-09.** `shell/device.rs` and the header
    `cmd device`, `device connect HOST`, `device state`, `device close` drive it. The Qt
    application's own Device frame was **not** produced this session — the comparison is against
    `DeviceView.qml`'s anatomy, control for control, and the two captures above. Next: (c).
-c. **`Send to printer…` becomes live.** Multipart POST to `/server/files/upload`
-   (`print=true|false`), API key honoured, progress in the footer, the same file the export writes.
-   Accept: a stub Moonraker receives bytes equal to `--save-gcode`'s output, and the menu entry
-   stops saying "no printer host yet".
+c. **`Send to printer…` — landed 2026-12-09.** Two rows where Qt has a dialog: `Send to
+   printer…` and `Send and print` (the address is already stored, so the dialog had nothing to
+   ask). Multipart `POST /server/files/upload`, `print=true|false`, API key honoured, progress in
+   the footer from the bytes actually sent. **The acceptance was taken against the owner's Voron
+   2.4**, not only a stub: `--slice --save-gcode` and the file fetched back from the printer are
+   the same 4 300 162 bytes, sha256 `fb593f9…`. `Send and print` was **not** run against the real
+   machine — starting a job is the owner's press — and the stub test asserts `print: false` for the
+   plain send. Next: (d).
 d. **Thumbnails** (the other half of stage 12): 512 × 512 and 32 × 32 `; thumbnail begin` blocks
    captured from the viewport at slice time, padded square, replaced on re-embed. Accept: a sliced
    file carries two blocks a decoder can read, and Mainsail shows the picture.

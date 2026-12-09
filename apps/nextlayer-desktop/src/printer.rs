@@ -212,6 +212,15 @@ pub fn files_from_reply(body: &str) -> Result<Vec<FileEntry>, String> {
 pub trait Transport {
     /// `GET url`, with the API key when there is one. `Err` carries the transport's own complaint.
     fn get(&self, url: &str, api_key: Option<&str>) -> Result<String, String>;
+    /// `POST` a body, reporting (sent, total) as it goes so a caller can draw progress.
+    fn post(
+        &self,
+        url: &str,
+        api_key: Option<&str>,
+        content_type: &str,
+        body: &[u8],
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<String, String>;
 }
 
 /// The real one: `ureq`, no TLS (a Moonraker host on a LAN serves http, and Qt's own link refuses
@@ -219,6 +228,60 @@ pub trait Transport {
 pub struct Http;
 
 impl Transport for Http {
+    fn post(
+        &self,
+        url: &str,
+        api_key: Option<&str>,
+        content_type: &str,
+        body: &[u8],
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<String, String> {
+        /// A reader that says how much of the body has gone down the wire. Lying is easy here and
+        /// tempting; this reports what ureq has actually taken, which is what a progress line has
+        /// to mean.
+        struct Counted<'a> {
+            body: &'a [u8],
+            sent: u64,
+            report: &'a mut dyn FnMut(u64, u64),
+            total: u64,
+        }
+        impl std::io::Read for Counted<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                let take = out.len().min(self.body.len());
+                out[..take].copy_from_slice(&self.body[..take]);
+                self.body = &self.body[take..];
+                self.sent += take as u64;
+                (self.report)(self.sent, self.total);
+                Ok(take)
+            }
+        }
+
+        // A file upload is not a two-second request: the read timeout stays generous, the connect
+        // timeout does not, so a dead host still fails fast.
+        let agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(std::time::Duration::from_secs(2)))
+            .timeout_global(None)
+            .build()
+            .new_agent();
+        let mut counted = Counted {
+            body,
+            sent: 0,
+            report: progress,
+            total: body.len() as u64,
+        };
+        let mut request = agent.post(url).header("Content-Type", content_type);
+        if let Some(key) = api_key.filter(|key| !key.trim().is_empty()) {
+            request = request.header("X-Api-Key", key.trim());
+        }
+        match request.send(ureq::SendBody::from_reader(&mut counted)) {
+            Ok(mut response) => response
+                .body_mut()
+                .read_to_string()
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     fn get(&self, url: &str, api_key: Option<&str>) -> Result<String, String> {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(2)))
@@ -257,6 +320,37 @@ pub struct Reach {
     pub status: Option<Status>,
     /// Non-empty when the line is a failure sentence rather than a status.
     pub failure: Option<String>,
+}
+
+/// Moonraker's upload endpoint: the file goes to the printer's root gcodes directory.
+pub const UPLOAD_PATH: &str = "/server/files/upload";
+
+/// The multipart body Moonraker expects: one \`file\` part with the G-code, and \`print\` as a field.
+///
+/// Built here rather than by a multipart helper so the exact bytes are a value a test can compare
+/// against the file that \`--save-gcode\` writes (the acceptance for this step).
+pub fn upload_body(filename: &str, gcode: &[u8], start_print: bool) -> (String, Vec<u8>) {
+    // A boundary no G-code line can contain: G-code is printable ASCII plus newlines and a 64-bit
+    // counter is not, so a body cannot forge one of its own delimiters.
+    let boundary = format!(
+        "----nextlayer{:016x}",
+        std::process::id() as u64 * 1_000_003
+    );
+    let mut body = Vec::with_capacity(gcode.len() + 512);
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\n\
+             Content-Disposition: form-data; name=\"print\"\r\n\r\n{}\r\n\
+             --{boundary}\r\n\
+             Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
+             Content-Type: application/octet-stream\r\n\r\n",
+            if start_print { "true" } else { "false" }
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(gcode);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
 /// A config and a transport: the whole of this application's conversation with a printer.
@@ -313,6 +407,52 @@ impl<T: Transport> Link<T> {
     /// Qt's own strings, because a person comparing the two windows should see the same words.
     pub fn status_line(&self) -> String {
         self.reach().line
+    }
+
+    /// Send one G-code file to the printer, and start it if asked.
+    ///
+    /// Moonraker's \`POST /server/files/upload\`: \`file\` is the part, \`print=true\` starts it. The
+    /// answer's \`result.item.path\` is the name the printer stored it under, which is what the
+    /// footer reports — a host that renames the file (it does, on a collision) should be believed.
+    pub fn upload(
+        &self,
+        filename: &str,
+        gcode: &[u8],
+        start_print: bool,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<String, String> {
+        if !self.config.configured() {
+            return Err("no printer is configured".to_owned());
+        }
+        if gcode.is_empty() {
+            return Err("there is no G-code to send yet".to_owned());
+        }
+        let url = format!(
+            "http://{}:{}{UPLOAD_PATH}",
+            self.config.host.trim(),
+            self.config.api_port()
+        );
+        let (content_type, body) = upload_body(filename, gcode, start_print);
+        let reply = self.transport.post(
+            &url,
+            Some(&self.config.api_key),
+            &content_type,
+            &body,
+            progress,
+        )?;
+        // Moonraker answers with the stored file. Anything else is still a success as far as the
+        // upload goes, so the name falls back to what we sent rather than failing here.
+        let stored = serde_json::from_str::<serde_json::Value>(&reply)
+            .ok()
+            .and_then(|doc| {
+                doc.get("result")?
+                    .get("item")?
+                    .get("path")?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| filename.to_owned());
+        Ok(stored)
     }
 
     /// The files in the printer's gcodes root. A separate request because the status line does not
@@ -527,12 +667,157 @@ mod tests {
     }
 
     #[test]
+    fn the_upload_body_is_moonrakers_multipart_with_the_gcode_untouched() {
+        let gcode = b"; generated by HFW\nG1 X1 Y1 E0.5\n";
+        let (content_type, body) = upload_body("3DBenchy.gcode", gcode, true);
+        assert!(content_type.starts_with("multipart/form-data; boundary=----nextlayer"));
+        let boundary = content_type
+            .rsplit_once("boundary=")
+            .map(|(_, b)| b.to_owned())
+            .unwrap();
+        let text = String::from_utf8_lossy(&body).into_owned();
+        assert!(text.starts_with(&format!("--{boundary}\r\n")), "{text}");
+        assert!(text.contains("name=\"print\"\r\n\r\ntrue\r\n"), "{text}");
+        assert!(
+            text.contains(
+                "name=\"file\"; filename=\"3DBenchy.gcode\"\r\n\
+                 Content-Type: application/octet-stream\r\n\r\n"
+            ),
+            "{text}"
+        );
+        // The G-code is carried byte for byte: the file the printer receives is the file the
+        // export writes, which is the acceptance for this step.
+        assert!(
+            body.windows(gcode.len()).any(|window| window == gcode),
+            "the G-code did not survive the multipart body"
+        );
+        assert!(text.ends_with(&format!("\r\n--{boundary}--\r\n")), "{text}");
+    }
+
+    /// A stub Moonraker that reads one request (chunked or sized) and answers with `reply`.
+    /// Returns the address and the bytes it received, minus the request head.
+    fn upload_stub(reply: &'static str) -> (String, String, std::thread::JoinHandle<Vec<u8>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let address = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Read, Write};
+            let (stream, _) = listener.accept().expect("one connection");
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            let mut chunked = false;
+            let mut length = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                if line == "\r\n" || line == "\n" {
+                    break;
+                }
+                let lower = line.to_ascii_lowercase();
+                if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+                    chunked = true;
+                }
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&line);
+            }
+            let mut body = Vec::new();
+            if chunked {
+                loop {
+                    let mut size_line = String::new();
+                    reader.read_line(&mut size_line).unwrap();
+                    let size = usize::from_str_radix(size_line.trim(), 16).unwrap_or(0);
+                    if size == 0 {
+                        let mut tail = String::new();
+                        let _ = reader.read_line(&mut tail);
+                        break;
+                    }
+                    let mut chunk = vec![0u8; size];
+                    reader.read_exact(&mut chunk).unwrap();
+                    body.extend_from_slice(&chunk);
+                    let mut crlf = [0u8; 2];
+                    let _ = reader.read_exact(&mut crlf);
+                }
+            } else {
+                let mut sized = vec![0u8; length];
+                let _ = reader.read_exact(&mut sized);
+                body = sized;
+            }
+            let mut writer = stream;
+            let _ = write!(
+                writer,
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.len(),
+                reply
+            );
+            body
+        });
+        (address.to_string(), String::new(), handle)
+    }
+
+    #[test]
+    fn a_file_reaches_the_stub_over_a_real_post() {
+        let reply = r#"{"result":{"item":{"path":"3DBenchy.gcode","root":"gcodes"},"print_started":false}}"#;
+        let (address, _keep, server) = upload_stub(reply);
+        let (host, port) = address.rsplit_once(':').unwrap();
+        let config = Config {
+            host: host.to_owned(),
+            port: port.to_owned(),
+            ..Config::default()
+        };
+        let gcode = b"; generated by HFW\nG1 X1 Y1 E0.5\nG1 X2 Y1 E0.9\n";
+        let mut seen = Vec::new();
+        let stored = Link::new(config, Http)
+            .upload("3DBenchy.gcode", gcode, false, &mut |sent, total| {
+                seen.push((sent, total));
+            })
+            .expect("the stub accepts the upload");
+        assert_eq!(stored, "3DBenchy.gcode");
+        assert!(!seen.is_empty(), "no progress was reported");
+        let (last_sent, total) = *seen.last().unwrap();
+        assert_eq!(last_sent, total, "progress did not finish: {seen:?}");
+
+        let body = server.join().expect("the stub finished");
+        assert!(
+            body.windows(gcode.len()).any(|window| window == gcode),
+            "the bytes that arrived are not the file that was sent"
+        );
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains("name=\"print\"\r\n\r\nfalse"), "{text}");
+    }
+
+    #[test]
+    fn nothing_to_send_is_said_before_the_network() {
+        let config = Config {
+            host: "127.0.0.1".to_owned(),
+            ..Config::default()
+        };
+        let error = Link::new(config, Http)
+            .upload("x.gcode", b"", true, &mut |_, _| {})
+            .unwrap_err();
+        assert!(error.contains("no G-code"), "{error}");
+    }
+
+    #[test]
     fn no_printer_configured_is_said_without_touching_the_network() {
         /// A transport that fails the test if it is ever asked anything.
         struct Never;
         impl Transport for Never {
             fn get(&self, _url: &str, _api_key: Option<&str>) -> Result<String, String> {
                 panic!("the network was touched with no printer configured");
+            }
+            fn post(
+                &self,
+                _url: &str,
+                _api_key: Option<&str>,
+                _content_type: &str,
+                _body: &[u8],
+                _progress: &mut dyn FnMut(u64, u64),
+            ) -> Result<String, String> {
+                panic!("a file was sent with no printer configured");
             }
         }
         assert_eq!(

@@ -36,6 +36,8 @@ pub(super) fn chevron_pressed(current: Option<SplitMenu>, wanted: SplitMenu) -> 
 /// its `exportMenu` is `Export G-code…` plus `Send to printer…`. The second entry of each is
 /// kept as a disabled row that names its reason, so the menu says what is missing instead of
 /// quietly offering less.
+/// The rows without a printer to hand: the shape the tests pin.
+#[cfg(test)]
 pub(super) fn split_entries(
     menu: SplitMenu,
     plates: usize,
@@ -44,6 +46,47 @@ pub(super) fn split_entries(
     can_save: bool,
     locked: bool,
 ) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+    split_entries_with_host(
+        menu,
+        plates,
+        has_objects,
+        running,
+        can_save,
+        locked,
+        SendTo {
+            host: "",
+            can_send: false,
+        },
+    )
+}
+
+/// Where the plate can be sent, if anywhere: the export menu's two send rows need both halves.
+pub(super) struct SendTo<'a> {
+    pub host: &'a str,
+    pub can_send: bool,
+}
+
+/// The same rows, with the printer in reach: Qt's export menu's two entries, of which the send
+/// ones are only pressable when there is a host and something to send.
+pub(super) fn split_entries_with_host(
+    menu: SplitMenu,
+    plates: usize,
+    has_objects: bool,
+    running: bool,
+    can_save: bool,
+    locked: bool,
+    send: SendTo<'_>,
+) -> Vec<(&'static str, &'static str, &'static str, bool)> {
+    let SendTo { host, can_send } = send;
+    // Words, not the address: the address is on the Device screen, and a menu row that changes
+    // width with a hostname is harder to read than one that says what the press will do.
+    let host_hint = if host.is_empty() {
+        "no printer host yet"
+    } else if can_send {
+        "the stored printer"
+    } else {
+        "slice the plate first"
+    };
     match menu {
         SplitMenu::Slice => vec![
             (
@@ -118,14 +161,10 @@ pub(super) fn split_entries(
                 "choose where to write it",
                 can_save,
             ),
-            (
-                "export-send",
-                "Send to printer…",
-                "no printer host yet",
-                // Nothing to connect to yet: the brief puts print-host work after the core
-                // workflow (stage 7 item 7), and `docs/FEATURES.md` records it as excluded.
-                false,
-            ),
+            ("export-send", "Send to printer…", host_hint, can_send),
+            // Qt's PrintHostDialog offers Send and Send-and-print as two buttons. There is no
+            // dialog here — the address is already stored — so they are two menu rows.
+            ("export-send-print", "Send and print", host_hint, can_send),
         ],
     }
 }
@@ -265,16 +304,22 @@ impl Shell {
         let Some(anchor) = self.menu_anchor(menu).get() else {
             return popup;
         };
+        let config = crate::printer::Config::load();
         let (entries, rows) = {
             let document = self.document.read(cx);
             (
-                split_entries(
+                split_entries_with_host(
                     menu,
                     document.plates().len(),
                     !document.objects().is_empty(),
                     self.slice.read(cx).is_running(),
                     self.slice.read(cx).result().is_some(),
                     document.plate_locked(document.plate_id()),
+                    SendTo {
+                        host: &config.host,
+                        // Both halves are needed: a host to send to, and a file to send.
+                        can_send: config.configured() && self.slice.read(cx).result().is_some(),
+                    },
                 ),
                 if menu == SplitMenu::PlateList {
                     plate_list_rows(document)
@@ -493,6 +538,8 @@ impl Shell {
                                 slice.save_gcode_dialog(window, cx);
                             });
                         }
+                        "export-send" => this.send_to_printer(false, cx),
+                        "export-send-print" => this.send_to_printer(true, cx),
                         _ => {}
                     }
                     cx.notify();

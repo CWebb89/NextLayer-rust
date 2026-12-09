@@ -201,6 +201,10 @@ pub enum Command {
     PrinterSet(String),
     /// device [open|close|state|connect HOST]: the Device screen and what it shows (D148).
     Device(String),
+    /// mode home|device: the two screens over the plate, which are modes of the window too.
+    Screen(String),
+    /// send [print]: the export menu's Send to printer... / Send and print (D150).
+    Send(bool),
     /// One row of the legend's Options group: the kind and whether it is drawn (D147).
     Option { kind: String, on: bool },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
@@ -391,7 +395,20 @@ impl Command {
             "mode" => match rest {
                 "model" => Command::Mode(false),
                 "preview" => Command::Mode(true),
-                other => return Err(format!("mode wants 'model' or 'preview', not '{other}'")),
+                // The two screens over the plate are modes of the window as well, so the same
+                // verb reaches them (D108).
+                "home" => Command::Screen("home".to_owned()),
+                "device" => Command::Screen("device".to_owned()),
+                other => {
+                    return Err(format!(
+                        "mode wants 'model', 'preview', 'home' or 'device', not '{other}'"
+                    ));
+                }
+            },
+            "send" => match rest {
+                "" => Command::Send(false),
+                "print" => Command::Send(true),
+                other => return Err(format!("send wants nothing or 'print', not '{other}'")),
             },
             "frame" => Command::Frame,
             "orbit" => {
@@ -621,6 +638,8 @@ impl Command {
             "printer                            the printer's state line, or why there is none",
             "printer set HOST[:PORT]             store the printer's address and key it there",
             "device [open|close]                 the Device screen",
+            "mode home|model|preview|device      which screen the window shows",
+            "send [print]                       send the slice to the printer, optionally starting it",
             "device connect HOST[:PORT]          the address field's Connect, without a pointer",
             "device state                       the panel's line, temperatures and file count",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",
