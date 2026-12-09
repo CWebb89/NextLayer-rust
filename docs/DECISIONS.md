@@ -6535,3 +6535,48 @@ at the crash, 363 after). Captures: `/tmp/screenshot-2026-12-10_page-stopped.png
 The unit test says the same in the engine's own vocabulary:
 `a_dead_render_process_does_not_replace_the_last_picture` — a blank paint after `terminate` is not
 handed out, the page's list is gone, and a reload's frames are.
+
+## D164 — Mainsail has no native `<select>`, and `page eval` is how that was settled
+
+The last open question from D161 was whether a `<select>` in *Mainsail's own settings* draws and
+takes a press. It cannot be answered by looking, because Mainsail's settings are a dialog reached
+through toolbar icons with no accessible names, and clicking at guesses is how a check becomes a
+story. So the page was asked, and the answer is that the question had no subject.
+
+**`page eval`.** `CefFrame::execute_java_script` has no completion callback, and a
+`CefMessageRouter` needs handlers installed in the render process — plumbing far larger than the
+question. The page's own `location.hash` is the return channel it already has: `page eval`
+splices an expression into a small script, stringifies the result into the hash, and `page info`
+prints it as `now`.
+
+    page eval "document.title"                          -> now http://…/#95%25%20Printing…
+    page eval "document.querySelectorAll('select').length"
+
+**It must splice, not `eval`.** The first version wrapped the expression in `eval(...)` and
+silently did nothing: Mainsail ships a Content-Security-Policy without `unsafe-eval`. The
+expression is now spliced in as the value of `v` and a throw lands in the hash as `error: …`,
+so a broken expression says so instead of leaving a stale address.
+
+**What the page said** (the owner's Voron, Mainsail), native `<select>` elements per page:
+
+| page | `<select>` | Vuetify selects | overlays |
+| --- | --- | --- | --- |
+| `/` | 0 | 0 | 29 |
+| `/console` | 0 | 0 | 5 |
+| `/files` | 0 | 1 | 56 |
+| `/history` | 0 | 1 | 16 |
+| `/heightmap` | 0 | 0 | 4 |
+| `/config` | 0 | 0 | 2 |
+| the fixture | **1** | 0 | 0 |
+
+So there is no native select in Mainsail to open, and there never was one that failed to appear:
+its dropdowns are Vue components painted into the page, which is why they worked all along. What
+D161 fixed is the other mechanism — the separate popup surface CEF paints for a *native* control,
+and for Chromium's own UI (autofill, a date picker). `fixtures/pages/select.html` stays the test
+for it because it is the only place this project can produce one on demand.
+
+**What this changes.** Nothing in the code, and one item fewer in the plan: "a select in
+Mainsail's own settings" is struck out as a question that assumed a page it does not have. The
+check that replaced it is `page eval`, which also answers what a page is laid out as — `document.
+querySelectorAll('button,a')` with their rectangles is how the toolbar was counted above, with no
+picture read and no click guessed.

@@ -119,6 +119,24 @@ impl Page {
         }
     }
 
+    /// Run a JavaScript expression in the page. The answer appears in the page's own address,
+    /// which [`Self::location`] reports (D164).
+    pub fn eval(
+        &mut self,
+        #[cfg_attr(not(feature = "cef"), allow(unused_variables))] expression: &str,
+    ) {
+        match self {
+            // The WebKit frame bridge has no channel back from the page (D164).
+            Page::Bridge(_) => {}
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                if let Some(surface) = chromium.surface.as_mut() {
+                    surface.eval(expression);
+                }
+            }
+        }
+    }
+
     /// Ask the engine to load the address again.
     pub fn reload(&mut self) {
         match self {

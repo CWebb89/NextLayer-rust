@@ -209,8 +209,11 @@ e. **The printer's own page inside this window — in progress, and it is what t
    `cloud_off` panel and a working **Try again**, and a dead render process writes
    `the device page stopped (status N, code M)` into the status line, with the page's last good frame
    still drawn beside it (D163: the blank surface Chromium hands back after a crash never reaches the
-   screen — the page area's mean colour holds at 35.8 through a killed renderer). Still differing: DPI
-   is fixed at 1, and `Printer's page` is a second view. X11 is
+   screen — the page area's mean colour holds at 35.8 through a killed renderer). `page eval` asks the
+   page a question and returns the answer through its own hash (D164) — it is how "does Mainsail have a
+   native select?" was settled: it does not, on any page, so what D161 fixed is the *native* control
+   and Chromium's own UI, tested by `fixtures/pages/select.html`. Still differing: DPI is fixed at 1,
+   and `Printer's page` is a second view. X11 is
    still the window's backend because Wayland measured **38.6 %** of one
    core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
    lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need

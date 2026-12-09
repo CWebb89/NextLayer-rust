@@ -2476,6 +2476,12 @@ impl Shell {
                         page.reload();
                         "ok page reload".to_owned()
                     }
+                    "eval" => {
+                        page.eval(argument);
+                        // The answer arrives in the page's own address a moment later: `page info`
+                        // prints it as the `now` field.
+                        format!("ok page eval {argument}")
+                    }
                     "type" => {
                         page.type_text(argument);
                         format!("ok page type {argument}")

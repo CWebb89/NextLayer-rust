@@ -573,6 +573,35 @@ impl PageSurface {
         }
     }
 
+    /// Run a JavaScript expression in the page and put its answer where this crate can see it: in
+    /// the page's own `location.hash`, which [`Self::location`] reports.
+    ///
+    /// CEF's `execute_java_script` has no completion callback, and a message router needs handlers
+    /// installed in the render process — plumbing far larger than the question. The hash needs
+    /// nothing: the page sets it, `frame.url()` carries it back, and `page info` prints it (D164).
+    /// The answer is a string, so an object or a list has to be `JSON.stringify`-ed by the caller.
+    pub fn eval(&mut self, expression: &str) {
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        let Some(frame) = browser.main_frame() else {
+            return;
+        };
+        // The expression never touches the hash itself: it is spliced in as the value of `v`,
+        // stringified and encoded, and any failure lands in the hash as `error: ...` rather than in a
+        // console nobody is reading.
+        //
+        // It is **spliced, not `eval`-ed**: Mainsail ships a Content-Security-Policy without
+        // `unsafe-eval`, so an `eval` here silently does nothing (measured: D164).
+        let script = format!(
+            "(function(){{try{{var v=({expression});\
+             location.hash=encodeURIComponent(String(v));\
+             }}catch(e){{location.hash=encodeURIComponent('error: '+e);}}}})()",
+        );
+        let code: CefString = script.as_str().into();
+        frame.execute_java_script(Some(&code), Some(&CefString::from("nextlayer-eval")), 0);
+    }
+
     /// The address the page is *showing*, which is not the address it was given: a link, a
     /// redirect or the page's own router can all take it somewhere else.
     pub fn location(&self) -> Option<String> {

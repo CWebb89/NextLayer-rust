@@ -149,6 +149,19 @@ tools/page-popup-check --shot /tmp/shots     # the same, with captures either si
 It serves `fixtures/pages/select.html`, presses the `<select>`, then presses an option, and
 passes only if `page info` shows the URL hash the option set (D161).
 
+**Asking a page a question** is the other half, and it needs no picture and no guessed click (D164):
+
+```fish
+tools/nl-cockpit cmd "page eval document.title"
+tools/nl-cockpit cmd "page eval document.querySelectorAll('select').length"
+tools/nl-cockpit cmd "page eval JSON.stringify([...document.querySelectorAll('button')].map(b => b.textContent.trim()))"
+tools/nl-cockpit cmd "page info"   # the answer is the `now` field, URL-encoded
+```
+
+The expression is spliced into a script — never `eval`-ed, which a Content-Security-Policy without
+`unsafe-eval` silently blocks — and the result is written into the page's own `location.hash`,
+which `page info` reports. A throw lands there as `error: …`.
+
 The camera is part of that surface, because a capture is only as good as the view it was taken
 from (`DECISIONS.md` D108):
 

@@ -163,6 +163,7 @@ D160 | Accelerated OSR: it works on Linux, it cannot be drawn here, and it was n
 D161 | A popup is a second surface, and the page is what says where it goes | 6405
 D162 | The page says what it is doing: loading, failed, or dead | 6448
 D163 | A dead page keeps its last picture | 6510
+D164 | Mainsail has no native `<select>`, and `page eval` is how that was settled | 6539
 
 ## `docs/STATE.md`
 
@@ -171,9 +172,9 @@ STATE:38 | Run it, gate it, look at it
 STATE:65 | What works, and what proves it
 STATE:95 | What is broken, or differs and is not yet closed
 STATE:133 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:226 | Then, in order (biggest visible difference per hour)
-STATE:240 | Rules for the next session
-STATE:251 | Where the history went
+STATE:229 | Then, in order (biggest visible difference per hour)
+STATE:243 | Rules for the next session
+STATE:254 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
@@ -197,40 +198,40 @@ DEVELOPMENT:32 | Checks that belong to every change
 DEVELOPMENT:56 | Slicing by hand
 DEVELOPMENT:87 | The look, and matugen
 DEVELOPMENT:109 | Driving the window, and photographing it
-DEVELOPMENT:220 | Timing a slice
-DEVELOPMENT:234 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
-DEVELOPMENT:262 | Where the presets come from
-DEVELOPMENT:322 | Moving a model
-DEVELOPMENT:330 | Where things are on screen
-DEVELOPMENT:337 | Changing a setting
-DEVELOPMENT:365 | Opening and saving from the window
-DEVELOPMENT:375 | The object drawer
-DEVELOPMENT:395 | Looking at a slice
-DEVELOPMENT:451 | The transform card and its tools
-DEVELOPMENT:474 | What a project remembers
-DEVELOPMENT:493 | What one object prints differently
-DEVELOPMENT:523 | Unsaved work: the close guard
-DEVELOPMENT:555 | Saving and reopening a plate
-DEVELOPMENT:589 | Manual verification (what "it works" looks like)
-DEVELOPMENT:658 | Machine-specific traps
-DEVELOPMENT:684 | Capturing for review
-DEVELOPMENT:705 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:757 | Speckles on the toolpath
-DEVELOPMENT:764 | Saving fails with "No such file or directory"
-DEVELOPMENT:771 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:778 | Troubleshooting
-DEVELOPMENT:788 | Known state
-DEVELOPMENT:800 | The plate's artwork (a bed picture)
-DEVELOPMENT:823 | Stepping a number
-DEVELOPMENT:838 | Reading one setting without a pointer
-DEVELOPMENT:856 | Auto-orienting a part
-DEVELOPMENT:872 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:901 | The buttons on the bed
-DEVELOPMENT:925 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:955 | The keyboard, and the list of it
-DEVELOPMENT:976 | Selecting more than one object
-DEVELOPMENT:995 | Opening a menu without a pointer
-DEVELOPMENT:1010 | Reaching a printer — planned, and what it will call
+DEVELOPMENT:233 | Timing a slice
+DEVELOPMENT:247 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
+DEVELOPMENT:275 | Where the presets come from
+DEVELOPMENT:335 | Moving a model
+DEVELOPMENT:343 | Where things are on screen
+DEVELOPMENT:350 | Changing a setting
+DEVELOPMENT:378 | Opening and saving from the window
+DEVELOPMENT:388 | The object drawer
+DEVELOPMENT:408 | Looking at a slice
+DEVELOPMENT:464 | The transform card and its tools
+DEVELOPMENT:487 | What a project remembers
+DEVELOPMENT:506 | What one object prints differently
+DEVELOPMENT:536 | Unsaved work: the close guard
+DEVELOPMENT:568 | Saving and reopening a plate
+DEVELOPMENT:602 | Manual verification (what "it works" looks like)
+DEVELOPMENT:671 | Machine-specific traps
+DEVELOPMENT:697 | Capturing for review
+DEVELOPMENT:718 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:770 | Speckles on the toolpath
+DEVELOPMENT:777 | Saving fails with "No such file or directory"
+DEVELOPMENT:784 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:791 | Troubleshooting
+DEVELOPMENT:801 | Known state
+DEVELOPMENT:813 | The plate's artwork (a bed picture)
+DEVELOPMENT:836 | Stepping a number
+DEVELOPMENT:851 | Reading one setting without a pointer
+DEVELOPMENT:869 | Auto-orienting a part
+DEVELOPMENT:885 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:914 | The buttons on the bed
+DEVELOPMENT:938 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:968 | The keyboard, and the list of it
+DEVELOPMENT:989 | Selecting more than one object
+DEVELOPMENT:1008 | Opening a menu without a pointer
+DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 
 ## `docs/FEATURES.md`
 

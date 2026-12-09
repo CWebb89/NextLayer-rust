@@ -284,6 +284,23 @@ Measured with Mainsail up and `page go chrome://crash`: the page area's mean col
 **35.8/35.1/36.1** through the crash, against **249.7/249.1/248.9** before the fix — the last good
 frame beside a status line that says `the device page stopped (status 2, code 139)`.
 
+## Step 8: is a select in Mainsail's settings visible? — answered 2026-12-10 (D164)
+
+There is no such select. Asked through a new control verb rather than by clicking at guesses:
+
+    page eval "document.querySelectorAll('select').length"    -> 0 on /, /console, /files,
+                                                                    /history, /heightmap, /config
+    page eval "document.querySelectorAll('.v-select').length"  -> 1 on /files and /history
+
+Mainsail's dropdowns are Vue components painted into the page — they were never invisible, and the
+popup surface of D161 is not the mechanism they use. What D161 fixed is the *native* control (and
+Chromium's own UI), which is why `fixtures/pages/select.html` stays the test for it: it is the only
+place this project can produce one on demand.
+
+`page eval` splices an expression (it must not use `eval`: Mainsail's CSP has no
+`unsafe-eval`), writes the result into the page's `location.hash`, and `page info` prints it. It is how
+the button table in D164 was counted — no picture read, no click guessed.
+
 ## Next concrete step
 
 1. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
@@ -296,5 +313,5 @@ frame beside a status line that says `the device page stopped (status 2, code 13
    Wayland window; likely an upstream report.
 4. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
    written down, so the day it unblocks the work is an import, not an investigation.
-5. **A select in Mainsail's own settings** (D161): the popup path is proven on `fixtures/pages/select.html`
-   and not yet on the page the owner actually uses. Same code path, five minutes to look.
+5. **A question library for `page eval`** (D164): the verb returns one value and the checks want
+   "what is at this point", "what does this say". Worth a tool before the next page-level check.
