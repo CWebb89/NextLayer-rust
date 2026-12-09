@@ -91,7 +91,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Keyboard: one table, the keys, and the list of them | implemented | `keymap.rs` is the table: `Ctrl+O/S/E/N/Q`, `?`/`F1`, and the `File` menu shows each key from it; the `?` window draws it whole (D88). Both dispatchers read that table: the shell's keys and the viewport's (`D89`). No filter field yet (Qt's dialog has one) |
 | Top/bottom view legend | not started | — |
 | Home screen | implemented | D144/D145: hero copy, `Start` (New project / Open project / Open model), `Recently opened`, `This machine` (printer · process · filament), and `The rest of the stack` — a card for HFW and one for `layer`, each opening its repository. Still missing against Qt's `HomeView.qml`: a picture per recent file |
-| Device screen | not started | Qt's (`DeviceView.qml`) is an embedded web view of the printer's own front end with an address field, `Connect`, `Reload`, a status dot and a state line. `gpui-ce 0.3` has no web-view element and no `wry` is in the tree, so the page area becomes a native Moonraker panel; see `docs/STATE.md`, which carries this as the next piece of work |
+| Device screen | implemented, native | D148: Qt's chrome — address field, `Connect`, `Reload`, status dot and `PrinterLink`'s sentence — over a native panel (state, bed, nozzle, file, progress bar, the gcodes list with sizes) instead of Qt's embedded web view, because `gpui-ce 0.3` has no web-view element. Empty state, error card with the transport's reason and `Try again`, five-second refresh on the background executor while visible. `cmd device`, `device connect HOST`, `device state`, `device close`. Captures: `/tmp/device-live.png`, `/tmp/device-error.png` |
 
 ## Application behaviour (brief stage 7)
 

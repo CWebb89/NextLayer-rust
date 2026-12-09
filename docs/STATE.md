@@ -157,12 +157,18 @@ a. **`printer` module — landed 2026-12-09.** `apps/nextlayer-desktop/src/print
    `printing 42 % - 3DBenchy.gcode  |  bed 60 C, nozzle 209 C` through the window against a stub
    Moonraker, and the stored file listed `-rw-------`; with the stub stopped the same command
    answered `127.0.0.1 did not answer`. Next: (b).
-b. **The Device screen.** Qt's chrome — address field, `Connect`, `Reload`, status dot and line,
-   an error card with the reason and `Try again` in this app's own colours — over a native panel
-   (state, progress, bed/nozzle temperatures, the file job list). Reached by the `Device` entry
-   the header already draws. Accept: photographed against the Qt screen; `cmd device connect <host>`
-   and `cmd device state` answer from the channel; a stopped host draws the error card with its
-   reason, not a blank.
+b. **The Device screen — landed 2026-12-09.** `shell/device.rs` and the header's fourth chip:
+   the address field (Enter connects, Escape restores the stored host), `Connect`, `Reload`, the
+   dot and Qt's status sentence, and the panel behind them — state, bed, nozzle, file, a progress
+   bar, and the printer's gcodes with their sizes. Nothing configured draws Qt's informational
+   column, not an error; a host that stops draws `cloud_off`, the sentence, the transport's own
+   reason and `Try again`, and keeps the numbers it last had. The refresh runs on the background
+   executor every five seconds while the screen is open, so the window never waits on a socket.
+   Checked through the window against a stub Moonraker (`/tmp/device-live.png`: `printing 42 % -
+   3DBenchy.gcode` with three files; `/tmp/device-error.png`: the same host with the stub stopped);
+   `cmd device`, `device connect HOST`, `device state`, `device close` drive it. The Qt
+   application's own Device frame was **not** produced this session — the comparison is against
+   `DeviceView.qml`'s anatomy, control for control, and the two captures above. Next: (c).
 c. **`Send to printer…` becomes live.** Multipart POST to `/server/files/upload`
    (`print=true|false`), API key honoured, progress in the footer, the same file the export writes.
    Accept: a stub Moonraker receives bytes equal to `--save-gcode`'s output, and the menu entry

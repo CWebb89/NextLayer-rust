@@ -199,6 +199,8 @@ pub enum Command {
     Printer,
     /// printer set HOST[:PORT]: what the address field will write when Connect is pressed.
     PrinterSet(String),
+    /// device [open|close|state|connect HOST]: the Device screen and what it shows (D148).
+    Device(String),
     /// One row of the legend's Options group: the kind and whether it is drawn (D147).
     Option { kind: String, on: bool },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
@@ -529,6 +531,7 @@ impl Command {
                     on,
                 }
             }
+            "device" => Command::Device(rest.trim().to_owned()),
             "catalogue" => Command::Catalogue(if rest.trim().is_empty() {
                 "open".to_owned()
             } else {
@@ -617,6 +620,9 @@ impl Command {
             "legend-rows all|folded              every line type, or the five that printed",
             "printer                            the printer's state line, or why there is none",
             "printer set HOST[:PORT]             store the printer's address and key it there",
+            "device [open|close]                 the Device screen",
+            "device connect HOST[:PORT]          the address field's Connect, without a pointer",
+            "device state                       the panel's line, temperatures and file count",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",
             "home                      the Home screen: start, recently opened",
             "kinds                     moves per kind: beads, travel, wipe, retract, unretract, seam",

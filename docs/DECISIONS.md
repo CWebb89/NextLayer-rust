@@ -5672,8 +5672,9 @@ Measured on the Benchy (`role_overlap`, same environment), internal solid infill
 **0.4 %** (the 0.000 mm centre-line pair is gone), and bead-level over-wall **48.3 → 6.5 %**, against
 OrcaSlicer's 12.0 % and PrusaSlicer's 50.1 %. Gap fill over the wall band moved the other way (8.6 →
 38.5 % on layer 120, 10.6 → 55.6 % on 165): the band the anchored skin ends used to cover is now a
-real gap and the gap pass fills it, abutting the wall by construction. The total is +0.4 % of the
-reference mean, so this is a role difference at the line ends, not extra plastic.
+real gap and the gap pass fills it, abutting the wall by construction. The total is 1.8 % under the
+reference mean and inside the references' own 6 % spread, so this is a role difference at the line
+ends, not extra plastic.
 
 The pin also closes a determinism defect the old finish arithmetic hid: the threaded job and the
 synchronous slice differed by 0.025 mm on every infill line. HFW derives the finish in one function

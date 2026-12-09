@@ -12,6 +12,7 @@
 
 mod catalogue;
 mod close_guard;
+mod device;
 mod footer;
 mod header;
 mod home;
@@ -187,6 +188,14 @@ pub struct Shell {
     catalogue_open: bool,
     /// Whether the Home screen is over the plate (D144), and the files it lists.
     home_open: bool,
+    /// Whether the Device screen is over the plate instead (D148), what it is showing, and the
+    /// keyboard when the address field has it.
+    device_open: bool,
+    device: device::DeviceState,
+    device_focused: bool,
+    device_focus: gpui::FocusHandle,
+    /// The five-second refresh loop is running, so a second one is not started.
+    device_ticking: bool,
     recents: crate::recents::Recents,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -398,6 +407,11 @@ impl Shell {
             legend_rows_expanded: false,
             catalogue_open: false,
             home_open: false,
+            device_open: false,
+            device: device::DeviceState::default(),
+            device_focused: false,
+            device_focus: cx.focus_handle(),
+            device_ticking: false,
             recents,
             layer_track: Default::default(),
             layer_drag: None,
@@ -672,7 +686,7 @@ impl Shell {
     ) -> bool {
         // A text field owns the keyboard: `?` is a character before it is a shortcut. The
         // modifier keys are not affected — Ctrl+S in a name prompt still saves.
-        let typing = self.name_prompt_open || self.preset_card_open;
+        let typing = self.name_prompt_open || self.preset_card_open || self.device_focused;
         let Some(action) = keymap::action_for(&event.keystroke) else {
             return false;
         };
@@ -1531,6 +1545,7 @@ impl Render for Shell {
             // no dim behind it (`dim: false`). Below the questions, above the workspace (D99).
             .child(self.machine_catalogue(cx))
             .child(self.home_screen(cx))
+            .child(self.device_screen(cx))
             .child(self.object_settings_dialog(window, cx))
             .child(self.name_prompt_modal(cx))
             .child(self.preset_popup(cx))
@@ -2281,6 +2296,50 @@ impl Shell {
                 cx.notify();
                 format!("ok printer {}:{}", config.host, config.api_port())
             }
+            Command::Device(word) => match word.split_once(' ').map(|(a, b)| (a, b.trim())) {
+                None if word.is_empty() || word == "open" => {
+                    self.open_device(cx);
+                    "ok device open".to_owned()
+                }
+                None if word == "close" => {
+                    self.close_device(cx);
+                    "ok device closed".to_owned()
+                }
+                None if word == "state" => {
+                    // Synchronous, like the printer verb: a script asking what the panel says
+                    // wants the answer now, not what the five-second ticker will leave behind.
+                    let link = crate::printer::link();
+                    let reach = link.reach();
+                    let files = match link.files() {
+                        Ok(files) => format!("{} file(s) in gcodes", files.len()),
+                        Err(reason) => format!("files unavailable: {reason}"),
+                    };
+                    match reach.failure {
+                        Some(reason) => format!(
+                            "{}
+{}
+{files}",
+                            reach.line, reason
+                        ),
+                        None => format!(
+                            "{}
+{files}",
+                            reach.line
+                        ),
+                    }
+                }
+                Some(("connect", address)) => {
+                    let before = crate::printer::Config::load();
+                    self.device_connect(address.to_owned(), cx);
+                    let after = crate::printer::Config::load();
+                    if after == before && address.trim().is_empty() {
+                        "error device connect wants an address".to_owned()
+                    } else {
+                        format!("ok device connect {}:{}", after.host, after.api_port())
+                    }
+                }
+                _ => format!("error device wants open, close, state or connect HOST, not '{word}'"),
+            },
             Command::Printer => {
                 // One GET, on the caller's thread: the Device screen asks this every five
                 // seconds while it is visible, and Qt's link is synchronous for the same reason
@@ -4272,6 +4331,36 @@ mod tests {
             shell.execute(Command::Catalogue("browse".to_owned()), cx)
         });
         assert!(refused.contains("not 'browse'"), "{refused}");
+    }
+
+    #[test]
+    fn the_device_screen_is_a_mode_and_the_channel_owns_it() {
+        // Device is a screen over the plate, as Home is: one replaces the other, and the channel
+        // can open and close it without a pointer (D148).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.device_open = true;
+            shell.home_open = false;
+            cx.notify();
+        });
+        window.draw();
+
+        let closed = window
+            .update(|shell, _window, cx| shell.execute(Command::Device("close".to_owned()), cx));
+        assert_eq!(closed, "ok device closed");
+        assert!(!window.read(|shell, _| shell.device_open));
+
+        // Opening Home leaves it, and the refusal names what the verb takes.
+        window.update(|shell, _window, cx| {
+            shell.device_open = true;
+            shell.open_home(cx);
+        });
+        assert!(!window.read(|shell, _| shell.device_open));
+
+        let refused = window
+            .update(|shell, _window, cx| shell.execute(Command::Device("bogus".to_owned()), cx));
+        assert!(refused.starts_with("error"), "{refused}");
+        assert!(refused.contains("connect"), "{refused}");
     }
 
     #[test]

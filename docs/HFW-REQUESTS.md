@@ -179,13 +179,13 @@ is the 15 % the reference laps by — not the 16.0 / 16.6 % of before — and sp
 0.000 mm centre-line pair is gone). Bead to bead, HFW measured solid-fill beads overlapping a wall by
 more than 0.06 mm at **48.3 → 6.5 %**, median clearance −0.050 → −0.013 mm, against OrcaSlicer's
 12.0 % and PrusaSlicer's 50.1 % on the same model. The Benchy's total sits between the references
-(10021.7 mm³; Orca 9913.7, Prusa 10547.2).
+(10050.2 mm³; Orca 9913.7, Prusa 10547.2).
 
 One row moved the other way: **gap fill over the wall band, 8.6 → 38.5 %** on layer 120 and
 **10.6 → 55.6 %** on layer 165. That band is what the anchored skin ends used to cover; without the
 anchor it is a real gap, and the gap pass fills it — a gap bead abuts the wall by construction. The
-total is +0.4 % of the reference mean, so this is a role difference at the line ends, not extra
-plastic. If the preview should paint those ends solid, it is a role question for HFW, not a pin
+total is 1.8 % under the reference mean and inside the references' own 6 % spread, so this is a
+role difference at the line ends, not extra plastic. If the preview should paint those ends solid, it is a role question for HFW, not a pin
 question.
 
 

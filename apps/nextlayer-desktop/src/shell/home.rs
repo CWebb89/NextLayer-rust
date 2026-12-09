@@ -33,6 +33,8 @@ impl Shell {
     /// Shows the Home screen; the plate stays behind it, as Qt's overlay does.
     pub fn open_home(&mut self, cx: &mut Context<Self>) {
         self.home_open = true;
+        // Home and Device are both screens over the plate; one replaces the other.
+        self.close_device(cx);
         cx.notify();
     }
 

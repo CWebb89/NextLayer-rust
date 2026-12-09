@@ -1,0 +1,796 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The Device screen (D148): Qt's `DeviceView.qml` chrome over a native Moonraker panel.
+//!
+//! Qt's screen is an embedded web view of the printer's own front end. This application has no
+//! web engine and will not grow one, so what sits inside the frame is the same four facts Qt's
+//! status line reads — state, progress, bed, nozzle — plus the printer's file list, which is what
+//! a person opens that page for. The chrome around it is Qt's, control for control:
+//!
+//! | Qt (`DeviceView.qml`) | here |
+//! | --- | --- |
+//! | address field, `10.0.0.22` accepted | same, and Enter connects |
+//! | `Connect` / `Reload` / `Printer's page` | `Connect` / `Reload`; the third is what the panel is |
+//! | dot + status line + `loading` | same, urgent when the line is a failure |
+//! | `cloud_off`, the reason, `Try again` | same, in this application's colours |
+//! | `Mainsail` / `Fluid` on the empty page | not drawn: they open a page this window cannot show |
+//!
+//! The empty state says what to do instead of naming two front ends it cannot open.
+
+use super::*;
+use crate::printer::{self, Config, FileEntry, Reach, Status};
+
+/// What the screen is showing, kept by the shell so a re-render does not lose it.
+pub(super) struct DeviceState {
+    /// The address field's contents: the stored host, or what a person is typing.
+    pub field: crate::text_field::TextField,
+    /// Qt's status sentence: the job, or the reason there is none.
+    pub line: String,
+    /// Non-empty when the last refresh failed; also the error card's reason.
+    pub failure: Option<String>,
+    /// A refresh is in flight — Qt's `loading`.
+    pub loading: bool,
+    /// The numbers behind the line.
+    pub status: Option<Status>,
+    /// The printer's gcodes.
+    pub files: Vec<FileEntry>,
+    /// Why the file list is empty when that is not simply "no files".
+    pub files_error: Option<String>,
+}
+
+impl Default for DeviceState {
+    fn default() -> Self {
+        Self {
+            field: crate::text_field::TextField::default(),
+            line: "no printer is configured".to_owned(),
+            failure: None,
+            loading: false,
+            status: None,
+            files: Vec::new(),
+            files_error: None,
+        }
+    }
+}
+
+impl DeviceState {
+    /// Seed the field from what is stored: the screen opens on the printer it knows about.
+    pub fn seed(&mut self, config: &Config) {
+        if self.field.is_empty() && config.configured() {
+            self.field.set(config.host.clone());
+        }
+    }
+
+    /// Take one refresh's answer. A failure keeps the numbers it had: a host that blinked does
+    /// not lose the temperatures the screen was showing a second ago, and the line says so.
+    pub fn apply(&mut self, reach: Reach) {
+        self.line = reach.line;
+        self.failure = reach.failure;
+        if reach.status.is_some() {
+            self.status = reach.status;
+        }
+        self.loading = false;
+    }
+}
+
+/// Qt's `normalized()`: strip a scheme and a trailing slash, and read `host[:port]` apart. A bare
+/// host is the API on Moonraker's port; the page on 80 is what the host serves, which this window
+/// does not draw (D148).
+pub(crate) fn split_address(text: &str) -> Option<(String, String)> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_scheme = match trimmed.split_once("://") {
+        Some((_, rest)) => rest,
+        None => trimmed,
+    };
+    let without_path = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(without_scheme)
+        .trim_end_matches('/');
+    if without_path.is_empty() {
+        return None;
+    }
+    match without_path.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => {
+            Some((host.to_owned(), port.to_owned()))
+        }
+        _ => Some((without_path.to_owned(), String::new())),
+    }
+}
+
+/// `12.3 KiB` — a size a person can read at a glance, the way the file list shows it.
+fn size_text(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= KIB * KIB {
+        format!("{:.1} MiB", bytes / (KIB * KIB))
+    } else if bytes >= KIB {
+        format!("{:.0} KiB", bytes / KIB)
+    } else {
+        format!("{} B", bytes as u64)
+    }
+}
+
+/// Whether the line is a failure Qt colours urgent: its three sentences.
+fn is_failure(line: &str) -> bool {
+    line.contains("did not answer") || line.contains("unreachable") || line.contains("no printer")
+}
+
+impl Shell {
+    /// The screen itself: the whole area under the header, over the plate, as Home is.
+    pub(super) fn device_screen(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        if !self.device_open {
+            return div().into_any_element();
+        }
+        let device = &self.device;
+        let config = Config::load();
+        let line = device.line.clone();
+        let failure = device.failure.clone();
+        let loading = device.loading;
+        let status = device.status.clone();
+        let failure_colour = is_failure(&line);
+        let files = device.files.clone();
+        let files_error = device.files_error.clone();
+        let field_text = device.field.text().to_owned();
+        let typing = !field_text.is_empty() && field_text != config.host;
+
+        // One control, in Qt's own anatomy: the field is a bordered 38 px cell, the buttons are
+        // the header's chips.
+        let button = |id: &'static str, label: &'static str, enabled: bool| {
+            div()
+                .id(id)
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .flex()
+                .items_center()
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(if enabled {
+                    palette.surface_container
+                } else {
+                    palette.surface
+                }))
+                .border_1()
+                .border_color(rgb(palette.edge_strong))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if enabled {
+                    palette.text
+                } else {
+                    palette.text_muted
+                }))
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                })
+                .child(label)
+        };
+
+        // The panel's own body: numbers when the host answered, the error card when it did not,
+        // and the file list underneath either way.
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(px(Metrics::SPACING * 2.0))
+            .w_full();
+        if let Some(status) = &status {
+            let percent = (status.progress * 100.0).round().clamp(0.0, 100.0) as f32;
+            body = body
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(Metrics::SPACING * 4.0))
+                        .child(reading(
+                            "State",
+                            if status.state.is_empty() {
+                                "—".to_owned()
+                            } else {
+                                status.state.clone()
+                            },
+                            palette,
+                        ))
+                        .child(reading("Bed", format!("{:.1} °C", status.bed), palette))
+                        .child(reading(
+                            "Nozzle",
+                            format!("{:.1} °C", status.nozzle),
+                            palette,
+                        ))
+                        .child(reading(
+                            "File",
+                            if status.filename.is_empty() {
+                                "—".to_owned()
+                            } else {
+                                status.filename.clone()
+                            },
+                            palette,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .justify_between()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_dim))
+                                .child("Progress".to_owned())
+                                .child(format!("{percent:.0} %")),
+                        )
+                        .child(
+                            // Qt draws progress as a bar under the file name in Mainsail; the
+                            // fraction is the same number the status line prints.
+                            div()
+                                .h(px(6.0))
+                                .w_full()
+                                .rounded(px(3.0))
+                                .bg(rgb(palette.surface_high))
+                                .child(
+                                    div()
+                                        .h(px(6.0))
+                                        .rounded(px(3.0))
+                                        .bg(rgb(palette.primary))
+                                        .w(relative(percent / 100.0)),
+                                ),
+                        ),
+                );
+        }
+        let configured = config.configured();
+        if !configured {
+            // Qt's third column (`DeviceView.qml:290-325`): a sentence, and the two front ends as
+            // buttons. This window cannot show a page, so the sentence says what it will do
+            // instead of offering to open one (D148).
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .py(px(Metrics::SPACING * 8.0))
+                    .child(crate::icons::icon("cloud_off", 42.0, palette.text_muted))
+                    .child(
+                        div()
+                            .max_w(px(520.0))
+                            .text_align(gpui::TextAlign::Center)
+                            .text_size(px(TypeScale::SMALL))
+                            .text_color(rgb(palette.text_muted))
+                            .child(
+                                "No printer is connected yet. Type its address above and press Connect: \
+                                 the printer's state, temperatures and files appear here."
+                                    .to_owned(),
+                            ),
+                    ),
+            );
+        } else if let Some(reason) = &failure {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .py(px(Metrics::SPACING * 6.0))
+                    .child(crate::icons::icon("cloud_off", 42.0, palette.text_muted))
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::SMALL))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(palette.text))
+                            .child(format!(
+                                "{} did not answer",
+                                if config.host.trim().is_empty() {
+                                    "the printer"
+                                } else {
+                                    config.host.trim()
+                                }
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_muted))
+                            .child(reason.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("device-try-again")
+                            .flex()
+                            .items_center()
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .px(px(Metrics::CONTROL_PADDING_X))
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .bg(rgb(palette.primary))
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.on_primary))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.device_refresh(cx);
+                            }))
+                            .child("Try again"),
+                    ),
+            );
+        }
+
+        // The files: Qt shows them inside the page it embeds; here they are the panel's second
+        // half, which is what a person opens Mainsail for.
+        let mut file_list = div().flex().flex_col().gap(px(2.0)).w_full();
+        file_list = file_list.child(
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .pb(px(4.0))
+                .border_b_1()
+                .border_color(rgb(palette.edge))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
+                .child("Files".to_owned())
+                .child(match files_error {
+                    Some(_) => "unavailable".to_owned(),
+                    None => format!("{} in gcodes", files.len()),
+                }),
+        );
+        if let Some(reason) = &files_error {
+            file_list = file_list.child(
+                div()
+                    .pt(px(6.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child(reason.clone()),
+            );
+        } else if files.is_empty() {
+            file_list = file_list.child(
+                div()
+                    .pt(px(6.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_muted))
+                    .child("the printer has no files yet".to_owned()),
+            );
+        } else {
+            for file in &files {
+                file_list = file_list.child(
+                    div()
+                        .h(px(Metrics::ROW_HEIGHT))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text))
+                                .child(file.path.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_muted))
+                                .child(size_text(file.size)),
+                        ),
+                );
+            }
+        }
+
+        div()
+            .absolute()
+            .top(px(Metrics::HEADER_HEIGHT))
+            .left(px(0.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .flex()
+            .flex_col()
+            // Qt's margins: `Metrics.sm` above and below, `Metrics.md` at the sides.
+            .px(px(Metrics::PANEL_PADDING))
+            .py(px(Metrics::SPACING))
+            .gap(px(Metrics::SPACING))
+            .bg(rgb(palette.background))
+            // 1. The address row.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .child(
+                        div()
+                            .id("device-address")
+                            .flex_1()
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .px(px(Metrics::PANEL_PADDING))
+                            .flex()
+                            .items_center()
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .bg(rgb(palette.surface_container))
+                            .border_1()
+                            .border_color(rgb(if self.device_focused {
+                                palette.primary
+                            } else {
+                                palette.edge_strong
+                            }))
+                            .text_size(px(TypeScale::SMALL))
+                            .text_color(rgb(if device.field.is_empty() {
+                                palette.text_muted
+                            } else {
+                                palette.text
+                            }))
+                            .cursor_text()
+                            .track_focus(&self.device_focus)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.device_focused = true;
+                                window.focus(&this.device_focus, cx);
+                                cx.notify();
+                            }))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                                this.device_key(event, cx);
+                            }))
+                            .child(if field_text.is_empty() {
+                                "10.0.0.22  ·  printer hostname".to_owned()
+                            } else {
+                                field_text.clone()
+                            })
+                            .when(self.device_focused, |field| field.child("▏")),
+                    )
+                    .child({
+                        let address = field_text.clone();
+                        div()
+                            .id("device-connect")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.device_connect(address.clone(), cx);
+                            }))
+                            .child(button("device-connect", "Connect", true))
+                    })
+                    .child(
+                        div()
+                            .id("device-reload")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.device_refresh(cx);
+                            }))
+                            .child(button("device-reload", "Reload", config.configured())),
+                    ),
+            )
+            // 2. The status row: a dot, the sentence, and Qt's `loading`.
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(Metrics::SPACING * 2.0))
+                            .h(px(Metrics::SPACING * 2.0))
+                            .rounded_full()
+                            .bg(rgb(if failure_colour {
+                                palette.error
+                            } else {
+                                palette.success
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(palette.text_dim))
+                            .child(line.clone()),
+                    )
+                    .when(loading, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_muted))
+                                .child("loading"),
+                        )
+                    }),
+            )
+            // 3. The panel: the numbers, the error, and the files.
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(Metrics::SPACING * 2.0))
+                    .p(px(Metrics::PANEL_PADDING * 2.0))
+                    .overflow_hidden()
+                    .rounded(px(Metrics::RADIUS_MEDIUM))
+                    .bg(rgb(palette.surface_container))
+                    .border_1()
+                    .border_color(rgb(palette.edge))
+                    .child(body)
+                    .when(configured, |panel| panel.child(file_list)),
+            )
+            .when(typing, |screen| {
+                // The stored host and the typed one differ: say which one Connect will store, so a
+                // half-typed address is never mistaken for the printer.
+                screen.child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_muted))
+                        .child(format!("Connect stores {field_text}")),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// One labelled number in the panel: Qt's Mainsail draws the same four as tiles.
+fn reading(label: &'static str, value: String, palette: crate::theme::Palette) -> impl IntoElement {
+    div()
+        .flex_none()
+        .min_w(px(110.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(TypeScale::SMALL))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(palette.text))
+                .child(value),
+        )
+}
+
+impl Shell {
+    /// Open the screen, which is a mode of the window as Home is.
+    pub fn open_device(&mut self, cx: &mut Context<Self>) {
+        self.home_open = false;
+        self.device_open = true;
+        self.device.seed(&Config::load());
+        self.device_refresh(cx);
+        self.start_device_ticker(cx);
+        cx.notify();
+    }
+
+    /// The control channel's `device close`, and the Home button's effect on it.
+    pub fn close_device(&mut self, cx: &mut Context<Self>) {
+        self.device_open = false;
+        self.device_focused = false;
+        self.device.loading = false;
+        cx.notify();
+    }
+
+    /// Qt's `connect()`: normalise, store, and read the state at once.
+    pub fn device_connect(&mut self, address: String, cx: &mut Context<Self>) {
+        let Some((host, port)) = split_address(&address) else {
+            self.device.line = "Type the printer's address first".to_owned();
+            self.device.failure = Some("the address field is empty".to_owned());
+            cx.notify();
+            return;
+        };
+        let mut config = Config::load();
+        config.host = host;
+        config.port = port;
+        if config.kind.trim().is_empty() {
+            config.kind = "Moonraker".to_owned();
+        }
+        if let Err(error) = config.save() {
+            self.device.line = format!("the address could not be stored: {error}");
+            self.device.failure = Some(error.to_string());
+            cx.notify();
+            return;
+        }
+        self.device.field.set(config.host.clone());
+        self.device.files.clear();
+        self.device.files_error = None;
+        self.device_refresh(cx);
+        cx.notify();
+    }
+
+    /// One refresh, on the background executor: the request may take two seconds, and a window
+    /// that stops drawing for two seconds is worse than one that says `loading`.
+    pub fn device_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.device.loading {
+            return;
+        }
+        let config = Config::load();
+        self.device.loading = true;
+        let reach =
+            cx.background_spawn(async move { printer::Link::new(config, printer::Http).reach() });
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            let reach = reach.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.device.apply(reach);
+                cx.notify();
+            });
+        })
+        .detach();
+
+        let config = Config::load();
+        let listing =
+            cx.background_spawn(async move { printer::Link::new(config, printer::Http).files() });
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            let listing = listing.await;
+            let _ = shell.update(cx, |shell, _cx| match listing {
+                Ok(files) => {
+                    shell.device.files = files;
+                    shell.device.files_error = None;
+                }
+                Err(reason) => {
+                    shell.device.files.clear();
+                    shell.device.files_error = Some(reason);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Qt's five-second timer, only while the screen is visible. A refresh with nothing typed and
+    /// nothing stored answers without touching the network (see `printer::Link::reach`).
+    fn start_device_ticker(&mut self, cx: &mut Context<Self>) {
+        if self.device_ticking {
+            return;
+        }
+        self.device_ticking = true;
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(5))
+                    .await;
+                let open = shell
+                    .update(cx, |shell, cx| {
+                        if shell.device_open {
+                            shell.device_refresh(cx);
+                        }
+                        shell.device_open
+                    })
+                    .unwrap_or(false);
+                if !open {
+                    break;
+                }
+            }
+            let _ = shell.update(cx, |shell, _| shell.device_ticking = false);
+        })
+        .detach();
+    }
+
+    /// Typing in the address field. Enter connects, Escape leaves it, printable characters are the
+    /// address — the same reduced key handling `TextField` gives every other field.
+    pub(super) fn device_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match crate::text_field::typed(event) {
+            crate::text_field::Typed::Character(character) => {
+                // An address is host characters only: no spaces, nothing a URL would escape.
+                if character.is_ascii_graphic() {
+                    self.device.field.push(character, |_| true);
+                }
+            }
+            crate::text_field::Typed::Backspace => {
+                self.device.field.backspace();
+            }
+            crate::text_field::Typed::Accept => {
+                let address = self.device.field.text().to_owned();
+                self.device_connect(address, cx);
+            }
+            crate::text_field::Typed::Cancel => {
+                self.device_focused = false;
+                self.device.field.set(Config::load().host);
+            }
+            crate::text_field::Typed::Other => {}
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_read_the_way_qt_reads_it() {
+        // `DeviceView.normalized()`: a scheme and a trailing slash are noise, a typed port is kept,
+        // and a bare host is the printer with Moonraker's port filled in later.
+        assert_eq!(
+            split_address("10.0.0.22"),
+            Some(("10.0.0.22".to_owned(), String::new()))
+        );
+        assert_eq!(
+            split_address(" http://voron.local:7126/ "),
+            Some(("voron.local".to_owned(), "7126".to_owned()))
+        );
+        assert_eq!(
+            split_address("voron.local/?_fl=fluid"),
+            Some(("voron.local".to_owned(), String::new()))
+        );
+        assert_eq!(split_address("   "), None);
+        // A colon that is not a port is part of the address, not a port.
+        assert_eq!(
+            split_address("voron:printer"),
+            Some(("voron:printer".to_owned(), String::new()))
+        );
+    }
+
+    #[test]
+    fn the_field_opens_on_the_printer_that_is_stored() {
+        let mut device = DeviceState::default();
+        let config = Config {
+            host: "voron.local".to_owned(),
+            ..Config::default()
+        };
+        device.seed(&config);
+        assert_eq!(device.field.text(), "voron.local");
+        // Typing is not overwritten by the next re-render.
+        device.field.set("10.0.0.22");
+        device.seed(&config);
+        assert_eq!(device.field.text(), "10.0.0.22");
+    }
+
+    #[test]
+    fn a_failed_refresh_keeps_the_numbers_it_had_and_says_why() {
+        // A host that blinks must not blank the panel: the line says what happened, the
+        // temperatures stay until there are new ones (Qt's page keeps its last render too).
+        let mut device = DeviceState::default();
+        let status = Status {
+            state: "printing".to_owned(),
+            filename: "3DBenchy.gcode".to_owned(),
+            progress: 0.5,
+            bed: 60.0,
+            nozzle: 210.0,
+        };
+        device.apply(Reach {
+            line: status.line(),
+            status: Some(status.clone()),
+            failure: None,
+        });
+        assert_eq!(device.status, Some(status));
+
+        device.apply(Reach {
+            line: "voron.local did not answer".to_owned(),
+            status: None,
+            failure: Some("connection refused".to_owned()),
+        });
+        assert_eq!(device.status.clone().unwrap().nozzle, 210.0);
+        assert_eq!(device.failure.as_deref(), Some("connection refused"));
+        assert!(!device.loading);
+    }
+
+    #[test]
+    fn the_dot_is_urgent_for_qt_s_three_sentences() {
+        assert!(is_failure("no printer is configured"));
+        assert!(is_failure("voron.local did not answer"));
+        assert!(is_failure("voron.local is unreachable"));
+        assert!(!is_failure(
+            "printing 42 % - x.gcode  |  bed 60 C, nozzle 210 C"
+        ));
+        assert!(!is_failure("complete  |  bed 23 C, nozzle 24 C"));
+    }
+
+    #[test]
+    fn a_size_reads_as_a_person_writes_it() {
+        assert_eq!(size_text(512), "512 B");
+        assert_eq!(size_text(3 * 1024), "3 KiB");
+        assert_eq!(size_text(5 * 1024 * 1024), "5.0 MiB");
+    }
+
+    #[test]
+    fn the_file_list_is_read_from_moonraker_s_array() {
+        let body = r#"{"result":[
+            {"path":"3DBenchy.gcode","size":4269646,"modified":1.0},
+            {"path":"cube.gcode","size":2048,"modified":2.0}
+        ],"count":2}"#;
+        let files = crate::printer::files_from_reply(body).expect("two files");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].path, "3DBenchy.gcode");
+        assert_eq!(files[1].size, 2048);
+        assert!(crate::printer::files_from_reply("not json").is_err());
+    }
+}

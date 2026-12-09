@@ -183,6 +183,30 @@ impl Status {
     }
 }
 
+/// Read `/server/files/list`'s reply: `result` is the array, each entry with `path` and `size`.
+/// Moonraker answers this path with the array itself, and other builds wrap it in `{"result": …}`;
+/// both are accepted, because a host that answers either shape is a host worth talking to.
+pub fn files_from_reply(body: &str) -> Result<Vec<FileEntry>, String> {
+    let doc: serde_json::Value = serde_json::from_str(body)
+        .map_err(|error| format!("the file list is not JSON: {error}"))?;
+    let list = doc
+        .get("result")
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| doc.as_array())
+        .ok_or_else(|| "the file list reply has no array in it".to_owned())?;
+    Ok(list
+        .iter()
+        .filter_map(|entry| {
+            let path = entry.get("path")?.as_str()?.to_owned();
+            let size = entry
+                .get("size")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            Some(FileEntry { path, size })
+        })
+        .collect())
+}
+
 /// How the module reaches a host. A trait so the screen and its tests hold no socket: the real one
 /// is `Http`, and the tests point a real `Http` at a stub server on `127.0.0.1:0`.
 pub trait Transport {
@@ -214,6 +238,27 @@ impl Transport for Http {
     }
 }
 
+/// One file in the printer's gcodes root, as `/server/files/list` reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileEntry {
+    pub path: String,
+    /// Bytes, as the host measured it.
+    pub size: u64,
+}
+
+/// What one refresh learned: the line to draw, the numbers behind it, and whether the call
+/// failed. All three come out of one request, so the screen cannot show a line from one host and
+/// temperatures from another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reach {
+    /// Qt's sentence: the job, or the reason there is none.
+    pub line: String,
+    /// The numbers, when the host answered with a status at all.
+    pub status: Option<Status>,
+    /// Non-empty when the line is a failure sentence rather than a status.
+    pub failure: Option<String>,
+}
+
 /// A config and a transport: the whole of this application's conversation with a printer.
 pub struct Link<T: Transport> {
     pub config: Config,
@@ -225,11 +270,14 @@ impl<T: Transport> Link<T> {
         Self { config, transport }
     }
 
-    /// The Device screen's status line, and the three failure sentences that go with it. These are
-    /// Qt's own strings, because a person comparing the two windows should see the same words.
-    pub fn status_line(&self) -> String {
+    /// One refresh: the line, the numbers, and the reason when it failed.
+    pub fn reach(&self) -> Reach {
         if !self.config.configured() {
-            return "no printer is configured".to_owned();
+            return Reach {
+                line: "no printer is configured".to_owned(),
+                status: None,
+                failure: Some("no printer is configured".to_owned()),
+            };
         }
         let host = self.config.host.trim();
         let body = match self
@@ -237,12 +285,52 @@ impl<T: Transport> Link<T> {
             .get(&self.config.query_url(), Some(&self.config.api_key))
         {
             Ok(body) => body,
-            Err(_) => return format!("{host} did not answer"),
+            Err(error) => {
+                return Reach {
+                    line: format!("{host} did not answer"),
+                    status: None,
+                    failure: Some(error),
+                };
+            }
         };
         match Status::from_reply(&body) {
-            Some(status) => status.line(),
-            None => format!("{host} is unreachable"),
+            Some(status) => Reach {
+                line: status.line(),
+                status: Some(status),
+                failure: None,
+            },
+            None => Reach {
+                line: format!("{host} is unreachable"),
+                status: None,
+                failure: Some(
+                    "the reply had no result.status, so it is not a Moonraker host".to_owned(),
+                ),
+            },
         }
+    }
+
+    /// The Device screen's status line, and the three failure sentences that go with it. These are
+    /// Qt's own strings, because a person comparing the two windows should see the same words.
+    pub fn status_line(&self) -> String {
+        self.reach().line
+    }
+
+    /// The files in the printer's gcodes root. A separate request because the status line does not
+    /// carry them and a print job's list can be long.
+    pub fn files(&self) -> Result<Vec<FileEntry>, String> {
+        if !self.config.configured() {
+            return Err("no printer is configured".to_owned());
+        }
+        let url = format!(
+            "http://{}:{}/server/files/list?root=gcodes",
+            self.config.host.trim(),
+            self.config.api_port()
+        );
+        let body = self
+            .transport
+            .get(&url, Some(&self.config.api_key))
+            .map_err(|error| error.to_string())?;
+        files_from_reply(&body)
     }
 }
 

@@ -100,7 +100,9 @@ impl Shell {
             )
             .child(
                 div()
+                    .flex_none()
                     .flex()
+                    .flex_row()
                     .items_center()
                     .gap(px(Metrics::SPACING))
                     .child(
@@ -189,6 +191,7 @@ impl Shell {
         let has_preview = self.preview.read(cx).toolpath().is_some();
         let showing = self.preview.read(cx).show();
         let home = self.home_open;
+        let device = self.device_open;
         let chip = |id: &'static str, label: &'static str, active: bool, enabled: bool| {
             div()
                 .id(id)
@@ -216,6 +219,7 @@ impl Shell {
                 .child(label)
         };
         div()
+            .flex_none()
             .flex()
             .flex_row()
             .items_center()
@@ -224,6 +228,7 @@ impl Shell {
             .child(
                 div()
                     .id("mode-home")
+                    .flex_none()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.open_home(cx);
                     }))
@@ -232,6 +237,7 @@ impl Shell {
             .child(
                 div()
                     .id("mode-model")
+                    .flex_none()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.close_home(cx);
                         // A switch **sets** the mode; it does not toggle (D137).
@@ -241,16 +247,23 @@ impl Shell {
                         }
                         cx.notify();
                     }))
-                    .child(chip("mode-model", "Model", !home && !showing, true)),
+                    .child(chip(
+                        "mode-model",
+                        "Model",
+                        !home && !device && !showing,
+                        true,
+                    )),
             )
             .child(
                 div()
                     .id("mode-preview")
+                    .flex_none()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         if this.preview.read(cx).toolpath().is_none() {
                             return;
                         }
                         this.close_home(cx);
+                        this.close_device(cx);
                         if mode_wants_switch(this.preview.read(cx).show(), true) {
                             this.viewport
                                 .update(cx, |viewport, cx| viewport.toggle_preview(cx));
@@ -260,9 +273,20 @@ impl Shell {
                     .child(chip(
                         "mode-preview",
                         "Preview",
-                        !home && has_preview && showing,
+                        !home && !device && has_preview && showing,
                         has_preview,
                     )),
+            )
+            // Device is always available, as Qt's chip is: with no printer configured it opens
+            // on the sentence that says so, not on a dead control.
+            .child(
+                div()
+                    .id("mode-device")
+                    .flex_none()
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.open_device(cx);
+                    }))
+                    .child(chip("mode-device", "Device", device, true)),
             )
     }
 }
