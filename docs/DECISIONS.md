@@ -5763,3 +5763,33 @@ records moved whole to `docs/archive/STATE-2026-12-09.md` — that file was carr
 history under a heading that says "the present", and the gate count in it had already gone stale
 twice.
 
+### D149 — what the Device screen keeps from Qt, and the three things it does differently
+
+D148 decided the panel would be native. Built and photographed (`/tmp/device-live.png`,
+`/tmp/device-error.png`), here is the ledger, because a screen that quietly reshapes the reference
+is the thing the owner keeps catching:
+
+**Kept, control for control** (`DeviceView.qml`): the address field with `10.0.0.22` as its
+placeholder, `Connect`, `Reload`, the small round dot, the status sentence word for word, the
+`cloud_off` + reason + `Try again` card, and the "did not answer"/"unreachable" colour rule.
+
+**Different, and why**:
+
+1. **`Printer's page` is not drawn.** In Qt it re-points the web view at the printer's own front
+   end; here there is no page to point, and a button whose effect is "nothing" is the one thing the
+   project's rules forbid. The address field accepts the same string, so a person who types
+   `voron.local` gets the same host stored.
+2. **The empty state does not offer `Mainsail` / `Fluid`.** Those two buttons navigate the web
+   view; here they would be labels. The sentence says what this window does instead: state,
+   temperatures and files.
+3. **The panel's contents are ours.** Qt's page carries whatever Mainsail draws; this shows the
+   four facts the status line reads as tiles, a progress bar, and the gcodes list with sizes, read
+   from `/server/files/list?root=gcodes`. More useful for the two things a person does here (is it
+   printing, what is on it), less capable than a full front end by everything else Mainsail has.
+
+**Also recorded**: the refresh runs on GPUI's background executor every five seconds while the
+screen is visible, and a failed refresh keeps the last numbers on screen with the failure sentence
+above them — the same way Qt's page keeps its last render rather than going white. Qt's five-second
+`Timer` calls its (synchronous) link; ours must not block the frame thread, because this
+application draws the whole window on it.
+
