@@ -1003,6 +1003,8 @@ impl Shell {
             ),
             None => nextlayer_page::PANEL,
         };
+        // The stored zoom, read once here rather than every tick (D168).
+        self.page_zoom = config.page_zoom();
         let (mut page, placed) = crate::page::Page::open(&url, self.window_x11, panel);
         // An embedded page (the WebKit helper on X11) is placed over the panel rather than drawn.
         self.page_placed = placed;
@@ -1027,7 +1029,16 @@ impl Shell {
         }
         self.page_ticking = true;
         cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            let mut last_tick = std::time::Instant::now();
             loop {
+                // The screen should get a turn every 40 ms. A longer gap means something held the
+                // window's thread; logging it turns "it froze" into a number with a timestamp
+                // (D168).
+                let stalled = last_tick.elapsed();
+                if stalled > std::time::Duration::from_millis(250) {
+                    eprintln!("shell trace: the window's thread was held for {stalled:?}");
+                }
+                last_tick = std::time::Instant::now();
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(40))
                     .await;
@@ -1084,11 +1095,11 @@ impl Shell {
                         // size it should (D165).
                         // `NEXTLAYER_PAGE_SCALE` is the test hook: this seat is 1x, and a scale path
                         // nobody can exercise is a scale path nobody knows works (D165).
-                        // The zoom the page should be drawn at, applied whenever Chromium reports a
-                        // different one: a zoom sent before the first navigation is accepted by the
-                        // call and ignored by the engine, so the only trustworthy comparison is the
-                        // engine's own answer (D167).
-                        let zoom = Config::load().page_zoom();
+                        // The zoom the page should be drawn at. It is *cached* on the shell, set when
+                        // the page opens and when someone changes it: reading and parsing the config
+                        // file here meant a disk read 25 times a second on the window's own thread —
+                        // a stutter for no reason (D168).
+                        let zoom = shell.page_zoom;
                         if (page.zoom() - zoom).abs() > 0.01 {
                             page.set_zoom(zoom);
                         }

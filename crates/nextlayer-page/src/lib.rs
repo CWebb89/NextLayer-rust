@@ -405,7 +405,7 @@ impl PageState {
 mod surface;
 
 #[cfg(feature = "cef")]
-pub use surface::{PageSurface, shutdown};
+pub use surface::{PageSurface, shutdown, warm_up};
 
 /// Is this process one of Chromium's helpers, and if so what does it exit with?
 ///

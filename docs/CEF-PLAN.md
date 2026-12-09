@@ -357,13 +357,35 @@ the API, with the conversion to the frame's pixels inside the engine.
 Known: at zoom ≠ 1 a press *inside an open popup list* misses (the list opens; the choice does not
 land). At zoom 1 the whole check passes. First thing to fix if a zoom is ever chosen.
 
+## Step 12: "it froze" — measured 2026-12-10 (D169)
+
+Nothing is hung, and the window is answering at about one frame a second. Measured with the control
+socket as the probe:
+
+| what | a command costs |
+| --- | --- |
+| Device tab closed (Model) | **16-32 ms** |
+| Device tab open, page painting | **700-1000 ms** |
+| Device tab open, a static page | **23-33 ms** |
+
+So the cost is per **new page image**, not per command and not per tick (at 250 ms a tick it was still
+600 ms a command). Fixed on the way: the ticker parsed `printer.json` every tick (a file read
+thirty times a second on the window's thread — now cached against mtime), and a `NAN` marker meant
+the first zoom was never applied. Added: the ticker logs when it is kept waiting more than 250 ms, and
+the control loop logs any command that costs more than 120 ms — those two lines produced the table.
+
+**Next piece of work, named:** the page image goes through GPUI-CE's atlas with a new image id every
+frame, so every frame packs and uploads 6.7 MB again. The fix is one `wgpu::Texture` owned by the
+screen, written per frame, drawn with `gpui::surface` (`SurfaceSource::Texture`) — the path GPUI-CE
+provides for exactly this.
+
 ## Next concrete step
 
-1. **The scale of the device tab against Orca's and Qt's.** Our page is at browser density; if theirs
-   looks smaller it is zooming out. One capture of Orca's device tab, or one sentence ("it shows more
-   page than ours"), turns that into a number for `DEFAULT_PAGE_ZOOM`.
-2. **`Printer's page`** still opens a Chromium app window as a second view of the page already in the
-   tab — a decision, not a bug.
-3. **A press inside an open list at zoom ≠ 1** (D167): the popup's own hit area, if a zoom is chosen.
-4. **The GPUI Wayland question** (D159): 38.6 % of a core against 9.8 % for the same page.
-5. **Accelerated OSR** (D160): parked behind a GPUI-CE that draws with wgpu 30.
+1. **The page image must not go through the atlas** (D169): one persistent texture, written per frame,
+   drawn with `gpui::surface`. Accept: a command costs under 60 ms with Mainsail painting, and the
+   window keeps repainting while it is being clicked.
+2. **The scale against Orca's and Qt's device tab** (D167): our page is at browser density; one capture
+   or one sentence turns "theirs looks smaller" into a number for `DEFAULT_PAGE_ZOOM`.
+3. **`Printer's page`** — a decision, not a bug.
+4. **A press inside an open list at zoom != 1** (D167).
+5. **The GPUI Wayland question** (D159) and **accelerated OSR** (D160), both parked on upstream.

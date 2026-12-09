@@ -18,6 +18,14 @@ use cef::*;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// Initialise the page engine now, so the first Device screen does not pay for it.
+///
+/// `cef::initialize` must run on the process's main thread, and it takes about as long as a page
+/// load: doing it inside the click that opens the Device tab froze the window for that long, which
+/// reads as a hang rather than as work (D168). The window calls this once, at startup.
+pub fn warm_up() -> Result<(), String> {
+    initialise()
+}
 /// Initialise the engine once per process.
 ///
 /// CEF is initialised for the life of the process: `cef::shutdown()` while a browser exists is
@@ -90,6 +98,20 @@ fn cache_dir() -> String {
     path
 }
 
+/// Time one call into the engine, and say so when it takes long enough to be felt.
+///
+/// CEF marshals calls from this thread onto its own UI thread, and a call that waits there holds the
+/// window's thread for as long as the browser process is busy. That is the difference between a page
+/// that is slow and a window that appears frozen (D168).
+fn timed<T>(what: &str, call: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let answer = call();
+    let took = started.elapsed();
+    if took > std::time::Duration::from_millis(50) {
+        eprintln!("page trace: {what} held this thread for {took:?}");
+    }
+    answer
+}
 /// Print what the engine says about a load, when `NEXTLAYER_PAGE_TRACE` is set.
 ///
 /// Every load-state question this crate has answered was answered from this trace: which callback
@@ -570,7 +592,9 @@ impl PageSurface {
             // its browser zoom goes 100, 120, 144 — not base 2. Measured: asking for 0.5 as log2
             // produced 0.83, and 0.8 produced 0.94 (D166).
             const PER_STEP: f64 = 1.2;
-            host.set_zoom_level(f64::from(factor).ln() / PER_STEP.ln());
+            timed("set_zoom_level", || {
+                host.set_zoom_level(f64::from(factor).ln() / PER_STEP.ln());
+            });
         }
         *self
             .zoom
@@ -615,8 +639,10 @@ impl PageSurface {
         drop(current);
         // Chromium asks `screen_info` again only when it is told to.
         if let Some(host) = self.host() {
-            host.notify_screen_info_changed();
-            host.was_resized();
+            timed("notify_screen_info_changed", || {
+                host.notify_screen_info_changed()
+            });
+            timed("was_resized", || host.was_resized());
         }
     }
 
@@ -765,10 +791,14 @@ impl PageSurface {
             y: (y * zoom).round() as i32,
             modifiers: 0,
         };
-        host.set_focus(1);
-        host.send_mouse_move_event(Some(&event), 0);
-        host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
-        host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
+        timed("set_focus", || host.set_focus(1));
+        timed("mouse_move", || host.send_mouse_move_event(Some(&event), 0));
+        timed("mouse_down", || {
+            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 0, 1);
+        });
+        timed("mouse_up", || {
+            host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, 1, 1);
+        });
     }
 
     /// A wheel turn in lines, positive for up — the direction a GPUI `delta.y` comes in.
@@ -789,7 +819,9 @@ impl PageSurface {
             y: 0,
             modifiers: 0,
         };
-        host.send_mouse_wheel_event(Some(&event), 0, (lines * PIXELS_PER_LINE).round() as i32);
+        timed("wheel", || {
+            host.send_mouse_wheel_event(Some(&event), 0, (lines * PIXELS_PER_LINE).round() as i32);
+        });
     }
 
     /// Typed text as a keyboard delivers it: key down, the character, key up, per character.

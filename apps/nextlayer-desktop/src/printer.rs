@@ -122,8 +122,30 @@ impl Config {
     }
 
     /// Read the stored config; a missing or unreadable file is simply "no printer configured".
+    ///
+    /// Cached against the file's modification time, because this is called from the *render* path:
+    /// the Device screen reads it every frame, and the page paints ~28 times a second, so an
+    /// uncached read meant thirty file reads and JSON parses a second on the window's own thread.
+    /// Measured: a control command took ~1 s to be answered, because the window never got idle
+    /// long enough to answer it (D168).
     pub fn load() -> Self {
-        Self::load_from(&printer_path())
+        static CACHE: std::sync::Mutex<Option<(Option<std::time::SystemTime>, Config)>> =
+            std::sync::Mutex::new(None);
+        let path = printer_path();
+        let stamp = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        if let Ok(cache) = CACHE.lock()
+            && let Some((cached_stamp, config)) = cache.as_ref()
+            && *cached_stamp == stamp
+        {
+            return config.clone();
+        }
+        let config = Self::load_from(&path);
+        if let Ok(mut cache) = CACHE.lock() {
+            *cache = Some((stamp, config.clone()));
+        }
+        config
     }
 
     pub fn load_from(path: &Path) -> Self {

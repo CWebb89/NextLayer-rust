@@ -6740,3 +6740,44 @@ an example this pin has nothing to do with. Run `tools/nl-build gate` after that
 removed.
 
 **Reverses** by moving the five `rev =` lines back to `3480362` and `cargo update -p hfw-engine`.
+
+## D169 — "It froze": the Device tab repaints the window once a second
+
+Reported: `nextlayer-rust` in a terminal, then the window would not take a click — "froze or
+something". Nothing is hung. Measured on the running window, with the control socket as the probe:
+
+| what | a command costs |
+| --- | --- |
+| Device tab closed (Model) | **16-32 ms** |
+| Device tab open, page painting | **700-1000 ms** |
+| Device tab open, static page | **23-33 ms** |
+
+So the window answers, at about one frame a second, and every press lands in a queue behind that
+frame. A person calls that frozen, and they are right. The cost is per **new page image**: a static
+page is fast, Mainsail painting 25 times a second is not, and the price does not fall when the
+ticker slows down (measured at 250 ms a tick: still ~600 ms a command), which points at the image
+path rather than at the rate.
+
+**What this commit fixes, and what it does not.** Fixed: a regression of mine — the page ticker
+read and parsed `printer.json` *every tick* to find the zoom, so thirty file reads a second ran on
+the window's thread; `Config::load` is now cached against the file's modification time. Also fixed:
+a `NAN` "already applied" marker made the first zoom never apply, because `(NAN - x).abs() >`
+`EPSILON` is false.
+
+Added, because a freeze must leave evidence: the page ticker logs when it was not allowed to run
+for more than 250 ms (`shell trace: the window's thread was held for ...`), and the control loop
+logs any command that takes more than 120 ms on the window's thread. The numbers above are what
+those two lines produced.
+
+**Not fixed, and named as the next piece of work:** the page image goes through GPUI-CE's *atlas*
+(`AtlasKey::Image(RenderImageParams { image_id, frame_index })`), and this application hands it a
+new `RenderImage` — a new id — for every frame, so every frame packs and uploads 6.7 MB again.
+The frames of `D155`-`D167` all used this path; what changed is only how often it runs (`the page
+paints 25 times a second when the window is visible`). The fix is to stop going through the atlas:
+one `wgpu::Texture` owned by the screen, written per frame, drawn with `gpui::surface`
+(`SurfaceSource::Texture`), which GPUI-CE supports for exactly this case.
+
+**Also seen, and not a bug in this application:** a launch with another window on the same
+workspace opens half-tiled at 948 px, and the Device tab is then squeezed; and a launch with
+`CEF_PATH` unset builds without the CEF feature and runs the WebKit bridge instead (the fish
+config exports `CEF_PATH`, so that is only a hazard for a shell that does not).

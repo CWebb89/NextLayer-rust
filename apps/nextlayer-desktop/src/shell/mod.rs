@@ -672,9 +672,17 @@ impl Shell {
                 // close guard instead, and a client that can no longer connect could not answer
                 // the question it was just asked (D96). The loop lives as long as the window:
                 // when the window goes, the shell — and with it this server — is dropped.
+                // Where the time goes: a command runs on the window's thread, so a slow one is a
+                // window that does not repaint while it runs. Timed because "the app froze" needs a
+                // number, and this is the path a person's click lands on too (D168).
+                let started = std::time::Instant::now();
                 let answer = shell
-                    .update(cx, |shell, cx| shell.execute(command, cx))
+                    .update(cx, |shell, cx| shell.execute(command.clone(), cx))
                     .unwrap_or_else(|_| "error the window is gone".to_owned());
+                let took = started.elapsed();
+                if took > std::time::Duration::from_millis(120) {
+                    eprintln!("shell trace: {command:?} took {took:?} on the window's thread");
+                }
                 request.reply(answer);
             }
         })
