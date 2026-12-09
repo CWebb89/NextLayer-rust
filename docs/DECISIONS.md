@@ -5189,3 +5189,204 @@ the same file looks clean at the zooms that matter, so neither is claimed as the
 looks worse — the claim is only that they are the plan's, not ours, and that "buttery" is a
 property of the path before it is a property of the shader.
 
+
+## D135 — The bead's section is a diamond, because the reference's is
+
+D132 replaced a ten-corner rounded rectangle with a four-corner **box** and put the roundness in the
+normals. The normals were right. The shape was wrong, and the owner saw it at once: *"the green top
+layer looks like it's overlapping the perimeters … it looks blocky, not round lines"* — a box has a
+flat crest and flat neighbours, so two beads meet along a full-height face with no valley and a wall
+reads as planks.
+
+**The reference's section, read out of its source this time, not inferred from a field name.** The Qt
+application renders toolpaths with libvgcode, which builds its segments in
+`src/Slic3r/App/libvgcode/ObjExport.cpp`:
+
+```cpp
+Vec3f w_shift = 0.5f * width * right;
+Vec3f h_shift = 0.5f * height * up;
+ret.right.position = v + w_shift;   ret.right.normal = right;
+ret.top.position   = v + h_shift;   ret.top.normal   = up;
+ret.left.position  = v - w_shift;   ret.left.normal  = -right;
+ret.bottom.position = v - h_shift;  ret.bottom.normal = -up;
+```
+
+Four corners on the axes — **a diamond**, not a box — and a normal straight out along each one.
+`resources/shaders/140/segments.vs` agrees: its vertex placement picks a horizontal sign and a
+vertical sign from a table of pairs, and for a horizontal bead those pairs are `(1,0)`, `(0,1)`,
+`(0,-1)` and `(0,0)` — right, crest, foot, and the axis itself. There is no `(1,1)`: no corner.
+D132 read `CrossSection`'s field names (`right`, `top`, `left`, `bottom`) as the faces of a box
+when they are the four points of a rhombus.
+
+**The change**, in `Scene::section`: `place(half, mid)`, `place(0, top)`, `place(-half, mid)`,
+`place(0, bottom)`, with the same radial normal as before — which on a diamond is exactly the
+reference's four axis normals. `BEAD_CORNERS` stays 4, so the vertex count and the 2.0 M vertices it
+costs on the Benchy do not move.
+
+**What it buys.** A ridge down every bead and a V between every pair: a wall of stacked beads now
+reads as ribbed round lines, and a top surface as parallel tubes with valleys, which is what
+`/tmp/crop-orca.png` (OrcaSlicer's own slice of the Benchy) shows and what
+`/tmp/crop-diamond.png` (ours, same model, same view) now shows too.
+
+**What it costs**, and the reference pays it as well: consecutive layers meet ridge-into-V, so their
+flanks cannot touch and a fine groove runs between them. D111/D113 worried that this "wedge of air"
+would make the cabin look like it floats on the deck; at 0.2 mm layers it reads as a layer line, and
+it is what the reference draws.
+
+**Not changed**: the light rig. Qt's `GcodeView.cpp` deliberately moves libvgcode's two lights from
+camera space to world space ("the shading is fixed in the model, so a face keeps its value from every
+angle"), and `mesh.wgsl` mirrors those numbers. OrcaSlicer keeps them camera-relative, which is why
+the same geometry looks softer there; that is a look decision for the owner, not a bug.
+
+
+## D136 — The toolpath's lights follow the camera, as OrcaSlicer's do
+
+The owner, after D135: *"I want it to be like orcas."*
+
+D113 put the Qt application's toolpath rig into `mesh.wgsl` — two lights, ambient 0.45 and diffuse
+0.48 on the key, 0.18 on the fill — and Qt's `GcodeView.cpp` deliberately re-references both of them
+to the **world** ("the shading is fixed in the model, so a face keeps its value from every angle, the
+way the model view's own rig does"). We mirrored that exactly. OrcaSlicer does not: it leaves the two
+lights where libvgcode declares them, in **camera space**.
+
+**What changed**: the rig is now libvgcode's `Lights.hpp` `DEFAULT_LIGHTS`, value for value, and
+lit in view space —
+
+| | travel (view space) | ambient | diffuse | specular | shininess |
+| --- | --- | --- | --- | --- | --- |
+| key | `(0.4574957, -0.4574957, -0.7624929)` | 0.45 | 0.48 | 0.075 | 20 |
+| fill | `(-0.70014, -0.140028, -0.70014)` | 0.0 | 0.18 | 0.0 | 0.01 |
+
+with `ambient + diffuse·N·L + specular·(V·reflect(travel, N))^shininess` per light, summed and
+multiplied by the colour, clipped only at the end. To light a face in the camera's space the shader
+needs the view matrix on its own, so `Frame` and the uniform block now carry it
+(`Globals` 96 → 144 bytes); `lines.wgsl` and `decal.wgsl` declare only the projection, which is a
+smaller struct over the same buffer and stays legal.
+
+**Why this is the right deviation from Qt.** Qt's own comment is kept in the shader beside the
+numbers, because it states the trade honestly: with the lights pinned to the camera, orbiting sweeps
+the shading across the part as if a shadow were moving, and a face does *not* keep its value. With
+them fixed in the world, a wall can go flat and crease-less when the camera meets the light
+head-on — which is exactly the "not as buttery as Orca" the owner has been looking at. The owner's
+standing instruction is OrcaSlicer's look, so the rig follows the camera; a single re-reference puts
+it back, and the numbers do not move.
+
+**Photographed**: `/tmp/compare-lights.png` — OrcaSlicer's own slice (left), this renderer with the
+world rig (middle), this renderer with the camera rig (right), same model and view. The ribs on the
+right are soft and evenly lit from any angle; the middle's go hard and dark on one flank.
+
+
+## D137 — A switch sets its mode; and the legend's dead click could not recur
+
+Found 2026-12-09 by giving `tools/nl-cockpit` a `click X Y` verb and pointing it at the header. The
+owner asked for the legend's dead row to be fixed first; chasing it with a real click found a bigger
+defect behind it and then found that the legend was already well.
+
+**The header's `Preview` switch did nothing from the Model screen.** `shell/header.rs` asked the
+wrong question:
+
+```rust
+if !target || this.preview.read(cx).show() { /* toggle */ }
+```
+
+For `Model` (`target == false`) that always toggles, which is why pressing Model from the preview
+worked. For `Preview` (`target == true`) it toggles only when the toolpath is *already* showing —
+so the one way into the preview was the Model button, and the Preview button only ever *hid* it.
+A switch sets the mode; it does not toggle. It is now
+`fn mode_wants_switch(showing_preview, target) -> bool { showing_preview != target }`, a pure
+function with all four combinations pinned by a test, so the shape cannot come back.
+
+Verified by click, which is the only way this defect was ever visible: from the Model screen,
+`tools/nl-cockpit click 1826 27` on `Preview` leaves `state` reporting `shown`, and
+`click 1718 27` on `Model` reports `hidden`. `cmd "mode preview"` passed throughout, which is why
+no test caught it: **the channel and the pointer are two different inputs, and a control has to
+answer both.**
+
+**The legend's rows could not recur.** `docs/BUGS.md` has carried "the legend's rows do not answer
+a click" since 2026-12-06, blamed on the card's `overflow_y_scroll` swallowing it. Clicking
+"Outer wall" at window `1460,376` now reports `Outer wall off` from `cmd roles`, the row dims in the
+capture, and the model redraws without its walls (`/tmp/legend-row-clicked.png`); three clicks in a
+row toggle it on, off, on. Whatever the 12-06 build did, today's row carries a unique `id`, an
+`on_click` and a `cursor_pointer`, and the scroll container passes the click through. The entry
+moves here rather than staying in the bug list, because a defect that cannot be reproduced is not
+a plan item.
+
+**The instrument**, which is the real deliverable: `tools/nl-cockpit click X Y` / `move X Y` take
+**window** coordinates, read the geometry from `hyprctl clients`, raise the window's workspace,
+measure `ydotool`'s absolute space against `hyprctl cursorpos` (2× the screen on this machine, and
+assuming 1× is what turns a click into a silent miss), land within two pixels, click `0xC0`, and put
+the desktop back. `DEVELOPMENT.md`'s "nothing on this machine can inject pointer input" is corrected
+in the same commit — it stopped being true the moment `ydotoold` was started.
+
+
+## D138 — Lay on face: Qt's fourth tool of the first group
+
+The rail drew three of Qt's tools (move, rotate, scale) and said why: `face` was not built (D100).
+It is built now, and it is Qt's tool rather than a substitute for it — armed by the rail's fourth
+button (icon `layers`, its own hint from `main.qml:405`, key `L` from `main.qml:288`), and its
+argument is a click, which is why its card stays shut (`Tool::has_fields` is empty, Qt's
+`visible: root.hasFields`).
+
+**The maths is the reference's own, not an approximation.** Qt's `PlateDocument::placeOnFace`
+calls `next_layer::layFacetFlat(mesh, pose, facet)` and then `dropToBed(id)`; the freestanding
+Rust behind that (`src/app/src/Orient.rs`, `lay_facet_flat`) turns the facet's normal onto
+straight down along the shortest arc and leaves the pose's translation for the drop. `nextlayer_core
+::orient::lay_facet_flat` does the same two steps in one answer:
+
+- the facet's normal is taken **in the mesh's own frame** (`facet_normal`, three vertices of a
+  triangle soup), turned by the object's current rotation, then `Quat::from_rotation_arc(down, -Z)`
+  is composed on the left of that rotation — so the chosen facet lies flat whichever way the part
+  was already standing;
+- the footprint's centre stays where it was, so a turn does not walk the part across the plate;
+- the lowest vertex lands on Z = 0 exactly, which is Qt's own self-test ("place-on-face: facet N
+  laid flat, base at Z 0.00", refusing anything over 0.05 mm).
+
+`Document::lay_on_face` records one undo step and answers `LaidOnFace::{Placed, AlreadyFlat,
+NoFace}`, so the toast says which happened: a facet already down is not an edit, and a sliver with
+no normal is refused rather than guessed at (`Orient.cpp` returns the pose unchanged for the same
+reason).
+
+**Where it lives**: `Tool::Face` in `transform_panel.rs` (no fields, so no card); the rail's fourth
+button; `ViewportShow::face_tool` and `object_facet_at` in `viewport_view.rs` (the picker answers an
+object *and* a triangle, where `object_at` answers only the object); `Action::LayFace` bound to
+`L` in `keymap.rs`, in a new `Tools` group of the `?` window.
+
+**Photographed by clicking**, not by a command: armed with `tool face` (Qt's status line "click a
+face to lay it on the bed" in the toast), a click on the hull's side laid the boat on that face —
+`/tmp/face-done.png` — and the slice that followed reports **157 layers** against the upright
+model's 240, because the part is now 31 mm tall instead of 48. The engine accepted the new pose, so
+the part really is resting on the bed.
+
+**Not done, and named rather than faked**: Qt tints the facet under the pointer before the click
+(`hoverNode`, `Viewport.qml:670-687`). That needs the renderer to draw one tinted triangle, which
+this repository has no path for yet; the tool works without it, and `docs/STATE.md` lists it as a
+look gap rather than pretending it is done.
+
+## D139 — A piece of plate furniture behind the camera ate every press in the viewport
+
+Found while trying to click a facet: **every press inside the viewport opened the plate's
+`⋮` menu**, with the face tool armed or not — so it predated D138.
+
+The plate's six buttons and its two labels are GPUI divs positioned at a screen point the camera
+projects (`ChromeSpot`), and the projection was trusted implicitly. With the camera framed close on
+the model, the button column stands *behind* the near plane, where `world_to_screen` divides by a
+vanishing `w` and answers with 14 539 px per millimetre instead of 3. The `more_vert` hit area came
+out **407 086 px wide** — a div over the whole window, above the canvas, so it took every press.
+Measured from the app's own log with a temporary `eprintln!` while the camera sat at
+`yaw -45 pitch 32 distance 113.8`:
+
+```
+chrome Some("delete")    spot 3873.2,973.2   size 918.6x918.6     mm 28.00x28.00
+chrome Some("more_vert") spot 19435.3,13250.8 size 407086.8x407086.8 mm 28.00x28.00
+```
+
+**The rule now**: an item is chrome only while it is on the canvas and no larger than it
+(`chrome_is_sane`, one pure function, five cases pinned — including those exact numbers). Off-screen
+furniture is not drawn and cannot be clicked, which is what Qt's decals do by being clipped with the
+plate.
+
+**How it was found is the point**: a command could not have. `plate_action Menu` works over the
+channel; the defect was that a *pointer* press was delivered to the wrong element, and only
+`tools/nl-cockpit click` (D137) could see it. Two of the three defects this instrument has found so
+far are of that kind.
+

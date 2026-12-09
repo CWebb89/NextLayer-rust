@@ -3,21 +3,33 @@
 
 struct Globals {
     view_proj: mat4x4<f32>,
-    // xyz is the direction the key light travels; w is unused padding.
-    light_dir: vec4<f32>,
-    // The eye, for the highlight. w is unused padding.
+    // The view matrix on its own: the lights are pinned to the camera, so a normal has to be
+    // carried into view space before it is lit (D136).
+    view: mat4x4<f32>,
+    // The eye. w is unused padding.
     eye: vec4<f32>,
 };
 
-// The reference's rig, from the Qt application's own `GcodeView.cpp` `toolpathLights()`. The
-// direction is the way the light *travels*, so a surface facing the light has a negative dot with
-// it. Two lights and a highlight: one light plus a sky term made every crease a hard edge (D113).
-const FILL_LIGHT: vec3<f32> = vec3<f32>(0.62, 0.30, -0.72);
-const AMBIENT: f32 = 0.45;
+// The rig OrcaSlicer and the Qt application both render their toolpaths with, from libvgcode's
+// `Lights.hpp` `DEFAULT_LIGHTS`, value for value. Two lights, both referenced to the **camera**,
+// given as the direction each one travels; the shader lights a face with the opposite.
+//
+// Pinned to the camera is the point: a bead's crest always catches the key and its far flank always
+// falls away, so the rounded line reads the same from every angle and the part looks soft. The Qt
+// application deliberately re-referenced these same two lights to the *world* ("a face keeps its
+// value from every angle", `GcodeView.cpp`), and this file did the same until D136; the owner asked
+// for OrcaSlicer's look, and OrcaSlicer keeps them where libvgcode put them.
+const KEY_TRAVEL: vec3<f32> = vec3<f32>(0.4574957, -0.4574957, -0.7624929);
+const KEY_AMBIENT: f32 = 0.45;
 const KEY_DIFFUSE: f32 = 0.48;
+const KEY_SPECULAR: f32 = 0.075;
+const KEY_SHININESS: f32 = 20.0;
+
+const FILL_TRAVEL: vec3<f32> = vec3<f32>(-0.70014, -0.140028, -0.70014);
+const FILL_AMBIENT: f32 = 0.0;
 const FILL_DIFFUSE: f32 = 0.18;
-const SPECULAR: f32 = 0.05;
-const SHININESS: f32 = 20.0;
+const FILL_SPECULAR: f32 = 0.0;
+const FILL_SHININESS: f32 = 0.01;
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 
@@ -66,21 +78,32 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     return output;
 }
 
+// One light, as libvgcode's segment shader applies it: ambient, a diffuse term against the
+// direction the light travels *from*, and a specular against the reflection of that direction.
+fn light(
+    normal: vec3<f32>,
+    to_eye: vec3<f32>,
+    travel: vec3<f32>,
+    ambient: f32,
+    diffuse: f32,
+    specular: f32,
+    shininess: f32,
+) -> f32 {
+    let to_light = -travel;
+    let lambert = max(dot(normal, to_light), 0.0);
+    let highlight = pow(max(dot(to_eye, reflect(travel, normal)), 0.0), shininess);
+    return ambient + diffuse * lambert + specular * highlight;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    let normal = normalize(input.normal);
-    let key = normalize(-globals.light_dir.xyz);
-    let fill = normalize(-FILL_LIGHT);
+    // Into the space the lights live in, which is the camera's.
+    let normal = normalize((globals.view * vec4<f32>(input.normal, 0.0)).xyz);
+    let eye_position = (globals.view * vec4<f32>(input.world, 1.0)).xyz;
+    let to_eye = -normalize(eye_position);
 
-    let lit = AMBIENT
-        + KEY_DIFFUSE * max(dot(normal, key), 0.0)
-        + FILL_DIFFUSE * max(dot(normal, fill), 0.0);
-
-    // A small highlight on the key light, which is what makes the crown of a bead read as a
-    // rounded surface rather than as a band of colour.
-    let view = normalize(globals.eye.xyz - input.world);
-    let half_vector = normalize(key + view);
-    let highlight = SPECULAR * pow(max(dot(normal, half_vector), 0.0), SHININESS);
+    let lit = light(normal, to_eye, KEY_TRAVEL, KEY_AMBIENT, KEY_DIFFUSE, KEY_SPECULAR, KEY_SHININESS)
+        + light(normal, to_eye, FILL_TRAVEL, FILL_AMBIENT, FILL_DIFFUSE, FILL_SPECULAR, FILL_SHININESS);
 
     // A negative `u` means "this surface has no artwork" (NO_UV in scene.rs), so it keeps
     // its flat colour. The printed plate face samples the bed picture instead.
@@ -89,10 +112,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         albedo = textureSample(plate_artwork, plate_sampler, input.uv).rgb;
     }
 
-    // No clamp between the diffuse and the highlight, and none on the diffuse itself: the
-    // reference multiplies by ambient + diffuse + specular and lets the framebuffer clip. Clamping
-    // `lit` first flattened every surface steeper than the clamp into one colour — on a bead that
-    // is its whole crest, which is the one part of it that has to read as a curve (D132).
-    let light = lit + highlight;
-    return vec4<f32>(min(albedo * light, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
+    // Each light already carries its own ambient, diffuse and highlight; the sum is multiplied by
+    // the colour and only clipped at the very end, as the reference does. Clamping a term first
+    // flattened every surface steeper than the clamp into one colour — on a bead that is its whole
+    // crest, the one part that has to read as a curve (D132).
+    return vec4<f32>(min(albedo * lit, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
 }

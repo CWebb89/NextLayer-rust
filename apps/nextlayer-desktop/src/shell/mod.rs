@@ -238,6 +238,21 @@ impl Shell {
             ViewportEvent::PlateAction(id, action) => {
                 shell.plate_action(*id, *action, cx);
             }
+            ViewportEvent::LaidOnFace(outcome) => {
+                shell.notice = Some(
+                    match outcome {
+                        nextlayer_core::document::LaidOnFace::Placed => "laid that face on the bed",
+                        nextlayer_core::document::LaidOnFace::AlreadyFlat => {
+                            "that face is already on the bed"
+                        }
+                        nextlayer_core::document::LaidOnFace::NoFace => {
+                            "that facet is too thin to lay flat"
+                        }
+                    }
+                    .to_string(),
+                );
+                cx.notify();
+            }
         });
         let slice = cx.new(|cx| SlicePanel::open(library, cx, document.clone(), preview.clone()));
         let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
@@ -656,6 +671,8 @@ impl Shell {
             Action::Shortcuts => self.toggle_shortcuts(cx),
             Action::ObjectList => self.toggle_object_list(cx),
             Action::ObjectSettings => self.open_object_settings(cx),
+            // Qt's `L`: arm the tool that takes its argument from the next click (`main.qml:288`).
+            Action::LayFace => self.arm_tool(Tool::Face, cx),
             // Quitting is closing, so it asks the same question (`Command::Quit` too): a
             // script that quits a dirty window gets the card, not a silent loss (D96).
             Action::Quit => {
@@ -1399,7 +1416,9 @@ impl Render for Shell {
                                         .child(self.preset_card.clone()),
                                 )
                             })
-                            .when(self.tool != Tool::None, |area| {
+                            // The card follows the tool's *fields*, not the tool: lay-on-face
+                            // takes its argument from a click, so Qt shows no card for it (D138).
+                            .when(!self.tool.fields().is_empty(), |area| {
                                 area.child(
                                     div()
                                         .absolute()
@@ -1556,7 +1575,7 @@ impl Shell {
             }
             Command::Tool(name) => {
                 let Some(tool) = Tool::from_id(&name) else {
-                    return format!("tool takes move, rotate, scale or none, not '{name}'");
+                    return format!("tool takes move, rotate, scale, face or none, not '{name}'");
                 };
                 self.set_tool(tool, cx);
                 format!("ok {}", self.tool.id())
@@ -2534,13 +2553,18 @@ impl Shell {
         self.tool = tool;
         self.panel.update(cx, |panel, cx| panel.set_tool(tool, cx));
         let move_on = tool == Tool::Move;
-        self.viewport
-            .update(cx, |viewport, cx| viewport.set_move_tool(move_on, cx));
+        let face_on = tool == Tool::Face;
+        self.viewport.update(cx, |viewport, cx| {
+            viewport.set_move_tool(move_on, cx);
+            viewport.set_face_tool(face_on, cx);
+        });
         self.notice = Some(match tool {
             Tool::None => "tool off".to_string(),
             Tool::Move => "move tool: drag an axis handle, or drag the model".to_string(),
             Tool::Rotate => "rotate tool: type the angles, in degrees".to_string(),
             Tool::Scale => "scale tool: type the uniform factor".to_string(),
+            // Qt's own status line while the tool is armed (main.qml:959).
+            Tool::Face => "click a face to lay it on the bed".to_string(),
         });
         cx.notify();
     }
@@ -3471,8 +3495,17 @@ mod tests {
             assert_eq!(shell.panel.read(cx).tool(), Tool::None);
             assert!(!shell.viewport.read(cx).move_tool());
 
+            // Lay on face arms like the other three; it takes its argument from a click, so
+            // the viewport learns about it and the card stays shut (D138).
+            assert_eq!(
+                shell.execute(Command::Tool("face".to_owned()), cx),
+                "ok face"
+            );
+            assert!(shell.viewport.read(cx).face_tool(), "the picker is armed");
+            assert!(shell.panel.read(cx).fields().is_empty(), "no card for it");
+
             // A name that is not a tool is refused by name rather than silently ignored.
-            let answer = shell.execute(Command::Tool("face".to_owned()), cx);
+            let answer = shell.execute(Command::Tool("cut".to_owned()), cx);
             assert!(answer.starts_with("tool takes"), "{answer}");
         });
     }

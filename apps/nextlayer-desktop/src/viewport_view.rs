@@ -137,6 +137,9 @@ pub enum ViewportEvent {
     PlateSelected(PlateId),
     /// One of the chrome buttons lying on a plate was pressed (D83).
     PlateAction(PlateId, PlateAction),
+    /// The lay-on-face tool laid a facet on the bed (D138), or refused: the shell says which in
+    /// the toast, because that is where every other "what just happened" line is written.
+    LaidOnFace(nextlayer_core::document::LaidOnFace),
 }
 
 /// The buttons Qt hangs down the right edge of every plate, in Qt's order (D83).
@@ -301,6 +304,22 @@ impl ChromeMetrics {
         ];
         (centre, [self.icon, self.icon])
     }
+}
+
+/// Whether a projected piece of furniture is worth drawing: on the canvas, and no larger than
+/// it. A spot the camera would put behind the near plane projects to thousands of pixels per
+/// millimetre -- a div that covers the window and eats every press (D139).
+fn chrome_is_sane(centre: glam::Vec2, half: [f32; 2], width_px: f32, height_px: f32) -> bool {
+    if !(centre.x.is_finite() && centre.y.is_finite())
+        || !(half[0].is_finite() && half[1].is_finite())
+    {
+        return false;
+    }
+    let inside = centre.x + half[0] > 0.0
+        && centre.x - half[0] < width_px
+        && centre.y + half[1] > 0.0
+        && centre.y - half[1] < height_px;
+    inside && half[0] <= width_px && half[1] <= height_px
 }
 
 /// One piece of chrome, projected: where its middle lands on screen and how many pixels a
@@ -509,6 +528,9 @@ pub struct ViewportView {
     /// the gesture. A permanently drawn trio of axes on every selection is what that
     /// difference looks like when it is got wrong.
     move_tool: bool,
+    /// Whether the lay-on-face tool is armed: the next press on the model chooses a facet and
+    /// puts it on the bed (D138).
+    face_tool: bool,
     /// Whether the last left press already decided the selection.
     ///
     /// Selection is a press gesture, as it is in Qt: the release only picks up what the press
@@ -608,6 +630,7 @@ impl ViewportView {
             _preview_subscription: preview_subscription,
             camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
             move_tool: false,
+            face_tool: false,
             press_consumed: false,
             preset: Some(ViewPreset::Isometric),
             drag: None,
@@ -1048,6 +1071,21 @@ impl ViewportView {
         } else {
             0.0
         };
+        if !pixels_per_mm.is_finite() {
+            return None;
+        }
+        // A piece of furniture that is off the canvas, or that the camera would draw larger than
+        // the whole canvas, is not there: it is *behind* the near plane, where the projection
+        // divides by a vanishing `w` and answers with thousands of pixels per millimetre. Its hit
+        // area is a div, so leaving one out is not a matter of taste -- an item projected to
+        // 407 000 px covered the viewport and swallowed every click on the model (D139).
+        let half = [
+            size_mm[0] * 0.5 * pixels_per_mm,
+            size_mm[1] * 0.5 * pixels_per_mm,
+        ];
+        if !chrome_is_sane(screen, half, width_px, height_px) {
+            return None;
+        }
         Some(ChromeSpot {
             x: screen.x,
             y: screen.y,
@@ -1463,6 +1501,7 @@ impl ViewportView {
             [width, height],
             nextlayer_render::Frame {
                 view_projection: projection,
+                view: self.camera.view_matrix(),
                 eye: self.camera.eye(),
                 clear,
             },
@@ -1593,6 +1632,26 @@ impl ViewportView {
         nearest.map(|(_, id)| id)
     }
 
+    /// The nearest object and the triangle of it a ray hits, for the lay-on-face tool.
+    ///
+    /// The same search as [`Self::object_at`], kept separate because it needs the triangle index
+    /// as well as the object, and a click that lands on nothing must leave the plate alone.
+    fn object_facet_at(&self, ray: Ray, cx: &App) -> Option<(ObjectId, usize)> {
+        let document = self.document.read(cx);
+        let mut nearest: Option<(f32, ObjectId, usize)> = None;
+        for object in document.visible_objects() {
+            let transform = object.transform();
+            let Some(hit) = raycast_transformed(ray, &object.mesh.positions, &transform, f32::MAX)
+            else {
+                continue;
+            };
+            if nearest.is_none_or(|(distance, _, _)| hit.distance < distance) {
+                nearest = Some((hit.distance, object.id, hit.triangle));
+            }
+        }
+        nearest.map(|(_, id, facet)| (id, facet))
+    }
+
     /// Handles a left press inside the viewport.
     ///
     /// Priority: a gizmo handle first (it is drawn on top and is the precise tool),
@@ -1610,6 +1669,24 @@ impl ViewportView {
         let Some((width, height, _)) = self.canvas else {
             return;
         };
+
+        // Qt's lay-on-face tool: the press *is* the gesture, and it neither selects nor drags
+        // (`Viewport.qml:1539-1546`). A press on empty plate falls through to the camera, as the
+        // reference's does.
+        if self.face_tool
+            && let Some((id, facet)) = self.object_facet_at(ray, cx)
+        {
+            self.press_consumed = true;
+            let placed = self.document.update(cx, |document, cx| {
+                document.select(Some(id));
+                let placed = document.lay_on_face(id, facet);
+                cx.notify();
+                placed
+            });
+            cx.emit(ViewportEvent::LaidOnFace(placed));
+            cx.notify();
+            return;
+        }
 
         // Shift or Ctrl with a press adds the object under the pointer to the selection, and
         // takes it out again if it was already in it — Qt's `selectObject(id, true)` (D87).
@@ -1924,6 +2001,8 @@ impl ViewportView {
             return false;
         };
         match action {
+            // The shell's: it owns the tools, and it has already answered them.
+            Action::LayFace => false,
             Action::Escape => {
                 // Escape is two gestures in one key: a drag in progress is the more specific
                 // thing to cancel, so it goes first.
@@ -2005,6 +2084,21 @@ impl ViewportView {
         }
         self.move_tool = on;
         self.drag = None;
+        cx.notify();
+    }
+
+    /// Whether the lay-on-face tool is armed, for the shell and the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn face_tool(&self) -> bool {
+        self.face_tool
+    }
+
+    /// Arms or puts away the lay-on-face tool (D138).
+    pub fn set_face_tool(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.face_tool == on {
+            return;
+        }
+        self.face_tool = on;
         cx.notify();
     }
 
@@ -2513,6 +2607,41 @@ mod tests {
     use nextlayer_viewport::gizmo::GizmoAxis;
     use std::io::Write;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_hit_area_the_camera_would_draw_larger_than_the_window_is_not_chrome() {
+        // D139, with the numbers the defect produced: the plate's more_vert button projected to
+        // 407 086 px for a 28 mm square -- 14 539 px per millimetre, because the button column
+        // stood behind the near plane. Its div then covered the whole viewport and every press on
+        // the model opened the plate menu.
+        let width = 1902.0;
+        let height = 1058.0;
+        assert!(
+            !chrome_is_sane(
+                glam::Vec2::new(19435.3, 13250.8),
+                [407086.8; 2],
+                width,
+                height
+            ),
+            "a button the camera puts behind itself must not be drawn"
+        );
+        assert!(
+            !chrome_is_sane(glam::Vec2::new(-400.0, 50.0), [30.0, 30.0], width, height),
+            "an item entirely off the left edge is not on screen"
+        );
+        assert!(
+            !chrome_is_sane(glam::Vec2::new(950.0, 500.0), [2000.0, 30.0], width, height),
+            "an item wider than the canvas is not a control"
+        );
+        assert!(
+            chrome_is_sane(glam::Vec2::new(1155.9, 548.7), [27.5, 27.5], width, height),
+            "a 55 px button on the bed is chrome"
+        );
+        assert!(
+            chrome_is_sane(glam::Vec2::new(8.0, 8.0), [30.0, 30.0], width, height),
+            "an item straddling the left edge is still partly on screen"
+        );
+    }
 
     /// A throwaway directory that cleans up after itself.
     struct TempDir(PathBuf);

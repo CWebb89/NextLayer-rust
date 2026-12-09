@@ -151,14 +151,14 @@ STATE:44 | The comparison that settled it, 2026-12-09
 STATE:97 | Run it, gate it, look at it
 STATE:141 | What works — verified by a measurement or a capture
 STATE:170 | What is broken — the list that has to empty before new features
-STATE:206 | Measured against the Qt reference frame, 2026-12-06
-STATE:232 | Where the engine stands against libslic3r, re-measured per change
-STATE:362 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
-STATE:426 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:470 | The plan, in order — and printing is not on it yet
-STATE:570 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:582 | Rules for the next session, to stop the churn
-STATE:592 | How this file was made, and what it replaced
+STATE:214 | Measured against the Qt reference frame, 2026-12-06
+STATE:240 | Where the engine stands against libslic3r, re-measured per change
+STATE:370 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+STATE:434 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:478 | The plan, in order — and printing is not on it yet
+STATE:578 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:590 | Rules for the next session, to stop the churn
+STATE:600 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 

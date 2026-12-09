@@ -595,6 +595,28 @@ pub struct LoadedObject {
 /// One plate is what every document holds today; the list and the active index are here so
 /// the document can delegate to it, which is step two (a) of D65. `Command` gaining a
 /// `PlateId` is step two (b) and does not change this shape.
+/// What laying a facet on the bed did (D138), so the window can say which happened rather
+/// than a bare "it did not work".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaidOnFace {
+    /// The part turned, and rests on that facet.
+    Placed,
+    /// That facet already faces the bed: nothing to turn, and no undo step.
+    AlreadyFlat,
+    /// No such facet on that object, or a sliver with no normal to stand on.
+    NoFace,
+}
+
+impl LaidOnFace {
+    fn if_changed(changed: bool) -> Self {
+        if changed {
+            Self::Placed
+        } else {
+            Self::AlreadyFlat
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
     /// Never empty, and `active` always indexes it.
@@ -1564,6 +1586,25 @@ impl Document {
             return false;
         };
         self.set_placement(id, placement)
+    }
+
+    /// Lays one of the object's own facets on the bed (D138) — Qt's `placeOnFace`.
+    ///
+    /// `facet` is a triangle index in the object's own mesh, which is what a click through the ray
+    /// picker yields. A facet with no normal, or an id that is not on this plate, moves nothing and
+    /// records no undo step.
+    pub fn lay_on_face(&mut self, id: ObjectId, facet: usize) -> LaidOnFace {
+        let Some(object) = self.object(id) else {
+            return LaidOnFace::NoFace;
+        };
+        let current = object.placement;
+        let Some(placement) = crate::orient::lay_facet_flat(&object.mesh, current, facet) else {
+            return LaidOnFace::NoFace;
+        };
+        if placement == current {
+            return LaidOnFace::AlreadyFlat;
+        }
+        LaidOnFace::if_changed(self.set_placement(id, placement))
     }
 
     /// Auto-orients everything selected, as one undo step.

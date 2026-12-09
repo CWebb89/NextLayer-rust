@@ -75,6 +75,8 @@ pub enum Action {
     SelectAll,
     /// Cancel a drag, or clear the selection.
     Escape,
+    /// Arm the lay-on-face tool: Qt's `L` (`main.qml:288`).
+    LayFace,
 }
 
 /// One row of the table.
@@ -201,6 +203,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "b",
         label: "Put off-bed objects back on the plate",
         action: Some(Action::OnBed),
+    },
+    // --- tools
+    Shortcut {
+        keys: "l",
+        label: "Lay on face",
+        action: Some(Action::LayFace),
     },
     // --- editing
     Shortcut {
@@ -377,6 +385,7 @@ pub fn groups() -> Vec<(&'static str, Vec<&'static Shortcut>)> {
             Some(Action::NewPlate) => "Plate",
             Some(Action::Shortcuts) => "Help",
             Some(Action::ObjectList | Action::ObjectSettings) => "View",
+            Some(Action::LayFace) => "Tools",
             Some(Action::Frame | Action::ResetCamera | Action::Projection | Action::Preview) => {
                 "View"
             }
@@ -499,6 +508,7 @@ mod tests {
             Action::Shortcuts,
             Action::ObjectList,
             Action::ObjectSettings,
+            Action::LayFace,
             Action::Quit,
         ];
         let viewport = [

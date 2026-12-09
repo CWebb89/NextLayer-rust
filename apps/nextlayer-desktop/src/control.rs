@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A text control channel, so this application can be driven without a pointer.
 //!
-//! Nothing on this machine can inject pointer input, and a screenshot of a window tells you
-//! what it looks like but not what it did. So the window listens on a Unix socket and takes
+//! A screenshot of a window tells you what it looks like but not what it did. (A pointer can be
+//! injected on this machine since 2026-12-09, and `tools/nl-cockpit click` uses it to test the
+//! controls the channel cannot see; this file stays the way a *script* drives the window, because
+//! a sentence does not miss its target.) So the window listens on a Unix socket and takes
 //! commands as text: open a file, pick a preset, change a setting, slice, wait, save, report
 //! its state. `tools/nl-cockpit` is the client, and the same channel is what a script or a
 //! test uses to prove that a change reached the thing it was supposed to reach.
@@ -135,8 +137,7 @@ pub enum Command {
     Centre,
     /// Opens or shuts Qt's object settings dialog: `object-settings open|close|toggle` (D99).
     ///
-    /// Its rows are toggles with a value under them; without this, a value could only be typed
-    /// by a pointer that this machine cannot inject.
+    /// Its rows are toggles with a value under them; without this, a value could only be typed.
     ObjectSettings(String),
     /// Sets one setting on one object: `object-setting walls=4` (D99).
     ObjectSetting { key: String, value: String },

@@ -51,13 +51,14 @@ pub const BEAD_OVERLAP_FRACTION: f32 = 0.0;
 /// section up as a tooth — so the chain breaks and both ends get a flat lid instead.
 pub const FOLD_COS: f32 = -0.17;
 
-/// The corners of a bead's section: a rectangle, four of them (D107, D132).
+/// The corners of a bead's section: a diamond, four of them (D107, D132, D135).
 ///
 /// It was ten — a rounded rectangle with a flat crest and arc corners — because the section was
-/// believed to be where the roundness lived. It is not: the roundness is in the **normals**,
-/// and the reference proves it: libvgcode draws every extrusion as a four-corner box and its
-/// beads read as rounded tubes. Ten corners drew the same look with 2.5 times the vertices:
-/// 84 000 beads on the Benchy is 5.0 M vertices at ten and 2.0 M at four.
+/// believed to be where the roundness lived. Four is the reference's count, and a diamond is its
+/// shape: `cross_section()` in libvgcode's `ObjExport.cpp` puts the four corners on the axes
+/// (`v ± 0.5·width·right`, `v ± 0.5·height·up`), which is also the only silhouette its segment
+/// shader can build from its table of sign pairs. Ten corners drew the same look with 2.5 times
+/// the vertices: 84 000 beads on the Benchy is 5.0 M vertices at ten and 2.0 M at four.
 pub const BEAD_CORNERS: usize = 4;
 
 /// How close two bead ends must be to count as one joint, in millimetres. Fine enough that ends
@@ -97,20 +98,25 @@ pub struct Corner {
     pub normal: Vec3,
 }
 
-/// One ring of a bead's section: a rectangle, shaded as if it were round (D132).
+/// One ring of a bead's section: a **diamond**, shaded as if it were round (D135).
 ///
-/// The shape is a box — full width from the foot to the crest — and that is deliberate, twice
-/// over. A stacked wall has to be full width *at its own boundary*: the bead above lands on the
-/// flat crest of the one below, so a section that had already rounded away by then leaves a wedge
-/// of air all round the foot of every wall (the cabin standing on the deck, D111, D113).
+/// Four corners on the axes — right, crest, left, foot — which is the reference's own section,
+/// read out of the code rather than inferred. libvgcode builds it in
+/// `src/Slic3r/App/libvgcode/ObjExport.cpp`, `cross_section()`: `v ± 0.5·width·right` and
+/// `v ± 0.5·height·up`, four points, no corners between them; and its segment shader
+/// (`resources/shaders/140/segments.vs`) places its vertices with a table of sign pairs that only
+/// ever picks right, crest, foot, or the axis itself — the same diamond. Each of the four carries
+/// the normal straight out along its own axis, which is what makes the crest a ridge and the flanks
+/// fall away.
 ///
-/// And the roundness belongs in the **normals**, which is the reference's own trick. Each corner's
-/// normal points from the bead's axis out to that corner, so a face's shading sweeps across it
-/// instead of jumping from one face to the next. The Qt application renders its toolpath with
-/// libvgcode, whose segment shader computes exactly this — the normal is the vector from the
-/// segment's centre line to the vertex — and it is why a ribbon of 0.4 × 0.2 mm beads reads as a
-/// rounded line rather than as a line of chips. True surface normals — sideways on the sides, up
-/// on the crest, nothing in between — are what made this look blocky (D132).
+/// It was a rectangle until D135, on the belief — taken from the same file, but from the
+/// `CrossSection` struct's field names rather than from the numbers — that the reference drew a
+/// box. A rectangle has a flat crest, flat neighbours, and no valley between two beads, so a wall
+/// read as planks and a top surface as a sheet of paper; the diamond puts a ridge down every bead
+/// and a V between every pair, which is the "round line" the owner kept asking for.
+///
+/// The cost, which the reference pays too: consecutive layers meet ridge-into-V, so their flanks
+/// never quite touch and fine horizontal grooves run through a wall. That is the look.
 ///
 /// The foot is clamped to the bed so the first layer sits on it rather than in it.
 fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<Corner> {
@@ -123,19 +129,19 @@ fn section(center: Vec3, half: f32, along: Vec3, mid_z: f32, rise: f32) -> Vec<C
             center.y + across.y * across_mm,
             z,
         );
-        // Radial from the bead's axis: the shading half of the section, and the whole of the
-        // roundness. Computed from the *unstretched* offset, so a mitre moves the surface without
-        // changing its colour.
+        // Out along the corner's own axis. On the diamond that is exactly the reference's normal
+        // for the same corner: right gives `right`, the crest gives `up`, and the two faces
+        // between them interpolate, which is the rounded line. Computed from the *unstretched*
+        // offset, so a mitre moves the surface without changing its colour.
         let normal = (across * across_mm + Vec3::Z * (z - mid_z)).normalize_or_zero();
         Corner { position, normal }
     };
-    // Up the right side, across the flat crest, down the left side; the closing segment is the
-    // flat foot.
+    // Right, crest, left, foot — a diamond, so every face slopes.
     vec![
-        place(half, bottom),
-        place(half, top),
-        place(-half, top),
-        place(-half, bottom),
+        place(half, mid_z),
+        place(0.0, top),
+        place(-half, mid_z),
+        place(0.0, bottom),
     ]
 }
 
@@ -625,8 +631,8 @@ impl Scene {
     /// (a tapered wall, a gap fill), and it has the height of its layer. Drawing it as a
     /// line throws the width away; drawing only its top face throws the height away, and
     /// a stack of top faces is a Venetian blind you can see through from the side. So
-    /// each bead is a box without end caps: top face plus the two long sides, from the
-    /// layer's `bottom_z` up to its `print_z`.
+    /// each bead is a drawn prism without end caps: crest, two sloping flanks and a fold
+    /// underneath, from the layer's `bottom_z` up to its `print_z` (D135).
     ///
     /// `visible_layers` shows the print up to the height of the `n`th layer — a whole
     /// print as solids is an opaque block, and the layer range is how a slicer lets you
@@ -837,10 +843,10 @@ impl Scene {
     ///
     /// The pieces that make a preview read as a print rather than as plastic blocks:
     ///
-    /// 1. **A rectangular section** [`BEAD_BULGE`] a hair taller than its layer (D105, D106, D132),
-    ///    shaded with radial normals so it reads as a rounded bead. Rectangular because the bead
-    ///    above lands on this one's flat crest: a section already rounded away by then leaves a
-    ///    wedge of air along the foot of every wall.
+    /// 1. **A diamond section** [`BEAD_BULGE`] a hair taller than its layer (D105, D106, D135),
+    ///    shaded with radial normals so it reads as a rounded bead. Diamond because that is the
+    ///    reference's own section, and because a bead's ridge with a V between two neighbours is
+    ///    what makes a ribbon read as a round line rather than as a plank.
     /// 2. **One section per vertex, not two per bead.** A chain of beads is a polyline; the section
     ///    at an interior vertex is shared by the bead arriving and the bead leaving it, and points
     ///    along the bisector of the two directions. Two coincident rings close the turn, so a bend
@@ -1735,20 +1741,17 @@ mod tests {
     }
 
     #[test]
-    fn a_bead_is_a_box_whose_normals_make_it_shade_round() {
-        // D132. Two things have to be true at once, and the section before this had the first and
-        // not the second.
+    fn a_bead_is_a_diamond_whose_normals_make_it_shade_round() {
+        // D132 said the section was a rectangle; D135 found the reference's and it is a diamond.
         //
-        // The **shape** is a rectangle: the foot and the crest are both flat faces as wide as the
-        // bead, so the bead above lands on a full-width crest and no wedge of air is left along the
-        // foot of a wall (D111, D113 — the cabin floating on the deck).
+        // The **shape** is four corners on the axes — right, crest, left, foot — which is
+        // libvgcode's own `cross_section()` (`v ± 0.5·width·right`, `v ± 0.5·height·up`) and
+        // the silhouette its segment shader builds from its table of sign pairs. The crest is a
+        // ridge and the foot a V, so two beads side by side leave a valley and two layers leave a
+        // groove: that is the "round line" a rectangle cannot draw.
         //
-        // The **shading** is a tube: every corner's normal is the radial direction out from the
-        // bead's axis. That is what the Qt application's own renderer does (libvgcode's segment
-        // shader computes the normal as the vector from the segment's centre line to the vertex),
-        // and it is why the reference's beads read as rounded lines. True surface normals — straight
-        // up on the crest, sideways on the sides, nothing in between — are what made this look
-        // blocky.
+        // The **shading** comes free from the same four corners: each normal points out along its
+        // own axis, so a face between two of them interpolates and the bead reads as a tube.
         // The bead runs along X, so its width is spread in Y and `width_at` measures it.
         let toolpath = toolpath_of(vec![straight(
             Vec3::new(0.0, 0.0, 0.2),
@@ -1772,11 +1775,12 @@ mod tests {
             foot.abs() < 1e-6,
             "a first layer's foot must sit on the bed, not below it or above it: {foot}"
         );
-        // The foot and the crest must each be one flat face of the bead's whole width.
+        // The foot is a V: one point, on the bead's axis.
         let (foot_low, foot_high) = width_at(&bead, foot);
         assert!(
-            (foot_low + half).abs() < 1e-4 && (foot_high - half).abs() < 1e-4,
-            "the foot must be as wide as the bead: {foot_low}..{foot_high}"
+            foot_low.abs() < 1e-4 && foot_high.abs() < 1e-4,
+            "the foot must come to a point on the axis, or the diamond is a box again: \
+             {foot_low}..{foot_high}"
         );
         let crest = bead
             .iter()
@@ -1790,28 +1794,36 @@ mod tests {
         );
         let (crest_low, crest_high) = width_at(&bead, crest);
         assert!(
-            (crest_low + half).abs() < 1e-4 && (crest_high - half).abs() < 1e-4,
-            "the crest must be as wide as the bead, or the layer above lands on a taper: \
-             {crest_low}..{crest_high}"
+            crest_low.abs() < 1e-4 && crest_high.abs() < 1e-4,
+            "the crest must be a ridge on the axis: {crest_low}..{crest_high}"
         );
 
-        // The widest extent is the whole height — a band, not one line — so the side of a wall is
-        // flush from one layer to the next.
-        let widest: Vec<f32> = bead
+        // The bead is at its widest at mid height, and only there: that is the line where two
+        // neighbours touch and the valley between them opens out either side.
+        let mut widest: Vec<f32> = bead
             .iter()
             .filter(|vertex| (vertex.position[1].abs() - half).abs() < 1e-4)
             .map(|vertex| vertex.position[2])
             .collect();
-        let low = widest.iter().cloned().fold(f32::INFINITY, f32::min);
-        let high = widest.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+        widest.sort_by(f32::total_cmp);
+        widest.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        assert_eq!(
+            widest.len(),
+            1,
+            "the widest points must all sit at one height, not along a band: {widest:?}"
+        );
+        // The foot is clamped to the bed on the first layer, so the mid is the unclamped one.
+        let mid = 0.2 - 0.5 * height;
         assert!(
-            (high - low - (crest - foot)).abs() < 1e-4,
-            "the sides must be full width from the foot to the crest: {low}..{high}"
+            (widest[0] - mid).abs() < 1e-4,
+            "the widest point must sit on the bead's axis, half a height below the layer top: \
+             {} vs {mid}",
+            widest[0]
         );
 
-        // And the shading: each corner's normal is radial from the bead's axis, which is the whole
-        // of the roundness. No body normal is straight up or straight sideways — those are the two
-        // directions a flat face has, and they are what a plank looks like.
+        // And the shading: every corner's normal is the radial direction out from the bead's axis,
+        // which on a diamond is its own axis — right, crest, left, foot — and is exactly the
+        // reference's normal for the same corner.
         let axis_z = 0.2 - 0.5 * height;
         for vertex in &bead[..BEAD_VERTICES] {
             let offset = Vec3::new(0.0, vertex.position[1], vertex.position[2] - axis_z);
@@ -1821,23 +1833,25 @@ mod tests {
                 normal.distance(radial) < 1e-3,
                 "every corner's normal must point out from the bead's axis: {normal:?} vs {radial:?}"
             );
+        }
+        let axes: Vec<Vec3> = vec![Vec3::Y, Vec3::Z, -Vec3::Y, -Vec3::Z];
+        for axis in axes {
             assert!(
-                normal.z.abs() < 0.99 && normal.y.abs() < 0.99,
-                "a normal along an axis is a flat face, which is the look this replaces: {normal:?}"
+                bead[..BEAD_VERTICES]
+                    .iter()
+                    .any(|vertex| Vec3::from(vertex.normal).distance(axis) < 1e-3),
+                "no corner carries the normal {axis:?}, so the diamond lost a face"
             );
         }
     }
 
     #[test]
-    fn two_layers_share_material_without_air_or_a_coplanar_face() {
-        // The deck's top surface under the cabin's wall once read as a dark line all round the
-        // cabin, and the cabin as standing in mid air: the section's foot stopped at the layer's
-        // own bottom and the bead underneath had already rounded away by then, so a wedge of air
-        // ran along the foot of every wall (D111, D113).
-        //
-        // A box cannot do that — it is full width right at its own boundary — so what is left to
-        // check is that the two layers *meet*: the upper foot below the lower crest, by a hair, and
-        // not exactly on it, because two coplanar faces at the same depth z-fight (D132).
+    fn two_layers_meet_ridge_into_v() {
+        // A diamond cannot be full width at its own boundary — that is the shape's whole trade —
+        // so what has to hold is that the layers still *touch*: the upper foot reaches below the
+        // lower crest by a hair (the height carries `BEAD_CAP_MIN_MM` of slack) rather than
+        // resting exactly on it, because two faces at the same depth z-fight. What is left between
+        // them either side is the groove the reference shows as its layer lines (D135).
         let extents = |z: f32| {
             let toolpath = toolpath_of(vec![straight(
                 Vec3::new(0.0, 0.0, z),
@@ -1868,13 +1882,20 @@ mod tests {
             above_foot > below_top - 0.02,
             "the overlap is a hair, not a squash: {above_foot} vs {below_top}"
         );
-        // The crest the upper foot lands on is a full-width face, not a taper.
+        // The crest the upper foot lands on is a ridge: the two layers touch along a line and part
+        // either side of it, which is the groove.
         let half = 0.4 * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION);
         let (low, high) = width_at(&below, below_top);
         assert!(
-            (low + half).abs() < 1e-4 && (high - half).abs() < 1e-4,
-            "the crest must still be the bead's whole width where the next layer lands: \
-             {low}..{high}"
+            low.abs() < 1e-4 && high.abs() < 1e-4,
+            "the crest must be a ridge, so the layer above lands on a line: {low}..{high}"
+        );
+        // ...and the flanks flare out below it, which is the groove the reference draws: a layer of
+        // diamonds is not flush, so the width at mid height is the bead's own.
+        let (mid_low, mid_high) = width_at(&below, below_top - 0.5 * (0.2 + BEAD_CAP_MIN_MM));
+        assert!(
+            (mid_low + half).abs() < 1e-3 && (mid_high - half).abs() < 1e-3,
+            "the widest points must be a layer's half height below its crest: {mid_low}..{mid_high}"
         );
     }
 
@@ -2209,27 +2230,16 @@ mod tests {
             "the section is one layer tall plus the micron of slack: {}",
             high - low
         );
-        // The normals are radial, so the box shades as a tube: the crest corners tilt outward
-        // rather than facing straight up, and the side corners tilt up rather than facing sideways.
+        // The four corners carry the four axis normals — the reference's own (`right`, `up`,
+        // `-right`, `-up`) — so each face between two of them interpolates and the bead shades
+        // as a tube.
         let normals: Vec<Vec3> = scene.mesh.iter().map(|v| Vec3::from(v.normal)).collect();
-        assert!(
-            normals
-                .iter()
-                .any(|normal| normal.z > 0.3 && normal.z < 0.95 && normal.y.abs() > 0.3),
-            "a crest corner must tilt outward, which is what rounds the bead"
-        );
-        assert!(
-            normals
-                .iter()
-                .any(|normal| normal.y < -0.5 && normal.z.abs() > 0.2),
-            "no flank facing -Y and slightly up"
-        );
-        assert!(
-            normals
-                .iter()
-                .any(|normal| normal.y > 0.5 && normal.z.abs() > 0.2),
-            "no flank facing +Y and slightly up"
-        );
+        for axis in [Vec3::Y, Vec3::Z, -Vec3::Y, -Vec3::Z] {
+            assert!(
+                normals.iter().any(|normal| normal.distance(axis) < 1e-3),
+                "the section is missing its {axis:?} corner, so it is not a diamond"
+            );
+        }
     }
 
     #[test]

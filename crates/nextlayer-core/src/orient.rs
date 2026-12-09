@@ -191,6 +191,73 @@ pub fn auto_orient(mesh: &ModelMesh, current: Placement) -> Option<Placement> {
     Some(placement)
 }
 
+/// One facet's normal in the object's own frame, unit length; `None` for a zero-area facet or an
+/// index past the end.
+///
+/// The mesh is a triangle soup — three vertices per facet, in order — so a facet is three
+/// neighbouring vertices and its normal is their cross product. The object's own pose is not
+/// applied here: a facet is a property of the model, and the pose is what the answer changes.
+pub fn facet_normal(mesh: &ModelMesh, facet: usize) -> Option<Vec3> {
+    let first = facet.checked_mul(3)?;
+    let corners = mesh.positions.get(first..first + 3)?;
+    let a = Vec3::from(corners[0]);
+    let b = Vec3::from(corners[1]);
+    let c = Vec3::from(corners[2]);
+    (b - a).cross(c - a).try_normalize()
+}
+
+/// The placement that lays one of the object's own facets on the bed (D138).
+///
+/// The facet's normal, in the frame the part is drawn in, is turned to point straight down along
+/// the shortest arc; the part keeps the scale it had and its footprint stays where it was, and the
+/// lowest vertex lands on Z = 0 rather than being clamped to it. Qt's `layFacetFlat` +
+/// `dropToBed` do the same two steps, and its self-test asserts the second one: a facet laid flat
+/// leaves the base at Z within 0.05 mm (`SceneSelftest.cpp`).
+///
+/// `None` when the facet has no normal — a click on a sliver must not move the part — which is
+/// the reference's own refusal (`Orient.cpp` returns the pose unchanged for a degenerate normal).
+pub fn lay_facet_flat(mesh: &ModelMesh, current: Placement, facet: usize) -> Option<Placement> {
+    let normal = facet_normal(mesh, facet)?;
+    let rotation = current.rotation_quat();
+    let down = (rotation * normal).normalize_or_zero();
+    if down == Vec3::ZERO {
+        return None;
+    }
+    // Shortest arc from the facet's normal, already turned by the object's own pose, to straight
+    // down. Left-composed, so the facet ends up flat whatever the part was doing before.
+    let turned = Quat::from_rotation_arc(down, -Vec3::Z) * rotation;
+    let linear = Mat3::from_quat(rotation) * Mat3::from_diagonal(current.scale);
+    let (before_min, before_max) = bounds_with(mesh, linear);
+    let footprint = (before_min + before_max) * 0.5;
+    // Where that footprint sits on the plate right now; kept, so a part does not walk sideways
+    // when a face is chosen.
+    let placed = current.translation_mm + Mat3::from_quat(rotation) * footprint;
+
+    let after = Mat3::from_quat(turned) * Mat3::from_diagonal(current.scale);
+    let (min, max) = bounds_with(mesh, after);
+    let centre = (min + max) * 0.5;
+    Some(Placement {
+        translation_mm: Vec3::new(placed.x - centre.x, placed.y - centre.y, -min.z),
+        rotation_deg: euler_degrees(turned),
+        scale: current.scale,
+    })
+}
+
+/// Bounds of the part under a linear map: rotation and scale, without the translation.
+fn bounds_with(mesh: &ModelMesh, linear: Mat3) -> (Vec3, Vec3) {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for position in &mesh.positions {
+        let point = linear * Vec3::from(*position);
+        min = min.min(point);
+        max = max.max(point);
+    }
+    if !min.is_finite() || !max.is_finite() {
+        return (Vec3::ZERO, Vec3::ZERO);
+    }
+    (min, max)
+}
+
 /// Bounds of the part's vertices after `rotation`, before translation.
 ///
 /// Every fourth vertex: a pose's extent is decided by the extreme vertices of a surface, and
@@ -457,6 +524,88 @@ mod tests {
                 "{rotation:?} came back as {rebuilt:?} via {degrees:?}"
             );
         }
+    }
+    /// A wedge: a 20 mm cube with one top edge pulled down, so it has one slanted facet whose
+    /// normal is neither up nor sideways, and one flat base.
+    fn wedge() -> ModelMesh {
+        let mut positions = Vec::new();
+        let mut triangle = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+            positions.extend_from_slice(&[a, b, c]);
+        };
+        let (x, y) = (20.0_f32, 20.0_f32);
+        // Base, wound so its normal points down and away from the solid, as an exporter's would.
+        triangle([0.0, 0.0, 0.0], [x, y, 0.0], [x, 0.0, 0.0]);
+        triangle([0.0, 0.0, 0.0], [0.0, y, 0.0], [x, y, 0.0]);
+        // Slanted top: from z = 20 at y = 0 down to z = 4 at y = 20.
+        triangle([0.0, 0.0, 20.0], [x, 0.0, 20.0], [x, y, 4.0]);
+        triangle([0.0, 0.0, 20.0], [x, y, 4.0], [0.0, y, 4.0]);
+        // Sides.
+        triangle([0.0, 0.0, 0.0], [0.0, y, 0.0], [0.0, y, 4.0]);
+        triangle([0.0, 0.0, 0.0], [0.0, y, 4.0], [0.0, 0.0, 20.0]);
+        triangle([x, 0.0, 0.0], [x, y, 4.0], [x, y, 0.0]);
+        triangle([x, 0.0, 0.0], [x, 0.0, 20.0], [x, y, 4.0]);
+        // Back wall.
+        triangle([0.0, y, 0.0], [x, y, 0.0], [x, y, 4.0]);
+        triangle([0.0, y, 0.0], [x, y, 4.0], [0.0, y, 4.0]);
+        let (min_mm, max_mm) = bounds_of(&positions);
+        ModelMesh {
+            positions,
+            normals: Vec::new(),
+            min_mm,
+            max_mm,
+        }
+    }
+
+    #[test]
+    fn laying_a_facet_flat_puts_that_facet_on_the_bed() {
+        let mesh = wedge();
+        // Facet 2 is half of the slanted top.
+        let facet = 2;
+        let normal = facet_normal(&mesh, facet).expect("the slanted facet has a normal");
+        assert!(
+            normal.z > 0.1 && normal.z < 0.99,
+            "the facet must be slanted, not flat or vertical: {normal:?}"
+        );
+        let placed = lay_facet_flat(&mesh, Placement::IDENTITY, facet).expect("it lays flat");
+        // The chosen facet now faces straight down...
+        let turned = placed.rotation_quat() * normal;
+        assert!(
+            turned.distance(Vec3::NEG_Z) < 1e-4,
+            "the facet must face the bed afterwards: {turned:?}"
+        );
+        // ...and the part rests on it, not through it.
+        let (min, _max) = bounds_with(&mesh, placed.rotation_and_scale());
+        assert!(
+            (min.z + placed.translation_mm.z).abs() < 1e-3,
+            "the base must sit on Z = 0: {}",
+            min.z + placed.translation_mm.z
+        );
+    }
+
+    #[test]
+    fn the_flat_base_stays_flat_when_it_is_the_facet_chosen() {
+        let mesh = wedge();
+        let placed = lay_facet_flat(&mesh, Placement::IDENTITY, 0).expect("the base lays flat");
+        // Already flat: the rotation comes back as no rotation at all, and the part stays down.
+        assert!(
+            placed.rotation_deg.length() < 1e-3,
+            "picking the face it already stands on must not turn it: {:?}",
+            placed.rotation_deg
+        );
+        let (min, _max) = bounds_with(&mesh, placed.rotation_and_scale());
+        assert!((min.z + placed.translation_mm.z).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_facet_with_no_normal_does_not_move_the_part() {
+        let mut mesh = wedge();
+        // A degenerate triangle: three coincident vertices.
+        mesh.positions
+            .extend_from_slice(&[[5.0, 5.0, 5.0], [5.0, 5.0, 5.0], [5.0, 5.0, 5.0]]);
+        let facet = mesh.positions.len() / 3 - 1;
+        assert_eq!(facet_normal(&mesh, facet), None);
+        assert_eq!(lay_facet_flat(&mesh, Placement::IDENTITY, facet), None);
+        assert_eq!(lay_facet_flat(&mesh, Placement::IDENTITY, 9_999), None);
     }
 }
 

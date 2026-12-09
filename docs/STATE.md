@@ -202,6 +202,14 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
    behind it — the header's `Preview` switch did nothing from the Model screen, because the handler
    asked "is the toolpath showing?" and only acted when it was — fixed, with the four combinations
    tested (D137). The instrument is the new `tools/nl-cockpit click X Y`.
+7. ~~**Every press in the viewport opened the plate's `⋮` menu**~~ **Closed 2026-12-09** (D139).
+   The plate's furniture is positioned at a camera-projected point, and a button that stands behind
+   the near plane projected to 407 086 px wide: its div covered the window and took every press,
+   with no tool armed. `chrome_is_sane` now drops an item that is off the canvas or larger than it,
+   and five cases pin the rule including that number. Found by clicking a facet, not by a command.
+8. **The facet under the pointer is not tinted while `face` is armed** — Qt's `hoverNode`
+   (`Viewport.qml:670-687`). It is the same primitive `measure` and `cut` need for their previews,
+   so it is the next piece of the rail rather than a nicety.
 
 ## Measured against the Qt reference frame, 2026-12-06
 

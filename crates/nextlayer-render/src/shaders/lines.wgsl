@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Unlit lines: bed outline, grid and axes.
 
+// Only the matrix: the rest of the block belongs to the mesh shader's lighting (D136), and a
+// struct smaller than the buffer behind it is legal.
 struct Globals {
     view_proj: mat4x4<f32>,
-    light_dir: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;

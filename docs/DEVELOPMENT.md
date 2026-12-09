@@ -159,7 +159,7 @@ hand would make it — `camera` after the drag is what turns that into an assert
 ```fish
 sudo pacman -S ydotool              # once; there is no daemon package to enable
 ydotoold &                          # or a user service: it creates the uinput device
-ydotool mousemove -a 960 520        # absolute move, screen pixels
+ydotool mousemove --absolute -x 480 -y 260   # absolute move; its space is 2× the screen here
 ydotool click 0xC0                  # 0xC0 left, 0xC1 right, 0xC2 middle
 ydotool click 0xC0:1                # hold left (":1" down, ":0" up) — a drag is move, down, move, up
 ydotool mousemove -w 40 0           # relative move
@@ -175,9 +175,22 @@ there and puts the desktop back; `shot` raises that workspace, captures and rest
 has to know which workspace the app is on. `shot --no-raise` takes a picture where the window
 already is, for a case where the desktop must not move at all.
 
-Why it exists: nothing on this machine can inject pointer input, so a click cannot be tested
-by clicking. The socket is the pointer, and the screenshot is the eyes. `cmd state` is what
-turns "it looks right" into an assertion.
+Why it exists: the socket is a pointer that never misses, and the screenshot is the eyes.
+`cmd state` is what turns "it looks right" into an assertion.
+
+**...and the pointer is the second opinion.** Since 2026-12-09 a click *can* be injected, so a
+control that a command reaches and a click does not is a defect the channel cannot see. Two verbs
+do that:
+
+```fish
+tools/nl-cockpit click 1460 376     # a real left click, in **window** coordinates
+tools/nl-cockpit move 1460 376      # just put the pointer there, to photograph a hover
+```
+
+Both read the window's geometry, raise its workspace, calibrate `ydotool`'s absolute space
+against `hyprctl cursorpos` (it is 2× the screen on this machine — a constant that silently turns
+a click into a miss), land within two pixels, click, then put the desktop back. This is how the
+header's `Preview` switch was found doing nothing (D137) while `cmd "mode preview"` worked.
 
 The protocol: **one command per connection**, plain text, one fact or result per line; a
 failure starts with `error` and says why. `nc -U /run/user/$UID/nextlayer-rust/control.sock`

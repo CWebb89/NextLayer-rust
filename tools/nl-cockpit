@@ -12,6 +12,8 @@ at* rather than assumed.
     nl-cockpit state                     everything the window knows
     nl-cockpit run <script|->            one command per line, answers echoed
     nl-cockpit shot [out.png] [--crop x,y,w,h] [--no-raise]
+    nl-cockpit click X Y                 a real left click, in window coordinates
+    nl-cockpit move X Y                  just put the pointer there, for a hover
     nl-cockpit raise                     bring the window to the front for a look
     nl-cockpit stop
     nl-cockpit status
@@ -43,10 +45,12 @@ Two habits this tool exists to enforce:
   `grim` photographs whatever is on top. `start` therefore moves to a free workspace, launches
   there, and comes back; `shot` raises that workspace, photographs, and puts the desktop back
   the way it found it. The previous workspace is remembered, so `stop` returns to it.
-* **Everything is driven by text, not by a pointer.** Nothing on this machine can inject a
-  click, so the app's own control channel is the input: `state`, `camera`, `orbit`, `pan`,
-  `zoom`, `view`, `frame`, `reset`, `legend`, `layers`, `moves`, `select`, `tool`, `menu`,
-  `preview`, `slice`, `save`. If a thing cannot be done by a command, it cannot be checked.
+* **The channel is the input, and the pointer is the second opinion.** `state`, `camera`,
+  `orbit`, `pan`, `zoom`, `view`, `frame`, `reset`, `legend`, `layers`, `moves`, `select`,
+  `tool`, `menu`, `preview`, `slice`, `save` drive the app without a pointer. `click X Y` drives
+  it *with* one, through `ydotool` and `/dev/uinput` (the daemon is `ydotoold`; see
+  `DEVELOPMENT.md`), because a control that answers a command and not a click is a defect the
+  channel cannot see — that is how the header's Preview switch was found doing nothing.
 """
 
 from __future__ import annotations
@@ -364,6 +368,103 @@ def raise_window() -> tuple[int | None, int]:
     return previous, workspace
 
 
+def pointer_position() -> tuple[int, int] | None:
+    """Where the pointer is, in screen pixels.
+
+    Asked twice: the call races the compositor's own bookkeeping right after a synthetic move,
+    and answers nothing the first time often enough to matter.
+    """
+    for _ in range(3):
+        result = run(["hyprctl", "cursorpos"])
+        answer = (result.stdout or "").strip()
+        if "," in answer:
+            left, right = answer.split(",", 1)
+            try:
+                return int(left), int(right)
+            except ValueError:
+                pass
+        time.sleep(0.15)
+    return None
+
+
+def pointer_to(screen_x: int, screen_y: int) -> bool:
+    """Puts the pointer at a screen position, and says whether it got there.
+
+    ydotool's absolute space is not the screen's: on this machine it is twice as wide and twice
+    as tall, which is exactly the kind of constant that turns a click into a miss. So the mapping
+    is measured against hyprctl's cursorpos instead of assumed, then corrected until the pointer
+    lands within two pixels.
+    """
+    probe = run(["ydotool", "mousemove", "--absolute", "-x", "100", "-y", "100"])
+    if probe.returncode != 0:
+        print(f"error ydotool: {(probe.stderr or probe.stdout).strip()}")
+        return False
+    time.sleep(0.2)
+    found = pointer_position()
+    if found is None:
+        print("error hyprctl cursorpos answered nothing")
+        return False
+    scale = max(found[0] / 100.0, 1.0), max(found[1] / 100.0, 1.0)
+    argument = int(screen_x / scale[0]), int(screen_y / scale[1])
+    for _ in range(4):
+        run(["ydotool", "mousemove", "--absolute", "-x", str(argument[0]), "-y", str(argument[1])])
+        time.sleep(0.2)
+        found = pointer_position()
+        if found is None:
+            return False
+        dx, dy = screen_x - found[0], screen_y - found[1]
+        if abs(dx) <= 2 and abs(dy) <= 2:
+            return True
+        argument = (
+            argument[0] + int(dx / scale[0]),
+            argument[1] + int(dy / scale[1]),
+        )
+    # Being within a few pixels is what a click needs; saying so beats a silent near miss.
+    print(f"note pointer landed on {found}, wanted {(screen_x, screen_y)}")
+    return abs(screen_x - found[0]) <= 6 and abs(screen_y - found[1]) <= 6
+
+
+def pointer(args: list[str], click: bool) -> int:
+    """click X Y / move X Y, in **window** coordinates unless --screen is given."""
+    screen = False
+    numbers: list[str] = []
+    for argument in args:
+        if argument == "--screen":
+            screen = True
+        else:
+            numbers.append(argument)
+    if len(numbers) != 2:
+        print("error click wants X Y (window coordinates; add --screen for screen ones)")
+        return 1
+    try:
+        x, y = int(numbers[0]), int(numbers[1])
+    except ValueError:
+        print(f"error click wants numbers, not '{numbers}'")
+        return 1
+    geometry = window_geometry()
+    if geometry is None:
+        print("error the window is not on screen (nl-cockpit start)")
+        return 1
+    previous, _workspace = raise_window()
+    try:
+        if not screen:
+            x, y = geometry[0] + x, geometry[1] + y
+        if not pointer_to(x, y):
+            return 1
+        if click:
+            result = run(["ydotool", "click", "0xC0"])
+            if result.returncode != 0:
+                print(f"error ydotool click: {(result.stderr or result.stdout).strip()}")
+                return 1
+            # The window answers on its next frame; a read straight after the click sees the
+            # state from before it.
+            time.sleep(0.6)
+        print(f"{'clicked' if click else 'moved to'} {x},{y} (screen)")
+        return 0
+    finally:
+        dispatch(f'hl.dsp.focus({{workspace="{previous}"}})')
+
+
 def shot(args: list[str]) -> int:
     out = "/tmp/nextlayer-shot.png"
     crop = None
@@ -489,6 +590,10 @@ def main(argv: list[str]) -> int:
             return 0
         case "shot":
             return shot(args)
+        case "click":
+            return pointer(args, click=True)
+        case "move":
+            return pointer(args, click=False)
         case "camera" | "view" | "orbit" | "pan" | "zoom" | "frame" | "reset":
             command = camera_verb(verb, args)
             assert command is not None

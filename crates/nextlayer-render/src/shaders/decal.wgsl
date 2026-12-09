@@ -7,10 +7,10 @@
 // `BedQuad` is hidden by it, and a picture's transparent pixels must not punch a hole in whatever
 // is behind them.
 
+// Only the matrix: the rest of the block belongs to the mesh shader's lighting (D136), and a
+// struct smaller than the buffer behind it is legal.
 struct Globals {
     view_proj: mat4x4<f32>,
-    // xyz is the direction light travels from; w is unused padding.
-    light_dir: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;

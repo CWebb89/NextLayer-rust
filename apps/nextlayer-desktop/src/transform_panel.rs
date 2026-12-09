@@ -37,8 +37,9 @@ use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 ///
 /// Qt carries this as a string (`root.activeTool`) because its rail is a list of strings; here
 /// it is an enum, because the card's fields, title and buttons are a function of it and a typo
-/// in a string would be a card with no fields. `Face`, `Cut`, `Measure`, `Text` and
-/// `Duplicate` are not built (D100), so they are not here either.
+/// in a string would be a card with no fields. `Cut`, `Measure`, `Text` and `Duplicate` are not
+/// built (D100), so they are not here either. `Face` has no fields of its own — the facet is the
+/// argument, and it comes from a click (D138) — so the card stays shut for it, as Qt's does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
     /// No tool armed: the card is not drawn at all, as Qt's `visible: hasFields` decides.
@@ -50,6 +51,8 @@ pub enum Tool {
     Rotate,
     /// Scale it uniformly.
     Scale,
+    /// Lay one of the object's own facets on the bed: armed, then clicked (D138).
+    Face,
 }
 
 impl Tool {
@@ -60,6 +63,7 @@ impl Tool {
             Tool::Move => "move",
             Tool::Rotate => "rotate",
             Tool::Scale => "scale",
+            Tool::Face => "face",
         }
     }
 
@@ -70,6 +74,7 @@ impl Tool {
             Tool::Move => "Move",
             Tool::Rotate => "Rotate",
             Tool::Scale => "Scale",
+            Tool::Face => "Lay on face",
         }
     }
 
@@ -80,6 +85,7 @@ impl Tool {
             "move" => Some(Tool::Move),
             "rotate" => Some(Tool::Rotate),
             "scale" => Some(Tool::Scale),
+            "face" => Some(Tool::Face),
             _ => None,
         }
     }
@@ -95,7 +101,14 @@ impl Tool {
                 Field::Rotation(Axis::Z),
             ],
             Tool::Scale => &[Field::Scale(Axis::X)],
+            // The facet is the argument, and it arrives as a click: Qt shows no fields for it.
+            Tool::Face => &[],
         }
+    }
+
+    /// Whether the card has anything to draw for this tool: Qt's `hasFields`.
+    pub fn has_fields(self) -> bool {
+        !self.fields().is_empty()
     }
 
     /// Qt's label above the fields.
@@ -105,6 +118,7 @@ impl Tool {
             Tool::Move => "Centre on X / Y",
             Tool::Rotate => "X / Y / Z degrees",
             Tool::Scale => "Uniform factor",
+            Tool::Face => "",
         }
     }
 
@@ -253,7 +267,13 @@ impl TransformPanel {
     /// Whether the card is drawn: Qt's `visible: root.hasFields`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn visible(&self) -> bool {
-        self.tool != Tool::None
+        self.tool.has_fields()
+    }
+
+    /// The fields on the card, for the shell and the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn fields(&self) -> &'static [Field] {
+        self.tool.fields()
     }
 
     /// Starts typing into a field.
@@ -507,7 +527,7 @@ impl TransformPanel {
             Tool::Rotate => &["", "", ""],
             Tool::Move => &["x", "y"],
             Tool::Scale => &[""],
-            Tool::None => &[],
+            Tool::Face | Tool::None => &[],
         };
         let mut row = div().flex().flex_row().items_center().gap(px(4.0));
         for (field, unit) in self.tool.fields().iter().zip(units.iter()) {
@@ -729,7 +749,7 @@ impl Render for TransformPanel {
                     Tool::Move => "Click a value to type. Drag the gizmo to move.",
                     Tool::Rotate => "Click a value to type its angle in degrees.",
                     Tool::Scale => "Click the factor to type. 1 is unchanged.",
-                    Tool::None => "",
+                    Tool::Face | Tool::None => "",
                 }),
         )
     }
@@ -984,7 +1004,12 @@ mod tests {
         assert!(Tool::Move.has_centre() && !Tool::Rotate.has_centre());
         assert_eq!(Tool::from_id("rotate"), Some(Tool::Rotate));
         assert_eq!(Tool::from_id("none"), Some(Tool::None));
-        assert_eq!(Tool::from_id("face"), None, "not built, so not accepted");
+        // Lay on face is built (D138) and takes its argument from a click, so it has no fields
+        // and therefore no card: Qt's `visible: root.hasFields` shuts the same way.
+        assert_eq!(Tool::from_id("face"), Some(Tool::Face));
+        assert!(Tool::Face.fields().is_empty());
+        assert!(!Tool::Face.has_fields());
+        assert_eq!(Tool::from_id("cut"), None, "not built, so not accepted");
     }
 
     #[test]

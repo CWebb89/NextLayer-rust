@@ -170,6 +170,12 @@ impl Shell {
     }
 }
 
+/// Whether pressing a mode button has anything to do: it does when the window is not already
+/// showing what the button is for. Pressing the active one is a no-op, as Qt's is.
+fn mode_wants_switch(showing_preview: bool, target: bool) -> bool {
+    showing_preview != target
+}
+
 impl Shell {
     /// `Model | Preview`: which of the two the viewport shows. The Qt header has four of these
     /// (Home, Model, Preview, Device); the two this application has are the two that do
@@ -214,7 +220,12 @@ impl Shell {
                         if this.preview.read(cx).toolpath().is_none() {
                             return;
                         }
-                        if !target || this.preview.read(cx).show() {
+                        // A switch **sets** the mode; it does not toggle. The first version asked
+                        // "is the toolpath showing?" and only acted when it was, so pressing
+                        // Preview while the model was on screen did nothing at all -- and pressing
+                        // Model from Preview was the only way through. A real click found it; the
+                        // channel never could (D137).
+                        if mode_wants_switch(this.preview.read(cx).show(), target) {
                             this.viewport
                                 .update(cx, |viewport, cx| viewport.toggle_preview(cx));
                             cx.notify();
@@ -223,5 +234,33 @@ impl Shell {
             );
         }
         group
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mode_wants_switch;
+
+    #[test]
+    fn a_mode_button_sets_its_mode_and_never_toggles() {
+        // D137. The switch used to ask "is the toolpath showing?" and act only when it was, which
+        // made Preview a dead control from the Model screen -- the one route into the preview was
+        // the Model button, from the preview. Every combination is pinned here.
+        assert!(
+            mode_wants_switch(false, true),
+            "pressing Preview while the model shows must reveal the toolpath"
+        );
+        assert!(
+            mode_wants_switch(true, false),
+            "pressing Model while the toolpath shows must hide it"
+        );
+        assert!(
+            !mode_wants_switch(true, true),
+            "pressing Preview when it is already showing does nothing"
+        );
+        assert!(
+            !mode_wants_switch(false, false),
+            "pressing Model when it is already showing does nothing"
+        );
     }
 }
