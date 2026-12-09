@@ -13,6 +13,8 @@ gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 # GPUI's own wgpu device/queue plus the offscreen render target we draw into.
 gpui_ce_wgpu = "0.3.0"
+# The X11 window id of this application's window, which the printer's page is embedded into.
+raw-window-handle = "0.6"
 
 glam.workspace = true
 

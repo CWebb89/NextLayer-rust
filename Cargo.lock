@@ -4067,6 +4067,7 @@ dependencies = [
  "nextlayer-hfw",
  "nextlayer-render",
  "nextlayer-viewport",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "ureq",
@@ -4112,8 +4113,9 @@ version = "0.1.0"
 dependencies = [
  "cairo-rs",
  "gtk",
- "serde_json",
+ "libc",
  "webkit2gtk",
+ "x11rb",
 ]
 
 [[package]]

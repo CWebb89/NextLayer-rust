@@ -152,17 +152,18 @@ D145 | Home is Qt's page, section for section, and it says when a file was opene
 D146 | The preview reads the writer's own move plan, on HFW `4e6534e` | 5615
 D147 | The legend's Options group is real, with counts instead of times | 5643
 D148 | The pin moves to HFW `e488ff5`, where skin fill stops landing on the walls | 5661
+D150 | The pin moves to HFW `6c4205a`, where a shell band is filled along its ring | 5982
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
-STATE:36 | Run it, gate it, look at it
-STATE:61 | What works, and what proves it
-STATE:91 | What is broken, or differs and is not yet closed
-STATE:129 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:192 | Then, in order (biggest visible difference per hour)
-STATE:206 | Rules for the next session
-STATE:217 | Where the history went
+STATE:37 | Run it, gate it, look at it
+STATE:62 | What works, and what proves it
+STATE:92 | What is broken, or differs and is not yet closed
+STATE:130 | The next piece of work: the Device screen, as a native Moonraker surface
+STATE:193 | Then, in order (biggest visible difference per hour)
+STATE:207 | Rules for the next session
+STATE:218 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

@@ -28,10 +28,11 @@ use std::sync::Arc;
 use gpui::RenderImage;
 use image::Frame;
 
-/// The size the page is laid out at. The app scales the frame into whatever the panel is: a page
-/// re-laid-out on every pixel of window drag would restart layout ten times a second.
-pub const PAGE_WIDTH: u32 = 1600;
-pub const PAGE_HEIGHT: u32 = 820;
+/// A page that only ever grows: an offscreen GTK window takes a resize upwards reliably and
+/// refuses one that shrinks it (measured: 1600x820 -> 1856x907 applied, -> 1400x700 ignored), so
+/// the first size is deliberately smaller than any panel this application draws.
+pub const PAGE_WIDTH: u32 = 1024;
+pub const PAGE_HEIGHT: u32 = 640;
 
 /// One live page: the helper, the socket commands go down, and the last frame that arrived.
 pub struct WebView {
@@ -47,6 +48,9 @@ pub struct WebView {
     pub url: String,
     /// Set when the helper could not be started: the screen says so instead of showing a void.
     pub failure: Option<String>,
+    /// True when the helper reparented its window into ours: the page is painted by WebKit onto
+    /// this window, so the screen leaves that rectangle empty instead of drawing a frame (D153).
+    pub embedded: bool,
 }
 
 impl Drop for WebView {
@@ -65,6 +69,24 @@ impl WebView {
     /// Start a page. The helper is looked for beside this executable first — `cargo build` puts it
     /// there — then on `PATH`.
     pub fn open(url: &str) -> Self {
+        Self::open_with(url, None)
+    }
+
+    /// Start a page inside this application's own X11 window: WebKit paints those pixels and
+    /// takes input from the X server, so there is no frame to copy and nothing to synthesise
+    /// (D153).
+    pub fn open_embedded(
+        xid: u32,
+        left: i32,
+        top: i32,
+        width: u32,
+        height: u32,
+        url: &str,
+    ) -> Self {
+        Self::open_with(url, Some((xid, left, top, width, height)))
+    }
+
+    fn open_with(url: &str, embed: Option<(u32, i32, i32, u32, u32)>) -> Self {
         let id = std::process::id();
         let frame_path = PathBuf::from(format!("/dev/shm/nextlayer-page-{id}.frame"));
         let socket_path = PathBuf::from(format!("/dev/shm/nextlayer-page-{id}.sock"));
@@ -77,23 +99,45 @@ impl WebView {
             last_stamp: None,
             url: url.to_owned(),
             failure: None,
+            embedded: false,
         };
         let helper = helper_path();
         let Some(helper) = helper else {
             view.failure = Some("the page helper is not built (nextlayer-webview)".to_owned());
             return view;
         };
-        let spawned = Command::new(&helper)
+        let mut command = Command::new(&helper);
+        command
             .arg("--socket")
             .arg(&socket_path)
             .arg("--frame")
             .arg(&view.frame_path)
-            .arg("--width")
-            .arg(PAGE_WIDTH.to_string())
-            .arg("--height")
-            .arg(PAGE_HEIGHT.to_string())
             .arg("--url")
-            .arg(url)
+            .arg(url);
+        match embed {
+            Some((xid, left, top, width, height)) => {
+                command
+                    .arg("--embed")
+                    .arg(xid.to_string())
+                    .arg("--left")
+                    .arg(left.to_string())
+                    .arg("--top")
+                    .arg(top.to_string())
+                    .arg("--width")
+                    .arg(width.to_string())
+                    .arg("--height")
+                    .arg(height.to_string());
+                view.embedded = true;
+            }
+            None => {
+                command
+                    .arg("--width")
+                    .arg(PAGE_WIDTH.to_string())
+                    .arg("--height")
+                    .arg(PAGE_HEIGHT.to_string());
+            }
+        }
+        let spawned = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -117,6 +161,12 @@ impl WebView {
             view.failure = Some("the page helper never opened its socket".to_owned());
         }
         view
+    }
+
+    /// Where the embedded page sits in this window, in window pixels: the panel moved or the
+    /// window was resized.
+    pub fn place(&mut self, left: i32, top: i32, width: u32, height: u32) {
+        self.send(&format!("place {left} {top} {width} {height}"));
     }
 
     /// One command down the socket. A dead helper stays dead: the screen keeps the last frame.
@@ -192,6 +242,21 @@ impl WebView {
         self.page = Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])));
         self.last_stamp = Some(stamp);
         true
+    }
+}
+
+/// The X11 window this application draws into, if it has one.
+///
+/// A native Wayland client has no X window and cannot host another client's surface (D153), so
+/// this is `None` there and the page falls back to frames over a socket.
+pub fn x11_window(window: &gpui::Window) -> Option<u32> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // gpui's own `window_handle` answers a gpui id, so the trait method is called by name.
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Xcb(xcb) => Some(xcb.window.get()),
+        RawWindowHandle::Xlib(xlib) => Some(xlib.window as u32),
+        _ => None,
     }
 }
 

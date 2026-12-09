@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The printer's page, rendered offscreen for the Device screen (D152).
+//! The printer's page for the Device screen (D152, D153).
 //!
-//! Qt puts a QtWebEngine view inside its Device tab. This application draws with GPUI over wgpu,
-//! which has no web-view element and no foreign-surface path, so the page is rendered by this
-//! helper - a GTK/WebKitGTK offscreen window - and handed over as pixels: the app draws each frame
-//! as an image and sends clicks, wheel and text back as commands.
+//! Two ways to put a web page inside a window that is not GTK:
 //!
-//! It is a separate process on purpose: WebKitGTK wants a GTK main loop, and neither that nor a
-//! display backend belongs inside a wgpu application that has to keep drawing at 60 fps.
+//! - **embedded** (--embed WINDOW --left X --top Y): on X11 the GTK window holding the WebView
+//!   is reparented into the application's own window. WebKit then paints straight onto those
+//!   pixels and takes pointer and key input from the X server like any other widget: no frames
+//!   to copy, no input to synthesise. This is the mode the application uses when it runs on the
+//!   X11 backend, and it is the same arrangement a QtWebEngine view has inside the Qt
+//!   application.
+//! - **offscreen** (--frame PATH): a GTK offscreen window, snapshotted to a frame file, with
+//!   pointer, wheel and key input sent back over a socket. This is the fallback for a Wayland
+//!   client, which cannot host another client's surface - nothing on Wayland can, and that is a
+//!   property of the protocol rather than of this program.
 //!
-//! Protocol, line based over a Unix socket the helper listens on: navigate URL, resize W H,
-//! click X Y, move X Y, scroll DY, type TEXT, key NAME, quit.
-//!
-//! Frames: an uncompressed BGRA frame is written to --frame PATH whenever the page paints
-//! something new, by writing PATH.tmp and renaming it, so a reader never sees half a frame. The
-//! first 16 bytes are width, height and byte count, little endian.
+//! Frames, in offscreen mode: uncompressed BGRA written to PATH.tmp and renamed, so a reader
+//! never sees half a frame; the first 16 bytes are width, height and byte count, little endian.
 
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
@@ -24,9 +25,11 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use webkit2gtk::WebViewExt;
+use x11rb::connection::Connection as _;
+use x11rb::protocol::xproto::ConnectionExt as _;
 
-/// How often a frame is taken. WebKit paints when it wants to; polling at this rate keeps a
-/// scrolling page usable without burning a core (10 fps measured on this machine).
+/// How often a frame is taken in offscreen mode. WebKit paints when it wants to; polling at this
+/// rate keeps a scrolling page usable without burning a core (10 fps measured on this machine).
 const FRAME_INTERVAL_MS: u64 = 40;
 
 struct Args {
@@ -35,15 +38,22 @@ struct Args {
     width: i32,
     height: i32,
     url: String,
+    /// The application's own X11 window, and where in it the page belongs.
+    embed: Option<u32>,
+    left: i32,
+    top: i32,
 }
 
 fn parse_args() -> Args {
     let mut parsed = Args {
         socket: String::new(),
         frame: String::new(),
-        width: 900,
-        height: 1000,
+        width: 1024,
+        height: 640,
         url: String::from("about:blank"),
+        embed: None,
+        left: 0,
+        top: 0,
     };
     let mut rest = std::env::args().skip(1);
     while let Some(flag) = rest.next() {
@@ -51,45 +61,177 @@ fn parse_args() -> Args {
         match flag.as_str() {
             "--socket" => parsed.socket = value,
             "--frame" => parsed.frame = value,
-            "--width" => parsed.width = value.parse().unwrap_or(900),
-            "--height" => parsed.height = value.parse().unwrap_or(1000),
+            "--width" => parsed.width = value.parse().unwrap_or(1024),
+            "--height" => parsed.height = value.parse().unwrap_or(640),
             "--url" => parsed.url = value,
+            "--embed" => parsed.embed = value.parse().ok(),
+            "--left" => parsed.left = value.parse().unwrap_or(0),
+            "--top" => parsed.top = value.parse().unwrap_or(0),
             _ => {}
         }
     }
     parsed
 }
 
-/// One piece of JavaScript that clicks whatever sits at a point.
-fn click_script(x: f64, y: f64) -> String {
-    format!(
-        "(function(){{const e=document.elementFromPoint({x},{y});if(!e)return 0;         e.dispatchEvent(new MouseEvent('mousedown',{{bubbles:true,clientX:{x},clientY:{y}}}));         e.dispatchEvent(new MouseEvent('mouseup',{{bubbles:true,clientX:{x},clientY:{y}}}));         e.click();return 1;}})()"
-    )
+/// A millisecond clock for events, monotonic, as GDK fills it in: two events with the same stamp
+/// are one gesture to WebKit, so a press and its release have to differ in time.
+fn event_time() -> u32 {
+    (gtk::glib::monotonic_time() / 1000) as u32
 }
 
-fn move_script(x: f64, y: f64) -> String {
-    format!(
-        "(function(){{const e=document.elementFromPoint({x},{y});if(e)         e.dispatchEvent(new MouseEvent('mousemove',{{bubbles:true,clientX:{x},clientY:{y}}}));}})()"
-    )
+/// The device the seat owns: an event without one is an event WebKit cannot attribute to a
+/// mouse, and it ignores it (measured: a press and release with no device changed a button's
+/// hover shade and nothing else).
+fn seat_pointer() -> Option<gtk::gdk::Device> {
+    gtk::gdk::Display::default()?.default_seat()?.pointer()
 }
 
-fn type_script(text: &str) -> String {
-    let quoted = serde_json::to_string(text).unwrap_or_else(|_| String::from("\"\""));
-    format!(
-        "(function(){{const a=document.activeElement;if(!a)return 0;         if('value' in a){{a.value += {quoted};}}         a.dispatchEvent(new InputEvent('input',{{bubbles:true,data:{quoted}}}));return 1;}})()"
-    )
+/// Hands one event to GTK's dispatcher.
+///
+/// `gtk_main_do_event`, not `gtk_widget_event`: the former goes through GTK's own machinery -
+/// grabs, the toplevel's key routing, the focused widget - which is the path WebKit's own test
+/// harness and its WebDriver use. `gtk_widget_event` delivers to one widget directly and skips
+/// all of that, so a press arrives but the click that needs a grab does not.
+fn deliver(event: *mut gtk::gdk::ffi::GdkEvent) {
+    unsafe { gtk::ffi::gtk_main_do_event(event) }
 }
 
-fn backspace_script() -> String {
-    String::from(
-        "(function(){const a=document.activeElement;if(!a||!('value' in a))return 0;         a.value=a.value.slice(0,-1);         a.dispatchEvent(new InputEvent('input',{bubbles:true}));return 1;})()",
-    )
+/// A pointer move, which WebKit hit-tests a press against: a press with no position behind it
+/// lands nowhere.
+fn motion(widget: &webkit2gtk::WebView, x: f64, y: f64) {
+    let Some(gdk_window) = widget.window() else {
+        return;
+    };
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe {
+        let mut event: gtk::gdk::ffi::GdkEventMotion = std::mem::zeroed();
+        event.type_ = gtk::gdk::ffi::GDK_MOTION_NOTIFY;
+        event.window = gdk_window.to_glib_none().0;
+        event.send_event = 1;
+        event.time = event_time();
+        event.x = x;
+        event.y = y;
+        event.x_root = x;
+        event.y_root = y;
+        if let Some(device) = seat_pointer() {
+            event.device = device.to_glib_none().0;
+        }
+        deliver(&mut event as *mut _ as *mut gtk::gdk::ffi::GdkEvent);
+    }
 }
 
-fn key_script(key: &str) -> String {
-    format!(
-        "(function(){{const a=document.activeElement;if(a)         a.dispatchEvent(new KeyboardEvent('keydown',{{key:{:?},bubbles:true}}));}})()",
-        key
+/// A pointer button, delivered the way GTK delivers one.
+///
+/// A MouseEvent dispatched from page script is untrusted, and a button whose handler turns the
+/// page green proves it: from script the page stayed grey (measured). A real GdkEventButton, sent
+/// through GTK's dispatcher, reaches WebKit's input vfunc and the DOM event is trusted.
+fn pointer(widget: &webkit2gtk::WebView, x: f64, y: f64, press: bool) {
+    let Some(gdk_window) = widget.window() else {
+        return;
+    };
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe {
+        let mut event: gtk::gdk::ffi::GdkEventButton = std::mem::zeroed();
+        event.type_ = if press {
+            gtk::gdk::ffi::GDK_BUTTON_PRESS
+        } else {
+            gtk::gdk::ffi::GDK_BUTTON_RELEASE
+        };
+        event.window = gdk_window.to_glib_none().0;
+        event.send_event = 1;
+        event.time = event_time();
+        event.x = x;
+        event.y = y;
+        event.x_root = x;
+        event.y_root = y;
+        event.button = 1;
+        event.state = if press {
+            0
+        } else {
+            gtk::gdk::ffi::GDK_BUTTON1_MASK
+        };
+        if let Some(device) = seat_pointer() {
+            event.device = device.to_glib_none().0;
+        }
+        deliver(&mut event as *mut _ as *mut gtk::gdk::ffi::GdkEvent);
+    }
+}
+
+/// A wheel notch, as GTK would deliver it: WebKit scrolls the element under the pointer, which is
+/// what a page with its own scroll containers needs.
+fn wheel(widget: &webkit2gtk::WebView, x: f64, y: f64, down: bool) {
+    let Some(gdk_window) = widget.window() else {
+        return;
+    };
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe {
+        let mut event: gtk::gdk::ffi::GdkEventScroll = std::mem::zeroed();
+        event.type_ = gtk::gdk::ffi::GDK_SCROLL;
+        event.window = gdk_window.to_glib_none().0;
+        event.send_event = 1;
+        event.time = event_time();
+        event.x = x;
+        event.y = y;
+        event.x_root = x;
+        event.y_root = y;
+        event.direction = if down {
+            gtk::gdk::ffi::GDK_SCROLL_DOWN
+        } else {
+            gtk::gdk::ffi::GDK_SCROLL_UP
+        };
+        deliver(&mut event as *mut _ as *mut gtk::gdk::ffi::GdkEvent);
+    }
+}
+
+/// A key press and its release, for one key symbol.
+fn key_event(widget: &webkit2gtk::WebView, key: gtk::gdk::keys::Key, press: bool) {
+    let Some(gdk_window) = widget.window() else {
+        return;
+    };
+    use gtk::glib::translate::ToGlibPtr;
+    unsafe {
+        let mut event: gtk::gdk::ffi::GdkEventKey = std::mem::zeroed();
+        event.type_ = if press {
+            gtk::gdk::ffi::GDK_KEY_PRESS
+        } else {
+            gtk::gdk::ffi::GDK_KEY_RELEASE
+        };
+        event.window = gdk_window.to_glib_none().0;
+        event.send_event = 1;
+        event.time = event_time();
+        event.keyval = *key;
+        deliver(&mut event as *mut _ as *mut gtk::gdk::ffi::GdkEvent);
+    }
+}
+
+/// A key by the name the application uses for it: one character, or a named key.
+fn named_key(name: &str) -> Option<gtk::gdk::keys::Key> {
+    let named = [
+        ("Backspace", "BackSpace"),
+        ("Enter", "Return"),
+        ("Escape", "Escape"),
+        ("Tab", "Tab"),
+        ("ArrowUp", "Up"),
+        ("ArrowDown", "Down"),
+        ("ArrowLeft", "Left"),
+        ("ArrowRight", "Right"),
+    ];
+    if let Some((_, keyval)) = named.iter().find(|(label, _)| *label == name) {
+        return Some(gtk::gdk::keys::Key::from_name(keyval));
+    }
+    let mut characters = name.chars();
+    let character = characters.next()?;
+    if characters.next().is_some() {
+        return None;
+    }
+    Some(gtk::gdk::keys::Key::from_unicode(character))
+}
+
+/// The middle of the page: where a wheel notch goes when the caller names no point.
+fn page_centre(widget: &webkit2gtk::WebView) -> (f64, f64) {
+    (
+        f64::from(widget.allocated_width()) / 2.0,
+        f64::from(widget.allocated_height()) / 2.0,
     )
 }
 
@@ -100,12 +242,27 @@ fn main() {
         std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
     }
-    let args = parse_args();
-    if args.socket.is_empty() || args.frame.is_empty() {
-        eprintln!(
-            "usage: nextlayer-webview --socket PATH --frame PATH [--width W] [--height H] [--url URL]"
+    // Leave when the application leaves, however it leaves: a page left running is a WebKit
+    // process tree with a printer's dashboard in it, and nothing on screen to explain it.
+    unsafe {
+        libc::prctl(
+            libc::PR_SET_PDEATHSIG,
+            libc::SIGTERM as libc::c_ulong,
+            0,
+            0,
+            0,
         );
+    }
+    let args = parse_args();
+    if args.socket.is_empty() {
+        eprintln!("usage: nextlayer-webview --socket PATH --url URL [--embed WINDOW]");
+        eprintln!("       nextlayer-webview --socket PATH --frame PATH [--width W] [--height H]");
         std::process::exit(2);
+    }
+    // Embedding is X11 by definition, so this process must be an X11 client even when the
+    // session it was started in is Wayland (XWayland serves it).
+    if args.embed.is_some() {
+        unsafe { std::env::set_var("GDK_BACKEND", "x11") };
     }
     if gtk::init().is_err() {
         eprintln!("nextlayer-webview: no display backend for GTK");
@@ -113,20 +270,121 @@ fn main() {
     }
 
     let web = webkit2gtk::WebView::new();
-    let window = gtk::OffscreenWindow::new();
-    window.add(&web);
-    window.set_default_size(args.width, args.height);
-    window.show_all();
-    web.set_size_request(args.width, args.height);
-    web.load_uri(&args.url);
+    let window: gtk::Window = match args.embed {
+        Some(embed) => {
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.set_decorated(false);
+            window.set_default_size(args.width, args.height);
+            window.add(&web);
+            // Realized but never mapped as a toplevel: a window that has been shown once comes
+            // back as its own window when it is reparented (measured: it landed beside the
+            // application instead of inside it).
+            window.realize();
+            // Override-redirect before it is mapped: a managed toplevel is adopted by the X
+            // window manager and comes back as its own window, beside the application rather
+            // than inside it (measured: Hyprland listed the page as a second window).
+            if let Some(gdk_window) = window.window() {
+                gdk_window.set_override_redirect(true);
+                // Opaque: a child window with no opaque region is composited as translucent
+                // (measured: the application's own panel showed through the page).
+                let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(
+                    0,
+                    0,
+                    gdk_window.width(),
+                    gdk_window.height(),
+                ));
+                gdk_window.set_opaque_region(Some(&region));
+            }
+            pump();
+            embed_in(&window, embed, &args);
+            window.show_all();
+            window
+        }
+        None => {
+            let window = gtk::OffscreenWindow::new();
+            window.add(&web);
+            window.set_default_size(args.width, args.height);
+            window.show_all();
+            web.set_size_request(args.width, args.height);
+            window.upcast::<gtk::Window>()
+        }
+    };
 
-    // Frames: taken on a timer, written only when the pixels differ from the last frame.
+    write_url(&web, &args);
+    if args.embed.is_none() {
+        write_frames(&web, &args);
+    }
+    web.load_uri(&args.url);
+    serve_commands(&web, &window, &args);
+    gtk::main();
+}
+/// Every event GTK has queued, now. An offscreen or reparented window takes a resize only on a
+/// loop pass (measured: without this, a resize leaves the page at the size it first loaded at).
+fn pump() {
+    while gtk::events_pending() {
+        gtk::main_iteration_do(false);
+    }
+}
+
+/// Reparents the GTK window into the application's window, at the place the screen draws it.
+fn embed_in(window: &gtk::Window, embed: u32, args: &Args) {
+    let Some(child) = x11_window_id(window.upcast_ref::<gtk::Widget>()) else {
+        eprintln!("nextlayer-webview: the window has no X11 counterpart");
+        return;
+    };
+    let Ok((connection, _screen)) = x11rb::connect(None) else {
+        eprintln!("nextlayer-webview: cannot reach the X server to embed the page");
+        return;
+    };
+    let place = x11rb::protocol::xproto::ConfigureWindowAux::new()
+        .width(args.width as u32)
+        .height(args.height as u32);
+    let _ = connection.reparent_window(child, embed, args.left as i16, args.top as i16);
+    let _ = connection.configure_window(child, &place);
+    let _ = connection.map_window(child);
+    let _ = connection.flush();
+}
+
+unsafe extern "C" {
+    /// GDK's X11 half, compiled into the libgdk-3 this process already links: the window id is
+    /// the one number the reparenting needs, and the binding crate does not export it.
+    fn gdk_x11_window_get_xid(window: *mut gtk::gdk::ffi::GdkWindow) -> u32;
+}
+
+/// The X window id of a GTK widget's window.
+fn x11_window_id(window: &gtk::Widget) -> Option<u32> {
+    use gtk::glib::translate::ToGlibPtr;
+    let gdk_window = window.window()?;
+    Some(unsafe { gdk_x11_window_get_xid(gdk_window.to_glib_none().0) })
+}
+
+/// Where the view is, for the application and for anyone driving it: a click that navigates is
+/// proved by this file changing, not by a photograph that may not have repainted.
+fn write_url(web: &webkit2gtk::WebView, args: &Args) {
+    if args.frame.is_empty() {
+        return;
+    }
+    let web = web.clone();
+    let path = Rc::new(format!("{}.url", args.frame));
+    let last: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+    gtk::glib::timeout_add_local(Duration::from_millis(500), move || {
+        let uri = web.uri().unwrap_or_default().to_string();
+        if *last.borrow() != uri {
+            *last.borrow_mut() = uri.clone();
+            let _ = std::fs::write(path.as_str(), uri);
+        }
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
+/// Frames: taken on a timer in offscreen mode, written only when the pixels differ.
+fn write_frames(web: &webkit2gtk::WebView, args: &Args) {
+    let web = web.clone();
+    let path = Rc::new(args.frame.clone());
     let last: Rc<RefCell<Option<Vec<u8>>>> = Rc::new(RefCell::new(None));
-    let web_for_frames = web.clone();
-    let frame_path = Rc::new(args.frame.clone());
     gtk::glib::timeout_add_local(Duration::from_millis(FRAME_INTERVAL_MS), move || {
-        let web = web_for_frames.clone();
-        let path = frame_path.clone();
+        let web = web.clone();
+        let path = path.clone();
         let last = last.clone();
         web.snapshot(
             webkit2gtk::SnapshotRegion::Visible,
@@ -143,8 +401,7 @@ fn main() {
                 let Ok(data) = image.data() else { return };
                 let mut frame = Vec::with_capacity(width * height * 4);
                 for y in 0..height {
-                    let row = &data[y * stride..][..width * 4];
-                    frame.extend_from_slice(row);
+                    frame.extend_from_slice(&data[y * stride..][..width * 4]);
                 }
                 {
                     let mut last = last.borrow_mut();
@@ -167,8 +424,10 @@ fn main() {
         );
         gtk::glib::ControlFlow::Continue
     });
+}
 
-    // Commands: one thread reads the socket and posts each line to the GTK loop.
+/// The command loop: one thread reads the socket, the GTK loop runs what it read.
+fn serve_commands(web: &webkit2gtk::WebView, window: &gtk::Window, args: &Args) {
     let socket_path = args.socket.clone();
     let _ = std::fs::remove_file(&socket_path);
     let listener = match UnixListener::bind(&socket_path) {
@@ -190,81 +449,150 @@ fn main() {
         }
     });
 
-    let web_for_commands = web.clone();
-    let window_for_commands = window.clone();
-    let frame_for_quit = args.frame.clone();
+    let web = web.clone();
+    let window = window.clone();
+    let frame = args.frame.clone();
+    let embedded = args.embed.is_some();
     gtk::glib::timeout_add_local(Duration::from_millis(16), move || {
         while let Ok(line) = receiver.try_recv() {
             let mut parts = line.splitn(2, ' ');
             let command = parts.next().unwrap_or_default();
             let argument = parts.next().unwrap_or_default().trim();
-            let script = match command {
-                "navigate" => {
-                    web_for_commands.load_uri(argument);
-                    continue;
+            match command {
+                "navigate" => web.load_uri(argument),
+                "place" => {
+                    // place LEFT TOP WIDTH HEIGHT: where in the application's window the page
+                    // belongs. Sent whenever the panel moves or the window is resized.
+                    let numbers: Vec<i32> = argument
+                        .split_whitespace()
+                        .filter_map(|number| number.parse().ok())
+                        .collect();
+                    if let [left, top, width, height] = numbers.as_slice() {
+                        place_embedded(
+                            window.upcast_ref::<gtk::Widget>(),
+                            *left,
+                            *top,
+                            *width,
+                            *height,
+                        );
+                    }
                 }
                 "resize" => {
-                    let mut numbers = argument.split_whitespace();
-                    if let (Some(w), Some(h)) = (numbers.next(), numbers.next())
-                        && let (Ok(w), Ok(h)) = (w.parse::<i32>(), h.parse::<i32>())
-                    {
-                        // resize(), not set_default_size(): an offscreen window that is never
-                        // shown again keeps its old allocation otherwise, and the page stays at
-                        // the size it first loaded at (measured: a resize that changed nothing).
-                        window_for_commands.resize(w, h);
-                        web_for_commands.set_size_request(w, h);
-                        while gtk::events_pending() {
-                            gtk::main_iteration_do(false);
+                    let numbers: Vec<i32> = argument
+                        .split_whitespace()
+                        .filter_map(|number| number.parse().ok())
+                        .collect();
+                    if let [width, height] = numbers.as_slice() {
+                        if embedded {
+                            // A reparented window is sized by the X server, not by GTK.
+                            size_embedded(window.upcast_ref::<gtk::Widget>(), *width, *height);
+                        } else {
+                            window.resize(*width, *height);
+                            web.set_size_request(*width, *height);
+                            window.queue_resize();
+                            pump();
                         }
                     }
-                    continue;
                 }
-                "click" => {
-                    let mut numbers = argument.split_whitespace();
-                    match (numbers.next(), numbers.next()) {
-                        (Some(x), Some(y)) => match (x.parse::<f64>(), y.parse::<f64>()) {
-                            (Ok(x), Ok(y)) => click_script(x, y),
-                            _ => continue,
-                        },
-                        _ => continue,
+                "type" => {
+                    for character in argument.chars() {
+                        let key = gtk::gdk::keys::Key::from_unicode(character);
+                        if key == gtk::gdk::keys::Key::from_name("VoidSymbol") {
+                            continue;
+                        }
+                        key_event(&web, key, true);
+                        key_event(&web, key, false);
                     }
                 }
-                "move" => {
-                    let mut numbers = argument.split_whitespace();
-                    match (numbers.next(), numbers.next()) {
-                        (Some(x), Some(y)) => match (x.parse::<f64>(), y.parse::<f64>()) {
-                            (Ok(x), Ok(y)) => move_script(x, y),
-                            _ => continue,
-                        },
-                        _ => continue,
+                "key" => {
+                    if let Some(key) = named_key(argument) {
+                        key_event(&web, key, true);
+                        key_event(&web, key, false);
+                    }
+                }
+                "click" => {
+                    let numbers: Vec<f64> = argument
+                        .split_whitespace()
+                        .filter_map(|number| number.parse().ok())
+                        .collect();
+                    if let [x, y] = numbers.as_slice() {
+                        web.grab_focus();
+                        motion(&web, *x, *y);
+                        pointer(&web, *x, *y, true);
+                        // The release is a separate pass: WebKit decides a click happened
+                        // between the two, and two events inside one callback are one gesture
+                        // with no click in it.
+                        let web = web.clone();
+                        let (x, y) = (*x, *y);
+                        gtk::glib::timeout_add_local_once(Duration::from_millis(30), move || {
+                            pointer(&web, x, y, false)
+                        });
                     }
                 }
                 "scroll" => {
                     let Ok(delta) = argument.parse::<f64>() else {
                         continue;
                     };
-                    format!(
-                        "window.scrollBy(0, {delta}); document.documentElement.scrollTop += {delta};"
-                    )
+                    let (x, y) = page_centre(&web);
+                    let notches = (delta / 40.0).round().clamp(-10.0, 10.0);
+                    for _ in 0..notches.abs() as usize {
+                        wheel(&web, x, y, notches > 0.0);
+                    }
                 }
-                "type" => type_script(argument),
-                "key" => match argument {
-                    "Backspace" => backspace_script(),
-                    "Enter" | "Escape" | "Tab" | "ArrowUp" | "ArrowDown" | "ArrowLeft"
-                    | "ArrowRight" => key_script(argument),
-                    _ => continue,
-                },
                 "quit" => {
-                    let _ = std::fs::remove_file(&frame_for_quit);
+                    if !frame.is_empty() {
+                        let _ = std::fs::remove_file(&frame);
+                    }
                     gtk::main_quit();
                     return gtk::glib::ControlFlow::Break;
                 }
-                _ => continue,
-            };
-            web_for_commands.run_javascript(&script, None::<&gtk::gio::Cancellable>, |_| {});
+                _ => {}
+            }
         }
         gtk::glib::ControlFlow::Continue
     });
+}
 
-    gtk::main();
+/// Sizes the reparented page, keeping its corner.
+fn size_embedded(window: &gtk::Widget, width: i32, height: i32) {
+    let Some(child) = x11_window_id(window) else {
+        return;
+    };
+    let Ok((connection, _screen)) = x11rb::connect(None) else {
+        return;
+    };
+    let size = x11rb::protocol::xproto::ConfigureWindowAux::new()
+        .width(width.max(1) as u32)
+        .height(height.max(1) as u32);
+    let _ = connection.configure_window(child, &size);
+    let _ = connection.flush();
+}
+
+/// Places the reparented page: the panel moved, or changed size.
+fn place_embedded(window: &gtk::Widget, left: i32, top: i32, width: i32, height: i32) {
+    let Some(child) = x11_window_id(window) else {
+        return;
+    };
+    let Ok((connection, _screen)) = x11rb::connect(None) else {
+        return;
+    };
+    let place = x11rb::protocol::xproto::ConfigureWindowAux::new()
+        .x(left)
+        .y(top)
+        .width(width.max(1) as u32)
+        .height(height.max(1) as u32);
+    let _ = connection.configure_window(child, &place);
+    let _ = connection.flush();
+    // The opaque region is the size the window had when it was created; a page that grows
+    // without it is composited as translucent where the new area is (measured: the panel
+    // underneath showed through the page).
+    if let Some(gdk_window) = window.window() {
+        let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(
+            0,
+            0,
+            width.max(1),
+            height.max(1),
+        ));
+        gdk_window.set_opaque_region(Some(&region));
+    }
 }

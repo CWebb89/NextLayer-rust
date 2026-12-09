@@ -56,6 +56,10 @@ fn main() {
         println!("  --save-project FILE  write the plate as a project when the slice finishes");
         return;
     }
+    // Which display server the window asks for. Wayland is the default; X11 is here because a
+    // native Wayland client cannot host another client's surface, and the printer's page is a
+    // WebKit window that has to live inside ours (see the Device screen).
+    let x11_backend = arguments.iter().any(|argument| argument == "--x11");
     let slice_on_start = arguments.iter().any(|argument| argument == "--slice");
     let settings_on_start = arguments.iter().any(|argument| argument == "--settings");
     // `--flag VALUE` pairs, then whatever is left is the file to open.
@@ -108,7 +112,12 @@ fn main() {
         .map(|(_, argument)| argument.clone())
         .next();
 
-    gpui_platform::application()
+    let platform = if x11_backend {
+        gpui_platform::linux(gpui::WindowingModes::X11)
+    } else {
+        gpui_platform::application()
+    };
+    platform
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
             // The look is a global so every panel reads the same tokens without a chain

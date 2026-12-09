@@ -13,6 +13,7 @@ description = "The printer's page for the Device screen: WebKitGTK offscreen, fr
 gtk = "0.18"
 webkit2gtk = "2"
 cairo-rs = { version = "0.18", features = ["png"] }
-# The text a page is typed into is embedded in JavaScript, so it is quoted by a real JSON encoder
-# rather than by hand.
-serde_json.workspace = true
+# One call, to be told when the application that asked for this page has gone: a page (a WebKit
+# process tree) must not outlive the window that drew it.
+libc = "0.2"
+x11rb = "0.13"

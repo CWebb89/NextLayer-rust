@@ -5995,3 +5995,50 @@ clean, and `tools/nl-build test` runs **490 tests, 490 passed, 17 skipped**. The
 `docs/STATE.md` (240 layers, 3.69 m, 9.75 g) were read on `e488ff5` and are recorded there as such;
 re-reading them on this pin is a `tools/nl-build bench-slice` run in the cockpit loop, not a number
 to be guessed.
+
+### D153: the page is a child window on X11, and the frame bridge is the Wayland fallback
+
+**The problem this answers.** D152 delivered the printer's page as frames over a socket and faked
+input with script-dispatched DOM events. Mainsail ignored those events, and no amount of tuning
+would have helped: a `MouseEvent` created by page script has `isTrusted === false`, and every
+framework router checks it.
+
+**What Qt and Orca do**, read from the Qt application in `~/dev/NextLayer`: the Device tab is a
+`WebEngineView` in a `Loader` — Chromium composited by Qt's scene graph, with **Qt input events fed
+to Chromium's input pipeline**. Orca does the same thing through wxWidgets' web view. In both cases
+the toolkit owns the web view and hands it events; nothing is dispatched from page script. That is
+the whole trick.
+
+**What Rust has**, checked rather than guessed:
+
+- `wry` is not a candidate: its Linux path is `build_gtk(&container)` — WebKit in a widget of *your
+  GTK window*. Its `build_as_child` is X11 only and takes a raw X window. Neither reaches a wgpu
+  application that owns its own window.
+- `cef` (tauri-apps/cef-rs) **is** the QtWebEngine equivalent: offscreen rendering into textures and
+  `send_mouse_click_event` / `send_key_event` straight into Chromium's input pipeline. The cost is a
+  ~1 GB Chromium distribution, a helper process model, and `CEF_PATH` plumbing on every machine.
+- WebKitGTK's offscreen path has no input API of its own, but GTK does: `gtk_main_do_event` with a
+  real `GdkEvent`, aimed at the view's `GdkWindow`, is the path WebKit's own test harness and its
+  WebDriver use.
+
+**What is now in the tree.**
+
+1. **X11 embedding.** With the X11 backend the application hands its window id
+   (`raw_window_handle` → `XcbWindowHandle`) to the helper, which realizes its GTK window, sets
+   **override-redirect** (a managed toplevel is adopted by the X window manager and comes back as a
+   second window beside the application — measured), reparents it into our window and places it on
+   the Device panel. Measured result: Mainsail drawn inside the window at the panel's rect,
+   `/tmp/emb-opaque.png`. Two defects of the first attempt were measured and fixed: the child was
+   composited **translucent** (no opaque region, so our own panel showed through), and it was placed
+   at its first size only (the region has to follow the placement).
+2. **`gtk_main_do_event` instead of `gtk_widget_event`** for the bridge's input, which is the
+   documented trusted-input path.
+3. **`--x11`** selects the backend; the default stays Wayland, where the frame bridge remains the
+   only option — a Wayland client cannot host another client's surface, and that is a property of
+   the protocol rather than of any particular library.
+
+**Measured, and not yet measured.** Rendering inside the window, at the panel's rectangle, opaque,
+with Mainsail's own navigation and job list: **yes**. A synthesised X11 click (`XTestFake*` through
+libXtst) on Mainsail's sidebar did **not** navigate, so input through the embedded window is **not
+yet proven**; a real pointer has not been tried, and that is the next thing to try before any claim
+is made about the Device tab being usable.

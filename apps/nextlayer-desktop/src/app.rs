@@ -47,14 +47,27 @@ pub fn open_main_window(cx: &mut App, launch: Launch) -> gpui::WindowHandle<Shel
             cx,
         ))));
 
-    cx.open_window(options, |_window, cx| {
-        cx.new(|cx| {
-            Shell::new(cx, model, slice_on_start)
-                .with_settings_open(settings_on_start)
-                .with_control(control)
-                .with_overrides(overrides)
-                .with_auto_saves(save_gcode, save_project)
+    let shell = cx
+        .open_window(options, |_window, cx| {
+            cx.new(|cx| {
+                Shell::new(cx, model, slice_on_start)
+                    .with_settings_open(settings_on_start)
+                    .with_control(control)
+                    .with_overrides(overrides)
+                    .with_auto_saves(save_gcode, save_project)
+            })
         })
-    })
-    .expect("failed to open the main window")
+        .expect("failed to open the main window");
+    // The X11 window id, if this is an X11 window: the printer's page is reparented into it
+    // rather than delivered as frames (D153). Read once, here, while the window is in hand.
+    let x11 = shell
+        .update(cx, |_shell, window, _cx| crate::webview::x11_window(window))
+        .ok()
+        .flatten();
+    eprintln!("nextlayer: x11 window {x11:?}");
+    let _ = shell.update(cx, |shell, _window, cx| {
+        shell.set_window_x11(x11);
+        cx.notify();
+    });
+    shell
 }

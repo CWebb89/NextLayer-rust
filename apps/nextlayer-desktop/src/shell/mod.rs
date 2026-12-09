@@ -212,6 +212,16 @@ pub struct Shell {
     page_focus: gpui::FocusHandle,
     page_focused: bool,
     page_ticking: bool,
+    /// The size the page has been asked for, and how many times. A page that takes a resize
+    /// once is a page that has one; asking again every tick is asking the helper to re-lay-out
+    /// a browser ten times a second.
+    page_resize: Option<(u32, u32, u8)>,
+    /// The rect an embedded page was last placed at, so a drag that does not move it costs no
+    /// commands (D153).
+    page_placed: Option<(i32, i32, u32, u32)>,
+    /// This window's X11 id, when the application runs on the X11 backend. The page is embedded
+    /// into it rather than delivered as frames (D153).
+    window_x11: Option<u32>,
     recents: crate::recents::Recents,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
@@ -253,6 +263,11 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// This window's X11 id, when it has one (D153).
+    pub fn set_window_x11(&mut self, id: Option<u32>) {
+        self.window_x11 = id;
+    }
+
     pub fn new(cx: &mut Context<Self>, model: Option<PathBuf>, slice_on_start: bool) -> Self {
         Self::with_library(None, cx, model, slice_on_start)
     }
@@ -436,6 +451,9 @@ impl Shell {
             page_focus: cx.focus_handle(),
             page_focused: false,
             page_ticking: false,
+            page_resize: None,
+            page_placed: None,
+            window_x11: None,
             recents,
             layer_track: Default::default(),
             layer_drag: None,
@@ -1397,6 +1415,19 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/dev/shm/render.txt")
+        {
+            use std::io::Write as _;
+            let _ = writeln!(
+                file,
+                "render page={:?} frame={:?}",
+                self.page.is_some(),
+                self.page_frame.is_some()
+            );
+        }
         self.apply_pending(cx);
         self.start_control(cx);
         // Qt's `CloseGuard` event filter (`src/main.cpp`): the platform asks before the window

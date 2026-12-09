@@ -513,6 +513,7 @@ impl Shell {
                 screen.child(
                     div()
                         .id("device-page-image")
+                        .relative()
                         .flex_1()
                         .min_h(px(0.0))
                         .w_full()
@@ -575,9 +576,20 @@ impl Shell {
                 )
             })
             .when(page_frame.is_none(), |screen| {
+                let report = self.page_bounds.clone();
                 screen.child(
                     div()
                         .id("device-panel")
+                        .child(
+                            // The panel's rectangle, measured: an embedded page is a child
+                            // window placed over it, and a frame is scaled into it (D152, D153).
+                            gpui::canvas(
+                                move |bounds, _window, _cx| report.set(Some(bounds)),
+                                |_bounds, _prepared, _window, _cx| {},
+                            )
+                            .absolute()
+                            .size_full(),
+                        )
                         .flex_1()
                         .min_h(px(0.0))
                         .w_full()
@@ -777,7 +789,24 @@ impl Shell {
             return;
         }
         let url = config.page_url();
-        let mut page = crate::webview::WebView::open(&url);
+        let mut page = match self.window_x11 {
+            // X11: the page goes inside this window, painted by WebKit and driven by the X
+            // server, so there is no frame to copy (D153).
+            Some(xid) => {
+                let (left, top, width, height) = match self.page_bounds.get() {
+                    Some(bounds) => (
+                        f32::from(bounds.origin.x).round() as i32,
+                        f32::from(bounds.origin.y).round() as i32,
+                        f32::from(bounds.size.width).round().max(1.0) as u32,
+                        f32::from(bounds.size.height).round().max(1.0) as u32,
+                    ),
+                    None => (0, 0, 1024, 640),
+                };
+                self.page_placed = Some((left, top, width, height));
+                crate::webview::WebView::open_embedded(xid, left, top, width, height, &url)
+            }
+            None => crate::webview::WebView::open(&url),
+        };
         // The first frame arrives a moment later; the screen shows the native panel until then,
         // which is honest (a blank rectangle would look broken).
         if let Some(failure) = &page.failure {
@@ -810,14 +839,44 @@ impl Shell {
                         };
                         // The page is laid out at the size it is drawn at, or its text is
                         // stretched: the bounds come from the canvas the frame is painted in.
-                        if let Some(bounds) = shell.page_bounds.get() {
+                        if page.embedded {
+                            // The page is a child window: keep it exactly over the panel.
+                            if let Some(bounds) = shell.page_bounds.get() {
+                                let rect = (
+                                    f32::from(bounds.origin.x).round() as i32,
+                                    f32::from(bounds.origin.y).round() as i32,
+                                    f32::from(bounds.size.width).round().max(1.0) as u32,
+                                    f32::from(bounds.size.height).round().max(1.0) as u32,
+                                );
+                                if shell.page_placed != Some(rect) {
+                                    page.place(rect.0, rect.1, rect.2, rect.3);
+                                    shell.page_placed = Some(rect);
+                                }
+                            }
+                        } else if let Some(bounds) = shell.page_bounds.get() {
                             let width = f32::from(bounds.size.width).round().max(1.0) as u32;
                             let height = f32::from(bounds.size.height).round().max(1.0) as u32;
-                            if (page.size.0.abs_diff(width) > 8 || page.size.1.abs_diff(height) > 8)
-                                && width > 100
-                                && height > 100
-                            {
-                                page.send(&format!("resize {width} {height}"));
+                            let wants =
+                                page.size.0.abs_diff(width) > 8 || page.size.1.abs_diff(height) > 8;
+                            if wants && width > 100 && height > 100 {
+                                // Ask once, then a few times a second apart: the helper applies
+                                // the size on the loop pass its command handler pumps, and a
+                                // helper still laying the page out drops the first one.
+                                let (asked, tries) = match shell.page_resize {
+                                    Some((w, h, tries)) if (w, h) == (width, height) => {
+                                        (Some((w, h)), tries)
+                                    }
+                                    _ => (None, 0),
+                                };
+                                if asked.is_none() {
+                                    shell.page_resize = Some((width, height, 0));
+                                    page.send(&format!("resize {width} {height}"));
+                                } else if tries < 6 {
+                                    shell.page_resize = Some((width, height, tries + 1));
+                                    page.send(&format!("resize {width} {height}"));
+                                }
+                            } else {
+                                shell.page_resize = None;
                             }
                         }
                         if page.poll() {
