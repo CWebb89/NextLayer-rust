@@ -169,6 +169,10 @@ b. **The Device screen — landed 2026-12-09.** `shell/device.rs` and the header
    `cmd device`, `device connect HOST`, `device state`, `device close` drive it. The Qt
    application's own Device frame was **not** produced this session — the comparison is against
    `DeviceView.qml`'s anatomy, control for control, and the two captures above. Next: (c).
+   **Amended by D151**: the panel scrolls its whole file list, a screen change closes every popup
+   (an open Export menu was taking the presses meant for `Reload`), and `Printer's page` opens the
+   printer's own front end — full Mainsail — in a Chromium app window of its own, because
+   `gpui-ce` has no web-view element to put it inside this one.
 c. **`Send to printer…` — landed 2026-12-09.** Two rows where Qt has a dialog: `Send to
    printer…` and `Send and print` (the address is already stored, so the dialog had nothing to
    ask). Multipart `POST /server/files/upload`, `print=true|false`, API key honoured, progress in

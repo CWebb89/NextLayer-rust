@@ -160,9 +160,9 @@ STATE:36 | Run it, gate it, look at it
 STATE:61 | What works, and what proves it
 STATE:91 | What is broken, or differs and is not yet closed
 STATE:129 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:188 | Then, in order (biggest visible difference per hour)
-STATE:202 | Rules for the next session
-STATE:213 | Where the history went
+STATE:192 | Then, in order (biggest visible difference per hour)
+STATE:206 | Rules for the next session
+STATE:217 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
