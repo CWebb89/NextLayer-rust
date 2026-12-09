@@ -39,3 +39,41 @@ Steps, in order:
 Sizes, measured on this machine: orca-slicer-bin installs 623.66 MiB; our release
 binary is 48.4 MB; CEF adds a 200-300 MB build download and a 150-250 MB shipped
 library, which a package would carry the way Orca carries wxWidgets.
+
+## API facts found in cef-158.1.0+158.0.7 (do not re-derive)
+
+Signatures read out of the crate's own bindings:
+
+- `cef::execute_process(Option<&MainArgs>, Option<&mut App>, *mut u8) -> i32`
+  — `-1` (or < 0) means "not a subprocess, continue"; `>= 0` is the helper's exit code.
+- `cef::args::Args::new()` then `.as_main_args()`; `MainArgs` itself is private.
+- `cef::initialize(Some(&MainArgs), Some(&mut Settings), Option<&mut App>, *mut u8) -> i32`,
+  `0` = refused. Settings fields used: `no_sandbox`, `windowless_rendering_enabled`,
+  `browser_subprocess_path`, `resources_dir_path`, `locales_dir_path`, `root_cache_path`
+  (all required on Linux; missing resources fails silently).
+- `cef::browser_host_create_browser_sync(Option<&WindowInfo>, Option<&mut Client>,
+  Option<&CefString /*url*/>, Option<&BrowserSettings>, Option<&mut DictionaryValue>,
+  Option<&mut RequestContext>) -> Browser`.
+- `WindowInfo::default().set_as_windowless(parent_handle)` sets
+  `windowless_rendering_enabled = 1` and `runtime_style = ALLOY`; `bounds: Rect { x, y, width,
+  height }` carries the view size.
+- `cef::wrap_render_handler! { struct R { <fields> } impl RenderHandler { ... } }` — the macro
+  takes only `struct Name { fields } impl Trait { fns }`, fields become constructor arguments,
+  and the generated `R::new(field, ...)` returns a `cef::RenderHandler`. Handler methods override
+  the `Impl<X>` trait methods, which are named with an `on_`/`view_rect` spelling in
+  `src/bindings/x86_64_unknown_linux_gnu.rs` (search `impl_cef_render_handler_t`), NOT in
+  `src/render_handler.rs` (that file does not exist).
+- `ImplRenderHandler::on_paint(&self, browser, type_: PaintElementType, dirty_rects: Option<&[Rect]>,
+  buffer: *const u8, width: i32, height: i32)` — BGRA, stride `width * 4`.
+- `cef::do_message_loop_work()` pumps one iteration; call it in a loop.
+- `cef::wrap_client! { struct C { render_handler: RenderHandler } impl Client {} }` — the field
+  named `render_handler` is what `get_render_handler` returns.
+
+## Next concrete step
+
+`crates/nextlayer-page/src/bin/nextlayer-cef-page.rs` (probe, `required-features = ["cef"]`):
+windowless browser at 1856x907, `on_paint` writes the buffer into a `Vec<u8>`, loop
+`do_message_loop_work` for N seconds, dump PPM (`P6`, RGB) to a path. Verify with Mainsail's URL:
+the PPM must show the Mainsail UI. Only then move the buffer into `PageSurface` and the Device
+screen.
+
