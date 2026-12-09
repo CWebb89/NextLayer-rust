@@ -156,6 +156,7 @@ D150 | The pin moves to HFW `6c4205a`, where a shell band is filled along its ri
 D154 | The pin moves to HFW `3480362`, where a solid surface reaches into the shell by its own overlap | 6100
 D155 | A windowless Chromium renders into memory we own: the probe, and the three facts it cost | 6122
 D156 | The page is one windowless browser, handed out by revision | 6159
+D157 | A verb is proved by its effect, and a cancelled load is not an error | 6199
 
 ## `docs/STATE.md`
 

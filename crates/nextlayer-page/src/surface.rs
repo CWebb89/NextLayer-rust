@@ -210,11 +210,19 @@ wrap_load_handler! {
             error_text: Option<&CefString>,
             failed_url: Option<&CefString>,
         ) {
+            // A cancelled load is not a failure. Every navigation aborts the one before it, and CEF
+            // reports that as ERR_ABORTED against the address being left — so passing it on would put
+            // an error line under a page that is loading perfectly well. Measured: without this, the
+            // probe's self-test reported "ERR_ABORTED (b.html)" as the dead host's error, which is a
+            // green tick that means nothing.
+            let shown = format!("{error_code:?}");
+            let code: cef::sys::cef_errorcode_t = error_code.into();
+            if code == cef::sys::cef_errorcode_t::ERR_ABORTED {
+                return;
+            }
             let text = error_text.map(|text| text.to_string()).unwrap_or_default();
             let url = failed_url.map(|url| url.to_string()).unwrap_or_default();
-            self.shared
-                .state
-                .fail(format!("{error_code:?} {text} ({url})"));
+            self.shared.state.fail(format!("{shown} {text} ({url})"));
         }
     }
 }

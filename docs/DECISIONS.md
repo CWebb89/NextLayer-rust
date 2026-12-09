@@ -6195,3 +6195,34 @@ nextlayer-page`). The probe, rewritten as a client of `PageSurface`, writes a PP
 the pre-surface probe's for the local test page, and 20 s of the owner's Mainsail gave **190 frames
 taken, 1856x907, http 200**. A missing `CEF_PATH` answers its own sentence instead of trapping.
 
+
+## D157 — A verb is proved by its effect, and a cancelled load is not an error
+
+The surface's four verbs were written and compiled, then the owner asked the fair question — "have
+you actually tested this works?" — and the answer was no: nothing had exercised `resize`, `navigate`
+or `reload` at all. Writing the check found two defects in code that had passed its gate.
+
+**What changed.** `nextlayer-cef-page --selftest` drives one browser through open → resize → navigate
+→ reload → dead host, and prints one PASS/FAIL per verb, checked by *effect* rather than by return
+value: the frame comes back at the new size, the pixels at that size change, the second request
+really leaves the machine, a dead host names itself. `tools/page-fixture` serves the three pages that
+make those checks meaningful — a fixed page, and one whose colour changes per request, so a reload
+cannot pass on a cached frame. The fixture's own log is the independent half of the reload check.
+
+Two defects the check found, both invisible to a compile and a green gate:
+
+- **`ERR_ABORTED` is not a failure.** Every navigation aborts the one before it, and CEF reports that
+  against the address being left. Passed through, the Device screen would show an error line under a
+  page that is loading fine — and the selftest's dead-host check passed on exactly that, i.e. a green
+  tick with no meaning. `on_load_error` now drops it.
+- **`http://127.0.0.1:1/` fails as `ERR_UNSAFE_PORT`**, so the "dead host" check was testing
+  Chromium's port policy, not a connection failure. The dead host is now a high port (`18099`).
+
+**What still differs.** This says the engine works, not that the application uses it: no Device
+screen draws a CEF frame yet, there is no input forwarding, and the window shows the same Device
+screen it showed before this work began. The selftest is a diagnostic, not a feature.
+
+**Measured.** `tools/page-fixture 18080` + the selftest command in `docs/CEF-PLAN.md`: open painted
+1856x907 in 80 ms; resize repainted at 1000x600; navigate changed mean rgb 20/54/87 → 111/31/141;
+reload repainted again 111/31/141 → 151/31/111 with two `GET /tick.html` in the fixture log;
+`ERR_CONNECTION_REFUSED (http://127.0.0.1:18099/)`; exit 0, six checks, none failed.

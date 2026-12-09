@@ -12,6 +12,15 @@
 //!     nextlayer-cef-page --url http://printer/ --out /tmp/page.ppm
 //!     nextlayer-cef-page --url http://printer/ --out /tmp/page.ppm --size 1856x907 --seconds 15
 //!
+//! `--selftest` is the other job, and it is the one that says whether the surface *works* rather
+//! than whether it compiles: it opens a page, resizes it, navigates it to a second address,
+//! reloads it, and points it at a host that is not listening, checking each verb's own effect and
+//! printing PASS/FAIL per line (exit 1 on any FAIL). A frame that renders is not the same thing as a
+//! `resize()`, a `navigate()` or a `reload()` that reaches the browser, and only this says so.
+//!
+//!     nextlayer-cef-page --selftest --url http://127.0.0.1:18080/a.html \
+//!         --then http://127.0.0.1:18080/b.html --out /tmp/page-b.ppm
+//!
 //! No URL is compiled in: the printer's address is not a fact about this repository.
 
 use nextlayer_page::{PANEL, PageSurface, shutdown};
@@ -32,6 +41,13 @@ fn main() {
     if args.url.is_empty() || args.out.is_empty() {
         eprintln!("usage: nextlayer-cef-page --url URL --out PATH [--size WxH] [--seconds N]");
         std::process::exit(2);
+    }
+
+    if args.selftest {
+        let code = run_selftest(&args);
+        // The surface's Drop closed the browser; only then may the engine be shut down.
+        shutdown();
+        std::process::exit(code);
     }
 
     let mut page = match PageSurface::open(args.url.clone(), args.size) {
@@ -151,17 +167,23 @@ fn ppm(frame: &nextlayer_page::PageFrame) -> Vec<u8> {
 
 struct Args {
     url: String,
+    /// The second address `--selftest` navigates to; the check is that the picture changes.
+    then: Option<String>,
     out: String,
     size: (u32, u32),
     seconds: f64,
+    /// Run the surface's verbs against the real browser instead of just watching a frame arrive.
+    selftest: bool,
 }
 
 fn parse_args() -> Args {
     let mut args = Args {
         url: String::new(),
+        then: None,
         out: String::new(),
         size: PANEL,
         seconds: 10.0,
+        selftest: false,
     };
     let raw = std::env::args().skip(1).collect::<Vec<_>>();
     let mut i = 0;
@@ -175,6 +197,14 @@ fn parse_args() -> Args {
             }
             ("--out", Some(v)) => {
                 args.out = v;
+                i += 2;
+            }
+            ("--selftest", _) => {
+                args.selftest = true;
+                i += 1;
+            }
+            ("--then", Some(v)) => {
+                args.then = Some(v);
                 i += 2;
             }
             ("--seconds", Some(v)) => {
@@ -193,4 +223,257 @@ fn parse_args() -> Args {
         }
     }
     args
+}
+
+/// The surface's verbs, against the real browser, with a verdict per line.
+///
+/// A library that compiles is not a library that works: `open` can be right while `resize` never
+/// reaches Chromium, `navigate` can silently do nothing because the browser handle is not there
+/// yet, and `reload` can be a no-op nobody notices. So each verb is checked by its *effect*: a frame
+/// of the new size, a frame whose pixels changed, a load that ends without an error.
+fn run_selftest(args: &Args) -> i32 {
+    let mut report = Report::default();
+    // What a reload will be compared against, once there is something to compare.
+    let mut reloaded_from: Option<nextlayer_page::PageFrame> = None;
+
+    let mut page = match PageSurface::open(args.url.clone(), args.size) {
+        Ok(page) => page,
+        Err(why) => {
+            println!("FAIL open — {why}");
+            return 1;
+        }
+    };
+
+    // 1. It renders, at the size it was asked for.
+    let started = Instant::now();
+    let frame = match wait_for_frame(&mut page, Duration::from_secs(20)) {
+        Ok(frame) => frame,
+        Err(why) => {
+            println!("FAIL open — painted nothing: {why}");
+            return 1;
+        }
+    };
+    report.check(
+        frame.size == args.size,
+        &format!(
+            "open — {}x{} painted after {} ms",
+            frame.size.0,
+            frame.size.1,
+            started.elapsed().as_millis()
+        ),
+    );
+
+    // 2. Resizing reaches the browser: the frame comes back at the new size, not a scaled copy of the
+    //    old one.
+    let smaller = (1000, 600);
+    page.resize(smaller);
+    let resized = match wait_for_size(&mut page, smaller, Duration::from_secs(10)) {
+        Ok(frame) => {
+            report.check(
+                frame.size == smaller,
+                &format!("resize — repainted at {}x{}", frame.size.0, frame.size.1),
+            );
+            frame
+        }
+        Err(why) => {
+            report.check(false, &format!("resize — {why}"));
+            frame
+        }
+    };
+
+    // 3. Navigating loads the second address, and the picture is a different picture *of the same
+    //    size*: comparing against the pre-resize frame would pass on the size alone and prove
+    //    nothing about the navigation.
+    let before = resized.bgra.clone();
+    if let Some(then) = &args.then {
+        page.navigate(then.clone());
+        let settled = wait_for_settle(&page, Duration::from_secs(20));
+        report.check(
+            settled.error.is_none() && settled.http.is_some(),
+            &format!(
+                "navigate — http {:?}, {}",
+                settled.http,
+                settled.error.clone().unwrap_or_else(|| "no error".into())
+            ),
+        );
+        match wait_for_frame(&mut page, Duration::from_secs(20)) {
+            Ok(after) => {
+                report.check(
+                    after.size == resized.size && after.bgra != before,
+                    &format!(
+                        "navigate — the picture changed at {}x{}: {}",
+                        after.size.0,
+                        after.size.1,
+                        describe(&resized, &after)
+                    ),
+                );
+                reloaded_from = Some(after.clone());
+                if !args.out.is_empty() {
+                    let written = ppm(&after);
+                    if std::fs::write(&args.out, &written).is_ok() {
+                        println!(
+                            "     the navigated frame was written to {} ({} bytes)",
+                            args.out,
+                            written.len()
+                        );
+                    }
+                }
+            }
+            Err(why) => report.check(false, &format!("navigate — no frame afterwards: {why}")),
+        }
+    } else {
+        println!("skip navigate — no --then address was given");
+    }
+
+    // 4. Reloading does not leave the page broken. It may paint nothing (the bytes are already what
+    //    is on screen, and Chromium is entitled to say so), so the check is the load's own state.
+    let repainted_from = reloaded_from.clone();
+    page.reload();
+    let reloaded = wait_for_settle(&page, Duration::from_secs(20));
+    report.check(
+        reloaded.error.is_none() && !reloaded.loading,
+        &format!(
+            "reload — settled (http {:?}, {})",
+            reloaded.http,
+            reloaded.error.clone().unwrap_or_else(|| "no error".into())
+        ),
+    );
+    // A reload that is really a second request changes the picture when the server answers with
+    // something new (the fixture's /tick.html does). Against byte-identical content Chromium may
+    // paint nothing at all, so "no repaint" is reported rather than failed.
+    match (
+        repainted_from,
+        wait_for_frame(&mut page, Duration::from_secs(5)),
+    ) {
+        (Some(before), Ok(after)) => {
+            println!("     reload — repainted: {}", describe(&before, &after))
+        }
+        (Some(_), Err(_)) => println!("     reload — no repaint within 5 s"),
+        (None, _) => {}
+    }
+
+    // 5. A host that is not listening produces an error in the engine's own words, instead of a
+    //    blank screen and silence.
+    // A port Chromium will happily connect to (port 1 is refused as an unsafe port, which would be
+    // testing a different rule) and that nothing is listening on.
+    let dead = "http://127.0.0.1:18099/";
+    page.navigate(dead);
+    let failed = wait_for_error(&page, Duration::from_secs(20));
+    // The error has to be *this* address's: any failure would pass a weaker check, and a cancelled
+    // previous load is exactly the kind of thing that turns a red light green.
+    let names_the_host = failed.as_deref().is_some_and(|why| why.contains(dead));
+    report.check(
+        names_the_host,
+        &format!(
+            "error — {}",
+            failed
+                .clone()
+                .unwrap_or_else(|| format!("{dead} reported nothing at all"))
+        ),
+    );
+
+    println!("\n{} check(s) failed", report.failures);
+    drop(page);
+    i32::from(report.failures > 0)
+}
+
+#[derive(Default)]
+struct Report {
+    failures: usize,
+}
+
+impl Report {
+    fn check(&mut self, ok: bool, line: &str) {
+        println!("{} {line}", if ok { "PASS" } else { "FAIL" });
+        if !ok {
+            self.failures += 1;
+        }
+    }
+}
+
+/// Wait for the next frame, whatever size it is.
+fn wait_for_frame(
+    page: &mut PageSurface,
+    timeout: Duration,
+) -> Result<nextlayer_page::PageFrame, String> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if let Some(frame) = page.take_frame() {
+            return Ok(frame);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err(format!("no frame within {:.0} s", timeout.as_secs_f32()))
+}
+
+/// Wait for a frame at exactly this size. A paint of the old size can still arrive after a resize,
+/// so this keeps looking rather than taking the first thing it sees.
+fn wait_for_size(
+    page: &mut PageSurface,
+    size: (u32, u32),
+    timeout: Duration,
+) -> Result<nextlayer_page::PageFrame, String> {
+    let deadline = Instant::now() + timeout;
+    let mut last = None;
+    while Instant::now() < deadline {
+        if let Some(frame) = page.take_frame() {
+            if frame.size == size {
+                return Ok(frame);
+            }
+            last = Some(frame.size);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Err(match last {
+        Some((width, height)) => format!(
+            "still painting {width}x{height} {:.0} s after a resize to {}x{}",
+            timeout.as_secs_f32(),
+            size.0,
+            size.1
+        ),
+        None => format!("nothing painted in {:.0} s", timeout.as_secs_f32()),
+    })
+}
+
+/// Wait until the page is neither loading nor failed, and answer what it said.
+fn wait_for_settle(page: &PageSurface, timeout: Duration) -> nextlayer_page::PageStatus {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let status = page.status();
+        if !status.loading || status.error.is_some() || Instant::now() >= deadline {
+            return status;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Wait until the load reports a failure, if it ever does.
+fn wait_for_error(page: &PageSurface, timeout: Duration) -> Option<String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(why) = page.status().error {
+            return Some(why);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One line describing how two frames differ, in numbers rather than in adjectives.
+fn describe(before: &nextlayer_page::PageFrame, after: &nextlayer_page::PageFrame) -> String {
+    let (before_lit, before_mean) = summary(before);
+    let (after_lit, after_mean) = summary(after);
+    format!(
+        "lit {:.1} % → {:.1} %, mean rgb {:.0}/{:.0}/{:.0} → {:.0}/{:.0}/{:.0}",
+        before_lit * 100.0,
+        after_lit * 100.0,
+        before_mean[0],
+        before_mean[1],
+        before_mean[2],
+        after_mean[0],
+        after_mean[1],
+        after_mean[2]
+    )
 }

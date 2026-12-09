@@ -140,6 +140,39 @@ feature; the probe is now this API and writes the **same PPM bytes** as the pre-
 local page; 20 s of Mainsail gave **190 frames taken, 1856x907, http 200**; and a missing `CEF_PATH`
 answers "CEF_PATH is not set, so the page engine has no resources to load" rather than crashing.
 
+## Step 1b: the verbs, checked by their effect — landed 2026-12-09
+
+A library that compiles is not a library that works, so `--selftest` drives every verb of
+`PageSurface` against the real browser and prints one verdict per verb. `tools/page-fixture` serves
+the three pages the checks need (a fixed blue one, and one whose colour changes on every request, so
+a second request cannot be mistaken for the first one's frame):
+
+    tools/page-fixture 18080 &
+    cargo run -p nextlayer-page --features cef --bin nextlayer-cef-page -- \
+        --selftest --url http://127.0.0.1:18080/a.html \
+        --then http://127.0.0.1:18080/tick.html --out /tmp/page.ppm
+
+     PASS open — 1856x907 painted after 80 ms
+     PASS resize — repainted at 1000x600
+     PASS navigate — http Some(200), no error
+     PASS navigate — the picture changed at 1000x600: mean rgb 20/54/87 → 111/31/141
+     PASS reload — settled (http Some(200), no error)
+          reload — repainted: mean rgb 111/31/141 → 151/31/111
+     PASS error — ERR_CONNECTION_REFUSED (http://127.0.0.1:18099/)
+
+The fixture's own log shows **two** `GET /tick.html` lines, which is the independent half of the
+reload check: the second request left the machine.
+
+Two things this found, which is the point of writing it:
+
+- **A cancelled load is not an error.** Every navigation aborts the one before it and CEF reports
+  that as `ERR_ABORTED` *against the address being left*. Passed on, the Device screen would paint an
+  error line under a page that is loading perfectly well; here it made the dead-host check pass on the
+  wrong failure — a green tick that meant nothing. `on_load_error` now drops `ERR_ABORTED`.
+- **`http://127.0.0.1:1/` fails as `ERR_UNSAFE_PORT`**, not as a connection failure, so the check
+  would have passed while testing a different rule. The dead host is now a high port
+  (`18099`) that Chromium will happily try.
+
 ## Next concrete step
 
 The Device screen draws the frame. Three things, one accept each:
