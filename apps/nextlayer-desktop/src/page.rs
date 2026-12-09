@@ -119,6 +119,60 @@ impl Page {
         }
     }
 
+    /// Ask the engine to load the address again.
+    pub fn reload(&mut self) {
+        match self {
+            Page::Bridge(view) => view.navigate(&view.url.clone()),
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                if let Some(surface) = chromium.surface.as_mut() {
+                    surface.reload();
+                }
+            }
+        }
+    }
+
+    /// Whether the engine is loading an address right now. Qt's "loading" word is this, not a
+    /// refresh of the printer's state (D162).
+    pub fn loading(&self) -> bool {
+        match self {
+            Page::Bridge(_) => false,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => chromium
+                .surface
+                .as_ref()
+                .is_some_and(|surface| surface.status().loading),
+        }
+    }
+
+    /// Why the page's last load failed, in the engine's words.
+    pub fn load_error(&self) -> Option<String> {
+        match self {
+            Page::Bridge(_) => None,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => chromium
+                .surface
+                .as_ref()
+                .and_then(|surface| surface.status().error),
+        }
+    }
+
+    /// The sentence for a page whose render process died, in Qt's own words:
+    /// "the device page stopped (status N, code M)" (`DeviceView.qml:240`).
+    pub fn stopped(&self) -> Option<String> {
+        match self {
+            Page::Bridge(_) => None,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                let end = chromium.surface.as_ref()?.status().terminated?;
+                Some(format!(
+                    "the device page stopped (status {}, code {})",
+                    end.status, end.code
+                ))
+            }
+        }
+    }
+
     /// Where the popup is, in page pixels, and whether the page says it is showing.
     pub fn popup_place(&self) -> Option<((i32, i32), (u32, u32))> {
         match self {

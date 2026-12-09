@@ -161,6 +161,7 @@ D158 | The Device tab is a Chromium page drawn in our own window | 6230
 D159 | The engine is chosen by what the machine has, and Wayland is measured before it is chosen | 6281
 D160 | Accelerated OSR: it works on Linux, it cannot be drawn here, and it was not the win | 6333
 D161 | A popup is a second surface, and the page is what says where it goes | 6405
+D162 | The page says what it is doing: loading, failed, or dead | 6448
 
 ## `docs/STATE.md`
 
@@ -169,9 +170,9 @@ STATE:38 | Run it, gate it, look at it
 STATE:65 | What works, and what proves it
 STATE:95 | What is broken, or differs and is not yet closed
 STATE:133 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:220 | Then, in order (biggest visible difference per hour)
-STATE:234 | Rules for the next session
-STATE:245 | Where the history went
+STATE:225 | Then, in order (biggest visible difference per hour)
+STATE:239 | Rules for the next session
+STATE:250 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

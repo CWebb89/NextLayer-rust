@@ -246,17 +246,43 @@ colour goes 97/97/97 -> 224/201/184. Script: `/tmp/popup-test.sh`, page: a local
 
 Not yet seen: a select from Mainsail's own settings screen — same code path, but nobody has opened one.
 
+## Step 6: the page's own state — landed 2026-12-10 (D162)
+
+Three of Qt's sentences now exist, and two bugs in the load state fell out of writing them:
+
+- the **loading** word is the *page's* load (`PageSurface::status().loading`), not the Moonraker
+  refresh it had been watching;
+- a **failed load** replaces the page with Qt's centred panel (`cloud_off`, "<address> did not
+  answer", the engine's reason, Try again), in `page_failure_panel` / `Shell::retry_page`;
+- a **dead render process** writes "the device page stopped (status N, code M)" into the status line
+  (`PageStatus::terminated`, `on_render_process_terminated`).
+
+The bugs: `begin_load` cleared the error (Chromium re-fires it around a failed load, so the reason
+was wiped — forty seconds of "loading" with no word about the failure), and `end_load` cleared it too
+(a failed navigation ends with `http 0` as the error page commits). Both are fixed and tested;
+`NEXTLAYER_PAGE_TRACE=1` is what found them and stays in the crate.
+
+```fish
+set -x NEXTLAYER_PAGE_TRACE 1
+tools/nl-cockpit cmd "page go http://127.0.0.1:45871/"   # nothing listening
+tools/nl-cockpit cmd "page info"                          # error "ERR_CONNECTION_REFUSED (…)"
+tools/nl-cockpit cmd "page go chrome://crash"
+tools/nl-cockpit cmd "page info"                          # the device page stopped (status 2, code 139)
+```
+
+Known difference: after a crash Chromium's surface comes back blank and this draws that blank
+rectangle, where Qt keeps the last frame.
+
 ## Next concrete step
 
-1. **The page's own status.** `PageStatus` already carries `loading`/`http`/`error` and the screen
-   shows Moonraker's sentence instead. Qt shows the word "loading" while a navigation runs, and a
-   notice when the render process dies (`on_render_process_terminated`). Accept: a capture mid-load.
-2. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
-   laid out at the wrong size. Accept: `--wayland` on a scaled seat, or a forced scale.
-3. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
+1. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
+   laid out at the wrong size. Accept: a forced 2.0 and a capture of a page laid out for it.
+2. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
    in the tab — either point it at something else or remove it.
-4. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
+3. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
    more of a core on Wayland than on X11. Still the only thing between this application and a native
    Wayland window; likely an upstream report.
+4. **The blank frame after a crash** (D162): CEF hands back an empty surface and this draws it. Drawing
+   the last good frame until the next one arrives is a small change in the engine.
 5. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
    written down, so the day it unblocks the work is an import, not an investigation.

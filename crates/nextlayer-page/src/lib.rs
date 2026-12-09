@@ -74,6 +74,19 @@ pub struct PageStatus {
     pub http: Option<i32>,
     /// Why the last load failed, in the engine's own words. Cleared when a load starts.
     pub error: Option<String>,
+    /// The page's own process died, and this is what the engine said about it: the termination
+    /// status and the platform's error code. It is not a load failure — the address is fine, the
+    /// program that was drawing it is gone — so it is kept apart from `error` (D162).
+    pub terminated: Option<Termination>,
+}
+
+/// How the page's render process ended, as the engine reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Termination {
+    /// CEF's termination status (0 completed, 1 crashed, 2 killed, … — `cef_termination_status_t`).
+    pub status: i32,
+    /// The platform's own exit code, when there is one.
+    pub code: i32,
 }
 
 /// The browser's output, and the one place it is kept.
@@ -97,6 +110,10 @@ struct Inner {
     /// The last revision handed out, kept apart from the frame: a frame is moved out when a caller
     /// takes it, and counting revisions off the frame present would restart them at every take.
     revision: u64,
+    /// Whether the load in flight has already reported a failure. Chromium ends a failed navigation
+    /// with `on_load_end(http 0)` — the error page it drew — and that must not read as a success and
+    /// wipe the reason it just gave (measured: D162).
+    failed_this_load: bool,
     /// What Chromium handed over when it was asked for GPU frames instead of pixels.
     accelerated: AcceleratedFrames,
     /// The popup the page opened over itself: a `<select>`'s list, a date picker. It is a second
@@ -273,11 +290,26 @@ impl PageState {
         self.lock().status.clone()
     }
 
-    /// A navigation started: the previous error no longer describes what is on screen.
+    /// A navigation started.
+    ///
+    /// It does **not** clear an error: Chromium fires this more than once around a failed load (and
+    /// again as the error page itself commits), so clearing here wiped the reason before the screen
+    /// could show it — measured: a refused connection stayed "loading" for forty seconds with no
+    /// sentence (D162). The error is cleared where it belongs: by a caller asking for a new address
+    /// (`navigate`, `reload`) and by a load that ends successfully.
     pub fn begin_load(&self) {
         let mut inner = self.lock();
         inner.status.loading = true;
-        inner.status.error = None;
+        // A person who asks again after a crash is asking the engine to start again: the notice
+        // belongs to the process that died, and the next load is a new one.
+        inner.status.terminated = None;
+    }
+
+    /// The engine is no longer loading anything. It is not a success and not a failure: a refused
+    /// connection ends its load this way, with no `on_load_end` and no error of its own (measured:
+    /// D162), so the word "loading" has to stop here or it never stops.
+    pub fn finish_loading(&self) {
+        self.lock().status.loading = false;
     }
 
     /// A load finished, with the status the server answered (0 when CEF has none to give).
@@ -285,7 +317,36 @@ impl PageState {
         let mut inner = self.lock();
         inner.status.loading = false;
         inner.status.http = Some(http);
+        inner.status.terminated = None;
+        // A load that ended after reporting a failure ended *as* the error page Chromium drew for
+        // it, and keeping that sentence is the whole point of showing one. A load that ended with a
+        // real HTTP status ended well and does clear it — that is the one case Qt clears on too
+        // (`DeviceView.qml:236`), and it is what a reload that works looks like.
+        if http > 0 || !inner.failed_this_load {
+            inner.status.error = None;
+        }
+        inner.failed_this_load = false;
+    }
+
+    /// The page's render process died. Its frames stop arriving, so the failure is recorded where
+    /// the screen can say so instead of leaving a still picture that looks alive.
+    pub fn terminate(&self, status: i32, code: i32) {
+        let mut inner = self.lock();
+        inner.status.loading = false;
+        inner.status.terminated = Some(Termination { status, code });
+    }
+
+    /// The render process is alive again (a reload started, or the engine restarted it).
+    pub fn revive(&self) {
+        self.lock().status.terminated = None;
+    }
+
+    /// A caller asked for a new address: whatever the last load said no longer describes the screen.
+    pub fn begin_navigation(&self) {
+        let mut inner = self.lock();
         inner.status.error = None;
+        inner.status.terminated = None;
+        inner.failed_this_load = false;
     }
 
     /// A load failed. The engine's sentence is kept as it came.
@@ -293,6 +354,7 @@ impl PageState {
         let mut inner = self.lock();
         inner.status.loading = false;
         inner.status.error = Some(why.into());
+        inner.failed_this_load = true;
     }
 
     /// A mutex poisoned by a panicking handler still holds the last good frame: taking the frame is
@@ -436,7 +498,7 @@ mod tests {
     }
 
     #[test]
-    fn an_error_describes_the_page_until_the_next_load_starts() {
+    fn an_error_describes_the_page_until_a_new_address_is_asked_for() {
         let state = PageState::default();
         state.begin_load();
         state.fail("ERR_NAME_NOT_RESOLVED host did not resolve");
@@ -447,11 +509,58 @@ mod tests {
             Some("ERR_NAME_NOT_RESOLVED host did not resolve")
         );
 
+        // Chromium fires `on_loading_state_change` again around a failed load, and again as its own
+        // error page commits. Clearing the reason there wiped it before the screen could show it
+        // (measured: D162), so a load *starting* is not what clears an error.
         state.begin_load();
+        assert_eq!(
+            state.status().error.as_deref(),
+            Some("ERR_NAME_NOT_RESOLVED host did not resolve"),
+            "a load starting is not a new address"
+        );
+
+        // Nor does the end of that load: CEF ends a failed navigation with http 0 (its error page).
+        state.end_load(0);
+        assert_eq!(
+            state.status().error.as_deref(),
+            Some("ERR_NAME_NOT_RESOLVED host did not resolve"),
+            "an error page ending is not a success"
+        );
+
+        // Asking for an address is.
+        state.begin_navigation();
         assert_eq!(
             state.status().error,
             None,
-            "a new load is not the old failure"
+            "a new address is not the old failure"
+        );
+    }
+
+    #[test]
+    fn a_successful_load_clears_the_error() {
+        let state = PageState::default();
+        state.fail("ERR_CONNECTION_REFUSED (http://127.0.0.1:1/)");
+        state.begin_load();
+        state.end_load(200);
+        assert_eq!(state.status().error, None);
+        assert_eq!(state.status().http, Some(200));
+    }
+
+    #[test]
+    fn a_terminated_page_says_so_until_a_reload() {
+        let state = PageState::default();
+        state.terminate(2, 139);
+        let status = state.status();
+        assert_eq!(
+            status.terminated.map(|end| (end.status, end.code)),
+            Some((2, 139))
+        );
+        assert!(!status.loading, "a dead process is not loading");
+        state.begin_navigation();
+        assert_eq!(
+            state.status().terminated,
+            None,
+            "a reload starts a new page"
         );
     }
 }

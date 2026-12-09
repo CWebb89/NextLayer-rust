@@ -216,6 +216,12 @@ pub struct Shell {
     page_frame: Option<std::sync::Arc<gpui::RenderImage>>,
     /// The page's popup: its picture, and where it sits in page pixels (D161).
     page_popup: Option<PagePopup>,
+    /// The page's own load state, as the engine reports it: Qt's "loading" word is the first of
+    /// these, and the other two are the sentences it puts on screen instead of a silent picture
+    /// (D162).
+    page_loading: bool,
+    page_error: Option<String>,
+    page_stopped: Option<String>,
     page_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     page_focus: gpui::FocusHandle,
     page_focused: bool,
@@ -456,6 +462,9 @@ impl Shell {
             page: None,
             page_frame: None,
             page_popup: None,
+            page_loading: false,
+            page_error: None,
+            page_stopped: None,
             page_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             page_focus: cx.focus_handle(),
             page_focused: false,
@@ -2405,8 +2414,17 @@ impl Shell {
                             }
                             None => "no popup".to_owned(),
                         };
+                        let state = format!(
+                            "{}{}{}",
+                            if page.loading() { "loading " } else { "" },
+                            match page.load_error() {
+                                Some(error) => format!("error \"{error}\" "),
+                                None => String::new(),
+                            },
+                            page.stopped().unwrap_or_default(),
+                        );
                         format!(
-                            "page {}x{} at {}, url {}, now {}, {} frame(s) in {:.1} s = {}, {}",
+                            "page {}x{} at {}, url {}, now {}, {} frame(s) in {:.1} s = {}, {}, {}",
                             laid_out.0,
                             laid_out.1,
                             match bounds {
@@ -2423,6 +2441,11 @@ impl Shell {
                             seconds,
                             rate,
                             popup,
+                            if state.trim().is_empty() {
+                                "loaded".to_owned()
+                            } else {
+                                state.trim_end().to_owned()
+                            },
                         )
                     }
                     "click" => {
@@ -2448,6 +2471,10 @@ impl Shell {
                     "go" => {
                         page.navigate(argument);
                         format!("ok page go {argument}")
+                    }
+                    "reload" => {
+                        page.reload();
+                        "ok page reload".to_owned()
                     }
                     "type" => {
                         page.type_text(argument);

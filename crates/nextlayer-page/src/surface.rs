@@ -90,6 +90,16 @@ fn cache_dir() -> String {
     path
 }
 
+/// Print what the engine says about a load, when `NEXTLAYER_PAGE_TRACE` is set.
+///
+/// Every load-state question this crate has answered was answered from this trace: which callback
+/// fired, in which order, and which one never came. Cheap enough to keep (D162).
+fn trace(what: &str) {
+    if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
+        eprintln!("page trace: {what}");
+    }
+}
+
 /// What the handlers share: the frame and load state, the browser once it exists, and the size the
 /// page is laid out at.
 #[derive(Clone)]
@@ -251,8 +261,11 @@ wrap_load_handler! {
             _can_go_back: std::os::raw::c_int,
             _can_go_forward: std::os::raw::c_int,
         ) {
+            trace(&format!("loading_state_change {is_loading}"));
             if is_loading != 0 {
                 self.shared.state.begin_load();
+            } else {
+                self.shared.state.finish_loading();
             }
         }
 
@@ -262,6 +275,7 @@ wrap_load_handler! {
             _frame: Option<&mut Frame>,
             http_status_code: std::os::raw::c_int,
         ) {
+            trace(&format!("load_end http {http_status_code}"));
             self.shared.state.end_load(http_status_code);
         }
 
@@ -278,18 +292,47 @@ wrap_load_handler! {
             // an error line under a page that is loading perfectly well. Measured: without this, the
             // probe's self-test reported "ERR_ABORTED (b.html)" as the dead host's error, which is a
             // green tick that means nothing.
-            let shown = format!("{error_code:?}");
             let code: cef::sys::cef_errorcode_t = error_code.into();
+            trace(&format!("load_error {code:?}"));
             if code == cef::sys::cef_errorcode_t::ERR_ABORTED {
                 return;
             }
-            let text = error_text.map(|text| text.to_string()).unwrap_or_default();
+            // The engine's own words, once: CEF repeats the error name in `error_text`, and printing
+            // both produced "ERR_CONNECTION_REFUSED ERR_CONNECTION_REFUSED (url)" (D162).
+            let text = error_text
+                .map(|text| text.to_string())
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| format!("{code:?}"));
             let url = failed_url.map(|url| url.to_string()).unwrap_or_default();
-            self.shared.state.fail(format!("{shown} {text} ({url})"));
+            self.shared.state.fail(format!("{text} ({url})"));
         }
     }
 }
 
+wrap_request_handler! {
+    struct PageRequestHandler {
+        shared: Shared,
+    }
+
+    impl RequestHandler {
+        // The page's own process died: the picture on screen is the last one it drew, and nothing
+        // else tells a person that. Qt puts a sentence in the status line rather than replacing the
+        // page, and so does this (D162).
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: std::os::raw::c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            let status: cef::sys::cef_termination_status_t = status.into();
+            trace(&format!("terminated status {} code {error_code}", status as i32));
+            self.shared
+                .state
+                .terminate(status as i32, error_code as i32);
+        }
+    }
+}
 wrap_life_span_handler! {
     struct PageLifeSpanHandler {
         shared: Shared,
@@ -316,6 +359,7 @@ wrap_client! {
         render_handler: RenderHandler,
         load_handler: LoadHandler,
         life_span_handler: LifeSpanHandler,
+        request_handler: RequestHandler,
     }
 
     impl Client {
@@ -332,6 +376,11 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(self.life_span_handler.clone())
+        }
+
+        // Who hears that the page's render process died.
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(self.request_handler.clone())
         }
     }
 }
@@ -392,7 +441,13 @@ impl PageSurface {
         let render_handler = PageRenderHandler::new(shared.clone());
         let load_handler = PageLoadHandler::new(shared.clone());
         let life_span_handler = PageLifeSpanHandler::new(shared.clone());
-        let mut client = PageClient::new(render_handler, load_handler, life_span_handler);
+        let request_handler = PageRequestHandler::new(shared.clone());
+        let mut client = PageClient::new(
+            render_handler,
+            load_handler,
+            life_span_handler,
+            request_handler,
+        );
 
         // Windowless: no window is created for the browser, and every frame arrives through
         // on_paint. The parent handle is 0 — there is no parent, and on Linux CEF only uses it for
@@ -509,6 +564,7 @@ impl PageSurface {
     /// Load a new address in this page, which is what Qt's address field does.
     pub fn navigate(&mut self, url: impl Into<String>) {
         self.url = url.into();
+        self.state.begin_navigation();
         if let Some(browser) = self.browser()
             && let Some(frame) = browser.main_frame()
         {
@@ -531,6 +587,7 @@ impl PageSurface {
 
     /// Reload the page as it is.
     pub fn reload(&mut self) {
+        self.state.begin_navigation();
         if let Some(browser) = self.browser() {
             browser.reload();
         }

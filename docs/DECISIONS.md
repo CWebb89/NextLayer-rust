@@ -6444,3 +6444,65 @@ against the 320 px CEF reported, at screen (42, 218), which is the page's origin
 both *inside* the surface, so this is only true of the rectangle we place). A popup that extends past
 the page's edge is clipped by the tab rather than shown over the window, which matches Qt's own OSR
 behaviour but is worth knowing. Everything else in `docs/CEF-PLAN.md`'s next step is unchanged.
+
+## D162 — The page says what it is doing: loading, failed, or dead
+
+Qt's Device tab has three sentences the Rust one did not, and using them turned up two bugs in
+the load state that had been there since the page first worked.
+
+**The "loading" word was watching the wrong thing.** Qt's `root.loading` is set by the *page*
+(`DeviceWebView.qml:24-27`: `LoadStartedStatus`, cleared on load end). This application was
+setting its word from the Moonraker refresh — a different event entirely, which is why it could
+say "loading" while the page was idle and nothing while a page was fetching. `Shell::page_loading`
+now comes from `PageSurface::status().loading` on every tick, and the Moonraker flag stays
+internal to the refresh.
+
+**A failed load now replaces the page, as Qt does.** `DeviceView.qml:245-293` hides the web view
+and centres a panel in the same rectangle: the `cloud_off` mark, "<address> did not answer", the
+engine's reason, and **Try again**, which presses the *page*, not the printer. `page_failure_panel`
+in `device.rs` mirrors it, used both when a page is up and when it never painted at all, and
+`Shell::retry_page` reloads.
+
+**A dead render process gets Qt's sentence.** `DeviceView.qml:240` writes "the device page stopped
+(status N, code M)" into the status line, keeping the page's last picture. That is now
+`PageStatus::terminated` (fed by a `wrap_request_handler!` and `on_render_process_terminated`), and
+`Shell::page_stopped` puts the sentence where the printer's sentence was.
+
+**The two bugs the trace found.** `NEXTLAYER_PAGE_TRACE=1` prints every load callback, and the
+trace of a refused connection read:
+
+    loading_state_change 1 / load_error ERR_CONNECTION_REFUSED / load_end http 0 / loading_state_change 0
+
+- `begin_load` used to clear the error. Chromium fires `on_loading_state_change` again around a
+  failed load and again as its own error page commits, so the reason was wiped before the screen
+  could show it — measured: forty seconds of "loading" and never a word about the failure.
+  Clearing moved to `begin_navigation` (a caller asking for an address) and to a load that ends
+  with a real status.
+- `end_load` cleared the error unconditionally. A failed navigation *ends* with `http 0` —
+  Chromium's error page committing — so the sentence was wiped a second time. It is now kept when
+  the load already reported a failure, and cleared when it ended with an HTTP status (`> 0`) or
+  had no failure to report (a `file://` page, which has no status either).
+
+Both are covered by tests that read as the trace does:
+`an_error_describes_the_page_until_a_new_address_is_asked_for`, `a_successful_load_clears_the_error`,
+`a_terminated_page_says_so_until_a_reload`.
+
+**Checked in the window**, one command per state and `page info` as the witness:
+
+| what | `page info` |
+| --- | --- |
+| a page that answers after 4 s | `loading`, then `loaded` |
+| nothing listening on 45871 | `error "ERR_CONNECTION_REFUSED (http://127.0.0.1:45871/)"` |
+| Try again / a new address | `loaded` |
+| `chrome://crash` | `the device page stopped (status 2, code 139)` |
+| Mainsail | `loaded` |
+
+Captures: `/tmp/screenshot-2026-12-10_loading.png`, `…-page-failed.png`, `…-page-stopped.png`.
+The state is text and the panel is pixels: the failure capture's page area is flat and its centre
+holds a saturated control (4457 saturated pixels against 1279 on the live page), i.e. the panel is
+drawn and the page is not.
+
+**What still differs from Qt.** After the render process dies, Chromium's surface comes back blank
+and this application draws that blank (white) rectangle, where Qt keeps the page's last frame.
+Nothing is lost that a reload would not fetch, but it is a visible difference and is recorded as
+one.

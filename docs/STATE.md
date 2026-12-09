@@ -202,9 +202,14 @@ e. **The printer's own page inside this window — in progress, and it is what t
    `/tmp/cef-device2.png`, `/tmp/screenshot-2026-12-09_cef-console-2.png`. The engine is chosen by
    the machine (D159): `tools/nl-run` and `nl-cockpit start` add `--features cef` when `CEF_PATH`
    exists, `--bridge` forces the WebKit fallback, and the window prints `page engine …` so a capture
-   is never ambiguous. Still differing: popups are not painted, DPI is fixed at 1, `Printer's page`
-   is a second view; since D161 a `<select>` the page opens is drawn over it and takes the press
-   (`page click` on one prints `popup 320x95 at 20,119`, a second press picks an option). X11 is
+   is never ambiguous. Since D161 a `<select>` the page opens is drawn over it and takes the press
+   (`page click` on one prints `popup 320x95 at 20,119`, a second press picks an option, checked by
+   `tools/page-popup-check`), and since D162 the page's own state is on screen: Qt's `loading` word is
+   driven by the page rather than by the Moonraker refresh, a failed load replaces the page with the
+   `cloud_off` panel and a working **Try again**, and a dead render process writes
+   `the device page stopped (status N, code M)` into the status line. Still differing: DPI is fixed at
+   1, `Printer's page` is a second view, and after a crash the surface comes back blank instead of
+   keeping the last frame. X11 is
    still the window's backend because Wayland measured **38.6 %** of one
    core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
    lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need

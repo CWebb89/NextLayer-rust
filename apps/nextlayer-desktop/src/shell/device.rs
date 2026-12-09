@@ -126,9 +126,24 @@ impl Shell {
         }
         let device = &self.device;
         let config = Config::load();
-        let line = device.line.clone();
+        // Qt's status line is the printer's sentence, unless the page's own process died: then the
+        // line says so, because a still picture that never moves looks alive (`DeviceView.qml:240`).
+        let line = self
+            .page_stopped
+            .clone()
+            .unwrap_or_else(|| device.line.clone());
         let failure = device.failure.clone();
-        let loading = device.loading;
+        // Qt's "loading" word is the *page's* load, not a refresh of the printer's state: it is the
+        // engine saying it is fetching an address (`DeviceWebView.qml:24-27`).
+        let loading = self.page_loading;
+        let page_error = self.page_error.clone();
+        // The address the panel names: what the page is showing, or what was asked for.
+        let address_for_panel = self
+            .page
+            .as_ref()
+            .map(|page| page.url())
+            .filter(|url| !url.is_empty())
+            .unwrap_or_else(|| config.host.clone());
         let status = device.status.clone();
         let failure_colour = is_failure(&line);
         let files = device.files.clone();
@@ -571,11 +586,26 @@ impl Shell {
                             .absolute()
                             .size_full(),
                         )
-                        .child(
-                            gpui::img(gpui::ImageSource::Render(frame))
-                                .object_fit(gpui::ObjectFit::Fill)
-                                .size_full(),
-                        )
+                        // A page whose last load failed says so *instead of* its picture: Qt hides
+                        // the web view and centres this over the same rectangle (D162).
+                        .when_some(page_error.clone(), |screen, reason| {
+                            let address = address_for_panel.clone();
+                            screen.child(page_failure_panel(
+                                address,
+                                reason,
+                                &palette,
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.retry_page(cx);
+                                }),
+                            ))
+                        })
+                        .when(page_error.is_none(), |screen| {
+                            screen.child(
+                                gpui::img(gpui::ImageSource::Render(frame))
+                                    .object_fit(gpui::ObjectFit::Fill)
+                                    .size_full(),
+                            )
+                        })
                         // The popup, last so it is over the page, at the page's own coordinates:
                         // the rectangle CEF reports is in view space, the same space clicks use.
                         .when_some(page_popup.clone(), |screen, (image, rect)| {
@@ -598,6 +628,32 @@ impl Shell {
             })
             .when(page_frame.is_none(), |screen| {
                 let report = self.page_bounds.clone();
+                // A page that never painted because its load failed: the same rectangle, the same
+                // panel, rather than the printer's state in its place.
+                if self.page.is_some() && page_error.is_some() {
+                    let address = address_for_panel.clone();
+                    let reason = page_error.clone().unwrap_or_default();
+                    return screen.child(
+                        div()
+                            .id("device-page-image")
+                            .relative()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .w_full()
+                            .overflow_hidden()
+                            .rounded(px(Metrics::RADIUS_MEDIUM))
+                            .border_1()
+                            .border_color(rgb(palette.edge))
+                            .child(page_failure_panel(
+                                address,
+                                reason,
+                                &palette,
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.retry_page(cx);
+                                }),
+                            )),
+                    );
+                }
                 screen.child(
                     div()
                         .id("device-panel")
@@ -665,7 +721,83 @@ fn reading(label: &'static str, value: String, palette: crate::theme::Palette) -
         )
 }
 
+/// Qt's page-load failure, inside the page's own rectangle (`DeviceView.qml:245-293`): the
+/// `cloud_off` mark, "<address> did not answer", the engine's reason, and Try again — which asks
+/// the page, not the printer, to load again.
+fn page_failure_panel(
+    address: String,
+    reason: String,
+    palette: &crate::theme::Palette,
+    retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> gpui::AnyElement {
+    let headline = format!("{} did not answer", display_address(&address));
+    div()
+        .id("device-page-failure")
+        .absolute()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(Metrics::SPACING))
+        .child(crate::icons::icon("cloud_off", 42.0, palette.text_muted))
+        .child(
+            div()
+                .max_w(px(520.0))
+                .text_align(gpui::TextAlign::Center)
+                .text_size(px(TypeScale::SMALL))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(palette.text))
+                .child(headline),
+        )
+        .child(
+            div()
+                .max_w(px(520.0))
+                .text_align(gpui::TextAlign::Center)
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_muted))
+                .child(reason),
+        )
+        .child(
+            div()
+                .id("device-page-try-again")
+                .flex()
+                .items_center()
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .px(px(Metrics::CONTROL_PADDING_X))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(palette.primary))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.on_primary))
+                .cursor_pointer()
+                .on_click(retry)
+                .child("Try again"),
+        )
+        .into_any_element()
+}
+
+/// An address as Qt prints it in that panel: no scheme, no trailing slash.
+fn display_address(address: &str) -> String {
+    let trimmed = address.trim();
+    let without_scheme = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .unwrap_or(trimmed);
+    without_scheme.trim_end_matches('/').to_owned()
+}
 impl Shell {
+    /// Ask the page to load its address again — Qt's "Try again" in the page-failure panel, which
+    /// presses the *page*, not the printer (D162). The error clears when the engine starts loading.
+    pub fn retry_page(&mut self, cx: &mut Context<Self>) {
+        match self.page.as_mut() {
+            Some(page) => page.reload(),
+            None => {
+                // No page at all: opening one is what "again" means.
+                self.start_page(cx);
+            }
+        }
+        cx.notify();
+    }
     /// Open the screen, which is a mode of the window as Home is.
     pub fn open_device(&mut self, cx: &mut Context<Self>) {
         self.home_open = false;
@@ -897,6 +1029,20 @@ impl Shell {
                         }
                         if let Some(frame) = page.poll() {
                             shell.page_frame = Some(frame);
+                            cx.notify();
+                        }
+                        // The page's own state, every tick: the loading word, the sentence for a
+                        // failed load, and the one for a render process that died.
+                        let loading = page.loading();
+                        let error = page.load_error();
+                        let stopped = page.stopped();
+                        if shell.page_loading != loading
+                            || shell.page_error != error
+                            || shell.page_stopped != stopped
+                        {
+                            shell.page_loading = loading;
+                            shell.page_error = error;
+                            shell.page_stopped = stopped;
                             cx.notify();
                         }
                         // The popup: a picture and a place. Its place is only meaningful while the
