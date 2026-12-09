@@ -5675,7 +5675,9 @@ roles: an 8 px swatch, the name in bold, the two numeric columns and the same sh
 swatches are the colours they are drawn in (`kind_color`), the `%` column is a dash because a
 non-extruding move deposits nothing, and the `Usage` column carries the count. The list's bound
 moved from 300 px to 430 px so the longer list is the list a person sees, and it still scrolls
-for a window too short to hold it, as the reference's does.
+for a window too short to hold it, as the reference's does — at 560 px it holds all sixteen line
+types and the five rows on a 1058 px window, and the G-code card below it gives up the space, which
+is the same tension the reference's right-hand column has.
 
 `/tmp/legend-merged3.png`: the row list after the change — Skirt, Brim, … Custom, and the five
 kinds below them in the same table.

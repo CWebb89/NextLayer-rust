@@ -69,7 +69,7 @@ impl Shell {
     /// scrolls for the rest — which is what the reference's legend does. It was 300 while the
     /// options sat in their own group; the five rows moved into this list, so the bound moved with
     /// them, or the rows a person just asked for would start below the fold.
-    pub(super) const LEGEND_LIST_HEIGHT: f32 = 430.0;
+    pub(super) const LEGEND_LIST_HEIGHT: f32 = 560.0;
 
     /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
     pub(super) fn legend_length(mm: f64) -> String {
