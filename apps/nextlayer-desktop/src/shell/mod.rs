@@ -2350,6 +2350,23 @@ impl Shell {
                 let verb = parts.next().unwrap_or_default();
                 let argument = parts.next().unwrap_or_default().trim();
                 match verb {
+                    "info" => {
+                        let bounds = self.page_bounds.get();
+                        format!(
+                            "page {}x{} at {}, url {}",
+                            page.size.0,
+                            page.size.1,
+                            match bounds {
+                                Some(bounds) => format!(
+                                    "{:.0}x{:.0}",
+                                    f32::from(bounds.size.width),
+                                    f32::from(bounds.size.height)
+                                ),
+                                None => "unmeasured".to_owned(),
+                            },
+                            page.url,
+                        )
+                    }
                     "click" => {
                         let mut numbers = argument.split_whitespace();
                         match (numbers.next(), numbers.next()) {

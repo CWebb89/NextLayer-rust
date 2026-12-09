@@ -30,8 +30,8 @@ use image::Frame;
 
 /// The size the page is laid out at. The app scales the frame into whatever the panel is: a page
 /// re-laid-out on every pixel of window drag would restart layout ten times a second.
-pub const PAGE_WIDTH: u32 = 1100;
-pub const PAGE_HEIGHT: u32 = 1200;
+pub const PAGE_WIDTH: u32 = 1600;
+pub const PAGE_HEIGHT: u32 = 820;
 
 /// One live page: the helper, the socket commands go down, and the last frame that arrived.
 pub struct WebView {

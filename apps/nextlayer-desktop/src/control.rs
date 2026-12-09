@@ -654,6 +654,7 @@ impl Command {
             "send [print]                       send the slice to the printer, optionally starting it",
             "page                              the printer's own front end, in its own window",
             "page click X Y | scroll N | type TEXT | key NAME   drive the embedded page",
+            "page info                         the page's own size and where it is drawn",
             "device connect HOST[:PORT]          the address field's Connect, without a pointer",
             "device state                       the panel's line, temperatures and file count",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",

@@ -5947,3 +5947,35 @@ not ready for this; CEF offscreen rendering is the real alternative and it is a 
 distribution plus a compositor of its own. What this repository has — WebKitGTK offscreen, frames
 over shared memory, input over a socket — is the same technique most embedders use when the host
 renderer is not GTK, and it is now inside the window rather than beside it.
+### D152, third pass: the page is laid out at 1600 x 820 — the right size, and it scrolls
+
+The layout size was the whole of "the UI looks big": the page was laid out at **1100 x 1200** and then
+drawn with `ObjectFit::Fill` into a panel about 1848 x 880, which magnifies it 1.68x horizontally and
+squashes it. The helper now takes the size it is asked for (`resize()`, measured: 1600 x 820 in the
+frame header), and the page is opened at **1600 x 820** — close to the panel's aspect, so the stretch
+is about 7% rather than 68%.
+
+`/tmp/page-size.png` is the result: Mainsail's own sidebar (PRINTERS, DASHBOARD, CONSOLE, HEIGHTMAP,
+G-CODE FILES, G-CODE VIEWER, HISTORY, MACHINE) with the job list and Temperatures at readable size,
+and a scrollbar inside the job list — the page has real content below the fold now, which it did not
+at 1200 px tall.
+
+**Still open, and this is the honest list:**
+
+1. **The panel's exact size never reaches the helper.** The canvas that measures the drawn bounds
+   reports `unmeasured` (`page info`), so `resize` is never sent with the panel's own numbers and the
+   page sits at the 1600 x 820 default. 7% of horizontal stretch remains. The measurement is the bug,
+   not the plumbing.
+2. **Clicks do not land.** `page click 80 300` on Mainsail's CONSOLE row changes nothing, while the
+   same script in the probe flipped a listener on a plain page. Mainsail's navigation is a router
+   link, and a synthetic `MouseEvent` + `click()` is not always enough. The next attempt is a real
+   `GdkEvent` through `gtk_widget_event` — the one path WebKit treats as trusted input — which was
+   skipped earlier because gtk-rs does not expose the field setters; it is reachable with the C
+   structs directly, and it is the correct fix rather than more JavaScript.
+3. **Typing** was never verified for the same reason.
+
+**On packages**: there is no Rust crate that embeds a browser into a wgpu window. `wry` is GTK +
+WebKitGTK on Linux and always makes its own window; Servo's embedding API is not ready; CEF offscreen
+would work and costs a 1 GB binary distribution and its own compositor. The frame-and-input bridge in
+this repository is the standard technique for a non-GTK host, and the remaining defects are inside it,
+not a reason to change approach.
