@@ -6711,3 +6711,32 @@ wrong place the moment the zoom was not 1.
 **Known and recorded, not hidden:** at zoom ≠ 1 `tools/page-popup-check` opens the list but a press
 *inside the open list* does not reach it. At zoom 1 it passes end to end. The default is 1.0, so this
 is a limitation of a path nobody is using, and it is the first thing to fix if a zoom is ever chosen.
+
+## D168 — The pin moves to HFW `3a39f07`, where fill rows are joined and the seam has one anchor
+
+**What changed under the app.** Two engine defects the first printed Benchy exposed, both measured on
+the model rather than on a fixture:
+
+- HFW `DECISION-37`: a solid fill row used to be its own stroke, so every row boundary was a travel
+  under the 1.5 mm retraction threshold — 7 022 such hops on the Benchy against 2 805 for OrcaSlicer.
+  `hfw_toolpath::connect_open_fills` joins consecutive open fill rows whose ends meet within 1.5 line
+  widths, in the *plan* stage so the reported volume still describes the file. Travel 27 948 ->
+  24 170 mm, crossings 1 196 -> 929, unretracted hops 7 022 -> 4 017.
+- HFW `DECISION-36` (already in the pin this replaces): a layer is ordered by island, each island
+  printed to completion in rank order.
+- HFW `seam = aligned` now puts every loop of an object at the vertex nearest one anchor measured over
+  the whole stack. The hull seam used to alternate between 172.9 and 178.5 mm on the Benchy; over
+  layers 42-53 it now sits between 174.4 and 175.5 mm.
+
+**Cost, kept and named.** At 100 % density the deposit over the model moves from 0.9929 to 1.0028 on a
+cube, +0.28 % at worst across five fixtures, because a join lays one bead in a corner the two rows
+already cover. At 15 % on the Benchy it costs nothing: 4 043 mm of filament against 4 055.
+
+**The pin moves `3480362 -> 3a39f07` and no application source changes**: five `rev =` lines and
+`Cargo.lock`. `cargo check --workspace --lib --bins` is green on the new pin. The workspace gate could
+not be run in the same session: an untracked working file, `crates/nextlayer-page/examples/
+warm-up-time.rs`, does not compile (`cannot find crate cef`), so `cargo check --all-targets` stops on
+an example this pin has nothing to do with. Run `tools/nl-build gate` after that file is finished or
+removed.
+
+**Reverses** by moving the five `rev =` lines back to `3480362` and `cargo update -p hfw-engine`.

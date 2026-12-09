@@ -22,10 +22,14 @@ quote three different counts.
 ## Two layers
 
 This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`3480362`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D154). That pin carries
+`3a39f07`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D168). That pin carries
 HFW's skin-anchor fix (HR-3 below), B-11 (the solid band inside the perimeters is filled along its own
-ring instead of across it) and the solid fill's own wall overlap, which took the engine from 1.1-1.7 %
-under the model's own volume to 0.2-0.7 % under it on five fixtures.
+ring instead of across it), the solid fill's own wall overlap, island-ordered layers (HFW DECISION-36),
+the fill rows joined end to end in the plan (HFW DECISION-37) and an aligned seam that is one anchor
+per object instead of one vertex per loop. On a 3-wall, 15 % Benchy the two last changes take travel
+from 34 288 to 24 170 mm, crossings from 1 263 to 929, and unretracted hops under 1.5 mm from 7 022
+to 4 017. The deposit over the model at 100 % density moved from -0.15..-0.71 % to -0.45..+0.28 %,
+the plus being the bead each join lays in a corner two rows already covered.
 
 - **Against the Qt NextLayer** the engine is the *same*, so every remaining difference is an
   interface claim, and every interface claim is checked against `docs/QT-PARITY-SPEC.md` and two
