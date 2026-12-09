@@ -97,6 +97,20 @@ struct Inner {
     /// The last revision handed out, kept apart from the frame: a frame is moved out when a caller
     /// takes it, and counting revisions off the frame present would restart them at every take.
     revision: u64,
+    /// What Chromium handed over when it was asked for GPU frames instead of pixels.
+    accelerated: AcceleratedFrames,
+}
+
+/// GPU frames Chromium handed over, and the shape of the first one.
+///
+/// A count of zero is the answer "this engine on this machine renders in software", which is a fact
+/// worth having: it decides whether the accelerated path is worth any code at all.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AcceleratedFrames {
+    /// How many accelerated frames arrived.
+    pub count: u64,
+    /// The first frame's shape in words: planes, modifier, format, size.
+    pub shape: Option<String>,
 }
 
 impl std::fmt::Debug for PageState {
@@ -152,6 +166,20 @@ impl PageState {
     /// The size the browser is painting at, once it has painted at all.
     pub fn size(&self) -> Option<(u32, u32)> {
         self.lock().frame.as_ref().map(|frame| frame.size)
+    }
+
+    /// Record one accelerated frame, and the shape of the first.
+    pub fn note_accelerated(&self, shape: impl FnOnce() -> String) {
+        let mut inner = self.lock();
+        inner.accelerated.count += 1;
+        if inner.accelerated.shape.is_none() {
+            inner.accelerated.shape = Some(shape());
+        }
+    }
+
+    /// What the engine handed over on the GPU path, if it was asked for it.
+    pub fn accelerated_frames(&self) -> AcceleratedFrames {
+        self.lock().accelerated.clone()
     }
 
     /// How many frames were painted, and over how long: the page's own rate, not the rate a
@@ -227,6 +255,21 @@ mod tests {
     /// A frame's bytes, counted out so a test can tell one pixel from another.
     fn bytes_for(size: (u32, u32)) -> Vec<u8> {
         (0..size.0 * size.1 * 4).map(|byte| byte as u8).collect()
+    }
+
+    #[test]
+    fn accelerated_frames_count_and_keep_the_first_shape() {
+        let state = PageState::default();
+        assert_eq!(
+            state.accelerated_frames().count,
+            0,
+            "nothing handed over yet"
+        );
+        state.note_accelerated(|| "1 plane, modifier 0x1".to_owned());
+        state.note_accelerated(|| "should not replace the first".to_owned());
+        let frames = state.accelerated_frames();
+        assert_eq!(frames.count, 2);
+        assert_eq!(frames.shape.as_deref(), Some("1 plane, modifier 0x1"));
     }
 
     #[test]

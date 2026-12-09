@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 /// CEF is initialised for the life of the process: `cef::shutdown()` while a browser exists is
 /// undefined, and initialising twice is refused. So the first Device screen initialises it and the
 /// last one simply closes its browser; a later screen pays for its own browser and nothing else.
+/// Initialise the engine, asking for GPU frames when `accelerated` is set.
 fn initialise() -> Result<(), String> {
     static ONCE: OnceLock<Result<(), String>> = OnceLock::new();
     ONCE.get_or_init(|| {
@@ -144,6 +145,47 @@ wrap_render_handler! {
             info.rect = Rect { x: 0, y: 0, width, height };
             info.available_rect = Rect { x: 0, y: 0, width, height };
             1
+        }
+
+        // The GPU path: instead of pixels, Chromium hands over a buffer it composited on the
+        // GPU — on Linux a DMA-BUF: file descriptors, strides, a format and a DRM modifier.
+        // Recorded, not drawn, by this step; whether it arrives at all decides what comes next.
+        fn on_accelerated_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            info: Option<&cef::AcceleratedPaintInfo>,
+        ) {
+            let Some(info) = info else {
+                return;
+            };
+            if type_ != PaintElementType::VIEW {
+                return;
+            }
+            let planes = info.plane_count.max(0) as usize;
+            self.shared.state.note_accelerated(|| {
+                let fds: Vec<String> = info
+                    .planes
+                    .iter()
+                    .take(planes)
+                    .map(|plane| {
+                        format!(
+                            "fd {} stride {} offset {}",
+                            plane.fd, plane.stride, plane.offset
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{} plane(s) [{}], modifier {:#x}, format {:?}, {}x{}",
+                    planes,
+                    fds.join(", "),
+                    info.modifier,
+                    *info.format.as_ref(),
+                    info.extra.coded_size.width,
+                    info.extra.coded_size.height
+                )
+            });
         }
 
         fn on_paint(
@@ -297,6 +339,20 @@ impl PageSurface {
     /// Open a page at a size, which is the panel's own pixel size (D152). A size of zero is refused
     /// rather than laid out as nothing.
     pub fn open(url: impl Into<String>, size: (u32, u32)) -> Result<Self, String> {
+        Self::open_with(url, size, false)
+    }
+
+    /// Open a page, asking the engine for GPU frames when `accelerated` is set.
+    ///
+    /// `accelerated` is a question, not a switch to leave on: with it set and no
+    /// `on_accelerated_paint` that *draws*, the page never appears — `on_paint` is suppressed and
+    /// nothing else fills the gap (measured: D160). The Device screen therefore asks for pixels,
+    /// and only a caller that can consume a DMA-BUF passes true.
+    pub fn open_with(
+        url: impl Into<String>,
+        size: (u32, u32),
+        accelerated: bool,
+    ) -> Result<Self, String> {
         let url = url.into();
         if size.0 == 0 || size.1 == 0 {
             return Err(format!("a page of {}x{} has no size", size.0, size.1));
@@ -319,6 +375,11 @@ impl PageSurface {
         // on_paint. The parent handle is 0 — there is no parent, and on Linux CEF only uses it for
         // dialogs and monitor info.
         let mut window_info = WindowInfo::default().set_as_windowless(0);
+        // Ask for composited frames on the GPU instead of pixels: this is a field of the *window*
+        // in this CEF version, not of the settings (`shared_texture_enabled` left `Settings` in
+        // Chromium 158). With it set, `on_accelerated_paint` carries a DMA-BUF; without it,
+        // `on_paint` carries pixels (D160).
+        window_info.shared_texture_enabled = i32::from(accelerated);
         window_info.bounds = Rect {
             x: 0,
             y: 0,
@@ -366,6 +427,11 @@ impl PageSurface {
     /// How many frames the page painted, and over how long (the engine's rate).
     pub fn paint_stats(&self) -> (u64, f64) {
         self.state.paint_stats()
+    }
+
+    /// GPU frames the engine handed over, and the shape of the first.
+    pub fn accelerated_frames(&self) -> crate::AcceleratedFrames {
+        self.state.accelerated_frames()
     }
 
     /// What the page last said about itself.

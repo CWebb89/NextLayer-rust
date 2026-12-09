@@ -201,21 +201,48 @@ recorded as performance rather than as a surface that must be hosted (D159).
 software; our plumbing answers a click in 82-200 ms on ordinary pages. That makes accelerated OSR the
 next piece of work rather than a deferred optimisation.
 
+## Step 4: accelerated OSR, measured — 2026-12-09 (D160)
+
+**The frames exist, and they cannot be drawn here.** With `WindowInfo::shared_texture_enabled = 1`
+and `--ozone-platform=x11`, CEF 158 hands over a DMA-BUF on this machine (one plane, BGRA8888,
+1856x907, stride 7680, modifier `0x0100000000000001` = i915 X_TILED). Without the ozone switch it
+hands over nothing at all, and suppresses `on_paint` while it does — a blank page and no error.
+Importing that buffer needs `VK_EXT_image_drm_format_modifier`, which wgpu-hal 29 does not enable;
+the `VULKAN_EXTERNAL_MEMORY_DMA_BUF` feature exists only in wgpu-types 30, and GPUI-CE 0.3.0 pins wgpu
+29.0.3. Blocked upstream, and recorded rather than worked around.
+
+**It was not the win anyway.** Same page, same size, ten seconds: accelerated **141 frames**, software
+**158**. Both deliver what Mainsail repaints. Through the window, five seconds of continuous scrolling
+moved the page from **12.5 fps idle to 28.0 fps** — software OSR at 1856x907 is good for ~30 fps when
+the content asks for it. So the "7-13 fps" of D159 is the page's own update rate, and what the owner
+feels as slow is Mainsail's cost, not this project's frame path.
+
+Reproduce the frame shape:
+
+    set -x CEF_PATH $HOME/.local/share/cef
+    set -x LD_LIBRARY_PATH $CEF_PATH $CEF_PATH/lib
+    cargo run -p nextlayer-page --features cef --bin nextlayer-cef-page -- \
+        --url http://printer/ --size 1856x907 --seconds 10 --accelerated --ozone-platform=x11
+
+**Unblocking condition, if it is ever wanted:** a GPUI-CE that draws with wgpu 30, or one that lets an
+application add Vulkan device extensions. Then `osr_texture_import` is usable as written.
+
 ## Next concrete step
 
-1. **Accelerated OSR**, the one thing that changes the rate: `shared_texture_enabled` with
-   `on_accelerated_paint`, and a `wgpu` texture imported from what Chromium hands over (on Linux, a
-   dmabuf or a shared-texture handle). Accept: the same page above **20 frames a second** with the
-   CPU no worse, `accelerated` named in `page info`, and the click test still passing. The software
-   path stays as the fallback, because the headless probe and CI have no GPU.
-2. **The GPUI Wayland question**, which is now a number rather than a guess: find why presenting a
-   6.7 MB image eight times a second costs 29 points more of a core on Wayland than on X11. It is the
-   only thing between this application and a native Wayland window, and it may be an upstream report
-   rather than our fix.
-3. **Popups** (`on_popup_show`/`on_popup_size`/`POPUP` paint): a `<select>` in Mainsail's settings is
-   invisible today.
-4. **The page's own status**: the `loading` word while a navigation runs, and the notice for
-   `on_render_process_terminated`.
-5. **DPI**: `device_scale_factor` is hardcoded 1.0.
-6. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
-   in the tab.
+The rate is not the lever, so these are ordered by what a person can see. Each is small, and each is
+checkable by a capture.
+
+1. **Popups.** A `<select>` in Mainsail's settings is invisible today: CEF paints it into its own
+   "other popup" surface, which `on_paint` filters out by `type_ != PaintElementType::VIEW`. Needs
+   `on_popup_show`/`on_popup_size` and a second rectangle drawn over the page at the popup's bounds.
+   Accept: a capture of an opened `<select>`.
+2. **The page's own status.** `PageStatus` already carries `loading`/`http`/`error` and the screen
+   shows Moonraker's sentence instead. Qt shows the word "loading" while a navigation runs, and a
+   notice when the render process dies (`on_render_process_terminated`). Accept: a capture mid-load.
+3. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
+   laid out at the wrong size. Accept: `--wayland` on a scaled seat, or a forced scale.
+4. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
+   in the tab — either point it at something else or remove it.
+5. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
+   more of a core on Wayland than on X11. Still the only thing between this application and a native
+   Wayland window; likely an upstream report.

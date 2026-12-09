@@ -50,7 +50,7 @@ fn main() {
         std::process::exit(code);
     }
 
-    let mut page = match PageSurface::open(args.url.clone(), args.size) {
+    let mut page = match PageSurface::open_with(args.url.clone(), args.size, args.accelerated) {
         Ok(page) => page,
         Err(why) => {
             eprintln!("nextlayer-cef-page: {why}");
@@ -77,6 +77,16 @@ fn main() {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+
+    let accelerated = page.accelerated_frames();
+    eprintln!(
+        "nextlayer-cef-page: accelerated {} frame(s), first: {}",
+        accelerated.count,
+        accelerated
+            .shape
+            .clone()
+            .unwrap_or_else(|| "none".to_owned())
+    );
 
     let status = page.status();
     eprintln!(
@@ -174,6 +184,8 @@ struct Args {
     seconds: f64,
     /// Run the surface's verbs against the real browser instead of just watching a frame arrive.
     selftest: bool,
+    /// Ask the engine for GPU frames (a DMA-BUF on Linux) instead of pixels.
+    accelerated: bool,
 }
 
 fn parse_args() -> Args {
@@ -184,6 +196,7 @@ fn parse_args() -> Args {
         size: PANEL,
         seconds: 10.0,
         selftest: false,
+        accelerated: false,
     };
     let raw = std::env::args().skip(1).collect::<Vec<_>>();
     let mut i = 0;
@@ -201,6 +214,10 @@ fn parse_args() -> Args {
             }
             ("--selftest", _) => {
                 args.selftest = true;
+                i += 1;
+            }
+            ("--accelerated", _) => {
+                args.accelerated = true;
                 i += 1;
             }
             ("--then", Some(v)) => {

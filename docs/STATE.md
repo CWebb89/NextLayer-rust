@@ -203,10 +203,13 @@ e. **The printer's own page inside this window — in progress, and it is what t
    the machine (D159): `tools/nl-run` and `nl-cockpit start` add `--features cef` when `CEF_PATH`
    exists, `--bridge` forces the WebKit fallback, and the window prints `page engine …` so a capture
    is never ambiguous. Still differing: popups are not painted, DPI is fixed at 1, `Printer's page`
-   is a second view, and a Mainsail dashboard runs at **7-13 frames a second** because Chromium is
-   rasterising 1856x907 in software — the one number that decides the next piece of work
-   (accelerated OSR). X11 is still the window's backend because Wayland measured **38.6 %** of one
-   core against **9.8 %** for the same page.
+   is a second view. X11 is still the window's backend because Wayland measured **38.6 %** of one
+   core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
+   lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need
+   `VK_EXT_image_drm_format_modifier`, which wgpu 29 — what GPUI-CE draws with — does not enable; and
+   the accelerated path is no faster anyway (141 frames against 158 in ten seconds), because Mainsail
+   repaints about a dozen times a second and software OSR reaches **28 fps** while scrolling. What the
+   owner feels as slow is Mainsail's own cost: a dashboard navigation rebuilds the view in ~2 s.
 
 **Not in scope, deliberately:** the camera stream, Klipper console, accounts or cloud. Mainsail/Fluid
 inside this window was listed here until D155 proved a windowless browser renders into our own

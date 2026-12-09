@@ -6329,3 +6329,75 @@ deferred for want of a measurement. This is that measurement.
 **What still differs.** Unchanged from D158: popups unpainted, `device_scale_factor` fixed at 1,
 `Printer's page` a second view, software OSR only, the page's own `loading` word and the
 `on_render_process_terminated` notice not drawn.
+
+## D160 — Accelerated OSR: it works on Linux, it cannot be drawn here, and it was not the win
+
+The last step of D159 named **accelerated OSR** as the one thing that would change the Device screen's
+rate, on the strength of "7-13 frames a second". That number was measured again, from the other side,
+and it means something else than it looked: **it is the page's own update rate, not the rasteriser's
+ceiling.** The work below was done to settle that, and it stops before importing anything, because
+the frames cannot be drawn by this application — and because they would not have helped.
+
+**CEF on Linux does hand over GPU frames, and its own header is wrong about it.** `internal/cef_types_linux.h`
+still says `shared_texture_enabled` is "only supported on Windows (D3D11)". Measured: it is not.
+
+    $ ./target/debug/nextlayer-cef-page --url <page> --size 1856x907 --seconds 10 \
+          --accelerated --ozone-platform=x11
+    nextlayer-cef-page: accelerated 141 frame(s), first: 1 plane(s)
+        [fd 140 stride 7680 offset 0], modifier 0x100000000000001,
+        format CEF_COLOR_TYPE_BGRA_8888, 1856x907
+
+A single-plane DMA-BUF, BGRA, at the panel's size, from a **i915 X_TILED** modifier
+(`0x0100000000000001`, matching the CometLake-U this runs on) and a 7680-byte stride — 1856 × 4 rounded
+up to the tiling alignment, which is what confirms the buffer is real.
+
+**Two traps found on the way, both silent:**
+
+- `shared_texture_enabled = 1` **without** `--ozone-platform=x11` delivers *nothing*: `on_paint` is
+  suppressed because CEF believes it is in shared-texture mode, and `on_accelerated_paint` never
+  fires, because CEF's default ozone platform inside a Wayland session is Wayland and that path
+  cannot produce the buffer. The page is simply blank, with no error anywhere. Measured: 0 frames of
+  either kind, 8 s, on a page that paints instantly in software.
+- The `shared_texture_enabled` field moved from `Settings` to `WindowInfo` in this CEF version. The
+  old spelling does not compile, which is the good news; the bad news is that setting it on the
+  window is what silently kills the software path.
+
+**It cannot be drawn here.** Importing that buffer needs `VK_EXT_image_drm_format_modifier` on the
+Vulkan device (the buffer is a DRM-modifier-tiled image, not a linear one). Facts checked in the
+vendored sources, not assumed:
+
+- wgpu-hal 29 enables `VK_EXT_external_memory_dma_buf` unconditionally, but **not**
+  `VK_EXT_image_drm_format_modifier`; `wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF` exists only in
+  **wgpu-types 30**.
+- GPUI-CE 0.3.0 pins **wgpu 29.0.3**, and wgpu 29's `create_texture_from_hal` takes no initial-state
+  argument, so the ownership/layout dance the CEF crate performs for wgpu 30 has nowhere to land.
+- The `cef` crate's own `osr_texture_import` is written against wgpu 30 — the right code, one major
+  version past what the window is drawn with.
+
+So the blocking need is upstream and is named as such: **GPUI-CE would have to move to wgpu 30 (or
+expose extra Vulkan device extensions) before an accelerated frame can reach the screen.** That is a
+request, not a workaround to invent here.
+
+**And the measurement that settles the premise.** Same page, same size, same 10 seconds:
+
+| path | frames | rate |
+| --- | --- | --- |
+| accelerated (`--ozone-platform=x11`) | 141 | 14.1 fps |
+| software | 158 | 15.8 fps |
+
+Accelerated is *not faster* on this page: both are delivering what Mainsail repaints. Mainsail's
+dashboard changes about a dozen times a second when it is idle, and Chromium's software OSR is nowhere
+near its limit at this size — measured through the application, five seconds of continuous scrolling
+moved the page from **12.5 fps idle to 28.0 fps**, i.e. software compositing at 1856x907 sustains
+~30 fps when the content asks for it. What the owner feels as slow is therefore Mainsail's own cost
+(a dashboard navigation tears down and rebuilds the view in ~2 s; ordinary pages answer a press in
+82-450 ms, measured in D159), not the frame path this project owns.
+
+**What was kept.** `PageSurface::open_with(url, size, accelerated)` and the probe's `--accelerated`
+verb, which record how many GPU frames arrived and the shape of the first one — the two commands above
+reproduce every number in this entry. The Device screen keeps asking for pixels: with shared textures
+requested and no importer, the page disappears, and a blank tab is worse than a slow one.
+
+**What this changes in the plan.** The rate is not the lever, so the ordering in `docs/CEF-PLAN.md`
+changed: popups, the page's own status, DPI and the duplicate `Printer's page` come first, and
+accelerated OSR waits for a wgpu 30 in GPUI-CE with its measurement already written down.
