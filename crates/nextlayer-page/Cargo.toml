@@ -12,3 +12,8 @@ cef = { version = "158", optional = true, features = ["accelerated_osr"] }
 # and CEF_PATH/LD_LIBRARY_PATH/PATH pointing at it. Off by default so a clone, and CI,
 # build without it; the Device screen falls back to the frame bridge when it is off.
 cef = ["dep:cef"]
+
+[[bin]]
+name = "nextlayer-cef-helper"
+path = "src/bin/nextlayer-cef-helper.rs"
+required-features = ["cef"]
