@@ -273,16 +273,28 @@ tools/nl-cockpit cmd "page info"                          # the device page stop
 Known difference: after a crash Chromium's surface comes back blank and this draws that blank
 rectangle, where Qt keeps the last frame.
 
+## Step 7: a dead page keeps its last picture — landed 2026-12-10 (D163)
+
+The blank-white rectangle after a crash is gone. The rule lives in the engine: `terminate` drops the
+pending frame and the popup, `put_frame` ignores paints while terminated (a dead renderer is still
+asked to paint, and answers with background), and `begin_navigation` clears it so frames flow again
+when a person asks for the page once more.
+
+Measured with Mainsail up and `page go chrome://crash`: the page area's mean colour stays
+**35.8/35.1/36.1** through the crash, against **249.7/249.1/248.9** before the fix — the last good
+frame beside a status line that says `the device page stopped (status 2, code 139)`.
+
 ## Next concrete step
 
 1. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
    laid out at the wrong size. Accept: a forced 2.0 and a capture of a page laid out for it.
 2. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
-   in the tab — either point it at something else or remove it.
+   in the tab — either point it at something else or remove it. One line to delete, or a repoint; the
+   only reason it survives is that nobody has decided which.
 3. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
    more of a core on Wayland than on X11. Still the only thing between this application and a native
    Wayland window; likely an upstream report.
-4. **The blank frame after a crash** (D162): CEF hands back an empty surface and this draws it. Drawing
-   the last good frame until the next one arrives is a small change in the engine.
-5. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
+4. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
    written down, so the day it unblocks the work is an import, not an investigation.
+5. **A select in Mainsail's own settings** (D161): the popup path is proven on `fixtures/pages/select.html`
+   and not yet on the page the owner actually uses. Same code path, five minutes to look.

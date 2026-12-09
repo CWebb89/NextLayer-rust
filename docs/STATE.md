@@ -207,9 +207,10 @@ e. **The printer's own page inside this window — in progress, and it is what t
    `tools/page-popup-check`), and since D162 the page's own state is on screen: Qt's `loading` word is
    driven by the page rather than by the Moonraker refresh, a failed load replaces the page with the
    `cloud_off` panel and a working **Try again**, and a dead render process writes
-   `the device page stopped (status N, code M)` into the status line. Still differing: DPI is fixed at
-   1, `Printer's page` is a second view, and after a crash the surface comes back blank instead of
-   keeping the last frame. X11 is
+   `the device page stopped (status N, code M)` into the status line, with the page's last good frame
+   still drawn beside it (D163: the blank surface Chromium hands back after a crash never reaches the
+   screen — the page area's mean colour holds at 35.8 through a killed renderer). Still differing: DPI
+   is fixed at 1, and `Printer's page` is a second view. X11 is
    still the window's backend because Wayland measured **38.6 %** of one
    core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
    lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need

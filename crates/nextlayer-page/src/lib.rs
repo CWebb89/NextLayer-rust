@@ -177,6 +177,11 @@ impl PageState {
             return;
         }
         let mut inner = self.lock();
+        // A dead render process still gets asked to paint, and answers with nothing but background.
+        // Drawing that would replace a real picture with a blank one (D163).
+        if inner.status.terminated.is_some() {
+            return;
+        }
         inner.revision = inner.revision.saturating_add(1);
         let revision = inner.revision;
         inner.paints += 1;
@@ -334,6 +339,14 @@ impl PageState {
         let mut inner = self.lock();
         inner.status.loading = false;
         inner.status.terminated = Some(Termination { status, code });
+        // The process that was drawing is gone, and what Chromium hands back afterwards is an empty
+        // surface. A caller that already holds a frame must keep drawing it: a blank rectangle is
+        // less informative than the last real picture beside a sentence that says why it stopped
+        // (D163). A reload clears this, and frames flow again.
+        inner.frame = None;
+        // A list cannot outlive the page that opened it.
+        inner.popup = None;
+        inner.popup_visible = false;
     }
 
     /// The render process is alive again (a reload started, or the engine restarted it).
@@ -392,6 +405,37 @@ mod tests {
     /// A frame's bytes, counted out so a test can tell one pixel from another.
     fn bytes_for(size: (u32, u32)) -> Vec<u8> {
         (0..size.0 * size.1 * 4).map(|byte| byte as u8).collect()
+    }
+
+    #[test]
+    fn a_dead_render_process_does_not_replace_the_last_picture() {
+        let state = PageState::default();
+        state.put_frame((2, 1), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let drawn = state.frame_since(0).expect("a picture to draw");
+        state.set_popup_visible(true);
+        state.put_popup_frame((2, 1), &[9, 9, 9, 9, 9, 9, 9, 9]);
+
+        state.terminate(2, 139);
+        assert!(!state.popup_visible(), "a list cannot outlive its page");
+        assert!(
+            state.popup_since(0).is_none(),
+            "nor be handed out after the page died"
+        );
+
+        // What Chromium paints next is an empty surface. It must not reach the screen.
+        state.put_frame((2, 1), &[1, 1, 1, 255, 1, 1, 1, 255]);
+        assert!(
+            state.frame_since(drawn.revision).is_none(),
+            "a blank surface is not a new picture"
+        );
+
+        // A reload is a new page, and paints count again.
+        state.begin_navigation();
+        state.put_frame((2, 1), &[1, 1, 1, 255, 1, 1, 1, 255]);
+        assert!(
+            state.frame_since(drawn.revision).is_some(),
+            "the page after a reload paints again"
+        );
     }
 
     #[test]

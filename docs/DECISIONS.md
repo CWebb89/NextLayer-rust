@@ -6506,3 +6506,32 @@ drawn and the page is not.
 and this application draws that blank (white) rectangle, where Qt keeps the page's last frame.
 Nothing is lost that a reload would not fetch, but it is a visible difference and is recorded as
 one.
+
+## D163 — A dead page keeps its last picture
+
+D162 recorded a wart it did not fix: after the render process died, Chromium's surface came back
+blank and the tab drew that blank rectangle — a white 1856x907 field — where Qt keeps the page's
+last frame. Measured before the fix: the page area's mean colour went from 35.8/35.1/36.1 to
+**249.7/249.1/248.9** the moment the renderer died.
+
+**The rule, and where it lives.** In the engine, not the screen: a caller that already holds a
+frame keeps drawing it, so nothing that arrives after the process died may replace it.
+
+- `PageState::terminate` now drops the pending frame and the popup (`popup_visible` false — a list
+  cannot outlive the page that opened it);
+- `PageState::put_frame` ignores paints while `terminated` is set, because a dead renderer is still
+  asked to paint and answers with background;
+- `begin_navigation` clears `terminated`, so frames flow again the moment a person asks for the
+  page once more. That is the only way out, which is correct: the picture is stale by definition.
+
+A screen that never had a frame still shows nothing, and the sentence says why.
+
+**Checked in the window.** Mainsail, then `page go chrome://crash`: the status line reads
+`the device page stopped (status 2, code 139)` **and the page area's mean stays 35.8/35.1/36.1** —
+the last good frame, not the blank one. A new address returns `loaded` and paints again (245 frames
+at the crash, 363 after). Captures: `/tmp/screenshot-2026-12-10_page-stopped.png`,
+`/tmp/crash-before.png`, `/tmp/crash-revived.png`.
+
+The unit test says the same in the engine's own vocabulary:
+`a_dead_render_process_does_not_replace_the_last_picture` — a blank paint after `terminate` is not
+handed out, the page's list is gone, and a reload's frames are.
