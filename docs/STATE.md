@@ -61,11 +61,22 @@ logged-in user, so `nohup ydotoold &` is the whole setup — no root, no group c
 Orca's camera zooms and orbits, and a reference view can be chosen instead of borrowed from a
 staged screenshot. The recipe is in `docs/DEVELOPMENT.md`, "The same plan, drawn by OrcaSlicer".
 
-At the zoom the reference frames use, the two are now close: our shell reads as one solid shell —
-the hull, the cabin and the top surfaces all hold together, no teeth and no flat lids — where it
-used to read as planks. What still differs is **shading, not geometry**: five times closer, our
-walls show a ripple per layer that Orca's wear softer, because our beads carry radial normals and
-Orca's carry something gentler. That is the next look item, and it is ours.
+**The beads are round now** (D135). They were planks because the section was a box — flat crest,
+flat flanks, no valley between two neighbours. The reference's section is a **diamond** (four corners
+on the axes, one normal out along each), read this time out of libvgcode's own `cross_section()`
+and its `segments.vs` sign table rather than inferred. With a ridge down every bead and a V between
+every pair, a wall reads as ribbed round lines and a top surface as parallel tubes:
+`/tmp/crop-diamond.png` beside `/tmp/crop-orca.png`, same model at the same scale. Vertex count is
+unchanged at four corners.
+
+What it costs, and the reference pays it too: consecutive layers meet ridge-into-V, so a fine groove
+runs between them instead of a flush face.
+
+**The lighting follows the camera now** (D136), because OrcaSlicer's does: libvgcode's two lights,
+value for value, carried into view space so a bead's crest always catches the key and its far flank
+always falls away. The Qt application deliberately pinned the same two lights to the world, and that
+is why a wall went flat and crease-less whenever the camera met the light head-on — the "not as
+buttery" the owner kept seeing. `/tmp/compare-lights.png` puts Orca's own slice beside both rigs.
 
 What is still the plan's own is written down as **HR-2** and **HR-3** in
 `docs/HFW-REQUESTS.md`:
@@ -185,9 +196,12 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
    measured against.
 5. **No skirt** on the Voron 0.2 preset (it sets `skirts: 0`), so the row reads 0 mm —
    correct for the preset, unverified against one that asks for a skirt.
-6. **A click on a legend row does nothing** (`docs/BUGS.md` has the `ydotool` reproduction);
-   the channel command that toggles the same row works, so it is a hitbox or scroll-container
-   defect in the card, not the injection path.
+6. ~~**A click on a legend row does nothing**~~ **Closed 2026-12-09, and it could not be
+   reproduced**: a real click on `Outer wall` now reports `Outer wall off` from `cmd roles`, dims
+   the row and redraws the model without its walls. Chasing it with a click found a *real* defect
+   behind it — the header's `Preview` switch did nothing from the Model screen, because the handler
+   asked "is the toolpath showing?" and only acted when it was — fixed, with the four combinations
+   tested (D137). The instrument is the new `tools/nl-cockpit click X Y`.
 
 ## Measured against the Qt reference frame, 2026-12-06
 
@@ -210,8 +224,8 @@ the preset row second icon, the category strip wrapping to two lines (the cheape
 five), the tool rail 3 tools in 2 groups against Qt 11 in 5, and the plate toolbar 7
 controls against ~16.
 
-`~/dev/HFW` is clean at `084874f`, which is the pin and the remote's master. **The table below is
-measured at that revision**, so there is no "at the pin it reads something else" note any more: the gap
+`~/dev/HFW` is clean at `9b99523`, one documentation commit past the pin; the app pins `084874f`, whose
+gate is the one that passed after the gap-fill clamp. **The table below is measured at `084874f`**, so there is no "at the pin it reads something else" note any more: the gap
 it once described (cone 3351.4, the island-in-hole corpus job +10.3 %) came from measuring a working
 tree ahead of the pin, and those commits are the pin now.
 
@@ -262,6 +276,17 @@ parity question after the defect closed today.
 against the local crates (`cargo --config` patches) and a build against the pin write byte-identical
 G-code for the Benchy — 240 layers, `filament used = 3854.0 mm (10.20 g, 9270 mm3)` — so the two
 are the same engine, not merely the same revision string.
+
+**Three class questions were chased to the end on 2026-12-09 and two of them are not defects.** Gap
+fill: the references lap their strands 15 % onto the walls (their beads measure 0.49 and 0.57 mm wide
+against this engine's 0.41 at the same length), and lapping here was measured and rejected — it inflates
+a free-standing 0.3 mm wall by **38 %** and puts a 1.06 mm bar at 1.107 of its own area. Internal bridges:
+squashing them closes the cube to −0.7 % and bridge30 to −0.6 % but takes `overhang_span` to +8.6 % and
+the coupon to +2.0 %, and a depth guard does not separate them because both are 10 mm deep. HR-2:
+PrusaSlicer's own layer 160 carries the same 0.300 mm sideways move and the same 0.06–0.12 mm chords, so
+both items are **withdrawn** — what looked wrong was the renderer, which no longer drops beads. HFW's
+`docs/BUGS.md` B-7 has the three tables; the two decisions it leaves (over-extrude 15 % on purpose, or
+keep exact sections; and what separates a span from solid fill over sparse) are the owner's, not a bug fix.
 
 **Gap fill had an unprintable bead in it, and that is closed.** The gap pass measures the gap at every
 sample and the writer takes the width per point, but the lane count is cut from the piece's mean, so a
@@ -544,9 +569,15 @@ is a defect on a shape this machine has measured, which is why they sit behind t
 
 ## Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
 
-The tool rail draws 3 of Qt's 13 tools; **Home / Welcome / Device / the setup flow** and the
-**per-scope preset editors** are not started; **Save-as for presets** is the next library
-step; **G-code thumbnails** and **Moonraker upload** are stage 12; **calibration** is stage 14.
+The tool rail draws **4 of Qt's 13** — the whole first group, `move · rotate · scale · face`
+(D138) — and `face` is missing one piece of Qt's: the hovered facet is not tinted before the click
+(`hoverNode`), because the renderer has no path for one tinted triangle yet. **Home / Welcome /
+Device / the setup flow** and the **per-scope preset editors** are not started; **Save-as for
+presets** is the next library step; **G-code thumbnails** and **Moonraker upload** are stage 12;
+**calibration** is stage 14.
+
+Two defects of the same family as D137/D139 were found by clicking rather than by command and are
+worth remembering when the rail grows again: a control can answer `cmd` and not a pointer.
 
 ## Rules for the next session, to stop the churn
 

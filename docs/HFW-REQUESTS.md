@@ -47,7 +47,7 @@ table already renames reference keys onto engine keys (`dialect_table.rs`), so i
 table that knows the reference's own titles. A panel that guesses from the key will drift from
 the reference the first time a key is renamed.
 
-## HR-2 — a wall path that steps sideways one line width, and how short a corner chord may be  **open**
+## HR-2 — a wall path that steps sideways one line width, and how short a corner chord may be  **withdrawn 2026-12-09: the reference does the same thing**
 
 Written 2026-12-09 after the viewport stopped looking blocky. **The blockiness was not the plan**:
 OrcaSlicer, opened on *this engine's own* G-code (`orca-slicer /tmp/nb2.gcode`), draws the same
@@ -103,6 +103,21 @@ difference is visible on a close-up.
 same file looks clean at the zooms that matter, so neither is urgent — but a wall that is one path
 without a sideways step is what "buttery" means, and it belongs to the plan.
 
+**Answer, measured 2026-12-09.** Both items are properties of libslic3r's own output, not of this
+engine's plan. Read from **PrusaSlicer's** G-code for the same model, layer 160, external perimeter:
+
+| | this engine | PrusaSlicer |
+| --- | --- | --- |
+| the sideways move | `(-7.718,-3.313) -> (-7.418,-3.324)`, **0.300 mm** | `(112.13, 106.55) -> (111.83, 106.55)`, **0.300 mm** |
+| chords at the bow bend | 0.109, 0.166, 0.067, 0.115 mm | 0.10, 0.06, 0.12 mm |
+
+The 0.300 mm move is the hull's own ledge: the outline steps one line width there because the part
+does, and libslic3r prints the step rather than travelling it. The sub-0.1 mm chords are the source
+outline's own vertices - raising this engine's arc tolerance from 0.02 to 0.05 changed neither the
+bead count nor the chord lengths on that layer, so they are not an arc-fitting artefact.
+
+What made either look wrong was the renderer, which no longer drops beads (D133). HFW's
+`docs/BUGS.md` B-7 carries the same table on the engine side.
 
 ## HR-3 — a fill bead lands on the perimeter, where the reference only overlaps it by 15 %
 

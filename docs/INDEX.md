@@ -138,22 +138,27 @@ D131 | WIDTH:` names the bead's width, and the deposited section is not a rectan
 D132 | The bead's roundness is in its normals, not its section | 5020
 D133 | A short bead is a corner, not a speck: the walls were being punched and capped | 5088
 D134 | The oracle for "is the render good?" is Orca opened on our own file | 5155
+D135 | The bead's section is a diamond, because the reference's is | 5193
+D136 | The toolpath's lights follow the camera, as OrcaSlicer's do | 5242
+D137 | A switch sets its mode; and the legend's dead click could not recur | 5279
+D138 | Lay on face: Qt's fourth tool of the first group | 5322
+D139 | A piece of plate furniture behind the camera ate every press in the viewport | 5365
 
 ## `docs/STATE.md`
 
 STATE:20 | Two layers, and why "it is not as good as X" means two different things
 STATE:44 | The comparison that settled it, 2026-12-09
-STATE:86 | Run it, gate it, look at it
-STATE:130 | What works — verified by a measurement or a capture
-STATE:159 | What is broken — the list that has to empty before new features
-STATE:192 | Measured against the Qt reference frame, 2026-12-06
-STATE:218 | Where the engine stands against libslic3r, re-measured per change
-STATE:337 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
-STATE:401 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:445 | The plan, in order — and printing is not on it yet
-STATE:545 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:551 | Rules for the next session, to stop the churn
-STATE:561 | How this file was made, and what it replaced
+STATE:97 | Run it, gate it, look at it
+STATE:141 | What works — verified by a measurement or a capture
+STATE:170 | What is broken — the list that has to empty before new features
+STATE:206 | Measured against the Qt reference frame, 2026-12-06
+STATE:232 | Where the engine stands against libslic3r, re-measured per change
+STATE:362 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+STATE:426 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:470 | The plan, in order — and printing is not on it yet
+STATE:570 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:582 | Rules for the next session, to stop the churn
+STATE:592 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 
@@ -177,39 +182,39 @@ DEVELOPMENT:32 | Checks that belong to every change
 DEVELOPMENT:55 | Slicing by hand
 DEVELOPMENT:86 | The look, and matugen
 DEVELOPMENT:108 | Driving the window, and photographing it
-DEVELOPMENT:195 | Timing a slice
-DEVELOPMENT:209 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
-DEVELOPMENT:237 | Where the presets come from
-DEVELOPMENT:297 | Moving a model
-DEVELOPMENT:305 | Where things are on screen
-DEVELOPMENT:312 | Changing a setting
-DEVELOPMENT:340 | Opening and saving from the window
-DEVELOPMENT:350 | The object drawer
-DEVELOPMENT:370 | Looking at a slice
-DEVELOPMENT:426 | The transform card and its tools
-DEVELOPMENT:449 | What a project remembers
-DEVELOPMENT:468 | What one object prints differently
-DEVELOPMENT:498 | Unsaved work: the close guard
-DEVELOPMENT:530 | Saving and reopening a plate
-DEVELOPMENT:564 | Manual verification (what "it works" looks like)
-DEVELOPMENT:633 | Machine-specific traps
-DEVELOPMENT:659 | Capturing for review
-DEVELOPMENT:680 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:732 | Speckles on the toolpath
-DEVELOPMENT:739 | Saving fails with "No such file or directory"
-DEVELOPMENT:746 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:753 | Troubleshooting
-DEVELOPMENT:763 | Known state
-DEVELOPMENT:779 | The plate's artwork (a bed picture)
-DEVELOPMENT:802 | Stepping a number
-DEVELOPMENT:817 | Reading one setting without a pointer
-DEVELOPMENT:835 | Auto-orienting a part
-DEVELOPMENT:851 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:880 | The buttons on the bed
-DEVELOPMENT:904 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:934 | The keyboard, and the list of it
-DEVELOPMENT:955 | Selecting more than one object
-DEVELOPMENT:974 | Opening a menu without a pointer
+DEVELOPMENT:208 | Timing a slice
+DEVELOPMENT:222 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
+DEVELOPMENT:250 | Where the presets come from
+DEVELOPMENT:310 | Moving a model
+DEVELOPMENT:318 | Where things are on screen
+DEVELOPMENT:325 | Changing a setting
+DEVELOPMENT:353 | Opening and saving from the window
+DEVELOPMENT:363 | The object drawer
+DEVELOPMENT:383 | Looking at a slice
+DEVELOPMENT:439 | The transform card and its tools
+DEVELOPMENT:462 | What a project remembers
+DEVELOPMENT:481 | What one object prints differently
+DEVELOPMENT:511 | Unsaved work: the close guard
+DEVELOPMENT:543 | Saving and reopening a plate
+DEVELOPMENT:577 | Manual verification (what "it works" looks like)
+DEVELOPMENT:646 | Machine-specific traps
+DEVELOPMENT:672 | Capturing for review
+DEVELOPMENT:693 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:745 | Speckles on the toolpath
+DEVELOPMENT:752 | Saving fails with "No such file or directory"
+DEVELOPMENT:759 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:766 | Troubleshooting
+DEVELOPMENT:776 | Known state
+DEVELOPMENT:792 | The plate's artwork (a bed picture)
+DEVELOPMENT:815 | Stepping a number
+DEVELOPMENT:830 | Reading one setting without a pointer
+DEVELOPMENT:848 | Auto-orienting a part
+DEVELOPMENT:864 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:893 | The buttons on the bed
+DEVELOPMENT:917 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:947 | The keyboard, and the list of it
+DEVELOPMENT:968 | Selecting more than one object
+DEVELOPMENT:987 | Opening a menu without a pointer
 
 ## `docs/FEATURES.md`
 
@@ -266,9 +271,8 @@ LEARNING-GUIDE:267 | Reading order for a newcomer
 
 ## `docs/BUGS.md`
 
-BUGS:6 | The legend's rows do not answer a click
-BUGS:26 | A wall standing on a surface floats in mid air
-BUGS:40 | The preview's mesh reads as plates rather than rope
-BUGS:46 | A wall's crest shows one stub per bead
-BUGS:54 | A curved wall shows a rounded tooth at each contour step
+BUGS:6 | A wall standing on a surface floats in mid air
+BUGS:20 | The preview's mesh reads as plates rather than rope
+BUGS:26 | A wall's crest shows one stub per bead
+BUGS:34 | A curved wall shows a rounded tooth at each contour step
 
