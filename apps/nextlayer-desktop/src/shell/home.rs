@@ -12,10 +12,15 @@
 //! draws Qt's *narrow* column — the same sections in the same order, 720 px wide, centred — which
 //! is the layout the reference itself falls back to.
 
+use gpui::StyledImage;
+
 use super::*;
 
 /// The widest the page grows: Qt's min(width - pageMargin * 2, 720).
-const PAGE_WIDTH: f32 = 720.0;
+/// Two columns need room for a readable pitch beside a plate of actions. Qt computes its left
+/// column from the window width; this draws the wide form at a fixed 570 px, which is what the
+/// reference frame measured at 1902 px wide.
+const LEFT_WIDTH: f32 = 570.0;
 
 /// What the pitch says. Qt's own three promises, and a paragraph of this application's own: the
 /// claims have to be true of *this* program, not of the one beside it.
@@ -330,19 +335,16 @@ impl Shell {
                     .child(available),
             );
 
-        let page = div()
-            .id("home-page")
-            .w(px(PAGE_WIDTH))
-            .max_w(relative(0.92))
+        let left = div()
+            .id("home-left")
+            .flex_none()
+            .w(px(LEFT_WIDTH))
             .h_full()
             .flex()
             .flex_col()
             .gap(px(Metrics::SPACING * 2.0))
-            .pt(px(28.0))
-            .pb(px(Metrics::PANEL_PADDING))
             .overflow_y_scroll()
             .track_scroll(&self.home_scroll)
-            .child(intro)
             .child(Self::section_title("Start", palette))
             .child(
                 div()
@@ -361,14 +363,27 @@ impl Shell {
             )
             .child(
                 div()
+                    .id("home-open-project")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_file_dialog(window, cx);
+                    }))
+                    .child(action_card(
+                        "content_copy",
+                        "Open project",
+                        "Resume a saved .nextproj",
+                        false,
+                    )),
+            )
+            .child(
+                div()
                     .id("home-open")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_file_dialog(window, cx);
                     }))
                     .child(action_card(
-                        "folder_open",
-                        "Open a model or project",
-                        "An STL, 3MF, OBJ, STEP or a saved .nextproj",
+                        "deployed_code",
+                        "Open model",
+                        "Add an STL, 3MF, OBJ or STEP to the plate",
                         false,
                     )),
             )
@@ -424,7 +439,6 @@ impl Shell {
                     .border_color(rgb(palette.edge))
                     .child(machine_rows),
             )
-            .child(div().h(px(1.0)).w_full().bg(rgb(palette.edge)))
             .child(
                 div()
                     .flex()
@@ -437,7 +451,114 @@ impl Shell {
                     .child("AGPL-3.0 · slicing engine HFW"),
             );
 
-        // The page is one centred column, as Qt's narrow form is.
+        // A product card in "The rest of the stack": icon and name, a paragraph, and the tags.
+        let stack_card = |icon: &'static str,
+                          name: &'static str,
+                          blurb: &'static str,
+                          tags: [&'static str; 3]| {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .p(px(Metrics::PANEL_PADDING))
+                .flex()
+                .flex_col()
+                .gap(px(Metrics::SPACING))
+                .rounded(px(Metrics::RADIUS_MEDIUM))
+                .bg(rgb(palette.surface_container))
+                .border_1()
+                .border_color(rgb(palette.edge))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(Metrics::SPACING))
+                        .child(icons::icon(icon, 18.0, palette.text_dim))
+                        .child(
+                            div()
+                                .text_size(px(TypeScale::SMALL))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(palette.text))
+                                .child(name),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .child(blurb),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(Metrics::SPACING))
+                        .children(tags.into_iter().map(|tag| chip(tag, palette))),
+                )
+        };
+
+        // The aside: the artwork, the pitch and the stack, framed as one card. Qt draws it only in
+        // its wide form, which is the form this always draws — the artwork exists, so the narrow
+        // fallback its QML keeps is not needed here.
+        let aside = div()
+            .id("home-aside")
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(Metrics::SPACING * 2.0))
+            .p(px(Metrics::PANEL_PADDING))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(320.0))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        gpui::img(hero_artwork())
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .w_full()
+                            .h_full(),
+                    ),
+            )
+            .child(intro)
+            .child(div().h(px(1.0)).w_full().bg(rgb(palette.edge)))
+            .child(Self::section_title("The rest of the stack", palette))
+            .child(
+                div()
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_dim))
+                    .child("NextLayer plans the paths. The two projects below run the machine and watch it, and the three share one data file format: the G-code."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(Metrics::SPACING * 2.0))
+                    .child(stack_card(
+                        "grid_view",
+                        "webb-shell",
+                        "The desktop this runs on: a Quickshell shell for the seat, the workspaces and the bar.",
+                        ["Quickshell", "QML", "Hyprland"],
+                    ))
+                    .child(stack_card(
+                        "monitor_heart",
+                        "layer",
+                        "A Moonraker control surface: the printer's dashboard, files and console in one window.",
+                        ["Moonraker", "Klipper", "live"],
+                    )),
+            );
+
+        // Two columns, as Qt's wide form: the plate of actions on the left, the pitch framed on
+        // the right.
         div()
             .absolute()
             .top(px(Metrics::HEADER_HEIGHT))
@@ -445,10 +566,19 @@ impl Shell {
             .right(px(0.0))
             .bottom(px(0.0))
             .flex()
-            .flex_col()
-            .items_center()
+            .flex_row()
+            .gap(px(35.0))
+            .p(px(70.0))
             .bg(rgb(palette.background))
-            .child(page)
+            .child(left)
+            .child(aside)
             .into_any_element()
     }
+}
+
+/// The printer artwork, from the reference's brand directory: a transparent PNG, so the card's own
+/// colour shows through and the drawing reads as part of the card rather than as a picture in a
+/// frame (Qt's HomeView:19-21, heroSource).
+fn hero_artwork() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/brand/next-layer-printer.png")
 }

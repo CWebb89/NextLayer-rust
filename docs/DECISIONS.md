@@ -5593,3 +5593,21 @@ without one. That is the one visible difference on the page, and it is deliberat
 **Photographed**: `/tmp/home-new.png` and `/tmp/home-stamps.png` — the pitch, both action cards, the
 recents rows with `just now` on the file opened this session, `This machine` resolved to `Voron 2.4
 350 / Voron 0.2 / 2.4 ABS`, and `4 printers · 6 processes · 35 filaments available`.
+
+### What D145 got wrong the first time, and the correction
+
+The owner asked for Home to be *exact*: *"it looks nothing like nextlayer-qt's … it needs to be
+the exact same."* The first pass drew Qt's **narrow** column on the argument that this
+application has no hero artwork (`wide` in Qt needs one). That argument was wrong in its premise:
+the artwork exists in the reference and AGENTS allows its data and artwork to be taken — only its
+QML and C++ are off limits. `src/qt/assets/brand/next-layer-printer.png` is now
+`apps/nextlayer-desktop/assets/brand/`, and Home draws Qt's **wide** form: the plate of actions at
+70 px in from the left edge, a 35 px gutter, then the aside card — artwork, pitch, chips, a rule,
+**The rest of the stack** and two product cards — with a 70 px margin on the right. `Start` has
+Qt's three cards (`New project`, `Open project`, `Open model`), every card an icon well, a title, a
+subtitle and a chevron. Measured against the reference frame: left column 570 px, aside from
+675 px to 1830 px, both now matching.
+
+The relative stamp stands (see above); everything else on the page is Qt's, and the aside says what
+the two other projects in the stack are instead of Qt's three-way pitch, because they are what sits
+beside this application on this machine.
