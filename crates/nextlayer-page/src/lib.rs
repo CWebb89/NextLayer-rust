@@ -126,6 +126,21 @@ struct Inner {
     popup_frames: u64,
 }
 
+/// The size Chromium lays a page out at, given the panel in device pixels and the device scale
+/// factor.
+///
+/// CEF asks for the view rectangle in **DIP** — CSS pixels — and takes the device scale factor
+/// separately, so a 1856-pixel-wide panel on a 2x seat is a 928-CSS-pixel page painted at twice the
+/// detail. Both numbers here are integers to at least one pixel of the panel.
+pub fn layout_size(device: (u32, u32), scale: f32) -> (u32, u32) {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let divide = |pixels: u32| ((pixels as f32 / scale).round() as u32).max(1);
+    (divide(device.0), divide(device.1))
+}
 /// A popup the page opened over itself, in the page's own coordinates.
 ///
 /// CEF reports the rectangle in *view* coordinates (`cef_render_handler.h`: "the new location and
@@ -405,6 +420,19 @@ mod tests {
     /// A frame's bytes, counted out so a test can tell one pixel from another.
     fn bytes_for(size: (u32, u32)) -> Vec<u8> {
         (0..size.0 * size.1 * 4).map(|byte| byte as u8).collect()
+    }
+
+    #[test]
+    fn a_page_is_laid_out_in_css_pixels_not_device_pixels() {
+        // The panel is measured in device pixels; CEF wants DIP (D165).
+        assert_eq!(crate::layout_size((1856, 907), 1.0), (1856, 907));
+        assert_eq!(crate::layout_size((1856, 907), 2.0), (928, 454));
+        assert_eq!(crate::layout_size((1856, 907), 1.5), (1237, 605));
+        // A panel too small to divide still has a pixel of page in it.
+        assert_eq!(crate::layout_size((1, 1), 2.0), (1, 1));
+        // A nonsensical scale is not a reason to lay a page out at zero.
+        assert_eq!(crate::layout_size((800, 600), 0.0), (800, 600));
+        assert_eq!(crate::layout_size((800, 600), f32::NAN), (800, 600));
     }
 
     #[test]

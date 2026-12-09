@@ -528,6 +528,7 @@ impl Shell {
             // 3. The page, or the panel while there is no page to show (D152).
             .when_some(page_frame.clone(), |screen, frame| {
                 let report = self.page_bounds.clone();
+                let scale_report = self.page_scale.clone();
                 screen.child(
                     div()
                         .id("device-page-image")
@@ -580,7 +581,13 @@ impl Shell {
                         }))
                         .child(
                             gpui::canvas(
-                                move |bounds, _window, _cx| report.set(Some(bounds)),
+                                // The window's own scale comes with the bounds: the page must be
+                                // laid out in device pixels per CSS pixel, and this is the only place
+                                // the window is in hand (D165).
+                                move |bounds, window, _cx| {
+                                    report.set(Some(bounds));
+                                    scale_report.set(window.scale_factor());
+                                },
                                 |_bounds, _prepared, _window, _cx| {},
                             )
                             .absolute()
@@ -1026,6 +1033,19 @@ impl Shell {
                             } else {
                                 shell.page_resize = None;
                             }
+                        }
+                        // The window's scale, applied whenever it changes: a page moved to a 2x
+                        // monitor must lay its CSS out again, or it shows half a page at twice the
+                        // size it should (D165).
+                        // `NEXTLAYER_PAGE_SCALE` is the test hook: this seat is 1x, and a scale path
+                        // nobody can exercise is a scale path nobody knows works (D165).
+                        let scale = std::env::var("NEXTLAYER_PAGE_SCALE")
+                            .ok()
+                            .and_then(|value| value.parse::<f32>().ok())
+                            .filter(|scale| *scale > 0.0)
+                            .unwrap_or_else(|| shell.page_scale.get());
+                        if (page.scale() - scale).abs() > f32::EPSILON {
+                            page.set_scale(scale);
                         }
                         if let Some(frame) = page.poll() {
                             shell.page_frame = Some(frame);

@@ -137,7 +137,35 @@ impl Page {
         }
     }
 
-    /// Ask the engine to load the address again.
+    /// Tell the engine how many device pixels its page gets per CSS pixel.
+    pub fn set_scale(
+        &mut self,
+        #[cfg_attr(not(feature = "cef"), allow(unused_variables))] scale: f32,
+    ) {
+        match self {
+            Page::Bridge(_) => {}
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                if let Some(surface) = chromium.surface.as_mut() {
+                    surface.set_scale(scale);
+                }
+            }
+        }
+    }
+
+    /// The scale the page is laid out with.
+    pub fn scale(&self) -> f32 {
+        match self {
+            Page::Bridge(_) => 1.0,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => chromium
+                .surface
+                .as_ref()
+                .map(nextlayer_page::PageSurface::scale)
+                .unwrap_or(1.0),
+        }
+    }
+
     pub fn reload(&mut self) {
         match self {
             Page::Bridge(view) => view.navigate(&view.url.clone()),

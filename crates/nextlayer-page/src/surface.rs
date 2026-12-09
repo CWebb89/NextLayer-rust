@@ -107,12 +107,23 @@ struct Shared {
     state: PageState,
     browser: Arc<Mutex<Option<Browser>>>,
     size: Arc<Mutex<(i32, i32)>>,
+    /// Device pixels per CSS pixel, as the window's own scale factor reports it. Chromium lays the
+    /// page out in CSS pixels from the view rectangle in device pixels, so this is what decides how
+    /// much page fits in the panel — and, on a HiDPI seat, how sharp its text is (D165).
+    scale: Arc<Mutex<f32>>,
 }
 
 impl Shared {
     fn size(&self) -> (i32, i32) {
         *self
             .size
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn scale(&self) -> f32 {
+        *self
+            .scale
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -126,13 +137,24 @@ wrap_render_handler! {
     impl RenderHandler {
         // The size the page is laid out at. CEF asks after a resize, and a view rect of zero is laid
         // out as zero.
+        //
+        // In **DIP**, not device pixels: `cef_render_handler.h` says "the view rectangle in screen
+        // DIP coordinates", and `screen_info` separately says how many device pixels a DIP is worth.
+        // The panel is measured in device pixels, so at scale 2 the page is laid out 928 CSS pixels
+        // wide and Chromium paints 1856 device pixels of it — the same page, twice the detail (D165).
+        // Returning the device size here as well asked Chromium for a 3712-wide buffer, which the
+        // panel cannot show (measured: it kept the layout at 1856 CSS instead).
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
             if let Some(rect) = rect {
                 let (width, height) = self.shared.size();
+                let (css_width, css_height) = crate::layout_size(
+                    (width.max(1) as u32, height.max(1) as u32),
+                    self.shared.scale(),
+                );
                 rect.x = 0;
                 rect.y = 0;
-                rect.width = width;
-                rect.height = height;
+                rect.width = css_width as i32;
+                rect.height = css_height as i32;
             }
         }
 
@@ -148,7 +170,15 @@ wrap_render_handler! {
             };
             let (width, height) = self.shared.size();
             info.size = std::mem::size_of::<ScreenInfo>();
-            info.device_scale_factor = 1.0;
+            // Not 1.0 any more: the window's own scale, so a 2x seat gets a page laid out in the
+            // CSS pixels that seat would have in a browser, and text drawn with its 2x detail (D165).
+            info.device_scale_factor = self.shared.scale();
+            trace(&format!(
+                "screen_info {}x{} at scale {}",
+                width,
+                height,
+                info.device_scale_factor
+            ));
             info.depth = 32;
             info.depth_per_component = 8;
             info.is_monochrome = 0;
@@ -402,6 +432,8 @@ pub struct PageSurface {
     seen: u64,
     /// The same, for the popup's own surface.
     popup_seen: u64,
+    /// Device pixels per CSS pixel, shared with the handlers that answer `screen_info`.
+    scale: Arc<Mutex<f32>>,
 }
 
 impl PageSurface {
@@ -432,10 +464,13 @@ impl PageSurface {
         initialise()?;
 
         let state = PageState::default();
+        // Chromium's own default until a caller says otherwise: one device pixel per CSS pixel.
+        let scale = 1.0;
         let shared = Shared {
             state: state.clone(),
             browser: Arc::new(Mutex::new(None)),
             size: Arc::new(Mutex::new((size.0 as i32, size.1 as i32))),
+            scale: Arc::new(Mutex::new(scale)),
         };
 
         let render_handler = PageRenderHandler::new(shared.clone());
@@ -482,6 +517,7 @@ impl PageSurface {
             state,
             browser: shared.browser,
             size: shared.size,
+            scale: shared.scale,
             url,
             _client: client,
             seen: 0,
@@ -506,6 +542,42 @@ impl PageSurface {
     /// How many frames the page painted, and over how long (the engine's rate).
     pub fn paint_stats(&self) -> (u64, f64) {
         self.state.paint_stats()
+    }
+
+    /// Change the device scale factor: how many device pixels Chromium draws per CSS pixel.
+    ///
+    /// The page keeps its rectangle in device pixels and lays its CSS out again for the new factor,
+    /// which is what makes a HiDPI seat show the same amount of page as a 1x one, only sharper. A
+    /// caller that knows the window's scale calls this; `NEXTLAYER_PAGE_SCALE` is the test hook,
+    /// because this machine's seat is 1x and a number nobody can produce is a number nobody knows
+    /// (D165).
+    pub fn set_scale(&mut self, scale: f32) {
+        if !(scale.is_finite() && scale > 0.0) {
+            return;
+        }
+        let mut current = self
+            .scale
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if (*current - scale).abs() < f32::EPSILON {
+            return;
+        }
+        trace(&format!("set_scale {scale} (was {})", *current));
+        *current = scale;
+        drop(current);
+        // Chromium asks `screen_info` again only when it is told to.
+        if let Some(host) = self.host() {
+            host.notify_screen_info_changed();
+            host.was_resized();
+        }
+    }
+
+    /// The device scale factor the page is laid out with.
+    pub fn scale(&self) -> f32 {
+        *self
+            .scale
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The popup the page opened over itself, if it has one: its rectangle in page coordinates,

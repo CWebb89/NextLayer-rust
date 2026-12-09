@@ -301,16 +301,37 @@ place this project can produce one on demand.
 `unsafe-eval`), writes the result into the page's `location.hash`, and `page info` prints it. It is how
 the button table in D164 was counted — no picture read, no click guessed.
 
+## Step 9: the device scale factor — landed 2026-12-10 (D165)
+
+`screen_info` no longer answers 1.0 by hand. CEF wants the view rectangle in **DIP** (CSS pixels) and
+the scale factor separately, so the panel's device pixels are divided by the window's scale for the
+layout and painted back at full size. The rule is one tested function,
+`nextlayer_page::layout_size`.
+
+The window's scale is measured where the page's bounds are measured (`window.scale_factor()`) and
+applied by the page ticker when it changes, with `notify_screen_info_changed()` + `was_resized()` to
+make Chromium ask again.
+
+Checked by forcing it, since this seat is 1x:
+
+    NEXTLAYER_PAGE_SCALE=2 tools/nl-cockpit start
+    page info   ->  page 1856x907 at 1856x907 (scale 2.00) …
+    page eval "window.innerWidth"  ->  928        (1856 at scale 1)
+
+Open, and recorded as open: `devicePixelRatio` still answers 1 at scale 2, so density-based image
+choices stay 1x on a HiDPI seat; and whether the raster is true 2x detail or a stretched 1x one is
+not proven by the antialiasing numbers (3.6 % -> 4.3 %, where a crisp 2x would predict ~7 %).
+
 ## Next concrete step
 
-1. **DPI.** `device_scale_factor` is hardcoded 1.0 in `screen_info`; on a HiDPI seat the page would be
-   laid out at the wrong size. Accept: a forced 2.0 and a capture of a page laid out for it.
-2. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
-   in the tab — either point it at something else or remove it. One line to delete, or a repoint; the
-   only reason it survives is that nobody has decided which.
-3. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
+1. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
+   in the tab — either point it at something else or remove it. This is a decision about what the
+   button is for, not a bug: it needs one sentence from the owner.
+2. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
    more of a core on Wayland than on X11. Still the only thing between this application and a native
    Wayland window; likely an upstream report.
+3. **Raster detail at 2x** (D165): `devicePixelRatio` stays 1 and the antialiasing numbers are
+   inconclusive. A page with a 1-px hairline drawn at scale 2 settles it in one capture.
 4. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
    written down, so the day it unblocks the work is an import, not an investigation.
 5. **A question library for `page eval`** (D164): the verb returns one value and the checks want

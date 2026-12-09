@@ -6580,3 +6580,52 @@ Mainsail's own settings" is struck out as a question that assumed a page it does
 check that replaced it is `page eval`, which also answers what a page is laid out as — `document.
 querySelectorAll('button,a')` with their rectangles is how the toolbar was counted above, with no
 picture read and no click guessed.
+
+## D165 — The page is laid out in CSS pixels, and the scale factor is the window's
+
+`screen_info` answered `device_scale_factor = 1.0` by hand, with a comment saying a HiDPI seat
+would lay the page out at the wrong size. It is now the window's own scale, and getting there
+turned up the trap that made the first attempt do nothing at all.
+
+**CEF's contract, from its own header.** `GetViewRect` is "the view rectangle in **screen DIP**
+coordinates", and `GetScreenInfo` separately carries the device scale factor. So the view rect is
+*CSS* pixels, and the factor says how many device pixels each one is worth. The panel is measured
+in device pixels, so:
+
+    view rect = panel / scale        (CSS pixels — what the page lays itself out in)
+    painted   = panel                (device pixels — what the screen has to draw)
+
+The first attempt sent the *device* width as the view rect and only changed the factor, which
+asked Chromium for a 3712-wide buffer the panel cannot show; it kept the layout at 1856 CSS
+pixels and reported `devicePixelRatio` 1. Measured. The rule is now one tested function,
+`nextlayer_page::layout_size((u32, u32), f32) -> (u32, u32)` — rounding, a minimum of one pixel,
+and a nonsensical factor falling back to 1 rather than to zero.
+
+**Where the number comes from.** The window's scale is measured by the same canvas closure that
+measures the page's bounds (`window.scale_factor()`), stored in `Shell::page_scale`, and applied by
+the page ticker whenever it changes — so moving the window to another monitor re-lays the page out
+without a reload. `notify_screen_info_changed()` plus `was_resized()` is what makes Chromium ask
+again; without them the answer never changes.
+
+**Checked by forcing the factor**, because this seat is 1x: `NEXTLAYER_PAGE_SCALE` overrides the
+measured scale (a test hook on the application side, not the engine's — the engine's
+`PageSurface::set_scale` has no environment in it).
+
+| | frame | CSS width | `devicePixelRatio` |
+| --- | --- | --- | --- |
+| scale 1 | 1856x907 | 1856 | 1 |
+| scale 2 | 1856x907 | **928** | **1** |
+
+The page fits the panel either way and lays out half as many CSS pixels at 2x — the numbers agree
+with the contract. `page info` now prints `(scale N.NN)` so a capture says which it was.
+Captures: `/tmp/scale-1.png`, `/tmp/scale-2.png`.
+
+**What is not established.** `devicePixelRatio` still answers 1 at scale 2, so a page that picks
+images by density will pick its 1x ones on a 2x seat — Chromium takes the factor for the surface
+size but does not pass it on to the page's own JS here. Whether the raster is genuinely 2x detail
+or a 1x raster stretched is also unproven: the antialiased-pixel share moves from 3.6 % to 4.3 %
+between the two captures, which is neither the ~7 % a crisp 2x render would predict nor the ~14 %
+an upscale would. Both are recorded as open rather than claimed.
+
+**Qt note.** QtWebEngine inherits the scale from the QML window, so Qt never had this gap; the
+difference was this application's hardcoded 1.0, not a difference in approach.

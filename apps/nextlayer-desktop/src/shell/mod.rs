@@ -223,6 +223,9 @@ pub struct Shell {
     page_error: Option<String>,
     page_stopped: Option<String>,
     page_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// The window's scale factor, measured where the page's bounds are: device pixels per CSS
+    /// pixel, which is what the page is laid out with (D165).
+    page_scale: std::rc::Rc<std::cell::Cell<f32>>,
     page_focus: gpui::FocusHandle,
     page_focused: bool,
     page_ticking: bool,
@@ -466,6 +469,7 @@ impl Shell {
             page_error: None,
             page_stopped: None,
             page_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            page_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
             page_focus: cx.focus_handle(),
             page_focused: false,
             page_ticking: false,
@@ -2424,7 +2428,7 @@ impl Shell {
                             page.stopped().unwrap_or_default(),
                         );
                         format!(
-                            "page {}x{} at {}, url {}, now {}, {} frame(s) in {:.1} s = {}, {}, {}",
+                            "page {}x{} at {} (scale {:.2}), url {}, now {}, {} frame(s) in {:.1} s = {}, {}, {}",
                             laid_out.0,
                             laid_out.1,
                             match bounds {
@@ -2435,6 +2439,7 @@ impl Shell {
                                 ),
                                 None => "unmeasured".to_owned(),
                             },
+                            page.scale(),
                             page.url(),
                             page.location().unwrap_or_else(|| "unknown".to_owned()),
                             paints,

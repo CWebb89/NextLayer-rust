@@ -164,6 +164,7 @@ D161 | A popup is a second surface, and the page is what says where it goes | 64
 D162 | The page says what it is doing: loading, failed, or dead | 6448
 D163 | A dead page keeps its last picture | 6510
 D164 | Mainsail has no native `<select>`, and `page eval` is how that was settled | 6539
+D165 | The page is laid out in CSS pixels, and the scale factor is the window's | 6584
 
 ## `docs/STATE.md`
 
@@ -172,9 +173,9 @@ STATE:38 | Run it, gate it, look at it
 STATE:65 | What works, and what proves it
 STATE:95 | What is broken, or differs and is not yet closed
 STATE:133 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:229 | Then, in order (biggest visible difference per hour)
-STATE:243 | Rules for the next session
-STATE:254 | Where the history went
+STATE:231 | Then, in order (biggest visible difference per hour)
+STATE:245 | Rules for the next session
+STATE:256 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
