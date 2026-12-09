@@ -6668,3 +6668,46 @@ fixture.
 answer scripted clicks and its window kept being captured behind another — so the zoom value that
 matches it is the owner's to set, not one this record can claim. Once it is set, `printer.json`
 holds it and the question is answered for good.
+
+## D167 — The wheel was backwards, a notch was 300 px, and the page's scale was measured, not guessed
+
+Three complaints, one of them mine:
+
+**The wheel was backwards.** GPUI's X11 backend sends `ScrollDelta::Lines` with **three lines per
+notch, negative for a notch down** (`gpui_ce_linux`'s `SCROLL_LINES = 3.0`, and `old - new` for the
+delta). This application negated it before sending, so a notch down asked Chromium to scroll *up*.
+At the top of a page that is a no-op, which is why it also felt like the page would not move.
+Measured: `page scroll -3` moved `window.scrollY` from 0 to 120, and `page scroll 3` back to 0.
+
+**A notch was 300 px.** The engine multiplied lines by 100 — a number this project invented — so
+one notch jumped 300 px. A line is worth 40 px (a text line), so a three-line notch is 120, which
+is what Chromium itself scrolls. `PIXELS_PER_LINE` is now a named constant with a test, and a
+Wayland touchpad's pixel deltas are divided by the same 40 instead of by a second invented 20.
+
+**The scale was never the page's fault, and is now proven so.** Against Chromium showing the same
+page in a window of the same size, Mainsail's navigation ends at x≈235 here and x≈244 there — the
+page's own density, 1:1. A device tab that draws the same page *smaller* is zooming out on purpose.
+So `DEFAULT_PAGE_ZOOM = 1.0` — the page's own size — and the value is a decision, not a guess: the
+knob exists (`page zoom 0.8`, stored in `printer.json`), Chromium's zoom level is a logarithm in base
+1.2 rather than 2, and `page info` now prints it (`(scale 1.00, zoom 1.00)`).
+
+**Three bugs found while making the zoom honest**, all of which had silently disabled it:
+
+- `zoom_level()` answers 0 in this build whatever is set, so a readback said "not zoomed" while the
+  page laid out 2320 CSS pixels. The surface now remembers the zoom it asked for;
+- `(f32::NAN - x).abs() > EPSILON` is *false*, so a NaN "already applied" marker meant the first zoom
+  was never sent;
+- a zoom sent before the first navigation is accepted and ignored, so the value is re-applied while
+  it does not hold.
+
+**One space for points.** `page click` takes the page's **CSS** pixels — the space
+`getBoundingClientRect` and `elementFromPoint` answer in — and CEF's mouse events are in the *frame's*
+pixels, which is CSS × zoom. Measured with `elementFromPoint`: a frame point of 160 reads CSS 128 at
+zoom 0.8. The engine converts, the screen converts the popup's rectangle for drawing, and no caller
+multiplies by a zoom it cannot see. `fixtures/pages/select.html` now pins its select to CSS
+(20, 80) 320×40 — a flow layout moved it when the viewport changed, which made the check press the
+wrong place the moment the zoom was not 1.
+
+**Known and recorded, not hidden:** at zoom ≠ 1 `tools/page-popup-check` opens the list but a press
+*inside the open list* does not reach it. At zoom 1 it passes end to end. The default is 1.0, so this
+is a limitation of a path nobody is using, and it is the first thing to fix if a zoom is ever chosen.

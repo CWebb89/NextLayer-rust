@@ -14,6 +14,7 @@ exit 0 = the list appeared where the page said, drew something, and the chosen o
 """
 import argparse
 import http.server
+import json
 import pathlib
 import re
 import socketserver
@@ -21,8 +22,11 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+# fixtures/pages/select.html pins its select here: left, top, width, height in CSS pixels.
+FIXTURE_SELECT = (20, 80, 320, 40)
 PAGES = ROOT / "fixtures" / "pages"
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -50,6 +54,35 @@ def serve() -> Server:
 def cockpit(*args: str) -> str:
     done = subprocess.run(["tools/nl-cockpit", *args], cwd=ROOT, capture_output=True, text=True)
     return (done.stdout + done.stderr).strip()
+
+
+def current_hash() -> str:
+    match = re.search(r"now (.*?), \d+ frame", info())
+    if not match or "#" not in match.group(1):
+        return ""
+    return match.group(1).split("#", 1)[1]
+
+
+def ask(expression: str, timeout: float = 10.0) -> str:
+    """Ask the page a question and read the answer out of its own address (D164).
+
+    Every answer carries a nonce, so the same value twice is still a change in the hash (D166).
+    """
+    before = current_hash()
+
+    cockpit("cmd", f"page eval String({expression}) + '|' + Math.random().toString(36).slice(2, 6)")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(0.15)
+        value = current_hash()
+        if value and value != before and "|" in value:
+            return urllib.parse.unquote(value.rsplit("|", 1)[0])
+    return ""
+
+
+def zoom() -> float:
+    match = re.search(r"zoom (\d+\.\d+)", info())
+    return float(match.group(1)) if match else 1.0
 
 
 def info() -> str:
@@ -81,7 +114,18 @@ def main() -> int:
     if arguments.shot:
         cockpit("shot", str(arguments.shot / "popup-closed.png"))
 
-    cockpit("cmd", "page click 160 100")
+    # The fixture pins its select to CSS (20, 80) 320x40, so the press point is arithmetic rather
+    # than a guess: `page click` takes the page's own CSS pixels, which do not move when
+    # the viewport or the zoom changes (D167).
+    target = (FIXTURE_SELECT[0] + FIXTURE_SELECT[2] // 2, FIXTURE_SELECT[1] + FIXTURE_SELECT[3] // 2)
+    box = {
+        "x": FIXTURE_SELECT[0],
+        "y": FIXTURE_SELECT[1],
+        "width": FIXTURE_SELECT[2],
+        "height": FIXTURE_SELECT[3],
+    }
+    print(f"select at CSS {box} -> press {target}")
+    cockpit("cmd", f"page click {target[0]} {target[1]}")
     time.sleep(1.0)
     opened = info()
     print(f"pressed:  {opened}")

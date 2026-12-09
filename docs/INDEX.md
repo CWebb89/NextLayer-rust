@@ -166,6 +166,7 @@ D163 | A dead page keeps its last picture | 6510
 D164 | Mainsail has no native `<select>`, and `page eval` is how that was settled | 6539
 D165 | The page is laid out in CSS pixels, and the scale factor is the window's | 6584
 D166 | The page has a zoom, and the scale was never the problem | 6633
+D167 | The wheel was backwards, a notch was 300 px, and the page's scale was measured, not guessed | 6672
 
 ## `docs/STATE.md`
 

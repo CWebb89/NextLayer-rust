@@ -29,6 +29,13 @@ pub const DEFAULT_PORT: &str = "7125";
 const PRINTING: &str = "printing";
 const PAUSED: &str = "paused";
 
+/// How big the printer's page is drawn when nothing says otherwise: its own size.
+///
+/// 1.0 is what a browser gives the same page in a window of this width — measured against Chromium
+/// at the panel's size, Mainsail lays out identically (D167). A device tab that draws it smaller is
+/// zooming out on purpose, and that value is a decision, so it is this constant and not a guess.
+pub const DEFAULT_PAGE_ZOOM: f32 = 1.0;
+
 /// Where the printer is, and what it takes to talk to it.
 ///
 /// Field for field what Qt's `PrinterLink` stores, because the Device screen has to be able to be
@@ -56,11 +63,15 @@ pub struct Config {
 impl Config {
     /// The page's zoom with a sane floor and ceiling, so a stray value in the file cannot make the
     /// page invisible or a single character wide.
+    ///
+    /// Unset means [`DEFAULT_PAGE_ZOOM`], not 1.0: a device tab that matches the reference draws the
+    /// page *smaller* than a browser at the panel's own width would, because it fits more of the
+    /// page in the same space (D167).
     pub fn page_zoom(&self) -> f32 {
         if self.page_zoom.is_finite() && (0.25..=4.0).contains(&self.page_zoom) {
             self.page_zoom
         } else {
-            1.0
+            DEFAULT_PAGE_ZOOM
         }
     }
 

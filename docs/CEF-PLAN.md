@@ -338,17 +338,32 @@ Measured, and the reason the page was not the problem: at scale 1 the page lays 
 a 1856-pixel panel, and Mainsail's navigation ends at x≈235 here against x≈244 in Chromium at the same
 window size. The page is at its own density; what was missing was the ability to change it.
 
+## Step 11: the wheel, the notch, and the scale — landed 2026-12-10 (D167)
+
+- **The wheel was backwards**: GPUI sends three lines per notch, negative for a notch down, and this
+  application negated it. The sign now passes through.
+- **A notch was 300 px**: lines were multiplied by 100; a line is 40 px, so a notch is 120 — Chromium's
+  own distance. `PIXELS_PER_LINE` is a tested constant.
+- **The scale**: measured against Chromium at the same window size, the page lays out identically (nav
+  edge x≈235 here, x≈244 there). The page is at its own density; `DEFAULT_PAGE_ZOOM = 1.0`.
+
+Measured: one notch moves `window.scrollY` by 120 px down, and 120 px back up.
+
+Bugs found while making the zoom honest: `zoom_level()` answers 0 whatever is set (remember the value,
+do not read it back); `(NAN - x).abs() > EPSILON` is false, so a NaN marker skipped the first
+application; a zoom sent before the first navigation is ignored. Points are **CSS pixels** everywhere in
+the API, with the conversion to the frame's pixels inside the engine.
+
+Known: at zoom ≠ 1 a press *inside an open popup list* misses (the list opens; the choice does not
+land). At zoom 1 the whole check passes. First thing to fix if a zoom is ever chosen.
+
 ## Next concrete step
 
-1. **The zoom value that matches Orca.** Set it with Control+wheel while looking at the page; it is
-   stored in `printer.json`. If Orca's own device tab is ever captured, its page-area width
-   says the number outright.
-2. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
-   in the tab — either point it at something else or remove it. A decision, not a bug.
-3. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
-   more of a core on Wayland than on X11. The last thing between this application and a native
-   Wayland window; likely an upstream report.
-4. **Raster detail at 2x** (D165): `devicePixelRatio` stays 1 and the antialiasing numbers are
-   inconclusive. A page with a 1-px hairline at scale 2 settles it in one capture.
-5. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
-   written down, so the day it unblocks the work is an import, not an investigation.
+1. **The scale of the device tab against Orca's and Qt's.** Our page is at browser density; if theirs
+   looks smaller it is zooming out. One capture of Orca's device tab, or one sentence ("it shows more
+   page than ours"), turns that into a number for `DEFAULT_PAGE_ZOOM`.
+2. **`Printer's page`** still opens a Chromium app window as a second view of the page already in the
+   tab — a decision, not a bug.
+3. **A press inside an open list at zoom ≠ 1** (D167): the popup's own hit area, if a zoom is chosen.
+4. **The GPUI Wayland question** (D159): 38.6 % of a core against 9.8 % for the same page.
+5. **Accelerated OSR** (D160): parked behind a GPUI-CE that draws with wgpu 30.

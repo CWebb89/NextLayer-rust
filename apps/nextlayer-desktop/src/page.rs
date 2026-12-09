@@ -138,18 +138,19 @@ impl Page {
     }
 
     /// Zoom the page's content; 1.0 is its own size.
+    /// Returns whether the engine took it: before the browser exists there is nothing to zoom, and a
+    /// caller that recorded it as applied would never ask again (measured: D167).
     pub fn set_zoom(
         &mut self,
         #[cfg_attr(not(feature = "cef"), allow(unused_variables))] factor: f32,
-    ) {
+    ) -> bool {
         match self {
-            Page::Bridge(_) => {}
+            Page::Bridge(_) => false,
             #[cfg(feature = "cef")]
-            Page::Chromium(chromium) => {
-                if let Some(surface) = chromium.surface.as_mut() {
-                    surface.set_zoom(factor);
-                }
-            }
+            Page::Chromium(chromium) => chromium
+                .surface
+                .as_mut()
+                .is_some_and(|surface| surface.set_zoom(factor)),
         }
     }
 
@@ -166,6 +167,19 @@ impl Page {
                     surface.set_scale(scale);
                 }
             }
+        }
+    }
+
+    /// The zoom Chromium reports, as a factor.
+    pub fn zoom(&self) -> f32 {
+        match self {
+            Page::Bridge(_) => 1.0,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => chromium
+                .surface
+                .as_ref()
+                .map(nextlayer_page::PageSurface::zoom)
+                .unwrap_or(1.0),
         }
     }
 
@@ -237,6 +251,8 @@ impl Page {
 
     /// Where the popup is, in page pixels, and whether the page says it is showing.
     pub fn popup_place(&self) -> Option<((i32, i32), (u32, u32))> {
+        // The engine's rectangle is in the page's CSS pixels; the screen draws device pixels, so it
+        // is scaled here — one conversion, at the boundary the device pixels belong to (D167).
         match self {
             Page::Bridge(_) => None,
             #[cfg(feature = "cef")]

@@ -483,7 +483,9 @@ impl Shell {
             page_error: None,
             page_stopped: None,
             page_zoom: 1.0,
-            applied_zoom: f32::NAN,
+            // Not NAN: `(NAN - x).abs() > EPSILON` is *false*, so a NaN here meant "already applied"
+            // and the first zoom was never sent (measured: D167).
+            applied_zoom: f32::INFINITY,
             page_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             page_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
             page_focus: cx.focus_handle(),
@@ -2444,7 +2446,7 @@ impl Shell {
                             page.stopped().unwrap_or_default(),
                         );
                         format!(
-                            "page {}x{} at {} (scale {:.2}), url {}, now {}, {} frame(s) in {:.1} s = {}, {}, {}",
+                            "page {}x{} at {} (scale {:.2}, zoom {:.2}), url {}, now {}, {} frame(s) in {:.1} s = {}, {}, {}",
                             laid_out.0,
                             laid_out.1,
                             match bounds {
@@ -2456,6 +2458,7 @@ impl Shell {
                                 None => "unmeasured".to_owned(),
                             },
                             page.scale(),
+                            page.zoom(),
                             page.url(),
                             page.location().unwrap_or_else(|| "unknown".to_owned()),
                             paints,

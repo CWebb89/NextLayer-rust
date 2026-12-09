@@ -126,6 +126,13 @@ struct Inner {
     popup_frames: u64,
 }
 
+/// How many device pixels one text line is worth when a wheel event is sent to Chromium.
+///
+/// A wheel notch arrives as three lines, so a notch is 120 px — Chromium's own default. Measured in
+/// D167: a notch of 300 px (this application's old ×100 per line) jumps a page; 120 is what a
+/// browser does.
+pub const PIXELS_PER_LINE: f32 = 40.0;
+
 /// The size Chromium lays a page out at, given the panel in device pixels and the device scale
 /// factor.
 ///
@@ -420,6 +427,16 @@ mod tests {
     /// A frame's bytes, counted out so a test can tell one pixel from another.
     fn bytes_for(size: (u32, u32)) -> Vec<u8> {
         (0..size.0 * size.1 * 4).map(|byte| byte as u8).collect()
+    }
+
+    #[test]
+    fn a_wheel_notch_is_three_lines_and_a_hundred_and_twenty_pixels() {
+        // GPUI's X11 backend sends three lines per notch; Chromium wants pixels.
+        assert_eq!(3.0 * crate::PIXELS_PER_LINE, 120.0);
+        // The sign is the same in both spaces: a notch down arrives negative from GPUI, and a
+        // negative wheel delta scrolls down in Chromium — so nothing negates it on the way.
+        let notch_down_lines: f32 = -3.0;
+        assert_eq!(notch_down_lines * crate::PIXELS_PER_LINE, -120.0);
     }
 
     #[test]

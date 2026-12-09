@@ -13,7 +13,7 @@
 //!   [`PageState`] behind a mutex and create the browser asynchronously (`CreateBrowserSync` is
 //!   only legal on the UI thread, which is now CEF's own).
 
-use crate::{PANEL, PageFrame, PageState, PageStatus};
+use crate::{PANEL, PIXELS_PER_LINE, PageFrame, PageState, PageStatus};
 use cef::*;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -111,6 +111,8 @@ struct Shared {
     /// page out in CSS pixels from the view rectangle in device pixels, so this is what decides how
     /// much page fits in the panel — and, on a HiDPI seat, how sharp its text is (D165).
     scale: Arc<Mutex<f32>>,
+    /// The page's content zoom, shared so the surface can report what it asked for (D167).
+    zoom: Arc<Mutex<f32>>,
 }
 
 impl Shared {
@@ -434,6 +436,8 @@ pub struct PageSurface {
     popup_seen: u64,
     /// Device pixels per CSS pixel, shared with the handlers that answer `screen_info`.
     scale: Arc<Mutex<f32>>,
+    /// The page's content zoom, shared so the surface can report what it asked for.
+    zoom: Arc<Mutex<f32>>,
 }
 
 impl PageSurface {
@@ -471,6 +475,7 @@ impl PageSurface {
             browser: Arc::new(Mutex::new(None)),
             size: Arc::new(Mutex::new((size.0 as i32, size.1 as i32))),
             scale: Arc::new(Mutex::new(scale)),
+            zoom: Arc::new(Mutex::new(1.0)),
         };
 
         let render_handler = PageRenderHandler::new(shared.clone());
@@ -518,6 +523,7 @@ impl PageSurface {
             browser: shared.browser,
             size: shared.size,
             scale: shared.scale,
+            zoom: shared.zoom,
             url,
             _client: client,
             seen: 0,
@@ -550,18 +556,40 @@ impl PageSurface {
     /// This is the knob a person reaches for when a page looks too big, and it is the one Orca's
     /// device tab has and this application did not: `wxWebView::SetZoomFactor`. Chromium takes it in
     /// log2 steps, so the factor is converted rather than passed through (D166).
-    pub fn set_zoom(&mut self, factor: f32) {
+    /// Returns whether the engine took it: a zoom asked for before the browser exists has not been
+    /// applied, and a caller that records it as applied would never ask again (measured: D167).
+    pub fn set_zoom(&mut self, factor: f32) -> bool {
         if !(factor.is_finite() && factor > 0.1 && factor < 10.0) {
-            return;
+            return false;
         }
-        if let Some(host) = self.host() {
+        let Some(host) = self.host() else {
+            return false;
+        };
+        {
             // Chromium's zoom level is a logarithm in base **1.2** — one step is 20 %, which is why
             // its browser zoom goes 100, 120, 144 — not base 2. Measured: asking for 0.5 as log2
             // produced 0.83, and 0.8 produced 0.94 (D166).
             const PER_STEP: f64 = 1.2;
             host.set_zoom_level(f64::from(factor).ln() / PER_STEP.ln());
         }
+        *self
+            .zoom
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = factor;
         trace(&format!("set_zoom {factor}"));
+        true
+    }
+
+    /// The zoom this surface last set.
+    ///
+    /// Remembered, not read back: `CefBrowserHost::zoom_level()` answers 0 in this build whatever was
+    /// set, so a readback said "not zoomed" while the page really was (measured: D167 — the page laid
+    /// out 2320 CSS pixels while `page info` printed 1.00).
+    pub fn zoom(&self) -> f32 {
+        *self
+            .zoom
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Change the device scale factor: how many device pixels Chromium draws per CSS pixel.
@@ -603,6 +631,8 @@ impl PageSurface {
     /// The popup the page opened over itself, if it has one: its rectangle in page coordinates,
     /// whether it is showing, and how many frames of it have arrived.
     pub fn popup(&self) -> (Option<crate::PopupRect>, bool, u64) {
+        // In the page's CSS pixels, like every other point this crate reports; the screen converts
+        // to device pixels where those exist (D167).
         (
             self.state.popup_rect(),
             self.state.popup_visible(),
@@ -714,7 +744,12 @@ impl PageSurface {
         }
     }
 
-    /// A press at (x, y) in the page's own pixels.
+    /// A press at (x, y) in the page's **CSS** pixels — the space `getBoundingClientRect` reports.
+    ///
+    /// CEF's mouse events are in the *frame's* pixels, not the page's: at zoom 0.8 the frame's 1856
+    /// px are 2320 CSS px, so a CSS point multiplied by the zoom is where the engine looks. Measured
+    /// with `elementFromPoint`: a device point of 160 reads CSS 128 at zoom 0.8 — that is 160 × 0.8,
+    /// and pressing CSS 180 means sending 144 (D167).
     ///
     /// The pointer is moved there first and the page is given focus: a page accepts a click only at
     /// a point it has seen the pointer reach, and an unfocused window's clicks are the sort of thing
@@ -723,9 +758,11 @@ impl PageSurface {
         let Some(host) = self.host() else {
             return;
         };
+        // CSS pixels in, frame pixels out: the zoom is the factor between them.
+        let zoom = self.zoom();
         let event = MouseEvent {
-            x: x.round() as i32,
-            y: y.round() as i32,
+            x: (x * zoom).round() as i32,
+            y: (y * zoom).round() as i32,
             modifiers: 0,
         };
         host.set_focus(1);
@@ -737,6 +774,12 @@ impl PageSurface {
     /// A wheel turn in lines, positive for up — the direction a GPUI `delta.y` comes in.
     ///
     /// Chromium measures a wheel in pixels, and a line is the usual hundred pixels of scroll.
+    /// Scroll the page by whole text lines. Positive scrolls up, negative down — Chromium's own
+    /// sign, which is also the sign GPUI reports.
+    ///
+    /// CEF's wheel delta is in **pixels**, so a line is worth 40 of them: a wheel notch arrives as
+    /// three lines and moves 120 px, which is what a browser moves for one notch. The old ×100 was
+    /// this application's own invention, and it made every notch a 300 px jump (D167).
     pub fn scroll_lines(&mut self, lines: f32) {
         let Some(host) = self.host() else {
             return;
@@ -746,7 +789,7 @@ impl PageSurface {
             y: 0,
             modifiers: 0,
         };
-        host.send_mouse_wheel_event(Some(&event), 0, (lines * 100.0).round() as i32);
+        host.send_mouse_wheel_event(Some(&event), 0, (lines * PIXELS_PER_LINE).round() as i32);
     }
 
     /// Typed text as a keyboard delivers it: key down, the character, key up, per character.

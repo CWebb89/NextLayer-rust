@@ -552,19 +552,22 @@ impl Shell {
                         )
                         .on_scroll_wheel(cx.listener(
                             |this, event: &gpui::ScrollWheelEvent, _window, cx| {
+                                // Two units arrive here. GPUI's X11 backend sends **lines**, three
+                                // per wheel notch and negative for a notch *down*; a touchpad on
+                                // Wayland sends pixels. The page takes lines, and 40 px is a text
+                                // line — so a notch is 120 px, which is what Chromium itself does
+                                // (D167).
+                                //
+                                // The sign is passed straight through: GPUI says -3 for a notch down,
+                                // Chromium scrolls down for a negative delta too. Negating it here (as
+                                // this did until D167) made the wheel work backwards, and multiplying
+                                // by a hundred made every notch jump 300 px.
                                 let lines = match event.delta {
                                     gpui::ScrollDelta::Lines(delta) => delta.y,
-                                    gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y) / 20.0,
+                                    gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y) / 40.0,
                                 };
-                                // Control (or Command) and the wheel zoom the page, the gesture a
-                                // browser and a Qt webview both have, instead of scrolling it (D166).
-                                if event.modifiers.control || event.modifiers.platform {
-                                    let step = if lines > 0.0 { 1.1 } else { 0.9 };
-                                    this.zoom_page(step, cx);
-                                    return;
-                                }
                                 if let Some(page) = this.page.as_mut() {
-                                    page.scroll(-lines);
+                                    page.scroll(lines);
                                 }
                                 cx.notify();
                             },
@@ -623,6 +626,20 @@ impl Shell {
                         // The popup, last so it is over the page, at the page's own coordinates:
                         // the rectangle CEF reports is in view space, the same space clicks use.
                         .when_some(page_popup.clone(), |screen, (image, rect)| {
+                            // The rectangle is in the page's CSS pixels, like every point this
+                            // screen sends; drawing happens in device pixels, so it is scaled here
+                            // and nowhere else (D167).
+                            let zoom = self.page.as_ref().map(|page| page.zoom()).unwrap_or(1.0);
+                            let rect = (
+                                (
+                                    (rect.0.0 as f32 * zoom).round() as i32,
+                                    (rect.0.1 as f32 * zoom).round() as i32,
+                                ),
+                                (
+                                    (rect.1.0 as f32 * zoom).round() as u32,
+                                    (rect.1.1 as f32 * zoom).round() as u32,
+                                ),
+                            );
                             screen.child(
                                 div()
                                     .id("device-page-popup")
@@ -1067,12 +1084,13 @@ impl Shell {
                         // size it should (D165).
                         // `NEXTLAYER_PAGE_SCALE` is the test hook: this seat is 1x, and a scale path
                         // nobody can exercise is a scale path nobody knows works (D165).
-                        // The zoom the owner dialled in, applied once per page and kept across
-                        // launches: it is a property of their eyes, not of the page (D166).
+                        // The zoom the page should be drawn at, applied whenever Chromium reports a
+                        // different one: a zoom sent before the first navigation is accepted by the
+                        // call and ignored by the engine, so the only trustworthy comparison is the
+                        // engine's own answer (D167).
                         let zoom = Config::load().page_zoom();
-                        if (shell.applied_zoom - zoom).abs() > f32::EPSILON {
+                        if (page.zoom() - zoom).abs() > 0.01 {
                             page.set_zoom(zoom);
-                            shell.applied_zoom = zoom;
                         }
                         let scale = std::env::var("NEXTLAYER_PAGE_SCALE")
                             .ok()
@@ -1146,8 +1164,13 @@ impl Shell {
         let width = f32::from(bounds.size.width).max(1.0);
         let height = f32::from(bounds.size.height).max(1.0);
         let laid_out = page.size();
-        let x = (f32::from(position.x) - f32::from(bounds.origin.x)) * (laid_out.0 as f32 / width);
-        let y = (f32::from(position.y) - f32::from(bounds.origin.y)) * (laid_out.1 as f32 / height);
+        // Device pixels (the frame) → the page's CSS pixels, which is the space `page click` and
+        // the engine both use. The zoom is the missing factor between them (D167).
+        let zoom = page.zoom();
+        let x = (f32::from(position.x) - f32::from(bounds.origin.x)) * (laid_out.0 as f32 / width)
+            / zoom;
+        let y = (f32::from(position.y) - f32::from(bounds.origin.y)) * (laid_out.1 as f32 / height)
+            / zoom;
         if x < 0.0 || y < 0.0 || x > laid_out.0 as f32 || y > laid_out.1 as f32 {
             return;
         }
