@@ -6066,3 +6066,34 @@ way a Wayland session can host a real web view inside the window; `--wayland` ke
 backend with the frame bridge. The X11 backend reports a scale factor of 2 on this machine for a
 1:1 monitor, so the scale is set to 1 before the platform is created unless the environment says
 otherwise.
+
+### D153, third pass: the child window is a window, and that is the end of this road
+
+Tried the remaining fix for the reparent path: place the page from a later loop pass, after GTK's
+own layout, so it holds its corner. Measured, with the page up and nothing else changed:
+
+```
+hyprctl clients | grep -i nextlayer
+nextlayer-rust      [9,13]   1902x1058      <- the application
+Nextlayer-webview   [67,186] 1856x907       <- the printer's page, a window of its own
+```
+
+The geometry is right — `(67,186)` inside our window, `1856x907` is the panel — and the compositor
+still lists the page as **a second window**, because an XWayland client's child surface is presented
+as its own surface. That is what a user sees as Mainsail popping out of the Device tab, and no
+amount of X11 geometry work changes it: the compositor, not the geometry, decides.
+
+So the child-window path is closed for a Wayland session. The two facts that remain:
+
+- WebKitGTK renders and accepts trusted input (D153 second pass: a click navigated the page), so the
+  engine is not the problem — the window is.
+- CEF is the only Rust path that renders a browser into **our** texture and takes input through the
+  browser's own event API, so there is no second window to be adopted: the arrangement QtWebEngine
+  and Orca use, done the way a GPU application has to do it.
+
+The frame bridge stays as it is (Wayland fallback, page visible in the panel, input synthesised);
+the next work is CEF, not more X11.
+
+Sizes measured on this machine, since the choice is a packaging one: `orca-slicer-bin` installs
+**623.66 MiB** (`pacman -Qi`), this application's release binary is **48.4 MB**, and CEF adds its
+own Chromium — roughly a 200-300 MB build download and a 150-250 MB shipped library.

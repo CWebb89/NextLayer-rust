@@ -298,6 +298,16 @@ fn main() {
             pump();
             embed_in(&window, embed, &args);
             window.show_all();
+            // GTK runs its own layout pass after a reparented window is shown, and that pass puts
+            // the window back at its origin (measured). Placing it from a later loop pass is what
+            // holds, so the page sits in the panel instead of over the application's header.
+            place_later(
+                window.clone().upcast::<gtk::Widget>(),
+                args.left,
+                args.top,
+                args.width,
+                args.height,
+            );
             window
         }
         None => {
@@ -566,6 +576,13 @@ fn size_embedded(window: &gtk::Widget, width: i32, height: i32) {
         .height(height.max(1) as u32);
     let _ = connection.configure_window(child, &size);
     let _ = connection.flush();
+}
+
+/// Places the page once GTK has finished with it.
+fn place_later(window: gtk::Widget, left: i32, top: i32, width: i32, height: i32) {
+    gtk::glib::timeout_add_local_once(Duration::from_millis(60), move || {
+        place_embedded(&window, left, top, width, height);
+    });
 }
 
 /// Places the reparented page: the panel moved, or changed size.
