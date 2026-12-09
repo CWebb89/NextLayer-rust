@@ -155,6 +155,7 @@ D148 | The pin moves to HFW `e488ff5`, where skin fill stops landing on the wall
 D150 | The pin moves to HFW `6c4205a`, where a shell band is filled along its ring | 5982
 D154 | The pin moves to HFW `3480362`, where a solid surface reaches into the shell by its own overlap | 6100
 D155 | A windowless Chromium renders into memory we own: the probe, and the three facts it cost | 6122
+D156 | The page is one windowless browser, handed out by revision | 6159
 
 ## `docs/STATE.md`
 
@@ -171,15 +172,15 @@ STATE:228 | Where the history went
 
 ARCHITECTURE:6 | Three projects
 ARCHITECTURE:19 | What is built (Stages 1–4B)
-ARCHITECTURE:90 | Data flow of one frame
-ARCHITECTURE:288 | Camera surface (Stage 3)
-ARCHITECTURE:309 | Coordinate system
-ARCHITECTURE:327 | Scene contents (Stage 2)
-ARCHITECTURE:338 | Planned direction (Stages 5+)
-ARCHITECTURE:363 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
-ARCHITECTURE:380 | Verification today
-ARCHITECTURE:407 | The look
-ARCHITECTURE:416 | Open questions
+ARCHITECTURE:95 | Data flow of one frame
+ARCHITECTURE:293 | Camera surface (Stage 3)
+ARCHITECTURE:314 | Coordinate system
+ARCHITECTURE:332 | Scene contents (Stage 2)
+ARCHITECTURE:343 | Planned direction (Stages 5+)
+ARCHITECTURE:368 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
+ARCHITECTURE:385 | Verification today
+ARCHITECTURE:412 | The look
+ARCHITECTURE:421 | Open questions
 
 ## `docs/DEVELOPMENT.md`
 

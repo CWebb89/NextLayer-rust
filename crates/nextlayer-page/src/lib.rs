@@ -1,61 +1,247 @@
 //! The printer's page, rendered by a browser engine we own.
 //!
 //! Why this crate exists at all: D153 measured that an X11 child surface is presented by the
-//! compositor as a window of its own, so a reparented WebKitGTK window pops out of the Device
-//! tab no matter where it is placed. CEF renders Chromium into a texture the caller draws and
-//! takes input through its own event API, so no second window can exist.
+//! compositor as a window of its own, so a reparented WebKitGTK window pops out of the Device tab no
+//! matter where it is placed. CEF renders Chromium into a buffer we own and takes input through its
+//! own event API, so no second window can exist (D155).
 //!
-//! Layout of the work, in the order it is being built:
+//! The crate is in two halves, on purpose:
 //!
-//! 1. the browser: a page the size of the panel, one CEF client, `accelerated_osr` so frames
-//!    arrive as a GPU texture rather than as a bitmap copied through memory;
-//! 2. the surface: [`PageSurface`] hands the caller a texture id and the page's size, and the
-//!    Device screen draws it where D152 drew the frame image;
-//! 3. the input: pointer, wheel and keys forwarded through the browser's own event API, so
-//!    Mainsail sees trusted input rather than a script-dispatched click.
+//! - [`PageState`] is what the browser *produced* — the latest frame, its revision, and the last
+//!   thing the load said. It holds no CEF types, so a test can drive it with nothing installed
+//!   (there is no GPU in this workspace's tests and no CEF in CI: D92's lesson, keep the decision
+//!   and the driver call in separate types).
+//! - [`PageSurface`] is the driver: one windowless browser, behind the `cef` feature, alive only
+//!   while the Device screen is open.
 //!
-//! [`PageSurface`]: PageSurface
+//! Nothing here knows about printers, Moonraker or GPUI. A URL and a size go in; frames and a load
+//! state come out.
 
-#![cfg_attr(not(feature = "cef"), allow(unused))]
+use std::sync::{Arc, Mutex};
 
-/// Where the page's frames come from and where its input goes.
+/// The Device panel's pixel size on this machine, as D152 measured it.
 ///
-/// The caller keeps one of these for the Device screen: created when the screen opens, dropped
-/// when it closes, so a page that is not on screen is not rendering.
-pub struct PageSurface {
-    url: String,
-    size: (u32, u32),
+/// A page laid out at anything else is drawn magnified or squashed, which is why the panel is
+/// measured before it is filled.
+pub const PANEL: (u32, u32) = (1856, 907);
+
+/// One frame, as Chromium painted it.
+#[derive(Clone, Debug)]
+pub struct PageFrame {
+    /// The page's size in physical pixels — the size it was laid out at, not the panel's.
+    pub size: (u32, u32),
+    /// BGRA, row-major, stride `width * 4`: the order Chromium hands a windowless browser's paint
+    /// to. Kept as an `Arc` because a caller that draws the same frame twice should pay for it once.
+    pub bgra: Arc<Vec<u8>>,
+    /// Ascends by one on every paint. A caller compares it with what it last drew, so "the same
+    /// frame again" costs an integer compare rather than five megabytes of memcmp.
+    pub revision: u64,
 }
 
-impl PageSurface {
-    /// A page at `size`, showing `url`. `size` is the panel's own pixel size, because a page laid
-    /// out at the wrong size is drawn magnified or squashed (measured: D152).
-    pub fn new(url: impl Into<String>, size: (u32, u32)) -> Self {
-        Self {
-            url: url.into(),
-            size,
+impl PageFrame {
+    /// The same frame as RGBA with an opaque alpha, which is what an image view wants.
+    ///
+    /// Chromium's alpha is not wanted here: a page is not a cut-out, and premultiplied alpha would
+    /// darken every antialiased edge against this application's background (measured in the frame
+    /// bridge, D152).
+    pub fn rgba(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.bgra.len());
+        for [b, g, r, _] in self.bgra.as_chunks::<4>().0.iter().copied() {
+            out.extend_from_slice(&[r, g, b, 255]);
         }
-    }
-
-    /// The address the page was opened at.
-    pub fn url(&self) -> &str {
-        &self.url
-    }
-
-    /// The size the page is laid out at, in physical pixels.
-    pub fn size(&self) -> (u32, u32) {
-        self.size
+        out
     }
 }
+
+/// What the page last said about itself, as the Device screen shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageStatus {
+    /// A navigation is under way. Qt's screen shows the word "loading" for exactly this.
+    pub loading: bool,
+    /// The HTTP status of the last completed load, when there was one.
+    pub http: Option<i32>,
+    /// Why the last load failed, in the engine's own words. Cleared when a load starts.
+    pub error: Option<String>,
+}
+
+/// The browser's output, and the one place it is kept.
+///
+/// Cloned cheaply and shared with the CEF handlers, which run on CEF's own threads: every field
+/// lives behind one mutex, and nothing here blocks (a paint copies a buffer and returns).
+#[derive(Clone, Default)]
+pub struct PageState {
+    inner: Arc<Mutex<Inner>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    frame: Option<PageFrame>,
+    status: PageStatus,
+}
+
+impl std::fmt::Debug for PageState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let inner = self.lock();
+        f.debug_struct("PageState")
+            .field("size", &inner.frame.as_ref().map(|frame| frame.size))
+            .field(
+                "revision",
+                &inner.frame.as_ref().map(|frame| frame.revision),
+            )
+            .field("status", &inner.status)
+            .finish()
+    }
+}
+
+impl PageState {
+    /// A frame was painted. `bgra` must be exactly `size.0 * size.1 * 4` bytes — anything else is
+    /// not a frame, and storing it would hand a caller a picture whose stride is a lie.
+    pub fn put_frame(&self, size: (u32, u32), bgra: &[u8]) {
+        let (width, height) = (size.0 as usize, size.1 as usize);
+        if width == 0 || height == 0 || bgra.len() != width * height * 4 {
+            return;
+        }
+        let mut inner = self.lock();
+        let revision = inner
+            .frame
+            .as_ref()
+            .map_or(1, |frame| frame.revision.saturating_add(1));
+        inner.frame = Some(PageFrame {
+            size,
+            bgra: Arc::new(bgra.to_vec()),
+            revision,
+        });
+    }
+
+    /// The current frame, if it is newer than the revision the caller already drew.
+    pub fn frame_since(&self, seen: u64) -> Option<PageFrame> {
+        let inner = self.lock();
+        inner
+            .frame
+            .as_ref()
+            .filter(|frame| frame.revision > seen)
+            .cloned()
+    }
+
+    /// The size the browser is painting at, once it has painted at all.
+    pub fn size(&self) -> Option<(u32, u32)> {
+        self.lock().frame.as_ref().map(|frame| frame.size)
+    }
+
+    /// The load's own state: loading, HTTP status, error.
+    pub fn status(&self) -> PageStatus {
+        self.lock().status.clone()
+    }
+
+    /// A navigation started: the previous error no longer describes what is on screen.
+    pub fn begin_load(&self) {
+        let mut inner = self.lock();
+        inner.status.loading = true;
+        inner.status.error = None;
+    }
+
+    /// A load finished, with the status the server answered (0 when CEF has none to give).
+    pub fn end_load(&self, http: i32) {
+        let mut inner = self.lock();
+        inner.status.loading = false;
+        inner.status.http = Some(http);
+        inner.status.error = None;
+    }
+
+    /// A load failed. The engine's sentence is kept as it came.
+    pub fn fail(&self, why: impl Into<String>) {
+        let mut inner = self.lock();
+        inner.status.loading = false;
+        inner.status.error = Some(why.into());
+    }
+
+    /// A mutex poisoned by a panicking handler still holds the last good frame: taking the frame is
+    /// worth more than the panic, and the panic has already been reported where it happened.
+    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+#[cfg(feature = "cef")]
+mod surface;
+
+#[cfg(feature = "cef")]
+pub use surface::{PageSurface, shutdown};
 
 #[cfg(test)]
 mod tests {
-    use super::PageSurface;
+    use super::*;
+
+    /// A frame's bytes, counted out so a test can tell one pixel from another.
+    fn bytes_for(size: (u32, u32)) -> Vec<u8> {
+        (0..size.0 * size.1 * 4).map(|byte| byte as u8).collect()
+    }
 
     #[test]
-    fn a_page_keeps_the_size_it_was_given() {
-        let page = PageSurface::new("http://printer/", (1856, 907));
-        assert_eq!(page.size(), (1856, 907));
-        assert_eq!(page.url(), "http://printer/");
+    fn a_frame_is_handed_out_once_per_revision() {
+        let state = PageState::default();
+        assert!(state.frame_since(0).is_none(), "nothing painted yet");
+
+        state.put_frame((2, 1), &bytes_for((2, 1)));
+        let first = state.frame_since(0).expect("the first frame");
+        assert_eq!(first.revision, 1);
+        assert_eq!(first.size, (2, 1));
+        assert!(state.frame_since(1).is_none(), "a drawn frame is not new");
+
+        state.put_frame((2, 1), &bytes_for((2, 1)));
+        let second = state.frame_since(1).expect("the second frame");
+        assert_eq!(second.revision, 2);
+    }
+
+    #[test]
+    fn a_frame_of_the_wrong_length_is_not_a_frame() {
+        let state = PageState::default();
+        state.put_frame((2, 2), &[0; 15]);
+        state.put_frame((0, 4), &[]);
+        assert!(state.frame_since(0).is_none());
+        assert_eq!(state.size(), None);
+    }
+
+    #[test]
+    fn rgba_is_bgra_with_an_opaque_alpha() {
+        let state = PageState::default();
+        // Two pixels: (b, g, r, a) = (1, 2, 3, 4) and (5, 6, 7, 8).
+        state.put_frame((2, 1), &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let frame = state.frame_since(0).expect("a frame");
+        assert_eq!(frame.rgba(), vec![3, 2, 1, 255, 7, 6, 5, 255]);
+    }
+
+    #[test]
+    fn a_load_that_ends_clears_loading_and_keeps_the_status() {
+        let state = PageState::default();
+        state.begin_load();
+        assert!(state.status().loading);
+        state.end_load(200);
+        let status = state.status();
+        assert!(!status.loading);
+        assert_eq!(status.http, Some(200));
+        assert_eq!(status.error, None);
+    }
+
+    #[test]
+    fn an_error_describes_the_page_until_the_next_load_starts() {
+        let state = PageState::default();
+        state.begin_load();
+        state.fail("ERR_NAME_NOT_RESOLVED host did not resolve");
+        let failed = state.status();
+        assert!(!failed.loading);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("ERR_NAME_NOT_RESOLVED host did not resolve")
+        );
+
+        state.begin_load();
+        assert_eq!(
+            state.status().error,
+            None,
+            "a new load is not the old failure"
+        );
     }
 }

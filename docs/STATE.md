@@ -45,7 +45,7 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 491 passed, 17 skipped**.
+Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 495 passed, 17 skipped**.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
 recorded run passed everything, and it is re-run before any engine claim, never quoted from here.
 

@@ -115,18 +115,45 @@ cargo run  -p nextlayer-page --features cef --bin nextlayer-cef-page -- \
     --url http://127.0.0.1:8080/ --out /tmp/page.ppm --seconds 6
 ```
 
+## Step 1: the surface owns the browser — landed 2026-12-09
+
+`crates/nextlayer-page/src/lib.rs` is the half with no CEF in it: `PageState` keeps the last frame,
+its `revision` and the load's state (`loading`, `http`, `error`), and `PageFrame::rgba()` turns
+Chromium's BGRA into the opaque RGBA an image view wants. `src/surface.rs` (behind `cef`) is the
+driver: `PageSurface::open(url, size)`, `take_frame()`, `status()`, `resize()`, `navigate()`,
+`reload()`.
+
+Two settings are the arrangement:
+
+- **`multi_threaded_message_loop`**. CEF runs the browser process's own UI thread, so this
+  application never pumps a message loop and nothing here has to be called from GPUI's thread —
+  which matters, because a GUI's frame callback is the wrong place to hand CEF its work. The price
+  is that callbacks arrive on CEF threads (all shared state is behind one mutex) and that
+  `CreateBrowserSync` is no longer legal: the browser is created asynchronously and its handle
+  arrives through `LifeSpanHandler::on_after_created`.
+- **`take_frame()` answers by revision.** A tick that finds the same frame costs an integer compare;
+  only a genuinely new frame allocates.
+
+Accept, measured: five unit tests on `PageState` (the revision handoff, a wrong-length buffer is not
+a frame, BGRA→RGBA, a finished load, an error that outlives nothing) pass **with and without** the
+feature; the probe is now this API and writes the **same PPM bytes** as the pre-surface probe for the
+local page; 20 s of Mainsail gave **190 frames taken, 1856x907, http 200**; and a missing `CEF_PATH`
+answers "CEF_PATH is not set, so the page engine has no resources to load" rather than crashing.
+
 ## Next concrete step
 
-Move the buffer into `PageSurface` and give the Device screen a texture. In order, each with its
-own accept:
+The Device screen draws the frame. Three things, one accept each:
 
-1. `PageSurface::new(url, size)` owns the browser and its handlers; `paint()` hands back the
-   latest frame plus a revision number, so a caller can tell "same frame" from "new frame".
-   Accept: a unit test drives the state machine with no GPU (tests here have no device, D92's
-   lesson: keep the decision separate from the driver call).
-2. Software OSR first (the buffer this probe already has), uploaded to a `wgpu::Texture` once per
-   revision, drawn where D152 drew the frame image. `accelerated_osr` (`on_accelerated_paint` +
-   `osr_texture_import`) is the second pass, only if the copy shows in a measurement — the probe
-   has not needed it yet.
-3. Input and status: plan steps 4 and 5, unchanged.
+1. The desktop crate gets a `cef` feature forwarding to `nextlayer-page/cef`, and **its `main()`
+   calls `cef::execute_process` as the first statement** — Chromium's helpers are this binary
+   re-executed with `--type=…`, and a helper that becomes a second copy of the application is the
+   mistake D153 already paid for once. Off by default, so a clone still builds.
+2. The Device screen keeps a `PageSurface` instead of a `WebView` when the feature is on, ticks it,
+   and turns a new frame into `RenderImage` (`PageFrame::rgba()` is exactly that conversion), drawn
+   where D152 draws the frame image: the canvas that measures the panel already exists and is what
+   gives `resize()` its size.
+3. Assert what a capture can prove: `mode device`, the page drawn inside the tab, and a click on
+   Mainsail's CONSOLE reaching `/console` through `send_mouse_click_event` (plan step 4).
 
+`accelerated_osr` (`on_accelerated_paint` + `osr_texture_import`) stays the second pass: software OSR
+has cost nothing measurable yet.

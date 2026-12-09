@@ -6155,3 +6155,43 @@ draws the frame bridge (D152) / opens the printer's own page in a Chromium app w
 pass also used **software** OSR: the frame is a bitmap copied through memory, and `accelerated_osr`
 (`on_accelerated_paint` plus `osr_texture_import`) has not been exercised at all — it is the second
 pass, and only if a copy measures badly.
+
+## D156 — The page is one windowless browser, handed out by revision
+
+D155 proved a windowless Chromium renders into our memory. This is the shape that carries it into
+the application, and the two settings that make the shape possible.
+
+**What changed.** `crates/nextlayer-page` is a real crate in two halves. `lib.rs` has no CEF in it:
+`PageState` holds the last frame, its revision and the load's state (`loading`, `http`, `error`), and
+`PageFrame::rgba()` does the BGRA→opaque-RGBA conversion an image view needs. `surface.rs`, behind the
+`cef` feature, is the driver: one browser per Device screen, `open(url, size)`, `take_frame()`,
+`status()`, `resize()`, `navigate()`, `reload()`, dropped when the screen closes.
+
+The two settings are not preferences:
+
+- `multi_threaded_message_loop = 1`. CEF runs the browser process's own UI thread, so this
+  application pumps nothing and no CEF call has to happen on GPUI's thread. The alternatives both
+  fit badly: `CefRunMessageLoop` would own the thread GPUI owns, and `CefDoMessageLoopWork` from a
+  frame callback puts an unbounded amount of browser work inside a frame budget. The price is that
+  every callback arrives on a CEF thread — all shared state is behind one mutex — and that
+  `CreateBrowserSync` is no longer legal, so the browser is created asynchronously and its handle
+  arrives through `LifeSpanHandler::on_after_created`.
+- `take_frame()` answers by revision: a tick that finds the same frame costs an integer compare, and
+  only a genuinely new frame is copied or converted.
+
+The engine is initialised once per process and never shut down while a browser exists — so a second
+Device screen pays for its browser and nothing else. `shutdown()` is exposed for a process that is
+exiting, and nothing else calls it.
+
+**What still differs.** The Device screen does not draw any of this yet: it still holds the `WebView`
+frame bridge (D152). There is no input forwarding (`send_mouse_click_event` etc.), no `on_popup_*`
+handling — a `select` opening would paint into an "other popup" surface that is dropped on the floor —
+and `accelerated_osr` is untouched, so every frame is a bitmap copied through memory. The desktop
+crate has no `cef` feature yet, and its `main()` does not call `execute_process`, which it must before
+a browser can be created inside the application rather than beside it.
+
+**Measured.** Five unit tests in `PageState` pass with and without the feature (`cargo test -p
+nextlayer-page`). The probe, rewritten as a client of `PageSurface`, writes a PPM byte-identical to
+the pre-surface probe's for the local test page, and 20 s of the owner's Mainsail gave **190 frames
+taken, 1856x907, http 200**. A missing `CEF_PATH` answers its own sentence instead of trapping.
+

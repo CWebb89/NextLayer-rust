@@ -1,0 +1,446 @@
+//! One windowless browser, at the size the panel is, drawn into a buffer we own.
+//!
+//! The whole point (D153, D155): a browser that renders into memory cannot become a window, so the
+//! Device screen can hold the printer's own page inside its own tab.
+//!
+//! Two settings are the arrangement, and both matter:
+//!
+//! - `windowless_rendering_enabled`, with `WindowInfo::set_as_windowless`: no window exists, and
+//!   every frame arrives through `on_paint` as a bitmap.
+//! - `multi_threaded_message_loop`: CEF runs the browser process's own UI thread, so this
+//!   application does not pump a message loop and nothing here has to be called from GPUI's thread.
+//!   The price is that every callback arrives on a CEF thread, which is why the handlers share
+//!   [`PageState`] behind a mutex and create the browser asynchronously (`CreateBrowserSync` is
+//!   only legal on the UI thread, which is now CEF's own).
+
+use crate::{PANEL, PageFrame, PageState, PageStatus};
+use cef::*;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Initialise the engine once per process.
+///
+/// CEF is initialised for the life of the process: `cef::shutdown()` while a browser exists is
+/// undefined, and initialising twice is refused. So the first Device screen initialises it and the
+/// last one simply closes its browser; a later screen pays for its own browser and nothing else.
+fn initialise() -> Result<(), String> {
+    static ONCE: OnceLock<Result<(), String>> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        // The API version is *configured* by this call, and the library's C-to-C++ adapters
+        // dispatch on it: before it, cef_api_version() answers -1 and the first object handed
+        // across the boundary dies in a LOG(FATAL) that prints nothing at all (measured: D155).
+        let _ = cef::api_hash(cef::sys::CEF_API_VERSION, 0);
+
+        let cef_path = std::env::var("CEF_PATH").unwrap_or_default();
+        if cef_path.is_empty() {
+            return Err("CEF_PATH is not set, so the page engine has no resources to load".into());
+        }
+        // Machine paths never reach a tracked file; this one is only ever seen by the person
+        // running it, in the message that says what is wrong.
+        if !std::path::Path::new(&format!("{cef_path}/icudtl.dat")).exists() {
+            return Err(format!(
+                "CEF_PATH ({cef_path}) has no icudtl.dat in it: the engine installed there is \
+                 incomplete"
+            ));
+        }
+
+        let exe = std::env::current_exe()
+            .map_err(|err| format!("cannot find this program's own path: {err}"))?;
+        let cache = cache_dir();
+        let settings = Settings {
+            no_sandbox: 1,
+            windowless_rendering_enabled: 1,
+            // CEF pumps its own browser-process UI thread; see this file's header.
+            multi_threaded_message_loop: 1,
+            // Chromium's helpers are this same binary re-executed with --type=..., so
+            // execute_process has to be the application's first statement (the probe does that).
+            browser_subprocess_path: exe.to_string_lossy().as_ref().into(),
+            resources_dir_path: cef_path.as_str().into(),
+            locales_dir_path: format!("{cef_path}/locales").as_str().into(),
+            root_cache_path: cache.as_str().into(),
+            ..Default::default()
+        };
+        let args = cef::args::Args::new();
+        if cef::initialize(
+            Some(args.as_main_args()),
+            Some(&settings),
+            None,
+            std::ptr::null_mut(),
+        ) == 0
+        {
+            return Err("CEF refused to initialise (its own log says why, on stderr)".into());
+        }
+        Ok(())
+    })
+    .clone()
+}
+
+/// Where this application's Chromium cache belongs. Two copies pointed at one cache collide on it,
+/// which Chromium warns about itself at startup.
+fn cache_dir() -> String {
+    let base = std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| {
+        format!(
+            "{}/.cache",
+            std::env::var("HOME").unwrap_or_else(|_| ".".into())
+        )
+    });
+    let path = format!("{base}/nextlayer-rust/cef");
+    let _ = std::fs::create_dir_all(&path);
+    path
+}
+
+/// What the handlers share: the frame and load state, the browser once it exists, and the size the
+/// page is laid out at.
+#[derive(Clone)]
+struct Shared {
+    state: PageState,
+    browser: Arc<Mutex<Option<Browser>>>,
+    size: Arc<Mutex<(i32, i32)>>,
+}
+
+impl Shared {
+    fn size(&self) -> (i32, i32) {
+        *self
+            .size
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+wrap_render_handler! {
+    struct PageRenderHandler {
+        shared: Shared,
+    }
+
+    impl RenderHandler {
+        // The size the page is laid out at. CEF asks after a resize, and a view rect of zero is laid
+        // out as zero.
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(rect) = rect {
+                let (width, height) = self.shared.size();
+                rect.x = 0;
+                rect.y = 0;
+                rect.width = width;
+                rect.height = height;
+            }
+        }
+
+        // One physical pixel per CSS pixel. Without this Chromium assumes a scale factor the window
+        // does not have and lays out a page of the wrong size (measured: D152, D155).
+        fn screen_info(
+            &self,
+            _browser: Option<&mut Browser>,
+            info: Option<&mut ScreenInfo>,
+        ) -> std::os::raw::c_int {
+            let Some(info) = info else {
+                return 0;
+            };
+            let (width, height) = self.shared.size();
+            info.size = std::mem::size_of::<ScreenInfo>();
+            info.device_scale_factor = 1.0;
+            info.depth = 32;
+            info.depth_per_component = 8;
+            info.is_monochrome = 0;
+            info.rect = Rect { x: 0, y: 0, width, height };
+            info.available_rect = Rect { x: 0, y: 0, width, height };
+            1
+        }
+
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            buffer: *const u8,
+            width: std::os::raw::c_int,
+            height: std::os::raw::c_int,
+        ) {
+            // The popup view is the second surface CEF can paint (a select opening). The page is the
+            // view; a popup over it is not drawn by this crate yet.
+            if type_ != PaintElementType::VIEW || buffer.is_null() {
+                return;
+            }
+            let (width, height) = (width.max(0) as usize, height.max(0) as usize);
+            let len = width * height * 4;
+            if len == 0 {
+                return;
+            }
+            // SAFETY: CEF documents the buffer as width * height * 4 bytes of BGRA for the duration
+            // of this call, and it is checked non-null and non-empty above.
+            let bgra = unsafe { std::slice::from_raw_parts(buffer, len) };
+            self.shared
+                .state
+                .put_frame((width as u32, height as u32), bgra);
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PageLoadHandler {
+        shared: Shared,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            is_loading: std::os::raw::c_int,
+            _can_go_back: std::os::raw::c_int,
+            _can_go_forward: std::os::raw::c_int,
+        ) {
+            if is_loading != 0 {
+                self.shared.state.begin_load();
+            }
+        }
+
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            http_status_code: std::os::raw::c_int,
+        ) {
+            self.shared.state.end_load(http_status_code);
+        }
+
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            let text = error_text.map(|text| text.to_string()).unwrap_or_default();
+            let url = failed_url.map(|url| url.to_string()).unwrap_or_default();
+            self.shared
+                .state
+                .fail(format!("{error_code:?} {text} ({url})"));
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct PageLifeSpanHandler {
+        shared: Shared,
+    }
+
+    impl LifeSpanHandler {
+        // The browser is created asynchronously (multi-threaded message loop), so this is where the
+        // handle appears — the surface needs it for every input event and for resize.
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser else {
+                return;
+            };
+            *self
+                .shared
+                .browser
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(browser.clone());
+        }
+    }
+}
+
+wrap_client! {
+    struct PageClient {
+        render_handler: RenderHandler,
+        load_handler: LoadHandler,
+        life_span_handler: LifeSpanHandler,
+    }
+
+    impl Client {
+        // A field is only a constructor argument: these three are the client's own answers to "who
+        // draws this?", "who hears about the load?" and "who owns the browser's lifetime?".
+        // Windowless rendering refuses a client without the first of them, by name.
+        fn render_handler(&self) -> Option<RenderHandler> {
+            Some(self.render_handler.clone())
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(self.load_handler.clone())
+        }
+
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(self.life_span_handler.clone())
+        }
+    }
+}
+
+/// One page: a windowless browser, at a size, showing a URL.
+///
+/// Created when the Device screen opens and dropped when it closes, so a page that is not on screen
+/// is not rendering.
+pub struct PageSurface {
+    state: PageState,
+    browser: Arc<Mutex<Option<Browser>>>,
+    size: Arc<Mutex<(i32, i32)>>,
+    url: String,
+    // The client has to outlive the call that created the browser: CEF takes its own reference, but
+    // the handlers are only reachable through it, and holding it costs one pointer.
+    _client: Client,
+    /// The last revision this surface handed out, so a caller that ticks does not convert the same
+    /// five megabytes twice.
+    seen: u64,
+}
+
+impl PageSurface {
+    /// The panel's own size, for a caller that has no frame yet (D152).
+    pub const PANEL: (u32, u32) = PANEL;
+
+    /// Open a page at a size, which is the panel's own pixel size (D152). A size of zero is refused
+    /// rather than laid out as nothing.
+    pub fn open(url: impl Into<String>, size: (u32, u32)) -> Result<Self, String> {
+        let url = url.into();
+        if size.0 == 0 || size.1 == 0 {
+            return Err(format!("a page of {}x{} has no size", size.0, size.1));
+        }
+        initialise()?;
+
+        let state = PageState::default();
+        let shared = Shared {
+            state: state.clone(),
+            browser: Arc::new(Mutex::new(None)),
+            size: Arc::new(Mutex::new((size.0 as i32, size.1 as i32))),
+        };
+
+        let render_handler = PageRenderHandler::new(shared.clone());
+        let load_handler = PageLoadHandler::new(shared.clone());
+        let life_span_handler = PageLifeSpanHandler::new(shared.clone());
+        let mut client = PageClient::new(render_handler, load_handler, life_span_handler);
+
+        // Windowless: no window is created for the browser, and every frame arrives through
+        // on_paint. The parent handle is 0 — there is no parent, and on Linux CEF only uses it for
+        // dialogs and monitor info.
+        let mut window_info = WindowInfo::default().set_as_windowless(0);
+        window_info.bounds = Rect {
+            x: 0,
+            y: 0,
+            width: size.0 as i32,
+            height: size.1 as i32,
+        };
+        let address: CefString = url.as_str().into();
+        let browser_settings = BrowserSettings::default();
+        let created = browser_host_create_browser(
+            Some(&window_info),
+            Some(&mut client),
+            Some(&address),
+            Some(&browser_settings),
+            None,
+            None,
+        );
+        if created == 0 {
+            return Err(format!("CEF refused to create a browser for {url}"));
+        }
+
+        Ok(Self {
+            state,
+            browser: shared.browser,
+            size: shared.size,
+            url,
+            _client: client,
+            seen: 0,
+        })
+    }
+
+    /// The address the page was opened at.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The size the page is laid out at, in physical pixels: the size it was given.
+    pub fn size(&self) -> (u32, u32) {
+        let (width, height) = *self
+            .size
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        (width.max(0) as u32, height.max(0) as u32)
+    }
+
+    /// What the page last said about itself.
+    pub fn status(&self) -> PageStatus {
+        self.state.status()
+    }
+
+    /// The newest frame, or nothing when the page has not painted since the last call.
+    ///
+    /// Cheap to call every tick: it compares a revision, and only a new frame costs a copy.
+    pub fn take_frame(&mut self) -> Option<PageFrame> {
+        let frame = self.state.frame_since(self.seen)?;
+        self.seen = frame.revision;
+        Some(frame)
+    }
+
+    /// Re-lay the page out at a new panel size. CEF asks for the view rect again afterwards, which is
+    /// why the size is shared with the handlers rather than passed at creation only.
+    pub fn resize(&mut self, size: (u32, u32)) {
+        if size.0 == 0 || size.1 == 0 {
+            return;
+        }
+        *self
+            .size
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = (size.0 as i32, size.1 as i32);
+        if let Some(browser) = self.browser()
+            && let Some(host) = browser.host()
+        {
+            host.was_resized();
+        }
+    }
+
+    /// Load a new address in this page, which is what Qt's address field does.
+    pub fn navigate(&mut self, url: impl Into<String>) {
+        self.url = url.into();
+        if let Some(browser) = self.browser()
+            && let Some(frame) = browser.main_frame()
+        {
+            let address: CefString = self.url.as_str().into();
+            frame.load_url(Some(&address));
+        }
+    }
+
+    /// Reload the page as it is.
+    pub fn reload(&mut self) {
+        if let Some(browser) = self.browser() {
+            browser.reload();
+        }
+    }
+
+    /// The browser, once CEF has created it. Nothing may be sent to it before that.
+    fn browser(&self) -> Option<Browser> {
+        self.browser
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
+impl Drop for PageSurface {
+    /// Close the browser, and give CEF a moment to destroy it: the process keeps the engine
+    /// initialised, so a browser left half-closed would keep painting into a dropped surface.
+    fn drop(&mut self) {
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        if let Some(host) = browser.host() {
+            host.close_browser(1);
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if browser.is_valid() == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        *self
+            .browser
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+/// Shut the engine down. For a process that is exiting, nothing else.
+///
+/// Not called by [`PageSurface`]: CEF cannot be shut down while a browser exists, and a second
+/// Device screen would then have no engine to start.
+pub fn shutdown() {
+    cef::shutdown();
+}

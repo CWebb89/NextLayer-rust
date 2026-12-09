@@ -63,6 +63,11 @@ crates/nextlayer-render       wgpu pipelines: bed, grid, axes, model mesh, toolp
 └── src/shaders/*.wgsl        two small shaders (lit mesh, unlit lines)
 crates/nextlayer-hfw          HFW adapter: import, slicing (plate -> G-code ->
                               verification) and project save/open
+crates/nextlayer-page         the printer's own page: one windowless CEF browser, behind the
+                              `cef` feature (D155, D156)
+├── src/lib.rs                PageState: the last frame + its revision, and the load's state —
+                              no CEF types, so it is unit-tested with nothing installed
+└── src/surface.rs            PageSurface: the browser, its handlers, resize, navigate
 ```
 
 Ownership after Stage 4B: `nextlayer-core::Document` is the single source of truth
