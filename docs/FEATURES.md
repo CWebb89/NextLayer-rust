@@ -109,7 +109,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Bed-boundary checks / off-bed warning | implemented | `objects_off_bed`, warning colour, `B` |
 | Capability handling for unsupported settings | implemented | `nextlayer-hfw` settings surface reports what HFW honours |
 | Project recovery from invalid files | in progress | typed errors; no recovery UI |
-| Printer-host connectivity (Moonraker) | not started | the next piece of work, in four accepted steps (`docs/STATE.md`): a config + state module against a stub server, the Device screen, `Send to printer…` as a multipart upload, then G-code thumbnails. `ureq` resolves offline on this machine and is the intended client |
+| Printer-host connectivity (Moonraker) | in progress | step (a) landed 2026-12-09: `printer.rs` stores host/port/kind/key at `0600` and reads Qt's status line verbatim over `ureq`, behind a `Transport` trait; ten tests, one of them against a stub server on `127.0.0.1:0`. `cmd "printer set HOST[:PORT]"` and `cmd printer` drive it. Still to come (b–d in `docs/STATE.md`): the Device screen, `Send to printer…` as a multipart upload, and G-code thumbnails |
 | Multi-monitor / high-DPI / Windows / macOS | not started | brief stage 8, after Linux is proven |
 
 ## What this inventory says to do next

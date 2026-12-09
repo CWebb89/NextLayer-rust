@@ -195,6 +195,10 @@ pub enum Command {
     /// How many moves of each kind the plan holds: beads, travel, wipe, retract, unretract, seam
     /// (D146).
     Kinds,
+    /// printer: the Device screen's status line, read from the configured host (D148).
+    Printer,
+    /// printer set HOST[:PORT]: what the address field will write when Connect is pressed.
+    PrinterSet(String),
     /// One row of the legend's Options group: the kind and whether it is drawn (D147).
     Option { kind: String, on: bool },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
@@ -499,6 +503,18 @@ impl Command {
             "legend-rows" => Command::LegendRows(need("legend-rows")?),
             "home" => Command::Home,
             "kinds" => Command::Kinds,
+            "printer" => {
+                let rest = rest.trim();
+                match rest.strip_prefix("set ") {
+                    Some(address) => Command::PrinterSet(address.trim().to_owned()),
+                    None if rest.is_empty() => Command::Printer,
+                    None => {
+                        return Err(format!(
+                            "printer wants no argument or 'set HOST[:PORT]', not '{rest}'"
+                        ));
+                    }
+                }
+            }
             "option" => {
                 let (kind, state) = rest
                     .split_once(char::is_whitespace)
@@ -599,6 +615,8 @@ impl Command {
             "legend ROLE               show or hide one line type in the preview legend",
             "legend-view feature|height|width   what the legend colours beads by",
             "legend-rows all|folded              every line type, or the five that printed",
+            "printer                            the printer's state line, or why there is none",
+            "printer set HOST[:PORT]             store the printer's address and key it there",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",
             "home                      the Home screen: start, recently opened",
             "kinds                     moves per kind: beads, travel, wipe, retract, unretract, seam",

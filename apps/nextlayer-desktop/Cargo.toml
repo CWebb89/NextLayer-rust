@@ -15,6 +15,14 @@ gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
 gpui_ce_wgpu = "0.3.0"
 
 glam.workspace = true
+
+# The printer link's one GET and, later, one multipart POST. Blocking on purpose: the state
+# request runs on the shell's 5 s ticker, and an async runtime for two HTTP calls would be a
+# second executor beside GPUI's. Resolved from this machine's registry cache (D148).
+ureq = "3"
+# Reading Moonraker's JSON, and the printer config file, with the derives the workspace already uses.
+serde.workspace = true
+serde_json.workspace = true
 nextlayer-core = { path = "../../crates/nextlayer-core" }
 nextlayer-hfw = { path = "../../crates/nextlayer-hfw" }
 nextlayer-render = { path = "../../crates/nextlayer-render" }

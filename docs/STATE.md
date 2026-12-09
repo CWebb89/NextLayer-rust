@@ -145,10 +145,17 @@ plus the file list — and the difference is recorded as a decision, not hidden 
 
 **The order, each step with its own accept:**
 
-a. **`printer` module.** `$XDG_DATA_HOME/nextlayer-rust/printer.json` (owner-read/write, 0600)
-   holding host, port, kind, API key; `state()` for the GET above; both behind a trait so the
-   screen has no socket in it. Accept: a test against a local stub server returns the Qt line
-   verbatim for a canned Moonraker body, and the file is `0600`.
+a. **`printer` module — landed 2026-12-09.** `apps/nextlayer-desktop/src/printer.rs`:
+   `Config` (host, port, kind, API key, page address) stored in
+   `$XDG_DATA_HOME/nextlayer-rust/printer.json` at `0600`; `Status::line()`, which is Qt's
+   `printerState()` character for character (`printing 42 % - 3DBenchy.gcode  |  bed 60 C, nozzle 209 C`
+   — the space before the percent sign is the reference's own); `Transport`/`Http` over `ureq`
+   behind a trait, so the screen holds no socket and the tests hold a real HTTP client pointed at a
+   stub server on `127.0.0.1:0`. Ten tests in `printer::tests`, `cargo test -p nextlayer-desktop printer::`.
+   Driven from the channel: `cmd "printer set 127.0.0.1:17125"` then `cmd printer` answered
+   `printing 42 % - 3DBenchy.gcode  |  bed 60 C, nozzle 209 C` through the window against a stub
+   Moonraker, and the stored file listed `-rw-------`; with the stub stopped the same command
+   answered `127.0.0.1 did not answer`. Next: (b).
 b. **The Device screen.** Qt's chrome — address field, `Connect`, `Reload`, status dot and line,
    an error card with the reason and `Try again` in this app's own colours — over a native panel
    (state, progress, bed/nozzle temperatures, the file job list). Reached by the `Device` entry

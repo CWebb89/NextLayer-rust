@@ -2254,6 +2254,39 @@ impl Shell {
                 }
                 other => format!("catalogue takes open or close, not '{other}'"),
             },
+            Command::PrinterSet(address) => {
+                // The Connect button's model action, addressable without a pointer: a bare host
+                // means the page on 80 and the API on 7125, exactly as the field's own normaliser
+                // will decide (D148).
+                let (host, port) = match address.rsplit_once(':') {
+                    Some((host, port))
+                        if !host.is_empty() && port.chars().all(|c| c.is_ascii_digit()) =>
+                    {
+                        (host.to_owned(), port.to_owned())
+                    }
+                    _ => (address.clone(), String::new()),
+                };
+                if host.trim().is_empty() {
+                    return "error printer set wants an address".to_owned();
+                }
+                let mut config = crate::printer::Config::load();
+                config.host = host.clone();
+                config.port = port.clone();
+                if config.kind.trim().is_empty() {
+                    config.kind = "Moonraker".to_owned();
+                }
+                if let Err(error) = config.save() {
+                    return format!("error could not store the printer: {error}");
+                }
+                cx.notify();
+                format!("ok printer {}:{}", config.host, config.api_port())
+            }
+            Command::Printer => {
+                // One GET, on the caller's thread: the Device screen asks this every five
+                // seconds while it is visible, and Qt's link is synchronous for the same reason
+                // (D148). Two seconds of patience, then the reference's own sentence.
+                crate::printer::link().status_line()
+            }
             Command::LegendRows(word) => {
                 // A look that depends on how many rows the legend shows cannot be reproduced
                 // from a photograph, so the fold is addressable like the view is (D108, D147).

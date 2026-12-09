@@ -1016,5 +1016,17 @@ whole dependency story. The client lives behind a trait so the screen holds no s
 tests run against a stub server on `127.0.0.1:0` that answers canned Moonraker bodies — the same
 way `control.rs`'s verbs are tested without a window.
 
-Nothing here is written yet. When it is, this section says how to drive it, and the Device screen's
-capture goes beside the Qt application's.
+**Written 2026-12-09: `apps/nextlayer-desktop/src/printer.rs`.** The config and the state line, and
+the three sentences a failed call answers with (`no printer is configured`, `HOST did not answer`,
+`HOST is unreachable`) — Qt's words. Drive it without a printer at all:
+
+```fish
+python3 /tmp/stub_moonraker.py 17125 &      # or any server that answers the query path
+XDG_DATA_HOME=/tmp/nl-printer-demo tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+tools/nl-cockpit cmd "printer set 127.0.0.1:17125"
+tools/nl-cockpit cmd printer        # printing 42 % - 3DBenchy.gcode  |  bed 60 C, nozzle 209 C
+ls -l /tmp/nl-printer-demo/nextlayer-rust/printer.json   # -rw-------, it carries a key
+```
+
+The overwritten `XDG_DATA_HOME` is deliberate: a stub address must never land in the owner's real
+config. The Device screen's capture, when it exists, goes beside the Qt application's.
