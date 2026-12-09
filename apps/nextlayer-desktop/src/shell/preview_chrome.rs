@@ -64,11 +64,12 @@ impl Shell {
 impl Shell {
     /// How tall the legend's row list may grow before it scrolls.
     ///
-    /// Sixteen line types at one row each is 448 px, and the card also carries the totals: on a
-    /// 1058 px window that reached the footer, and on a shorter one it covered the model. The
-    /// list is bounded so the card always fits inside the 3D view, and scrolls for the rest —
-    /// which is what the reference's legend does.
-    pub(super) const LEGEND_LIST_HEIGHT: f32 = 300.0;
+    /// Ten line types and the writer's five kinds at one row each is 375 px, and the card also
+    /// carries the totals: the list is bounded so the card always fits inside the 3D view, and
+    /// scrolls for the rest — which is what the reference's legend does. It was 300 while the
+    /// options sat in their own group; the five rows moved into this list, so the bound moved with
+    /// them, or the rows a person just asked for would start below the fold.
+    pub(super) const LEGEND_LIST_HEIGHT: f32 = 430.0;
 
     /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
     pub(super) fn legend_length(mm: f64) -> String {
@@ -456,87 +457,87 @@ impl Shell {
                             ),
                     );
             }
-            card = card.child(list);
-            // Qt's **Options** group: the writer's own moves, one row each, with a count and the
-            // same show/hide dot the line types have. Qt prints a time per row; the plan carries
-            // a time per *layer*, not per kind, so the number here is how many there are — the
-            // one quantity that is the file's own (D147).
-            card = card.child(
-                div()
-                    .pt(px(4.0))
-                    .border_t_1()
-                    .border_color(rgb(palette.edge))
-                    .child(caption("Options".to_string(), palette.text_dim, true)),
-            );
-            let mut options = div().flex().flex_col().gap(px(2.0));
+            // The writer's own moves belong to the same list: Orca's legend — which this
+            // table is copied from — has travel, wipe, the retractions and the seam as rows
+            // under Feature type, not in a group of their own (D147, corrected).
             for (kind, count, _) in preview.option_rows() {
                 let visible = preview.kind_visible(kind);
-                options = options.child(
-                    div()
-                        .id(format!("legend-option-{}", kind.id()))
-                        .h(px(Metrics::ROW_HEIGHT))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.preview.update(cx, |preview, cx| {
-                                preview.set_kind_visible(kind, !visible);
+                let colour = nextlayer_render::scene::kind_color(kind);
+                let rgb_colour = ((colour[0] * 255.0) as u32) << 16
+                    | ((colour[1] * 255.0) as u32) << 8
+                    | ((colour[2] * 255.0) as u32);
+                list =
+                    list.child(
+                        div()
+                            .id(format!("legend-option-{}", kind.id()))
+                            .h(px(Metrics::ROW_HEIGHT))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(palette.surface_high)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.preview.update(cx, |preview, cx| {
+                                    preview.set_kind_visible(kind, !visible);
+                                    cx.notify();
+                                });
                                 cx.notify();
-                            });
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(rgb(if visible {
-                                    palette.text_dim
+                            }))
+                            .child(div().flex_none().w(px(8.0)).h(px(8.0)).rounded(px(2.0)).bg(
+                                rgb(if visible {
+                                    rgb_colour
                                 } else {
                                     palette.text_muted
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .text_color(rgb(if visible {
-                                    palette.text_dim
-                                } else {
-                                    palette.text_muted
-                                }))
-                                .child(kind.label().to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(64.0))
-                                .whitespace_nowrap()
-                                .text_align(gpui::TextAlign::Right)
-                                .text_color(rgb(palette.text_muted))
-                                .child(format!("{count}")),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(TypeScale::CAPTION))
-                                .text_align(gpui::TextAlign::Center)
-                                .text_color(rgb(if visible {
-                                    palette.primary
-                                } else {
-                                    palette.text_muted
-                                }))
-                                .child(if visible { "◉" } else { "○" }),
-                        ),
-                );
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(if visible {
+                                        palette.text
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(kind.label().to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(44.0))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("—".to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(Self::USAGE_WIDTH))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(format!("{count}")),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(TypeScale::CAPTION))
+                                    .text_align(gpui::TextAlign::Center)
+                                    .text_color(rgb(if visible {
+                                        palette.primary
+                                    } else {
+                                        palette.text_muted
+                                    }))
+                                    .child(if visible { "◉" } else { "○" }),
+                            ),
+                    );
             }
-            card = card.child(options);
+            card = card.child(list);
         }
 
         // The totals belong to neither mode: Qt draws them under the row list, whichever list

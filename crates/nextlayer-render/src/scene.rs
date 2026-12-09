@@ -207,6 +207,22 @@ const CUBE_COLOR: [f32; 3] = [0.90, 0.62, 0.26];
 /// These are the application's colours, not HFW's: the engine says *what* a bead is,
 /// the renderer decides what that looks like. Outer walls are the brightest so a
 /// print's silhouette reads at a glance; scaffolding is desaturated so it recedes.
+/// The colour the writer's own moves wear, in the legend and on the geometry (D147).
+///
+/// These are the ways a move *moves* rather than the plastic it leaves, so they were never in the
+/// reference's role wheel: travel and wipe are cool greys, the two retractions a muted pair, and a
+/// seam the warm hairline a person hunts for while tuning one.
+pub fn kind_color(kind: MoveKind) -> [f32; 3] {
+    match kind {
+        MoveKind::Extrude => [0.85, 0.76, 0.73],
+        MoveKind::Travel => [0.52, 0.60, 0.72],
+        MoveKind::Wipe => [0.62, 0.68, 0.58],
+        MoveKind::Retract => [0.72, 0.55, 0.55],
+        MoveKind::Unretract => [0.55, 0.70, 0.62],
+        MoveKind::Seam => [0.86, 0.72, 0.42],
+    }
+}
+
 pub fn role_color(role: ToolpathRole) -> [f32; 3] {
     // Qt's `src/qt/src/FeatureColors.hpp`, value for value (D104). Its comment is the reason for
     // the wheel: "the types a printed part actually shows are far apart — walls warm (orange,
@@ -768,8 +784,6 @@ impl Scene {
     /// it, which is what a person reads there. Travel and wipe are real segments and are drawn
     /// thin, in one cool tone, under the beads.
     fn push_move_lines(&mut self, toolpath: &Toolpath, view: &ToolpathView) {
-        /// The tone libvgcode uses for travel: cool, under the beads rather than beside them.
-        const OPTION_COLOUR: [f32; 3] = [0.52, 0.60, 0.72];
         let first = view.first_layer.min(view.last_layer);
         let last = view.last_layer;
         for (index, move_) in toolpath.moves.iter().enumerate() {
@@ -804,7 +818,7 @@ impl Scene {
             for position in [move_.start, move_.end] {
                 self.lines.push(LineVertex {
                     position: position.to_array(),
-                    color: OPTION_COLOUR,
+                    color: kind_color(move_.kind),
                 });
             }
         }

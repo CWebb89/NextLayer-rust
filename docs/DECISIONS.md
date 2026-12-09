@@ -5660,3 +5660,22 @@ opened. The default is one line in `ToolpathState::new`, and flipping it is the 
 
 Photographed with travel on (`/tmp/options-on.png`): the rows read `Travel 15232 ◉`, `Wipe 0 ○`,
 `Retract 2457 ○`, `Unretract 2457 ○`, `Seam 1803 ○`, and the viewport draws the travel hairlines.
+
+### D147, corrected: the writer's moves are rows under Feature type, not an Options group
+
+The first pass gave them a heading of their own — **Options** — because Qt's `PreviewLegend.qml`
+has one (`optionsOpen`, a row that expands into `optionRows`). The owner's answer was the rule
+this project actually follows: *"That stuff in orca is not under options, it still under feature
+type. Again this needs to be the same as nextlayer as it's based off orca."* Orca's legend is one
+list — the extrusion roles and then travel, wipe, retract, unretract and seam — and Qt's own
+heading is a packaging difference on top of libvgcode's feature legend.
+
+So the five rows are now the last rows of the **Line type** list, with the same anatomy as the
+roles: an 8 px swatch, the name in bold, the two numeric columns and the same show/hide dot. Their
+swatches are the colours they are drawn in (`kind_color`), the `%` column is a dash because a
+non-extruding move deposits nothing, and the `Usage` column carries the count. The list's bound
+moved from 300 px to 430 px so the longer list is the list a person sees, and it still scrolls
+for a window too short to hold it, as the reference's does.
+
+`/tmp/legend-merged3.png`: the row list after the change — Skirt, Brim, … Custom, and the five
+kinds below them in the same table.
