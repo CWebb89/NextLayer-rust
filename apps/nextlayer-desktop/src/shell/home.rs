@@ -536,25 +536,45 @@ impl Shell {
                 div()
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.text_dim))
-                    .child("NextLayer plans the paths. The two projects below run the machine and watch it, and the three share one data file format: the G-code."),
+                    .child("HFW plans the paths. layer runs the machine and watches it, and the two share one data file format: the G-code."),
             )
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .gap(px(Metrics::SPACING * 2.0))
-                    .child(stack_card(
-                        "grid_view",
-                        "webb-shell",
-                        "The desktop this runs on: a Quickshell shell for the seat, the workspaces and the bar.",
-                        ["Quickshell", "QML", "Hyprland"],
-                    ))
-                    .child(stack_card(
-                        "monitor_heart",
-                        "layer",
-                        "A Moonraker control surface: the printer's dashboard, files and console in one window.",
-                        ["Moonraker", "Klipper", "live"],
-                    )),
+                    .child(
+                        div()
+                            .id("stack-hfw")
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                cx.open_url("https://github.com/CWebb89/HFW");
+                            }))
+                            .child(stack_card(
+                                "memory",
+                                "HFW",
+                                "The slicing engine: it plans every path, decides every bead, and writes the G-code.",
+                                ["Rust", "engine", "G-code"],
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("stack-layer")
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|_this, _: &ClickEvent, _window, cx| {
+                                cx.open_url("https://github.com/CWebb89/layer");
+                            }))
+                            .child(stack_card(
+                                "monitor_heart",
+                                "layer",
+                                "A Moonraker control surface: the printer's dashboard, files and console in one window.",
+                                ["Moonraker", "Klipper", "live"],
+                            )),
+                    ),
             );
 
         // Two columns, as Qt's wide form: the plate of actions on the left, the pitch framed on
