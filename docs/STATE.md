@@ -43,7 +43,7 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 467 passed, 17 skipped**.
+Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 477 passed, 17 skipped**.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
 recorded run passed everything, and it is re-run before any engine claim, never quoted from here.
 
@@ -65,9 +65,10 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
 - **Model workspace.** STL/3MF/OBJ import through HFW, click selection, move gizmo with snapping,
   body drag, numeric transform cards, undo/redo, the object drawer with visibility and rename,
   per-object settings and layer heights, multi-plate, arrange, orient, bed-boundary warnings.
-- **Slicing** the Benchy: **240 layers, 3.77 m, 9.98 g, 106 662 beads, 10 roles** on the
+- **Slicing** the Benchy: **240 layers, 3.69 m, 9.75 g, ~105 000 beads, 10 roles** on the
   `Voron 2.4 350 · 0.20 mm` / `2.4 ABS` presets, read from the window's own legend and footer
-  after `cmd slice` + `cmd "wait 900"` (2026-12-09). Background slicing with progress, cancel and
+  after `cmd slice` + `cmd "wait 900"` on HFW `e488ff5` (2026-12-09; 3.77 m and 9.98 g on
+  `4e6534e` before the skin-anchor fix). Background slicing with progress, cancel and
   a stale-by-revision guard; `--slice --save-gcode` writes a file HFW's own verifier accepts.
 - **Preview.** Beads drawn as the reference draws them — a diamond section one layer tall with
   normals radial from its centre line, every bead however short, lights carried into view space

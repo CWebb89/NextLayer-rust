@@ -158,11 +158,11 @@ D148 | The pin moves to HFW `e488ff5`, where skin fill stops landing on the wall
 STATE:22 | Two layers
 STATE:36 | Run it, gate it, look at it
 STATE:61 | What works, and what proves it
-STATE:90 | What is broken, or differs and is not yet closed
-STATE:128 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:177 | Then, in order (biggest visible difference per hour)
-STATE:191 | Rules for the next session
-STATE:202 | Where the history went
+STATE:91 | What is broken, or differs and is not yet closed
+STATE:129 | The next piece of work: the Device screen, as a native Moonraker surface
+STATE:178 | Then, in order (biggest visible difference per hour)
+STATE:192 | Rules for the next session
+STATE:203 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
