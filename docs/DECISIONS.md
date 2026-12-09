@@ -6042,3 +6042,27 @@ with Mainsail's own navigation and job list: **yes**. A synthesised X11 click (`
 libXtst) on Mainsail's sidebar did **not** navigate, so input through the embedded window is **not
 yet proven**; a real pointer has not been tried, and that is the next thing to try before any claim
 is made about the Device tab being usable.
+
+### D153, second pass: measured, and one defect left
+
+**Input works.** With the real X pointer path (XTest through libXtst, aimed at the window), the
+embedded page responds: the hamburger opened Mainsail's own navigation drawer, and a click on
+**CONSOLE navigated the page** — `http://10.0.0.22/` became `http://10.0.0.22/console`. That is a
+router change driven by a trusted input event; no script dispatched anything.
+
+**The page fills the panel.** `/tmp/device-final2.png`: Mainsail's drawer (PRINTERS, DASHBOARD,
+CONSOLE, HEIGHTMAP, G-CODE FILES, G-CODE VIEWER, HISTORY, MACHINE), the job list with its thumbs, the
+Temperatures table and the temperature graph, at the window's own size, drawn by WebKit.
+
+**Still wrong: the child keeps the corner it was created at.** The size follows the panel (a resize
+takes), the origin does not: the page sits at the window's top-left instead of below the address row,
+so it covers this application's header and leaves its own native panel visible along the bottom. The
+placement sends `place LEFT TOP WIDTH HEIGHT`; GTK's `resize()` on a reparented window is followed by
+its own layout pass, and that pass is what puts it back at 0,0. The fix is to place the window *after*
+GTK has finished with it (an `idle_add` after the resize), not in the same call.
+
+**Backend choice.** The application now runs on the X11 backend by default, because this is the only
+way a Wayland session can host a real web view inside the window; `--wayland` keeps the native
+backend with the frame bridge. The X11 backend reports a scale factor of 2 on this machine for a
+1:1 monitor, so the scale is set to 1 before the platform is created unless the environment says
+otherwise.

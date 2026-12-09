@@ -52,6 +52,7 @@ fn main() {
         println!("  --settings           open with the settings page showing");
         println!("  --set NAME=VALUE     change one setting, as the settings page does");
         println!("  --control SOCKET     listen for text commands on a Unix socket");
+        println!("  --wayland            run as a native Wayland client (no embedded device page)");
         println!("  --save-gcode FILE    write the G-code there when the slice finishes");
         println!("  --save-project FILE  write the plate as a project when the slice finishes");
         return;
@@ -59,7 +60,9 @@ fn main() {
     // Which display server the window asks for. Wayland is the default; X11 is here because a
     // native Wayland client cannot host another client's surface, and the printer's page is a
     // WebKit window that has to live inside ours (see the Device screen).
-    let x11_backend = arguments.iter().any(|argument| argument == "--x11");
+    // X11 by default: the Device screen embeds the printer's page as a child window, which a
+    // Wayland client cannot host (D153). `--wayland` keeps the native Wayland backend.
+    let x11_backend = !arguments.iter().any(|argument| argument == "--wayland");
     let slice_on_start = arguments.iter().any(|argument| argument == "--slice");
     let settings_on_start = arguments.iter().any(|argument| argument == "--settings");
     // `--flag VALUE` pairs, then whatever is left is the file to open.
@@ -112,6 +115,14 @@ fn main() {
         .map(|(_, argument)| argument.clone())
         .next();
 
+    if x11_backend {
+        // The X11 backend takes the scale from the X resources, and this machine's answer is 2
+        // while the monitor is 1: the window then draws at half its size (measured: 1902 px of
+        // content in a 948 px window). A HiDPI X11 setup sets this itself.
+        if std::env::var_os("GPUI_X11_SCALE_FACTOR").is_none() {
+            unsafe { std::env::set_var("GPUI_X11_SCALE_FACTOR", "1") };
+        }
+    }
     let platform = if x11_backend {
         gpui_platform::linux(gpui::WindowingModes::X11)
     } else {
