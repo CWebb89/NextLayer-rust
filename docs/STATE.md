@@ -22,9 +22,10 @@ quote three different counts.
 ## Two layers
 
 This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`6c4205a`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D150). That pin carries
-HFW's skin-anchor fix (HR-3 below) and B-11, where the solid band inside the perimeters is filled
-along its own ring instead of across it (sphere skin -18.0 % -> -13.4 % on the engine's panel).
+`3480362`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D154). That pin carries
+HFW's skin-anchor fix (HR-3 below), B-11 (the solid band inside the perimeters is filled along its own
+ring instead of across it) and the solid fill's own wall overlap, which took the engine from 1.1-1.7 %
+under the model's own volume to 0.2-0.7 % under it on five fixtures.
 
 - **Against the Qt NextLayer** the engine is the *same*, so every remaining difference is an
   interface claim, and every interface claim is checked against `docs/QT-PARITY-SPEC.md` and two

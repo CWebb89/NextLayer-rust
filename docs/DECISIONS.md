@@ -6097,3 +6097,24 @@ the next work is CEF, not more X11.
 Sizes measured on this machine, since the choice is a packaging one: `orca-slicer-bin` installs
 **623.66 MiB** (`pacman -Qi`), this application's release binary is **48.4 MB**, and CEF adds its
 own Chromium — roughly a 200-300 MB build download and a 150-250 MB shipped library.
+## D154 — The pin moves to HFW `3480362`, where a solid surface reaches into the shell by its own overlap
+
+Two engine fixes since the last pin, both measured against **the model's own volume** rather than
+against another slicer, because the two references disagree with each other by 1-8 % in total and up
+to 20 % by class on the same models:
+
+- The solid fill used the *sparse* fill's wall overlap (15 %) where the dialect states a separate
+  `top_bottom_infill_wall_overlap` of 25 %. That cost 0.055 mm of fill width on every side of every
+  solid surface. At 100 % density the engine went from **1.1-1.7 % under the model to 0.2-0.7 % under
+  it** on five fixtures (cube −1.38 → −0.71 %, sphere −1.17 → −0.61 %, torus −1.69 → −0.42 %), which
+  is closer to the truth than OrcaSlicer on two of them.
+- The wall bead's rounded corners were re-tested and **kept**: switching to the full rectangle takes
+  the deposit to +1.71 % (cube) and +3.69 % (torus), above both references, because this engine's
+  wall paths run ~10 % longer than the nominal perimeter and the corner term is the matching half.
+
+The pin moves `6c4205a -> 3480362` and **no application source changes**: five `rev =` lines and the
+lock file. Gate: **`cargo fmt --check`, clippy and 491 tests all pass** (`tools/nl-build gate`).
+
+The slice figures in `docs/STATE.md` (240 layers, 3.69 m, 9.75 g) were read on `e488ff5` and are still
+labelled that way; two engine changes have moved them since, so re-reading them is a `bench-slice` run
+rather than a number to be guessed.
