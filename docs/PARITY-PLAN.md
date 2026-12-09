@@ -104,7 +104,7 @@ bottom, and a G-code window.
 - Done when: a capture after `slice` + `wait` shows all four, and scrubbing the moves
   slider changes the boxed G-code line.
 
-### 9e · The tool rail at Qt's 13 tools — **S** for the layout, **L** for the tools
+### 9e · The tool rail at Qt's 13 tools — **S** for the layout, **L** for the tools — 4 of 13 drawn
 
 Five groups with dividers: `move, rotate, scale, face` · `cut, measure` · `text,
 fuzzy` · `support, seam, colour` · `layers, calibrate`. Draw the ones that work and
@@ -152,6 +152,11 @@ only rays, which we have).
 
 ## Stage 12 — What a host needs before it will show the print nicely
 
+**Status 2026-12-09: not started, and its order changed.** docs/STATE.md makes the host the next
+piece of work, because a Device screen with nothing to send is a shell: the upload and the thumbnail
+become steps (c) and (d) *inside* that piece rather than a stage that follows it. The Device screen
+is stage 13's item, so the two stages run together, host first.
+
 - **G-code thumbnails**: capture the viewport when the slice is asked for, embed
   512 × 512 and 32 × 32 `; thumbnail begin` blocks at the top of the file, streamed,
   padded square, replaced rather than appended on a re-embed. `PlateThumbnail.rs` is
@@ -164,6 +169,12 @@ only rays, which we have).
   receives a file whose bytes equal the exported one.
 
 ## Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
+
+**Status 2026-12-09: Home landed (D144, D145); Device is the next piece of work and is being built
+as a native Moonraker panel, not the embedded web view Qt has** — gpui-ce 0.3 has no web-view
+element and no wry is in the tree, so the page area is the printer's state, temperatures, progress
+and files. Welcome, the setup flow and the per-scope preset editors are untouched. The four accept
+steps are in docs/STATE.md.
 
 - **Home** (three action cards, recently opened), **Welcome** (first run), **Setup
   flow** (machine → material → quality → review, keyboard navigable), **Device**.

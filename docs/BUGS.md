@@ -3,25 +3,11 @@
 Live defects, smallest reproduction first. A defect that is fixed moves into `DECISIONS.md` with the
 reason it could not recur; this file only holds what is still wrong.
 
-## A wall standing on a surface floats in mid air
-
-**Fixed** in `DECISIONS.md` D113 (second pass). The bead's section was an oval, and an oval's foot is a
-*point*: every wall that starts on a surface — the cabin on the deck — had a wedge of air along its
-whole foot. The section's foot is a flat face as wide as the bead, and a test now measures it instead of
-describing it. Repro that caught it: `layers 1-86`, iso, `distance 36` — the void under the cabin's wall
-was the wall's own taper.
-
-**Corrected 2026-12-08:** the taper was real and D113 fixed it, but it was not the whole of the
-"cabin floats" report. The Benchy's stern hatch rim was *absent from the plan* between z = 8.6 and
-z = 10.6, so the walls above it started 2 mm in the air; that is HFW's B-2 (`region_from_contours`
-could not express a solid island inside a hole) and is fixed in HFW `6754b07`. Both were real, and
-only the plan one was visible at the window's zoom.
-
-## The preview's mesh reads as plates rather than rope
-
-**Fixed** in `DECISIONS.md` D113: the section was a rounded rectangle with three flat faces, its mitres
-narrowed the bead by `cos(θ/2)`, and the light rig was ours rather than the reference's. What is left of
-it is below, and none of it is the mesh's shape any more.
+Two entries that used to sit here — "a wall standing on a surface floats in mid air" and "the
+preview's mesh reads as plates rather than rope" — are closed (D113 for the section's foot, HFW
+`6754b07` for the plan's missing rim) and are recorded in those places. What remains is drawn from
+this application's own preview of this engine's plan, and every item is the plan's, not the
+renderer's: `docs/HFW-REQUESTS.md` HR-3 is the open one that a person sees first.
 
 ## A wall's crest shows one stub per bead
 

@@ -73,7 +73,7 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Settings pages named after the print | implemented | `nextlayer_hfw::layout` reads `assets/settings-layout.json` (D72): 8 / 8 / 7 pages, 219 / 68 / 65 settings; the strip over the rows is the page row with a change dot per page |
 | Row anatomy `− value unit +`, checkbox, `⟲` | implemented | Qt's 227 × 38 cell (D73): steppers for numbers, `mm or %` for unit-or-percentage, a 20 px square checkbox for booleans, `⟲` on any changed row. Enum rows stay text cells: HFW publishes no vocabulary |
 | Applied / partial / missing marking per setting | implemented | `capability_badge` + `unavailable_text` (D61): `partial` tagged after the label and still editable, `missing`/`n/a` say "not in this engine" / "not applicable here". 309 / 6 / 57 / 11 rows; counts from an ignored test |
-| Tool rail: Qt's full tool set | in progress | Qt's first group is complete — move, rotate, scale, each with its own transform card (D100) — plus drop-to-bed, auto-orient, arrange, duplicate, delete, frame and preview. Still missing from Qt's thirteen: face, cut, measure, text, fuzzy, and the three paint brushes and the layer-height and calibration entries |
+| Tool rail: Qt's full tool set | in progress | Qt's first group is complete — move, rotate, scale, face, each with its own transform card (D100, D140) — plus drop-to-bed, auto-orient, arrange, duplicate, delete, frame and preview. Still missing from Qt's thirteen: face, cut, measure, text, fuzzy, and the three paint brushes and the layer-height and calibration entries |
 | Auto-orient (`autorenew`) | implemented | `nextlayer-core::orient` (D62): scores the overhang area then the height; 7 tests, and the Benchy tipped on its side comes back upright through the window |
 | `Slice plate ⌄` / `Export G-code ⌄` chevrons | implemented | split pills with a divider; menus open under their own chevron (D60). `Slice all plates` is live (D79); `Send to printer…` is drawn disabled with its reason |
 | Printer host: `Send to printer…` | intentionally excluded for now | brief stage 7 item 7; the menu entry says "no printer host yet" |
@@ -83,13 +83,15 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | A project holds every plate, its lock and its bed | implemented | a zip of HFW projects with a `meta.json` plate list (D82); manifest version 2 adds each plate's bed (D97), and a version 1 file falls back to the printer profile. A bare single-plate project still opens |
 | Plate options: rename / duplicate / lock / clear / delete | implemented | Qt's five rows in Qt's order (D81), with the lock enforced in the document and the rename in Qt's `textPrompt`. Every plate's name, lock and objects survive save and reopen (D82), and so does each plate's bed (D97) |
 | Plate selector lists *plates* | implemented | the selector opens Qt's plate list — one row per plate, active marked, `Plate options…` under a rule (D70); `Add plate…` is live and switches to the new plate. `Slice all plates` runs every plate and the panel keeps a result per plate (D79) |
-| Preview legend: line types, shares, usage, totals | implemented | right column card, `min(430, 0.46 w)` (D75): rows per printed line type with `%` and `Usage`, and a press is *meant* to hide that role and rebuild the beads without it — **it does nothing today** (`docs/BUGS.md`); the channel's `legend NAME` does the same toggle correctly; totals are the footer's numbers. **Sixteen roles** in the reference's own order and palette (`FeatureColors.hpp`): outer, inner and overhang walls; sparse, internal solid, bottom surface and top surface; bridge, internal bridge, gap fill, skirt, brim, support and its interface, ironing, custom (D109). Overhang wall comes from the plan's measured overhang share, bottom surface from the profile's bottom layers. Only the roles a slice used are listed, as in the reference. `Internal bridge` and a wipe tower have a variant but are never emitted: HFW cannot tell a bridge over infill from one over air, and has no wipe tower |
+| Preview legend: one list, line types then the writer's moves | implemented | right column card, `min(430, 0.46 w)` (D75, D147): the sixteen line types in the reference's order and palette (`FeatureColors.hpp`), each row with `%`, `Usage` and a show/hide dot that redraws the beads without it; then the writer's own moves as the same kind of row — `travel`, `wipe`, `retract`, `unretract`, `seam` — with their count and dot. **Orca's table, not an Options group**: Qt's `PreviewLegend.qml` packages the same rows under a heading, Orca does not. Folded by default to the five line types that printed the most plus `Show all 21 ▾`; `legend-rows all|folded` addresses the fold. Totals are the footer's numbers. Overhang wall comes from the plan's measured overhang share, bottom surface from the profile's bottom layers; a wipe tower is never emitted (HFW has none) |
+| Preview legend: view-type picker | in progress | `Feature type`, `Height`, `Line width` of Qt's 13 (D141), on libvgcode's eleven-colour ramp, with a row per value the print has. The other ten — Speed, Actual speed, Fan speed, Temperature, Flow, Actual flow, Layer time, Layer time (log), Tool, Filament — wait only on the picker and the band palette: HFW `4e6534e` already returns speed, volumetric flow, fan duty, nozzle temperature per move and seconds per layer (HR-5 closed) |
 | Layer slider: range, mode chip, two handles | implemented | right-edge 132 px column (D76): `RANGE / ALL / 1 LAYER` chip, accent segment between the handles, `Layer N` + cut height beside the upper knob; the renderer draws the band. No marker ticks: there is no layer-marker model yet |
 | Moves slider: the cut layer's moves | implemented | bottom track `Move 40-120 / 371` (D77): two handles over the cut layer's moves, press or drag the nearer one; the renderer draws only that span of that layer. No per-move ticks (a texture at 371 moves) |
 | G-code window | implemented | 330 px card under the legend (D78): numbered lines from the cut layer's `;LAYER_CHANGE`, boxed, footer `layer 60 · line 35683 of 70939`. The box marks the layer's marker, not the current move — HFW's result has no move→line map |
 | Keyboard: one table, the keys, and the list of them | implemented | `keymap.rs` is the table: `Ctrl+O/S/E/N/Q`, `?`/`F1`, and the `File` menu shows each key from it; the `?` window draws it whole (D88). Both dispatchers read that table: the shell's keys and the viewport's (`D89`). No filter field yet (Qt's dialog has one) |
 | Top/bottom view legend | not started | — |
-| Home and Device screens | intentionally excluded for now | they exist in Qt; not scheduled until the Model screen is at parity |
+| Home screen | implemented | D144/D145: hero copy, `Start` (New project / Open project / Open model), `Recently opened`, `This machine` (printer · process · filament), and `The rest of the stack` — a card for HFW and one for `layer`, each opening its repository. Still missing against Qt's `HomeView.qml`: a picture per recent file |
+| Device screen | not started | Qt's (`DeviceView.qml`) is an embedded web view of the printer's own front end with an address field, `Connect`, `Reload`, a status dot and a state line. `gpui-ce 0.3` has no web-view element and no `wry` is in the tree, so the page area becomes a native Moonraker panel; see `docs/STATE.md`, which carries this as the next piece of work |
 
 ## Application behaviour (brief stage 7)
 
@@ -107,28 +109,14 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 | Bed-boundary checks / off-bed warning | implemented | `objects_off_bed`, warning colour, `B` |
 | Capability handling for unsupported settings | implemented | `nextlayer-hfw` settings surface reports what HFW honours |
 | Project recovery from invalid files | in progress | typed errors; no recovery UI |
-| Printer-host connectivity (Moonraker) | intentionally excluded for now | brief says "only after the core workflow is dependable" |
+| Printer-host connectivity (Moonraker) | not started | the next piece of work, in four accepted steps (`docs/STATE.md`): a config + state module against a stub server, the Device screen, `Send to printer…` as a multipart upload, then G-code thumbnails. `ureq` resolves offline on this machine and is the intended client |
 | Multi-monitor / high-DPI / Windows / macOS | not started | brief stage 8, after Linux is proven |
 
 ## What this inventory says to do next
 
-The two largest holes are both inside the *Model screen*, which is what the owner
-looks at every session:
-
-1. **The plate prints nothing.** This is the single biggest visual difference from
-   the Qt application and it is a renderer capability, not a layout tweak. It is
-   also a prerequisite for every later texture: plate labels, object thumbnails on
-   a Home screen, printed bed logos. In flight (`plate_asset.rs`); stage 9a.
-2. **Settings rows are text fields where Qt has steppers**, and the page topology is
-   the engine's categories where Qt has 8 / 8 / 7 pages named after the print. The
-   settings page is the second-most-seen surface and this is its whole look; stage 9c.
-
-A third, found by measuring the reference frame rather than reading it: **the Qt
-application has a 64 px footer in every mode** and we removed ours on a misreading.
-Stage 9b, `DECISIONS.md` D57.
-
-Everything else in the list is either a placeholder we already name honestly
-(chevrons, plate list), a feature the brief deliberately defers (multi-plate is
-stage 7 but the owner has asked for parity first, host connectivity, other
-platforms), or large enough to deserve its own stage. `docs/PARITY-PLAN.md` is where
-the remaining rows turn into stages 9–14.
+Not this file's job — `docs/STATE.md` holds the next piece of work and its acceptance. What the
+table says is where the holes are, in its own words: **nothing here can reach a printer** (no
+Device screen, no upload, no thumbnail), the **tool rail draws 4 of Qt's 13**, **presets are
+read-only**, and the legend offers **3 of Qt's 13 view types** although the numbers behind the
+other ten now arrive with every move. On the engine side the open items are in
+`docs/HFW-REQUESTS.md` (HR-3) and in HFW's own `docs/BUGS.md`; none of them is application work.

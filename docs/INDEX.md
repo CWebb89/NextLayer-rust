@@ -154,82 +154,78 @@ D147 | The legend's Options group is real, with counts instead of times | 5643
 
 ## `docs/STATE.md`
 
-STATE:20 | Two layers, and why "it is not as good as X" means two different things
-STATE:44 | The comparison that settled it, 2026-12-09
-STATE:97 | Run it, gate it, look at it
-STATE:141 | What works — verified by a measurement or a capture
-STATE:170 | What is broken — the list that has to empty before new features
-STATE:224 | Measured against the Qt reference frame, 2026-12-06
-STATE:250 | Where the engine stands against libslic3r, re-measured per change
-STATE:380 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
-STATE:444 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:488 | The plan, in order — and printing is not on it yet
-STATE:588 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:605 | Rules for the next session, to stop the churn
-STATE:615 | How this file was made, and what it replaced
+STATE:22 | Two layers
+STATE:35 | Run it, gate it, look at it
+STATE:60 | What works, and what proves it
+STATE:89 | What is broken, or differs and is not yet closed
+STATE:124 | The next piece of work: the Device screen, as a native Moonraker surface
+STATE:166 | Then, in order (biggest visible difference per hour)
+STATE:180 | Rules for the next session
+STATE:191 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
 ARCHITECTURE:6 | Three projects
 ARCHITECTURE:19 | What is built (Stages 1–4B)
-ARCHITECTURE:78 | Data flow of one frame
-ARCHITECTURE:276 | Camera surface (Stage 3)
-ARCHITECTURE:297 | Coordinate system
-ARCHITECTURE:315 | Scene contents (Stage 2)
-ARCHITECTURE:326 | Planned direction (Stages 5+)
-ARCHITECTURE:351 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
-ARCHITECTURE:368 | Verification today
-ARCHITECTURE:395 | The look
-ARCHITECTURE:404 | Open questions
+ARCHITECTURE:90 | Data flow of one frame
+ARCHITECTURE:288 | Camera surface (Stage 3)
+ARCHITECTURE:309 | Coordinate system
+ARCHITECTURE:327 | Scene contents (Stage 2)
+ARCHITECTURE:338 | Planned direction (Stages 5+)
+ARCHITECTURE:363 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
+ARCHITECTURE:380 | Verification today
+ARCHITECTURE:407 | The look
+ARCHITECTURE:416 | Open questions
 
 ## `docs/DEVELOPMENT.md`
 
 DEVELOPMENT:6 | Prerequisites (already present on this machine)
 DEVELOPMENT:16 | Build and run
 DEVELOPMENT:32 | Checks that belong to every change
-DEVELOPMENT:55 | Slicing by hand
-DEVELOPMENT:86 | The look, and matugen
-DEVELOPMENT:108 | Driving the window, and photographing it
-DEVELOPMENT:208 | Timing a slice
-DEVELOPMENT:222 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
-DEVELOPMENT:250 | Where the presets come from
-DEVELOPMENT:310 | Moving a model
-DEVELOPMENT:318 | Where things are on screen
-DEVELOPMENT:325 | Changing a setting
-DEVELOPMENT:353 | Opening and saving from the window
-DEVELOPMENT:363 | The object drawer
-DEVELOPMENT:383 | Looking at a slice
-DEVELOPMENT:439 | The transform card and its tools
-DEVELOPMENT:462 | What a project remembers
-DEVELOPMENT:481 | What one object prints differently
-DEVELOPMENT:511 | Unsaved work: the close guard
-DEVELOPMENT:543 | Saving and reopening a plate
-DEVELOPMENT:577 | Manual verification (what "it works" looks like)
-DEVELOPMENT:646 | Machine-specific traps
-DEVELOPMENT:672 | Capturing for review
-DEVELOPMENT:693 | Is a bad-looking preview the plan or the renderer?
-DEVELOPMENT:745 | Speckles on the toolpath
-DEVELOPMENT:752 | Saving fails with "No such file or directory"
-DEVELOPMENT:759 | "part plus skirt … does not sit inside the bed outline"
-DEVELOPMENT:766 | Troubleshooting
-DEVELOPMENT:776 | Known state
-DEVELOPMENT:792 | The plate's artwork (a bed picture)
-DEVELOPMENT:815 | Stepping a number
-DEVELOPMENT:830 | Reading one setting without a pointer
-DEVELOPMENT:848 | Auto-orienting a part
-DEVELOPMENT:864 | Is a drag slow? Measure it, do not guess
-DEVELOPMENT:893 | The buttons on the bed
-DEVELOPMENT:917 | Turning the camera, the chrome's hover, and the hints
-DEVELOPMENT:947 | The keyboard, and the list of it
-DEVELOPMENT:968 | Selecting more than one object
-DEVELOPMENT:987 | Opening a menu without a pointer
+DEVELOPMENT:56 | Slicing by hand
+DEVELOPMENT:87 | The look, and matugen
+DEVELOPMENT:109 | Driving the window, and photographing it
+DEVELOPMENT:209 | Timing a slice
+DEVELOPMENT:223 | What `;WIDTH:` means, and why path × width × height does not equal the filament figure
+DEVELOPMENT:251 | Where the presets come from
+DEVELOPMENT:311 | Moving a model
+DEVELOPMENT:319 | Where things are on screen
+DEVELOPMENT:326 | Changing a setting
+DEVELOPMENT:354 | Opening and saving from the window
+DEVELOPMENT:364 | The object drawer
+DEVELOPMENT:384 | Looking at a slice
+DEVELOPMENT:440 | The transform card and its tools
+DEVELOPMENT:463 | What a project remembers
+DEVELOPMENT:482 | What one object prints differently
+DEVELOPMENT:512 | Unsaved work: the close guard
+DEVELOPMENT:544 | Saving and reopening a plate
+DEVELOPMENT:578 | Manual verification (what "it works" looks like)
+DEVELOPMENT:647 | Machine-specific traps
+DEVELOPMENT:673 | Capturing for review
+DEVELOPMENT:694 | Is a bad-looking preview the plan or the renderer?
+DEVELOPMENT:746 | Speckles on the toolpath
+DEVELOPMENT:753 | Saving fails with "No such file or directory"
+DEVELOPMENT:760 | "part plus skirt … does not sit inside the bed outline"
+DEVELOPMENT:767 | Troubleshooting
+DEVELOPMENT:777 | Known state
+DEVELOPMENT:789 | The plate's artwork (a bed picture)
+DEVELOPMENT:812 | Stepping a number
+DEVELOPMENT:827 | Reading one setting without a pointer
+DEVELOPMENT:845 | Auto-orienting a part
+DEVELOPMENT:861 | Is a drag slow? Measure it, do not guess
+DEVELOPMENT:890 | The buttons on the bed
+DEVELOPMENT:914 | Turning the camera, the chrome's hover, and the hints
+DEVELOPMENT:944 | The keyboard, and the list of it
+DEVELOPMENT:965 | Selecting more than one object
+DEVELOPMENT:984 | Opening a menu without a pointer
+DEVELOPMENT:999 | Reaching a printer — planned, and what it will call
 
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
 FEATURES:58 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:94 | Application behaviour (brief stage 7)
-FEATURES:113 | What this inventory says to do next
+FEATURES:96 | Application behaviour (brief stage 7)
+FEATURES:115 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 
@@ -245,10 +241,10 @@ PARITY-PLAN:22 | Stage 9 — The look of the workspace (finish what stage 8 star
 PARITY-PLAN:119 | Stage 10 — Multi-plate and the workspace state that survives a restart
 PARITY-PLAN:133 | Stage 11 — The object drawer and per-object editing
 PARITY-PLAN:153 | Stage 12 — What a host needs before it will show the print nicely
-PARITY-PLAN:166 | Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
-PARITY-PLAN:178 | Stage 14 — Calibration (only if the owner wants it)
-PARITY-PLAN:188 | Deliberately not on this plan
-PARITY-PLAN:198 | The one thing to stop doing
+PARITY-PLAN:171 | Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
+PARITY-PLAN:189 | Stage 14 — Calibration (only if the owner wants it)
+PARITY-PLAN:199 | Deliberately not on this plan
+PARITY-PLAN:209 | The one thing to stop doing
 
 ## `docs/QT-PARITY-SPEC.md`
 
@@ -279,8 +275,6 @@ LEARNING-GUIDE:267 | Reading order for a newcomer
 
 ## `docs/BUGS.md`
 
-BUGS:6 | A wall standing on a surface floats in mid air
-BUGS:20 | The preview's mesh reads as plates rather than rope
-BUGS:26 | A wall's crest shows one stub per bead
-BUGS:34 | A curved wall shows a rounded tooth at each contour step
+BUGS:12 | A wall's crest shows one stub per bead
+BUGS:20 | A curved wall shows a rounded tooth at each contour step
 

@@ -32,25 +32,26 @@ First build ≈ 6–9 min (~420 crates). Incremental builds are seconds.
 ## Checks that belong to every change
 
 ```fish
-cargo fmt --check
-systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo clippy --workspace --all-targets -- -D warnings
-systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo test --workspace
+tools/nl-build gate      # fmt --check, clippy -D warnings, then the workspace tests
+tools/nl-build test      # tests alone: cargo nextest, every failure in one run, then doc tests
 ```
 
-Expected test count today: **207** — `nextlayer-core` (bed and its usable strip,
-document, placement, undo, revision, toolpath data) 37, `nextlayer-viewport` (camera,
-projection, picking, gizmo and bed-drag maths) 45, `nextlayer-render` (scene, GPU
-layout, multisampling, solid-bead geometry) 26, `nextlayer-hfw` (import, units, slicing, preview
-conversion, preset library, project save/open, progress, cancellation, G-code
-verification) 30, and `nextlayer-desktop` (GPUI input, shortcuts, selection, gizmo
-drag, body drag, edit keys, bed following, import placement, off-plate handling,
-project opening, slice panel, preset selection, preview state) 53 plus its transform
-panel 8.
+While iterating, plain cargo on the crate that changed:
 
-The `nextlayer-hfw` suite takes ~20 s because six of its tests really slice: HFW's
-cost is roughly triangles x layers. They use this repository's `fixtures/`
-(checked in from HFW, see `fixtures/README.md`), so the gate needs no neighbouring
-checkout — only the pinned HFW revision, which Cargo fetches from GitHub.
+```fish
+cargo check -p nextlayer-desktop --all-targets
+cargo test -p nextlayer-desktop legend
+cargo fmt -p nextlayer-desktop
+```
+
+The gate's own count lives in docs/STATE.md and nowhere else — repeating it in two places is how
+this file came to promise 207 tests while the tree ran 467. The memory cap is for heavy builds (a
+release build, a cold workspace build); incremental check/test of one crate is not heavy.
+
+The nextlayer-hfw suite takes ~20 s because six of its tests really slice: HFW's cost is roughly
+triangles x layers. They use this repository's fixtures/ (checked in from HFW, see
+fixtures/README.md), so the gate needs no neighbouring checkout — only the pinned HFW revision,
+which Cargo fetches from GitHub.
 
 ## Slicing by hand
 
@@ -775,19 +776,15 @@ Press `B` in the viewport, or drag the part inwards, and slice again.
 
 ## Known state
 
-- Stages 1–6 complete: shell, viewport, camera controls, model import through HFW,
-  selection, translate gizmo and bed drag, numeric transform fields, snapping,
-  undo/redo, slicing through HFW to verified G-code saved as a file, and a toolpath
-  preview drawn from the planned beads with a layer range.
-- Translate is the only gizmo mode; rotation and scale are numeric fields.
-- The profile is chosen from a preset bundle by cycling three rows; the plate
-  follows the chosen machine. A file dialog for saving, travel moves in the preview,
-  a layer *slider*, a real settings UI and project files are still missing.
+Where the project is, what is broken and what is next is docs/STATE.md, and only there. What
+belongs *here* is the handful of facts about the build and the machine that outlive a stage:
+
 - Cancel stops between objects, not mid-object (HFW's progress granularity).
-- `Cargo.lock` is kept (binary workspace): versions are deliberate.
-- The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is
-  pinned by git revision, so a clone needs no neighbouring checkout; the slicing
-  fixtures are checked in.
+- Cargo.lock is kept (binary workspace): versions are deliberate.
+- The repository is public at <https://github.com/CWebb89/NextLayer-rust>. HFW is pinned by git
+  revision, so a clone needs no neighbouring checkout; the slicing fixtures are checked in.
+- This app's own data lives under `$XDG_DATA_HOME/nextlayer-rust` (else `~/.local/share/nextlayer-rust`):
+  `recent.txt` today, and the printer's address and key when the Device screen lands (owner-read/write).
 
 ## The plate's artwork (a bed picture)
 
@@ -998,3 +995,26 @@ tools/nl-cockpit shot /tmp/menu.png --crop 500,40,620,210
 
 A menu is a claim about what the application can do; a screenshot of it is the only way to
 check the claim is true rather than trusting the code that builds it.
+
+## Reaching a printer — planned, and what it will call
+
+The Device screen is the next piece of work (docs/STATE.md), and it is the first part of this
+application that talks to another machine. Three facts keep it small:
+
+- **State is one GET.** `http://HOST:7125/printer/objects/query?print_stats&virtual_sdcard&heater_bed&extruder`
+  returns `result.status` with `print_stats.state` and `.filename`, `virtual_sdcard.progress`
+  (0..1), `heater_bed.temperature` and `extruder.temperature`. Qt's status line is that JSON
+  formatted as `printing 42% - f.gcode  |  bed 60 C, nozzle 210 C`, and matching that string is a
+  test, not a judgement call.
+- **A file is one multipart POST** to `/server/files/upload`, field `file`, with `print=true` to
+  start it; an API key is `X-Api-Key`, and is only needed when the host asks for one.
+- **The page is not the API.** Mainsail and Fluid are served on port 80; the API listens on 7125.
+  A host typed without a port means the page; uploads still go to 7125.
+
+`ureq` (cached in this machine's cargo registry, so it resolves offline) plus `serde_json` is the
+whole dependency story. The client lives behind a trait so the screen holds no socket, and its
+tests run against a stub server on `127.0.0.1:0` that answers canned Moonraker bodies — the same
+way `control.rs`'s verbs are tested without a window.
+
+Nothing here is written yet. When it is, this section says how to drive it, and the Device screen's
+capture goes beside the Qt application's.

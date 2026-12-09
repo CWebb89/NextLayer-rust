@@ -5706,3 +5706,33 @@ cannot be injected on this machine, so the wheel half is proven by that test and
 not by a photograph.
 
 `/tmp/folded-final.png` (five rows and `Show all 21 ▾`) and `/tmp/expanded-final.png` (all 21).
+### D148 — the Device screen is a native Moonraker surface, not the printer's own web page
+
+Qt's Device tab (`~/dev/NextLayer/src/qt/qml/views/DeviceView.qml`, 327 lines) is an **embedded
+web view**: an address field that accepts `10.0.0.22`, `Connect`, `Reload`, `Printer's page`, a
+status dot and `PrinterLink::printerState()`'s one line, over a QtWebEngine page pointed at the
+printer's front end (Mainsail or Fluid on port 80). Uploads go to Moonraker on 7125 instead, through
+libslic3r's `PrintHost`.
+
+This application cannot draw that page: `gpui-ce 0.3` has no web-view element, and no `wry` is in
+the tree. Adding one is not a control — it is a browser, a compositing path and a dependency the
+toolkit does not own.
+
+**Decision**: the Device screen is built native — Qt's chrome (address field, Connect, Reload, the
+status dot and line, and the error card with its reason and *Try again* in this application's own
+colours) over a panel carrying the same four facts the status line reads, plus the file job list.
+State is `GET /printer/objects/query?print_stats&virtual_sdcard&heater_bed&extruder`; sending is a
+multipart `POST /server/files/upload`. `ureq` + `serde_json`, behind a trait, tested against a
+stub server.
+
+**What this loses, stated rather than hidden**: the printer's own UI inside this window, its camera
+stream and its console. If the owner wants those, it is a web-view decision of its own (wry, or a
+sibling window that is not GPUI), and it gets its own entry then. Recorded because the standing rule
+is "mirror the Qt control, and say what is missing" — not "substitute silently" (D56's family).
+
+**Also decided here**: the four steps and their acceptance tests are written into `docs/STATE.md`
+so the next session has a reachable target instead of an opinion, and the previous STATE's dated
+records moved whole to `docs/archive/STATE-2026-12-09.md` — that file was carrying six months of
+history under a heading that says "the present", and the gate count in it had already gone stale
+twice.
+

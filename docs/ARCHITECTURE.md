@@ -25,6 +25,12 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── model.rs                  opens a model or a project (.3mf tried both ways)
 ├── picker.rs                 file dialogs through the platform, and path helpers
 ├── icons.rs                  Material Symbols glyphs, the font the Qt app draws with
+├── keymap.rs                 the one table of shortcuts both dispatchers read (D88, D89)
+├── control.rs                the text control channel: nl-cockpit's verbs and their parser
+├── recents.rs                what was opened, and where this app's data lives (XDG)
+├── tooltip.rs                the hint card behind a control the pointer rests on
+├── name_prompt.rs            Qt's one-line textPrompt for a rename
+├── chrome_atlas.rs           the plate's furniture glyphs, rasterised once
 ├── settings_page.rs          the settings page, 383 rows over HFW's surface
 ├── preset_card.rs            the "save these settings as a preset" card (entity)
 ├── text_field.rs             the one text field every panel types into
@@ -37,7 +43,13 @@ apps/nextlayer-desktop        GPUI-CE application
 │   ├── sidebar.rs            the settings sidebar, preset block, preset dialog
 │   ├── plate_toolbar.rs      the strip over the viewport and its plate list
 │   ├── tool_rail.rs          the tools down the left of the canvas
-│   ├── preview_chrome.rs     legend, G-code window, view buttons
+│   ├── preview_chrome.rs     legend (one list, folded) and its view picker, G-code window
+│   ├── home.rs               the Home screen over the plate (D144, D145)
+│   ├── object_drawer.rs      the object list and its per-row actions (D98)
+│   ├── object_settings.rs    Qt's ObjectSettingsDialog: per-object overrides (D99)
+│   ├── catalogue.rs          the machine catalogue (D143)
+│   ├── close_guard.rs        "save before closing?" and the quit path
+│   ├── shortcuts.rs          the ? window drawing keymap.rs
 │   ├── menus.rs              File, split, preset and plate popups
 │   └── footer.rs             the footer strip and the toast
 ├── transform_panel.rs        numeric position/rotation/scale fields (entity)
