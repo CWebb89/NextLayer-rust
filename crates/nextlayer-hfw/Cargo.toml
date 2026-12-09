@@ -31,8 +31,8 @@ nextlayer-core = { path = "../nextlayer-core" }
 # - hfw-engine: settings, layer planning types, print order
 # - hfw-config: preset bundles, PrinterConfig, the settings surface
 # - hfw-gcode:  the G-code writer and its independent verifier
-hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "e488ff57767a68c1d746af320476c6ee8cbabdff", package = "hfw-mesh" }
-hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "e488ff57767a68c1d746af320476c6ee8cbabdff", package = "hfw-plate" }
-hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "e488ff57767a68c1d746af320476c6ee8cbabdff", package = "hfw-engine" }
-hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "e488ff57767a68c1d746af320476c6ee8cbabdff", package = "hfw-config" }
-hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "e488ff57767a68c1d746af320476c6ee8cbabdff", package = "hfw-gcode" }
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "6c4205a295e31ece5a85ee4f73257e348808ff10", package = "hfw-mesh" }
+hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "6c4205a295e31ece5a85ee4f73257e348808ff10", package = "hfw-plate" }
+hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "6c4205a295e31ece5a85ee4f73257e348808ff10", package = "hfw-engine" }
+hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "6c4205a295e31ece5a85ee4f73257e348808ff10", package = "hfw-config" }
+hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "6c4205a295e31ece5a85ee4f73257e348808ff10", package = "hfw-gcode" }

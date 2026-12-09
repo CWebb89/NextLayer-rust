@@ -22,8 +22,9 @@ quote three different counts.
 ## Two layers
 
 This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`e488ff5`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`). That pin is HFW's
-skin-anchor fix, which is HR-3 below.
+`6c4205a`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D150). That pin carries
+HFW's skin-anchor fix (HR-3 below) and B-11, where the solid band inside the perimeters is filled
+along its own ring instead of across it (sphere skin -18.0 % -> -13.4 % on the engine's panel).
 
 - **Against the Qt NextLayer** the engine is the *same*, so every remaining difference is an
   interface claim, and every interface claim is checked against `docs/QT-PARITY-SPEC.md` and two

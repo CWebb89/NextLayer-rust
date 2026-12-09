@@ -5979,3 +5979,19 @@ WebKitGTK on Linux and always makes its own window; Servo's embedding API is not
 would work and costs a 1 GB binary distribution and its own compositor. The frame-and-input bridge in
 this repository is the standard technique for a non-GTK host, and the remaining defects are inside it,
 not a reason to change approach.
+## D150 — The pin moves to HFW `6c4205a`, where a shell band is filled along its ring
+
+The engine's B-11: on a part whose surface is not vertical, the solid band just inside the
+perimeters (the `ensure_vertical_shell_thickness` ring) was filled with the layer's rectilinear
+skin pattern, and every chord of that pattern left its curved end gap unprinted. The band is now
+filled by exact offsets of the part's own contour, clipped to the band's cells. Measured on the
+engine's own panel: sphere skin -18.0 % -> -13.4 %, torus -10.6 % -> -6.7 %, twelve-model median
+-1.5 % -> -1.3 %.
+
+The pin moves `e488ff5 -> 6c4205a` and **no application source changes**: five `rev =` lines and the
+lock file. Verified with the gate's own parts: `cargo fmt --check` fails on an uncommitted
+`device.rs` that belongs to another session and not on this commit, `tools/nl-build clippy` is
+clean, and `tools/nl-build test` runs **490 tests, 490 passed, 17 skipped**. The slice figures in
+`docs/STATE.md` (240 layers, 3.69 m, 9.75 g) were read on `e488ff5` and are recorded there as such;
+re-reading them on this pin is a `tools/nl-build bench-slice` run in the cockpit loop, not a number
+to be guessed.
