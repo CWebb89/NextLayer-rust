@@ -192,6 +192,11 @@ pub enum Command {
     Catalogue(String),
     /// The Home screen (D144).
     Home,
+    /// How many moves of each kind the plan holds: beads, travel, wipe, retract, unretract, seam
+    /// (D146).
+    Kinds,
+    /// One row of the legend's Options group: the kind and whether it is drawn (D147).
+    Option { kind: String, on: bool },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
     ///
     /// Qt's header is a `ComboBox` of thirteen view types; these are the three this engine can
@@ -490,6 +495,21 @@ impl Command {
             "legend" => Command::Legend(rest.trim().to_owned()),
             "legend-view" => Command::LegendView(need("legend-view")?),
             "home" => Command::Home,
+            "kinds" => Command::Kinds,
+            "option" => {
+                let (kind, state) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "option wants KIND on|off".to_owned())?;
+                let on = match state.trim() {
+                    "on" | "show" | "shown" => true,
+                    "off" | "hide" | "hidden" => false,
+                    other => return Err(format!("option wants on or off, not '{other}'")),
+                };
+                Command::Option {
+                    kind: kind.trim().to_lowercase(),
+                    on,
+                }
+            }
             "catalogue" => Command::Catalogue(if rest.trim().is_empty() {
                 "open".to_owned()
             } else {
@@ -577,6 +597,8 @@ impl Command {
             "legend-view feature|height|width   what the legend colours beads by",
             "catalogue [open|close]     the machine catalogue, as the printer row's grid button does",
             "home                      the Home screen: start, recently opened",
+            "kinds                     moves per kind: beads, travel, wipe, retract, unretract, seam",
+            "option travel|wipe|retract|unretract|seam on|off   one Options row in the legend",
             "layers A-B|all            the layer range the preview draws",
             "layer-mode                cycle RANGE / ALL / 1 LAYER",
             "layer N                   cut the model at layer N (1-based)",
@@ -774,6 +796,15 @@ mod tests {
             Command::parse("legend-view height"),
             Ok(Command::LegendView("height".to_owned()))
         );
+        // The Options group's rows, one verb each (D147).
+        assert_eq!(
+            Command::parse("option travel on"),
+            Ok(Command::Option {
+                kind: "travel".to_owned(),
+                on: true
+            })
+        );
+        assert!(Command::parse("option travel sideways").is_err());
         assert_eq!(
             Command::parse("menu plate"),
             Ok(Command::Menu("plate".to_owned()))

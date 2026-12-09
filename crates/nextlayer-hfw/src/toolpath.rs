@@ -10,7 +10,7 @@
 //! They are the writer's, not the plan's; the plan is wax, and the preview shows wax.
 
 use hfw_engine::{Job, Path as HfwPath};
-use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+use nextlayer_core::{MoveKind, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
 
 /// Converts a planned job into preview geometry.
 ///
@@ -113,6 +113,7 @@ fn push_skirt(
             role: ToolpathRole::Skirt,
             layer,
             path: index_in_layer,
+            kind: MoveKind::Extrude,
         });
     }
 }
@@ -163,6 +164,7 @@ fn push_path(
             role,
             layer,
             path: index_in_layer,
+            kind: MoveKind::Extrude,
         });
     }
 }
@@ -1270,5 +1272,98 @@ mod diagnose_benchy {
                 gaps.len()
             );
         }
+    }
+}
+
+/// The writer's own move plan as preview geometry (D146).
+///
+/// `written.moves` records every move at the point the file writes it — the beads with their
+/// feature, and the travel, wipe, retract, unretract and seam moves — so this cannot disagree with
+/// the G-code beside it. The plan **already contains** the skirt, brim, raft and the in-layer
+/// strokes, which is why this adds none of them: the old path took skirt paths from
+/// `hfw_gcode::skirt_paths` because the writer's own paths never reached the plan, and a caller
+/// that added them here would draw the skirt twice.
+///
+/// `bottom_layers` keeps the one refinement the plan cannot express: HFW plans the lowest layers'
+/// skin as plain solid, and the reference colours those `Bottom surface` (D109).
+///
+/// Path ids are recovered from the plan rather than carried in it: a path ends where the writer
+/// stops extruding — a travel, a wipe, a retraction or a seam — which is exactly where one loop
+/// stops and the next begins. Two loops that meet at a point are still two paths, because the file
+/// travels between them.
+pub fn toolpath_from_moves(plan: &hfw_gcode::MovePlan, bottom_layers: usize) -> Toolpath {
+    use hfw_gcode::MoveKind as Planned;
+    let mut moves = Vec::with_capacity(plan.moves.len());
+    let mut path: u32 = 0;
+    for (index, planned) in plan.moves.iter().enumerate() {
+        let kind = match planned.kind {
+            Planned::Extrude => MoveKind::Extrude,
+            Planned::Travel => MoveKind::Travel,
+            Planned::Wipe => MoveKind::Wipe,
+            Planned::Retract => MoveKind::Retract,
+            Planned::Unretract => MoveKind::Unretract,
+            Planned::Seam => MoveKind::Seam,
+        };
+        if !kind.is_extrusion() {
+            // The bead before a break and the bead after it are different paths.
+            path = path.wrapping_add(1);
+        }
+        let role = match planned.feature {
+            Some(feature) => role_of_feature(feature, (planned.layer as usize) < bottom_layers),
+            None => ToolpathRole::Custom,
+        };
+        moves.push(ToolpathMove {
+            start: glam::Vec3::new(
+                planned.start[0] as f32,
+                planned.start[1] as f32,
+                planned.start[2] as f32,
+            ),
+            end: glam::Vec3::new(
+                planned.end[0] as f32,
+                planned.end[1] as f32,
+                planned.end[2] as f32,
+            ),
+            width_start_mm: planned.width_start.max(0.0) as f32,
+            width_end_mm: planned.width_end.max(0.0) as f32,
+            role,
+            layer: planned.layer,
+            kind,
+            path,
+        });
+        let _ = index;
+    }
+    let layers = plan
+        .layers
+        .iter()
+        .map(|layer| ToolpathLayer {
+            print_z: layer.print_z as f32,
+            bottom_z: layer.bottom_z as f32,
+            first_move: layer.first_move,
+            move_count: layer.move_count,
+        })
+        .collect();
+    Toolpath { layers, moves }
+}
+
+/// The preview role for one of HFW's features.
+fn role_of_feature(feature: hfw_gcode::Feature, underside: bool) -> ToolpathRole {
+    if matches!(feature, hfw_gcode::Feature::Solid) && underside {
+        return ToolpathRole::BottomSurface;
+    }
+    match feature {
+        hfw_gcode::Feature::Skirt => ToolpathRole::Skirt,
+        hfw_gcode::Feature::Brim => ToolpathRole::Brim,
+        hfw_gcode::Feature::Bridge => ToolpathRole::Bridge,
+        hfw_gcode::Feature::InternalBridge => ToolpathRole::InternalBridge,
+        hfw_gcode::Feature::Support => ToolpathRole::Support,
+        hfw_gcode::Feature::SupportInterface => ToolpathRole::SupportInterface,
+        hfw_gcode::Feature::Outer => ToolpathRole::OuterWall,
+        hfw_gcode::Feature::Inner => ToolpathRole::InnerWall,
+        hfw_gcode::Feature::Thin => ToolpathRole::GapFill,
+        hfw_gcode::Feature::Solid => ToolpathRole::Solid,
+        hfw_gcode::Feature::TopSolid => ToolpathRole::TopSolid,
+        hfw_gcode::Feature::Sparse => ToolpathRole::Sparse,
+        hfw_gcode::Feature::Ironing => ToolpathRole::Ironing,
+        hfw_gcode::Feature::Custom => ToolpathRole::Custom,
     }
 }

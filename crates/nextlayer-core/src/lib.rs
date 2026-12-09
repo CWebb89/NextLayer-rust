@@ -26,4 +26,4 @@ pub use document::{
 };
 pub use mesh::ModelMesh;
 pub use placement::{Axis, Placement};
-pub use toolpath::{LegendValue, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+pub use toolpath::{LegendValue, MoveKind, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};

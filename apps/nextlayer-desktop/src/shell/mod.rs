@@ -2195,6 +2195,34 @@ impl Shell {
                     self.preview.read(cx).top_layer_z().unwrap_or(0.0)
                 )
             }
+            Command::Option { kind, on } => {
+                let Some(kind) = nextlayer_core::MoveKind::ALL
+                    .into_iter()
+                    .find(|entry| entry.id() == kind)
+                else {
+                    return format!(
+                        "error unknown option '{kind}' (travel, wipe, retract, unretract, seam)"
+                    );
+                };
+                self.preview.update(cx, |preview, cx| {
+                    preview.set_kind_visible(kind, on);
+                    cx.notify();
+                });
+                cx.notify();
+                format!("ok option {} {}", kind.id(), if on { "on" } else { "off" })
+            }
+            Command::Kinds => {
+                let preview = self.preview.read(cx);
+                if preview.toolpath().is_none() {
+                    return "error nothing sliced yet".to_owned();
+                }
+                preview
+                    .kind_counts()
+                    .into_iter()
+                    .map(|(kind, count)| format!("{} {count}", kind.id()))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
             Command::Home => {
                 self.open_home(cx);
                 "ok home".to_owned()
@@ -2988,7 +3016,7 @@ mod tests {
 
     /// Four layers of two beads, for the slider tests: enough to have a middle layer.
     fn short_toolpath() -> nextlayer_core::Toolpath {
-        use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+        use nextlayer_core::{MoveKind, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
         let mut moves = Vec::new();
         let mut layers = Vec::new();
         for layer in 0..4u32 {
@@ -3004,6 +3032,7 @@ mod tests {
                     role: ToolpathRole::OuterWall,
                     layer,
                     path: step,
+                    kind: MoveKind::Extrude,
                 });
             }
             layers.push(ToolpathLayer {

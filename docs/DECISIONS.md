@@ -5611,3 +5611,52 @@ subtitle and a chevron. Measured against the reference frame: left column 570 px
 The relative stamp stands (see above); everything else on the page is Qt's, and the aside says what
 the two other projects in the stack are instead of Qt's three-way pitch, because they are what sits
 beside this application on this machine.
+
+## D146 — The preview reads the writer's own move plan, on HFW `4e6534e`
+
+HR-4 and HR-5 are answered by the engine: `hfw_gcode::Gcode::moves` is a `MovePlan` of **every**
+move the file writes — the beads with their feature, and the travel, wipe, retract, unretract and
+seam moves with their geometry, per move speed, flow, fan and temperature, and per layer the
+seconds it takes. It is recorded where each command is written, so a preview built from it cannot
+disagree with the G-code beside it.
+
+The pin moves `084874f → 4e6534e` and `crates/nextlayer-hfw/src/slice.rs` stops generating preview
+geometry of its own: `toolpath_from_moves(&written.moves, bottom_layers)` maps the plan one move to
+one move. **The skirt is not added again** — the plan already carries skirt, brim, raft and the
+in-layer strokes, and the old `toolpath_from_job_with_skirt` path (which took paths from
+`hfw_gcode::skirt_paths`) is gone, so drawing the skirt twice cannot come back by habit.
+
+Roles still come from `feature_of`, through `role_of_feature`, and keep the one refinement the plan
+cannot express: solid skin on the lowest layers is the reference's `Bottom surface` (D109). The
+`Overhang wall` refinement is **not** preserved — the plan carries a feature, not the share of a
+path that hangs over air — so an overhang wall now reports `Outer wall` / `Inner wall` until the
+plan can say. That is a regression against D109 and it is recorded here rather than hidden.
+
+`ToolpathMove` gains `kind: MoveKind` (`Extrude, Travel, Wipe, Retract, Unretract, Seam`). A path
+id is no longer carried by the plan, so it is recovered from where the writer stops extruding — a
+travel, a wipe, a retraction or a seam — which is exactly where one loop ends and the next begins.
+Two loops that meet at a point therefore stay two paths, because the file travels between them.
+
+Measured on the Benchy at Voron 0.2 (`cmd kinds`): `extrude 83812 · travel 15232 · wipe 0 ·
+retract 2457 · unretract 2457 · seam 1803`.
+
+## D147 — The legend's Options group is real, with counts instead of times
+
+Qt's legend carries an **Options** group under the line types — Travel, Wipe, Retract, Unretract,
+Seam, and four more — each row a colour dot, a name, a time and a show/hide dot
+(`PreviewLegend.qml`'s `optionRows`; `GcodeView.cpp`, `OPTION_TYPE_ENTRIES`). Five of them are now
+real: `preview.option_rows()` reports each kind with its count and its switch, the legend draws the
+rows in Qt's order, a press toggles that kind, and `option travel|wipe|… on|off` drives the same
+rows from the control channel.
+
+Travel and wipe are real segments and are drawn as hairlines under the beads; retract, unretract
+and seam do not move the nozzle, so their rows count them and draw nothing. **Qt prints a time per
+row; this prints a count**, because the plan carries seconds per *layer*, not per kind — a number
+this application can attribute, where a time would have to be invented.
+
+**One deliberate difference**: the options start **off** here. Qt's start on, and a preview that
+has never drawn a travel move would fill with fifteen thousand hairlines the first time it is
+opened. The default is one line in `ToolpathState::new`, and flipping it is the whole change.
+
+Photographed with travel on (`/tmp/options-on.png`): the rows read `Travel 15232 ◉`, `Wipe 0 ○`,
+`Retract 2457 ○`, `Unretract 2457 ○`, `Seam 1803 ○`, and the viewport draws the travel hairlines.

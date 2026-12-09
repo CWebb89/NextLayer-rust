@@ -149,6 +149,8 @@ D142 | The strip over the viewport is Qt's, control for control | 5479
 D143 | The machine catalogue, and the printer row's second button | 5518
 D144 | Home is a mode, and the plate the window remembers | 5537
 D145 | Home is Qt's page, section for section, and it says when a file was opened | 5565
+D146 | The preview reads the writer's own move plan, on HFW `4e6534e` | 5615
+D147 | The legend's Options group is real, with counts instead of times | 5643
 
 ## `docs/STATE.md`
 

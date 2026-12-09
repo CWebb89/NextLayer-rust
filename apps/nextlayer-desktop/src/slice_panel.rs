@@ -3087,7 +3087,7 @@ mod tests {
 
     #[test]
     fn cycling_drops_a_preview_because_it_belongs_to_the_old_profile() {
-        use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+        use nextlayer_core::{MoveKind, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
 
         let mut app = TestApp::new();
         let document = document_with_cube(&mut app);
@@ -3110,6 +3110,7 @@ mod tests {
                         role: ToolpathRole::OuterWall,
                         layer: 0,
                         path: 0,
+                        kind: MoveKind::Extrude,
                     }],
                 });
                 cx.notify();

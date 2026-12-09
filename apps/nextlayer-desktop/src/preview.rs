@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use nextlayer_core::{LegendValue, Toolpath, ToolpathRole};
+use nextlayer_core::{LegendValue, MoveKind, Toolpath, ToolpathRole};
 use nextlayer_render::scene::BandScale;
 
 /// What the layer slider's chip says: which layers of the preview are drawn (D76).
@@ -60,6 +60,14 @@ pub struct ToolpathState {
     /// legend does — the model is inside them, so hiding infill is how a person looks at
     /// what the walls did.
     visible_roles: [bool; ToolpathRole::ALL.len()],
+    /// One flag per [`MoveKind`]: which of the writer's own moves are drawn (D147).
+    ///
+    /// Qt's legend has this as its **Options** group — travel, wipe, retract, unretract, seam —
+    /// and its default is on for all of them. This application starts them **off**, because its
+    /// preview has never drawn a travel move and filling one with fifteen thousand lines is a
+    /// bigger change than the row it adds; the toggle is one press away and the default is one
+    /// line here. Recorded in D147 rather than left as a silent difference.
+    visible_kinds: [bool; MoveKind::ALL.len()],
     /// What the beads are coloured by: Qt's legend header (D141).
     ///
     /// `Feature` lists one row per line type; `Height` and `Line width` list colour bands
@@ -98,6 +106,7 @@ impl ToolpathState {
             first_move: 0,
             last_move: 0,
             visible_roles: [true; ToolpathRole::ALL.len()],
+            visible_kinds: [false; MoveKind::ALL.len()],
             view: LegendValue::Feature,
         }
     }
@@ -112,6 +121,7 @@ impl ToolpathState {
         self.reset_move_range();
         self.show = true;
         self.visible_roles = [true; ToolpathRole::ALL.len()];
+        self.visible_kinds = [false; MoveKind::ALL.len()];
     }
 
     /// Drops the preview (a new slice is running, or the plate was cleared).
@@ -365,6 +375,36 @@ impl ToolpathState {
         &self.visible_roles
     }
 
+    /// Which of the writer's own move kinds are drawn, indexed by [`MoveKind::ALL`].
+    pub fn visible_kinds(&self) -> &[bool; MoveKind::ALL.len()] {
+        &self.visible_kinds
+    }
+
+    /// Whether one kind of non-extruding move is drawn. A bead is always drawn: it is the print.
+    pub fn kind_visible(&self, kind: MoveKind) -> bool {
+        kind.is_extrusion() || self.visible_kinds[kind_index(kind)]
+    }
+
+    /// Turns one option row on or off. Beads cannot be turned off here; the line types are.
+    pub fn set_kind_visible(&mut self, kind: MoveKind, visible: bool) {
+        if kind.is_extrusion() {
+            return;
+        }
+        self.visible_kinds[kind_index(kind)] = visible;
+    }
+
+    /// The Options group's rows: the non-extruding kinds, their counts, and whether they draw.
+    ///
+    /// Qt's order (`GcodeView.cpp`, `OPTION_TYPE_ENTRIES`): Travel, Wipe, Retract, Unretract,
+    /// Seam. A row is offered even at zero, the way Qt's is: a count that is zero is information.
+    pub fn option_rows(&self) -> Vec<(MoveKind, usize, bool)> {
+        self.kind_counts()
+            .into_iter()
+            .filter(|(kind, _)| !kind.is_extrusion())
+            .map(|(kind, count)| (kind, count, self.visible_kinds[kind_index(kind)]))
+            .collect()
+    }
+
     /// Whether one line type is drawn.
     pub fn role_visible(&self, role: ToolpathRole) -> bool {
         self.visible_roles[role.index()]
@@ -388,6 +428,24 @@ impl ToolpathState {
     /// the G-code's `E` values, so the legend and the preview cannot disagree about what is
     /// on screen. Mass is the caller's business: it needs the material's density, which is a
     /// preset value and not a property of the toolpath.
+    /// How many moves of each kind the plan holds, in [`MoveKind::ALL`] order.
+    ///
+    /// This is what the legend's Options group needs — a count per kind beside its toggle — and
+    /// what proves the writer's own moves reached the preview at all (D146).
+    pub fn kind_counts(&self) -> Vec<(MoveKind, usize)> {
+        let Some(toolpath) = self.toolpath.as_ref() else {
+            return MoveKind::ALL.iter().map(|kind| (*kind, 0)).collect();
+        };
+        let mut counts: Vec<(MoveKind, usize)> =
+            MoveKind::ALL.iter().map(|kind| (*kind, 0)).collect();
+        for bead in &toolpath.moves {
+            if let Some(entry) = counts.iter_mut().find(|(kind, _)| *kind == bead.kind) {
+                entry.1 += 1;
+            }
+        }
+        counts
+    }
+
     pub fn role_stats(&self) -> Vec<RoleStats> {
         let Some(toolpath) = self.toolpath.as_ref() else {
             return Vec::new();
@@ -403,6 +461,11 @@ impl ToolpathState {
             })
             .collect();
         for bead in &toolpath.moves {
+            // A line type is a bead. The writer's travel, wipe, retract, unretract and seam moves
+            // are counted by kind instead (D146).
+            if !bead.kind.is_extrusion() {
+                continue;
+            }
             let Some(entry) = stats.iter_mut().find(|entry| entry.role == bead.role) else {
                 continue;
             };
@@ -420,11 +483,19 @@ impl ToolpathState {
     }
 }
 
+/// Where a kind sits in `MoveKind::ALL`, which is the order the legends use.
+pub fn kind_index(kind: MoveKind) -> usize {
+    MoveKind::ALL
+        .iter()
+        .position(|existing| *existing == kind)
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use glam::Vec3;
-    use nextlayer_core::{ToolpathLayer, ToolpathMove};
+    use nextlayer_core::{MoveKind, ToolpathLayer, ToolpathMove};
 
     fn toolpath(layers: usize) -> Toolpath {
         let mut moves = Vec::new();
@@ -440,6 +511,7 @@ mod tests {
                 role: ToolpathRole::OuterWall,
                 layer: index as u32,
                 path: 0,
+                kind: MoveKind::Extrude,
             });
             table.push(ToolpathLayer {
                 print_z: z,
@@ -531,6 +603,7 @@ mod tests {
             role: ToolpathRole::OuterWall,
             layer: 1,
             path: 0,
+            kind: MoveKind::Extrude,
         });
         if let Some(layer) = toolpath.layers.get_mut(1) {
             layer.move_count = 2;
@@ -623,6 +696,7 @@ mod tests {
             role: ToolpathRole::Sparse,
             layer: 0,
             path: 0,
+            kind: MoveKind::Extrude,
         });
         state.set(toolpath);
 
@@ -711,5 +785,47 @@ mod tests {
             state.bands().map(|bands| bands.kind),
             Some(LegendValue::LineWidth)
         );
+    }
+
+    #[test]
+    fn the_options_group_has_a_row_per_kind_and_beads_cannot_be_turned_off() {
+        // Qt's Options group: Travel, Wipe, Retract, Unretract, Seam, each with a toggle
+        // (GcodeView.cpp, OPTION_TYPE_ENTRIES). The plan's own moves feed it (D146, D147).
+        let mut state = ToolpathState::new();
+        state.set(toolpath(3));
+        let rows = state.option_rows();
+        assert_eq!(
+            rows.iter().map(|(kind, _, _)| *kind).collect::<Vec<_>>(),
+            vec![
+                MoveKind::Travel,
+                MoveKind::Wipe,
+                MoveKind::Retract,
+                MoveKind::Unretract,
+                MoveKind::Seam
+            ],
+            "Qt's order, and no bead row"
+        );
+        assert!(
+            rows.iter()
+                .all(|(_, count, visible)| *count == 0 && !*visible)
+        );
+
+        // A bead is the print: it has no switch.
+        state.set_kind_visible(MoveKind::Extrude, false);
+        assert!(state.kind_visible(MoveKind::Extrude));
+
+        state.set_kind_visible(MoveKind::Travel, true);
+        assert!(state.kind_visible(MoveKind::Travel));
+        assert!(
+            state
+                .option_rows()
+                .iter()
+                .any(|(kind, _, visible)| *kind == MoveKind::Travel && *visible),
+            "the travel row did not show its own state"
+        );
+
+        // A fresh slice puts them back to off, which is this application's default (D147).
+        state.set(toolpath(3));
+        assert!(!state.kind_visible(MoveKind::Travel));
     }
 }

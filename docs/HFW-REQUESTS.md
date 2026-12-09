@@ -168,7 +168,7 @@ it is not. Worth checking before the words "too much top surface" are used.
 application's legend counts what the plan says — nothing in this repository can inset a region.
 
 
-## HR-4 — the moves that do not extrude: travel, wipe, retract, unretract, seam  **wanted 2026-12-09**
+## HR-4 — the moves that do not extrude: travel, wipe, retract, unretract, seam  **done 2026-12-09**
 
 Measured 2026-12-09 against the Qt reference while comparing the two preview legends side by side:
 Qt's legend carries an **Options** group of nine toggles — Travel, Wipe, Retract, Unretract, Seam,
@@ -195,7 +195,11 @@ preview draws, so geometry is what is asked for.
 **What happens today**: the legend shows only the ten extruding roles, and the preview cannot draw
 a travel move, so the Options group that the reference puts under its rows has nothing to open.
 
-## HR-5 — what a move is printed at: speed, volumetric flow, fan, temperature  **wanted 2026-12-09**
+## HR-5 — what a move is printed at: speed, volumetric flow, fan, temperature  **done 2026-12-09**
+
+Closed by HFW `4e6534e`: `Gcode::moves` carries per move the speed, the volumetric flow, the fan
+duty and the nozzle temperature, and per layer the seconds it takes. Consumed in D146/D147 (the pin
+and the Options group); the view types that read those numbers are the next step, the data is in.
 
 Same comparison, same session: Qt's legend header is a view-type picker with **thirteen** entries —
 Feature type, Height, Line width, Speed, Actual speed, Fan speed, Temperature, Flow, Actual flow,

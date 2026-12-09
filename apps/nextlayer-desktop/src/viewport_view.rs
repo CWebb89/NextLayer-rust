@@ -910,6 +910,9 @@ impl ViewportView {
                     // The legend's header decides the colouring (D141): one colour per line type,
                     // or a bead's own height or width on libvgcode's ramp.
                     bands: preview.bands(),
+                    // Which of the writer's own moves are drawn beside the beads: the legend's
+                    // Options group (D147).
+                    kinds: preview.visible_kinds(),
                 },
             );
             let active = self
@@ -4491,7 +4494,7 @@ mod tests {
 
     /// A preview states the way a slice leaves it: four layers of two beads.
     fn sample_toolpath() -> nextlayer_core::Toolpath {
-        use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+        use nextlayer_core::{MoveKind, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
         let mut moves = Vec::new();
         let mut layers = Vec::new();
         for layer in 0..4u32 {
@@ -4507,6 +4510,7 @@ mod tests {
                     role: ToolpathRole::OuterWall,
                     layer,
                     path: step,
+                    kind: MoveKind::Extrude,
                 });
             }
             layers.push(ToolpathLayer {

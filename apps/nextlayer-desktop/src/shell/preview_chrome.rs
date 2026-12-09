@@ -457,6 +457,86 @@ impl Shell {
                     );
             }
             card = card.child(list);
+            // Qt's **Options** group: the writer's own moves, one row each, with a count and the
+            // same show/hide dot the line types have. Qt prints a time per row; the plan carries
+            // a time per *layer*, not per kind, so the number here is how many there are — the
+            // one quantity that is the file's own (D147).
+            card = card.child(
+                div()
+                    .pt(px(4.0))
+                    .border_t_1()
+                    .border_color(rgb(palette.edge))
+                    .child(caption("Options".to_string(), palette.text_dim, true)),
+            );
+            let mut options = div().flex().flex_col().gap(px(2.0));
+            for (kind, count, _) in preview.option_rows() {
+                let visible = preview.kind_visible(kind);
+                options = options.child(
+                    div()
+                        .id(format!("legend-option-{}", kind.id()))
+                        .h(px(Metrics::ROW_HEIGHT))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.preview.update(cx, |preview, cx| {
+                                preview.set_kind_visible(kind, !visible);
+                                cx.notify();
+                            });
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(6.0))
+                                .h(px(6.0))
+                                .rounded_full()
+                                .bg(rgb(if visible {
+                                    palette.text_dim
+                                } else {
+                                    palette.text_muted
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .text_color(rgb(if visible {
+                                    palette.text_dim
+                                } else {
+                                    palette.text_muted
+                                }))
+                                .child(kind.label().to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(64.0))
+                                .whitespace_nowrap()
+                                .text_align(gpui::TextAlign::Right)
+                                .text_color(rgb(palette.text_muted))
+                                .child(format!("{count}")),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(TypeScale::CAPTION))
+                                .text_align(gpui::TextAlign::Center)
+                                .text_color(rgb(if visible {
+                                    palette.primary
+                                } else {
+                                    palette.text_muted
+                                }))
+                                .child(if visible { "◉" } else { "○" }),
+                        ),
+                );
+            }
+            card = card.child(options);
         }
 
         // The totals belong to neither mode: Qt draws them under the row list, whichever list

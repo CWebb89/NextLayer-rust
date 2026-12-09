@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
-use nextlayer_core::{LegendValue, ModelMesh, Toolpath, ToolpathMove, ToolpathRole};
+use nextlayer_core::{LegendValue, ModelMesh, MoveKind, Toolpath, ToolpathMove, ToolpathRole};
 
 /// Grid spacing in millimetres. Every fifth line is drawn brighter.
 pub const GRID_MM: f32 = 10.0;
@@ -408,6 +408,9 @@ pub struct ToolpathView<'a> {
     /// The moves of the cut layer to draw, as 0-based inclusive offsets inside that layer;
     /// `None` draws the layer whole.
     pub cut_layer_moves: Option<(usize, usize)>,
+    /// Which of the writer's own move kinds to draw, indexed by [`nextlayer_core::MoveKind::ALL`].
+    /// A short slice reads as "none of them": the options are an addition to the beads.
+    pub kinds: &'a [bool],
     /// The value the beads are coloured by, or `None` for the reference's per-role palette.
     ///
     /// The legend's own header decides this (D141): `Feature type` draws
@@ -424,6 +427,7 @@ impl Default for ToolpathView<'_> {
             last_layer: usize::MAX,
             roles: &[],
             cut_layer_moves: None,
+            kinds: &[],
             bands: None,
         }
     }
@@ -690,6 +694,11 @@ impl Scene {
                 if layer < first || layer > last {
                     return None;
                 }
+                // Only beads are swept. The writer's other moves have no width: they are drawn as
+                // lines when their Options row is on, in `push_moves` below (D147).
+                if !bead.kind.is_extrusion() {
+                    return None;
+                }
                 if !view.roles.get(bead.role.index()).copied().unwrap_or(true) {
                     return None;
                 }
@@ -707,6 +716,7 @@ impl Scene {
                 Some(bead)
             });
         self.push_chains(toolpath, visible, view.bands);
+        self.push_move_lines(toolpath, view);
     }
 
     /// Beads of the toolpath, up to `visible_layers`, skipping the line types the legend
@@ -729,6 +739,7 @@ impl Scene {
                 last_layer,
                 roles: visible_roles,
                 cut_layer_moves: None,
+                kinds: &[],
                 bands: None,
             },
         );
@@ -745,9 +756,58 @@ impl Scene {
                 last_layer: visible_layers - 1,
                 roles: &[],
                 cut_layer_moves: None,
+                kinds: &[],
                 bands: None,
             },
         );
+    }
+
+    /// The writer's own moves as lines: travel and wipe, each under its legend row (D147).
+    ///
+    /// A retract, unretract or seam does not move the nozzle, so it draws nothing; its row counts
+    /// it, which is what a person reads there. Travel and wipe are real segments and are drawn
+    /// thin, in one cool tone, under the beads.
+    fn push_move_lines(&mut self, toolpath: &Toolpath, view: &ToolpathView) {
+        /// The tone libvgcode uses for travel: cool, under the beads rather than beside them.
+        const OPTION_COLOUR: [f32; 3] = [0.52, 0.60, 0.72];
+        let first = view.first_layer.min(view.last_layer);
+        let last = view.last_layer;
+        for (index, move_) in toolpath.moves.iter().enumerate() {
+            if move_.kind.is_extrusion() {
+                continue;
+            }
+            let layer = move_.layer as usize;
+            if layer < first || layer > last {
+                continue;
+            }
+            let shown = MoveKind::ALL
+                .iter()
+                .position(|kind| *kind == move_.kind)
+                .and_then(|slot| view.kinds.get(slot).copied())
+                .unwrap_or(false);
+            if !shown {
+                continue;
+            }
+            // The move slider narrows the cut layer only, as it does for the beads.
+            if layer == last
+                && let Some((from, to)) = view.cut_layer_moves
+                && let Some(source) = toolpath.layer(move_.layer)
+            {
+                let offset = index.saturating_sub(source.first_move as usize);
+                if offset < from || offset > to {
+                    continue;
+                }
+            }
+            if move_.start.distance(move_.end) < 1e-3 {
+                continue;
+            }
+            for position in [move_.start, move_.end] {
+                self.lines.push(LineVertex {
+                    position: position.to_array(),
+                    color: OPTION_COLOUR,
+                });
+            }
+        }
     }
 
     /// Draws the beads that pass the view's filters, **grouped into chains**: beads that continue
@@ -1577,7 +1637,7 @@ fn distinct_values(toolpath: &Toolpath, kind: LegendValue) -> usize {
 mod tests {
     use super::*;
     use glam::Vec3;
-    use nextlayer_core::{ToolpathLayer, ToolpathMove};
+    use nextlayer_core::{MoveKind, ToolpathLayer, ToolpathMove};
 
     /// The preview's palette is the reference's, value for value.
     ///
@@ -1901,6 +1961,7 @@ mod tests {
             role: ToolpathRole::TopSolid,
             layer: 0,
             path: 0,
+            kind: MoveKind::Extrude,
         }
     }
 
@@ -2259,6 +2320,7 @@ mod tests {
                     role: ToolpathRole::OuterWall,
                     layer: 0,
                     path: 0,
+                    kind: MoveKind::Extrude,
                 },
                 ToolpathMove {
                     start: Vec3::new(10.0, 20.0, 0.2),
@@ -2268,6 +2330,7 @@ mod tests {
                     role: ToolpathRole::Sparse,
                     layer: 0,
                     path: 0,
+                    kind: MoveKind::Extrude,
                 },
             ],
         }
@@ -2322,6 +2385,7 @@ mod tests {
             role: ToolpathRole::OuterWall,
             layer: 0,
             path: 0,
+            kind: MoveKind::Extrude,
         };
         let layer = ToolpathLayer {
             print_z: 0.2,
@@ -2379,6 +2443,7 @@ mod tests {
                 role: ToolpathRole::OuterWall,
                 layer: 0,
                 path: 0,
+                kind: MoveKind::Extrude,
             }],
         };
         scene.push_toolpath(&toolpath, 10);
@@ -2436,6 +2501,7 @@ mod tests {
                     role,
                     layer: 0,
                     path: 0,
+                    kind: MoveKind::Extrude,
                 });
             }
             Toolpath {
@@ -2519,6 +2585,7 @@ mod tests {
             role: ToolpathRole::OuterWall,
             layer: 0,
             path: 0,
+            kind: MoveKind::Extrude,
         };
         let toolpath = toolpath_of(vec![
             bend(Vec3::new(0.0, 0.0, 0.2), Vec3::new(5.0, 0.0, 0.2)),
@@ -2549,6 +2616,7 @@ mod tests {
             role: ToolpathRole::OuterWall,
             layer: 0,
             path: 0,
+            kind: MoveKind::Extrude,
         };
         let toolpath = toolpath_of(vec![
             bead(Vec3::new(0.0, 0.0, 0.2), Vec3::new(5.0, 0.0, 0.2)),
@@ -2587,6 +2655,7 @@ mod tests {
             role: ToolpathRole::Sparse,
             layer: 0,
             path: 0,
+            kind: MoveKind::Extrude,
         };
         let toolpath = toolpath_of(vec![
             bead(Vec3::new(0.0, 0.0, 0.2), Vec3::new(10.0, 0.0, 0.2)),
@@ -2618,6 +2687,7 @@ mod tests {
                 role: ToolpathRole::Solid,
                 layer: 0,
                 path: 0,
+                kind: MoveKind::Extrude,
             }],
         };
         let mut scene = Scene::default();
@@ -2749,5 +2819,57 @@ mod tests {
             11,
             "more than two values, one row per palette colour"
         );
+    }
+
+    #[test]
+    fn the_writer_s_own_moves_are_drawn_only_when_their_row_is_on() {
+        // Travel and wipe are real segments; retract, unretract and seam do not move the nozzle and
+        // draw nothing. The row for each counts it instead (D147).
+        use nextlayer_core::{MoveKind, ToolpathMove, ToolpathRole};
+        let bead = |kind: MoveKind, start: [f32; 3], end: [f32; 3], width: f32| ToolpathMove {
+            start: Vec3::from(start),
+            end: Vec3::from(end),
+            width_start_mm: width,
+            width_end_mm: width,
+            role: ToolpathRole::OuterWall,
+            layer: 0,
+            kind,
+            path: 0,
+        };
+        let toolpath = toolpath_of(vec![
+            bead(MoveKind::Extrude, [0.0, 0.0, 0.2], [10.0, 0.0, 0.2], 0.45),
+            bead(MoveKind::Travel, [10.0, 0.0, 0.2], [10.0, 10.0, 0.2], 0.0),
+            bead(MoveKind::Retract, [10.0, 10.0, 0.2], [10.0, 10.0, 0.2], 0.0),
+        ]);
+
+        let mut off = Scene::default();
+        off.push_toolpath_view(&toolpath, &ToolpathView::default());
+        assert!(
+            off.lines.is_empty(),
+            "a travel move was drawn with its row off"
+        );
+
+        // The flag sits at MoveKind::ALL's own index.
+        let travel = MoveKind::ALL
+            .iter()
+            .position(|kind| *kind == MoveKind::Travel)
+            .expect("travel is a kind");
+        let mut flags = [false; MoveKind::ALL.len()];
+        flags[travel] = true;
+        let mut on = Scene::default();
+        on.push_toolpath_view(
+            &toolpath,
+            &ToolpathView {
+                kinds: &flags,
+                ..ToolpathView::default()
+            },
+        );
+        assert_eq!(
+            on.lines.len(),
+            2,
+            "one travel segment is two line vertices, and the retract draws nothing"
+        );
+        assert!((on.lines[0].position[1] - 0.0).abs() < 1e-4);
+        assert!((on.lines[1].position[1] - 10.0).abs() < 1e-4);
     }
 }

@@ -120,6 +120,70 @@ impl ToolpathRole {
     }
 }
 
+/// What one move does. Everything except [`MoveKind::Extrude`] deposits no plastic (D146).
+///
+/// The writer decides every one of these — what travels, what retracts, where the seam sits — so
+/// the preview reads them from the file's own move plan instead of inferring them from the beads.
+/// A non-extruding move carries no bead: its widths are zero and its [`ToolpathMove::role`] is
+/// [`ToolpathRole::Custom`], which nothing counts as a line type.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MoveKind {
+    /// A bead, in the path's own feature.
+    #[default]
+    Extrude,
+    /// A non-extruding move between two points.
+    Travel,
+    /// The nozzle dragged back along the bead it just laid.
+    Wipe,
+    /// Filament pulled back, or a firmware retraction.
+    Retract,
+    /// Filament pushed back before the next bead.
+    Unretract,
+    /// The point where a closed perimeter loop starts.
+    Seam,
+}
+
+impl MoveKind {
+    /// Every kind, in the reference's legend order: the beads, then the options under them.
+    pub const ALL: [MoveKind; 6] = [
+        MoveKind::Extrude,
+        MoveKind::Travel,
+        MoveKind::Wipe,
+        MoveKind::Retract,
+        MoveKind::Unretract,
+        MoveKind::Seam,
+    ];
+
+    /// The name a legend row uses — Qt's own words (`GcodeView.cpp`, `OPTION_TYPE_ENTRIES`).
+    pub fn label(self) -> &'static str {
+        match self {
+            MoveKind::Extrude => "Extrude",
+            MoveKind::Travel => "Travel",
+            MoveKind::Wipe => "Wipe",
+            MoveKind::Retract => "Retract",
+            MoveKind::Unretract => "Unretract",
+            MoveKind::Seam => "Seam",
+        }
+    }
+
+    /// True when this move deposits plastic.
+    pub fn is_extrusion(self) -> bool {
+        self == MoveKind::Extrude
+    }
+
+    /// The control channel's spelling of it.
+    pub fn id(self) -> &'static str {
+        match self {
+            MoveKind::Extrude => "extrude",
+            MoveKind::Travel => "travel",
+            MoveKind::Wipe => "wipe",
+            MoveKind::Retract => "retract",
+            MoveKind::Unretract => "unretract",
+            MoveKind::Seam => "seam",
+        }
+    }
+}
+
 /// One straight bead, from `start` to `end`, with the width at each end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolpathMove {
@@ -132,6 +196,8 @@ pub struct ToolpathMove {
     pub role: ToolpathRole,
     /// Index into [`Toolpath::layers`].
     pub layer: u32,
+    /// What the move does: a bead, or one of the writer's own non-extruding moves (D146).
+    pub kind: MoveKind,
     /// Which of its layer's paths this bead belongs to.
     ///
     /// A layer is a list of paths — wall loops, fill lines, strands — and a path is what a
@@ -369,6 +435,7 @@ mod tests {
             role,
             layer,
             path: 0,
+            kind: MoveKind::Extrude,
         }
     }
 
@@ -491,6 +558,7 @@ mod tests {
                 role: ToolpathRole::Solid,
                 layer: 0,
                 path: 0,
+                kind: MoveKind::Extrude,
             }],
         };
         let (min, max) = toolpath.bounds().expect("one bead has bounds");

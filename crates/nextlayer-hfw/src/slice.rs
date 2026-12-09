@@ -803,13 +803,9 @@ pub fn slice_document_with_progress(
     } else {
         config.bottom_layers
     };
-    // The skirt is the writer's own generator, given the first layer and the profile the file is
-    // written with, so the preview's Skirt row is the skirt the file prints (D119).
-    let skirt = match job.layers.first() {
-        Some(first) => hfw_gcode::skirt_paths(first, 0.0, 0.0, &config),
-        None => Vec::new(),
-    };
-    let toolpath = crate::toolpath::toolpath_from_job_with_skirt(&job, bottom_layers, &skirt);
+    // Every move the file prints comes from the writer's own plan, recorded where it was written
+    // (D146). The plan already carries the skirt, brim and raft, so none is added here.
+    let toolpath = crate::toolpath::toolpath_from_moves(&written.moves, bottom_layers);
     Ok(SliceResult {
         layers: job.layers.len(),
         toolpath,
@@ -1097,11 +1093,14 @@ mod tests {
             result.layers,
             "the preview disagrees with the job about how many layers there are"
         );
+        // A bead has a width; the writer's travel, wipe, retract, unretract and seam moves do
+        // not, and they are in the list beside it (D146).
         assert!(
             result
                 .toolpath
                 .moves
                 .iter()
+                .filter(|move_| move_.kind.is_extrusion())
                 .all(|bead| bead.max_width_mm() > 0.0),
             "a bead has no width"
         );
