@@ -89,6 +89,14 @@ enum SliderHandle {
 /// draws it: the picture, and where it sits in the page's own pixel coordinates (D161).
 type PagePopup = (std::sync::Arc<gpui::RenderImage>, ((i32, i32), (u32, u32)));
 
+/// The page's zoom as a usable factor: a stored zero or a nonsense value is 1.0.
+fn page_zoom_now(zoom: &f32) -> f32 {
+    if zoom.is_finite() && *zoom > 0.0 {
+        *zoom
+    } else {
+        1.0
+    }
+}
 pub struct Shell {
     document: Entity<Document>,
     viewport: Entity<ViewportView>,
@@ -222,6 +230,12 @@ pub struct Shell {
     page_loading: bool,
     page_error: Option<String>,
     page_stopped: Option<String>,
+    /// The page's content zoom, as `page zoom` or Control+wheel set it: 1.0 is the page's own size
+    /// (D166). Saved with the printer config so it survives a restart.
+    page_zoom: f32,
+    /// The zoom already handed to the engine, so a ticking screen does not re-apply it 25 times a
+    /// second.
+    applied_zoom: f32,
     page_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The window's scale factor, measured where the page's bounds are: device pixels per CSS
     /// pixel, which is what the page is laid out with (D165).
@@ -468,6 +482,8 @@ impl Shell {
             page_loading: false,
             page_error: None,
             page_stopped: None,
+            page_zoom: 1.0,
+            applied_zoom: f32::NAN,
             page_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             page_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
             page_focus: cx.focus_handle(),
@@ -2481,6 +2497,16 @@ impl Shell {
                         page.reload();
                         "ok page reload".to_owned()
                     }
+                    "zoom" => match argument.parse::<f32>() {
+                        // `page zoom 0.8` is absolute; the wheel is relative. Both go through
+                        // `zoom_page` so the value is stored once (D166).
+                        Ok(factor) if factor > 0.0 => {
+                            let step = factor / page_zoom_now(&self.page_zoom);
+                            self.zoom_page(step, cx);
+                            format!("ok page zoom {factor}")
+                        }
+                        _ => "error page zoom wants a factor, like 0.8".to_owned(),
+                    },
                     "eval" => {
                         page.eval(argument);
                         // The answer arrives in the page's own address a moment later: `page info`

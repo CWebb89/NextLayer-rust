@@ -322,17 +322,33 @@ Open, and recorded as open: `devicePixelRatio` still answers 1 at scale 2, so de
 choices stay 1x on a HiDPI seat; and whether the raster is true 2x detail or a stretched 1x one is
 not proven by the antialiasing numbers (3.6 % -> 4.3 %, where a crisp 2x would predict ~7 %).
 
+## Step 10: the page's zoom — landed 2026-12-10 (D166)
+
+Orca (wxWebView `SetZoomFactor`) and Qt (`zoomFactor`) both have a zoom knob; this
+application had none. There is one now:
+
+- **Control + wheel** zooms the page, 1.1 per step, clamped to 0.25-4.0;
+- `page zoom 0.8` from the control socket;
+- the value is saved in `printer.json` as `page_zoom` and applied when the page opens.
+
+Chromium's zoom level is a logarithm in **base 1.2** (one step is 20 %), not base 2 — the first
+attempt was silently wrong (0.94 for a requested 0.8).
+
+Measured, and the reason the page was not the problem: at scale 1 the page lays out 1856 CSS pixels in
+a 1856-pixel panel, and Mainsail's navigation ends at x≈235 here against x≈244 in Chromium at the same
+window size. The page is at its own density; what was missing was the ability to change it.
+
 ## Next concrete step
 
-1. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
-   in the tab — either point it at something else or remove it. This is a decision about what the
-   button is for, not a bug: it needs one sentence from the owner.
-2. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
-   more of a core on Wayland than on X11. Still the only thing between this application and a native
+1. **The zoom value that matches Orca.** Set it with Control+wheel while looking at the page; it is
+   stored in `printer.json`. If Orca's own device tab is ever captured, its page-area width
+   says the number outright.
+2. **`Printer's page`** still opens a Chromium app window as a second view of the page that is already
+   in the tab — either point it at something else or remove it. A decision, not a bug.
+3. **The GPUI Wayland question** (D159): presenting a 6.7 MB image eight times a second costs 29 points
+   more of a core on Wayland than on X11. The last thing between this application and a native
    Wayland window; likely an upstream report.
-3. **Raster detail at 2x** (D165): `devicePixelRatio` stays 1 and the antialiasing numbers are
-   inconclusive. A page with a 1-px hairline drawn at scale 2 settles it in one capture.
-4. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
+4. **Raster detail at 2x** (D165): `devicePixelRatio` stays 1 and the antialiasing numbers are
+   inconclusive. A page with a 1-px hairline at scale 2 settles it in one capture.
+5. **Accelerated OSR** (D160): blocked on a GPUI-CE that draws with wgpu 30. Its numbers are already
    written down, so the day it unblocks the work is an import, not an investigation.
-5. **A question library for `page eval`** (D164): the verb returns one value and the checks want
-   "what is at this point", "what does this say". Worth a tool before the next page-level check.

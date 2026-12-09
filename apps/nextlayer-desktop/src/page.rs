@@ -137,6 +137,22 @@ impl Page {
         }
     }
 
+    /// Zoom the page's content; 1.0 is its own size.
+    pub fn set_zoom(
+        &mut self,
+        #[cfg_attr(not(feature = "cef"), allow(unused_variables))] factor: f32,
+    ) {
+        match self {
+            Page::Bridge(_) => {}
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                if let Some(surface) = chromium.surface.as_mut() {
+                    surface.set_zoom(factor);
+                }
+            }
+        }
+    }
+
     /// Tell the engine how many device pixels its page gets per CSS pixel.
     pub fn set_scale(
         &mut self,

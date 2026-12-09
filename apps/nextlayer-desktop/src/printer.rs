@@ -34,7 +34,9 @@ const PAUSED: &str = "paused";
 /// Field for field what Qt's `PrinterLink` stores, because the Device screen has to be able to be
 /// pointed at the same machine the Qt application is pointed at. `device_url` is the page address
 /// (Mainsail, Fluid, a camera), which is not the API's address and is kept apart for that reason.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+// `Eq` is gone with the zoom: an `f32` has no total equality, and the zoom is the only field that
+// is not exact.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub host: String,
@@ -43,9 +45,25 @@ pub struct Config {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub api_key: String,
     pub device_url: String,
+    /// How big the printer's page is drawn: 1.0 is the page's own size, 0.8 is four fifths of it.
+    ///
+    /// Kept because the right value is a property of the person's eyes and this panel, not of the
+    /// page — Qt's DeviceView has the same knob in its webview (`zoomFactor`), and Orca's device tab
+    /// exposes it through `wxWebView::SetZoomFactor` (D166).
+    pub page_zoom: f32,
 }
 
 impl Config {
+    /// The page's zoom with a sane floor and ceiling, so a stray value in the file cannot make the
+    /// page invisible or a single character wide.
+    pub fn page_zoom(&self) -> f32 {
+        if self.page_zoom.is_finite() && (0.25..=4.0).contains(&self.page_zoom) {
+            self.page_zoom
+        } else {
+            1.0
+        }
+    }
+
     /// Whether there is a printer to talk to at all. Qt's `configured()`: a host is the whole test.
     pub fn configured(&self) -> bool {
         !self.host.trim().is_empty()
@@ -572,6 +590,7 @@ mod tests {
             kind: "Moonraker".to_owned(),
             api_key: "not-a-real-key".to_owned(),
             device_url: "http://voron.local/".to_owned(),
+            page_zoom: 0.8,
         };
         config.save_to(&path).expect("written");
         assert_eq!(Config::load_from(&path), config);

@@ -556,6 +556,13 @@ impl Shell {
                                     gpui::ScrollDelta::Lines(delta) => delta.y,
                                     gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y) / 20.0,
                                 };
+                                // Control (or Command) and the wheel zoom the page, the gesture a
+                                // browser and a Qt webview both have, instead of scrolling it (D166).
+                                if event.modifiers.control || event.modifiers.platform {
+                                    let step = if lines > 0.0 { 1.1 } else { 0.9 };
+                                    this.zoom_page(step, cx);
+                                    return;
+                                }
                                 if let Some(page) = this.page.as_mut() {
                                     page.scroll(-lines);
                                 }
@@ -793,6 +800,27 @@ fn display_address(address: &str) -> String {
     without_scheme.trim_end_matches('/').to_owned()
 }
 impl Shell {
+    /// Zoom the page by a step and remember it: the gesture a browser has, and the number the owner
+    /// dials in until the page matches Orca's device tab (D166).
+    pub fn zoom_page(&mut self, step: f32, cx: &mut Context<Self>) {
+        let current = if self.page_zoom.is_finite() && self.page_zoom > 0.0 {
+            self.page_zoom
+        } else {
+            1.0
+        };
+        let zoom = (current * step).clamp(0.25, 4.0);
+        self.page_zoom = zoom;
+        if let Some(page) = self.page.as_mut() {
+            page.set_zoom(zoom);
+        }
+        self.applied_zoom = zoom;
+        // Stored where the address is stored: one place for "how this printer is shown".
+        let mut config = Config::load();
+        config.page_zoom = zoom;
+        let _ = config.save();
+        self.notice = Some(format!("page zoom {:.0} %", zoom * 100.0));
+        cx.notify();
+    }
     /// Ask the page to load its address again — Qt's "Try again" in the page-failure panel, which
     /// presses the *page*, not the printer (D162). The error clears when the engine starts loading.
     pub fn retry_page(&mut self, cx: &mut Context<Self>) {
@@ -1039,6 +1067,13 @@ impl Shell {
                         // size it should (D165).
                         // `NEXTLAYER_PAGE_SCALE` is the test hook: this seat is 1x, and a scale path
                         // nobody can exercise is a scale path nobody knows works (D165).
+                        // The zoom the owner dialled in, applied once per page and kept across
+                        // launches: it is a property of their eyes, not of the page (D166).
+                        let zoom = Config::load().page_zoom();
+                        if (shell.applied_zoom - zoom).abs() > f32::EPSILON {
+                            page.set_zoom(zoom);
+                            shell.applied_zoom = zoom;
+                        }
                         let scale = std::env::var("NEXTLAYER_PAGE_SCALE")
                             .ok()
                             .and_then(|value| value.parse::<f32>().ok())

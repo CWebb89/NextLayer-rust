@@ -544,6 +544,26 @@ impl PageSurface {
         self.state.paint_stats()
     }
 
+    /// Zoom the page's content, as a browser's own zoom does: 1.0 is the page's own size, 0.75 is
+    /// three quarters of it, and the layout viewport grows to match so the page re-flows.
+    ///
+    /// This is the knob a person reaches for when a page looks too big, and it is the one Orca's
+    /// device tab has and this application did not: `wxWebView::SetZoomFactor`. Chromium takes it in
+    /// log2 steps, so the factor is converted rather than passed through (D166).
+    pub fn set_zoom(&mut self, factor: f32) {
+        if !(factor.is_finite() && factor > 0.1 && factor < 10.0) {
+            return;
+        }
+        if let Some(host) = self.host() {
+            // Chromium's zoom level is a logarithm in base **1.2** — one step is 20 %, which is why
+            // its browser zoom goes 100, 120, 144 — not base 2. Measured: asking for 0.5 as log2
+            // produced 0.83, and 0.8 produced 0.94 (D166).
+            const PER_STEP: f64 = 1.2;
+            host.set_zoom_level(f64::from(factor).ln() / PER_STEP.ln());
+        }
+        trace(&format!("set_zoom {factor}"));
+    }
+
     /// Change the device scale factor: how many device pixels Chromium draws per CSS pixel.
     ///
     /// The page keeps its rectangle in device pixels and lays its CSS out again for the new factor,

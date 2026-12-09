@@ -6629,3 +6629,42 @@ an upscale would. Both are recorded as open rather than claimed.
 
 **Qt note.** QtWebEngine inherits the scale from the QML window, so Qt never had this gap; the
 difference was this application's hardcoded 1.0, not a difference in approach.
+
+## D166 — The page has a zoom, and the scale was never the problem
+
+The complaint was "scale seems too big, it must be exactly like Orca's device tab". Three things
+were true, and only one of them was a bug in this application.
+
+**The page was not zoomed.** Measured against a browser showing the same page in a window of the
+same size: Mainsail's navigation ends at x≈235 in this application and x≈244 in Chromium — the
+page's own density, 1:1, in both. `page info` agrees: `page 1856x907 at 1856x907 (scale 1.00)`.
+The seat is 1x (Hyprland reports `scale 1`, no Qt scaling in the environment), so 1:1 is also what
+Qt's own DeviceView would give.
+
+**What was missing is the knob.** Orca's device tab is a `wxWebView` and exposes
+`SetZoomFactor`; Qt's DeviceView is a `WebEngineView` with `zoomFactor`; this application had no
+zoom at all, so a page that reads too large had no answer short of a code change. There is one now:
+
+- `Control` (or `Command`) + wheel zooms the page — the gesture every browser and webview has —
+  in 1.1 steps, clamped to 0.25-4.0;
+- `page zoom 0.8` on the control socket for a script or a check;
+- the value is stored in `printer.json` beside the address (`page_zoom`) and applied when the page
+  opens, so it survives a restart. It is a property of the person's eyes and this panel, not of
+  the page.
+
+**Chromium's zoom level is a logarithm in base 1.2**, not base 2 — one step is 20 %, which is why
+browser zoom goes 100, 120, 144. Passing `log2(factor)` produced 0.94 for a requested 0.8 and 0.83
+for 0.5, silently: measured `innerWidth` 1968 and 2227 where 2320 and 3712 were asked for. With the
+right base, `page zoom 0.8` gives `innerWidth` 2320 and `page zoom 1.25` gives 1485, as it should.
+
+**A measurement bug of my own, found while checking this.** The helper that read answers out of
+the page's `location.hash` returned a *stale* hash when one was already there, so a question asked
+twice could answer with the first answer. It now stamps every answer with a nonce and waits for the
+hash to change. Re-checked with the fixed helper, the numbers D164 and D165 reported are unchanged:
+`innerWidth` 928 at scale 2, and **0** native selects on every Mainsail page against **1** on the
+fixture.
+
+**What is not established.** No capture of Orca's own device tab was obtained — its tab bar did not
+answer scripted clicks and its window kept being captured behind another — so the zoom value that
+matches it is the owner's to set, not one this record can claim. Once it is set, `printer.json`
+holds it and the question is answered for good.
