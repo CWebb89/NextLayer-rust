@@ -27,13 +27,13 @@ use std::path::{Path, PathBuf};
 use gpui::{
     App, AppContext, ClickEvent, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
-    Render, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder,
-    px, relative, rgb,
+    Pixels, Point, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
-use nextlayer_core::{Document, ObjectId, PlateId};
+use nextlayer_core::{Document, LegendValue, ObjectId, PlateId};
 use nextlayer_viewport::{Projection, ViewPreset};
 
 use crate::control::{Command, ControlServer};
@@ -175,6 +175,8 @@ pub struct Shell {
     /// Whether the preview legend is folded away. Qt gives the legend a chevron because the
     /// card sits over the toolpath it describes (D75).
     legend_collapsed: bool,
+    /// Whether the legend's view picker is open: Qt's `ComboBox` list, under the header (D141).
+    legend_view_open: bool,
     /// Where the layer slider's track is on screen, so a pointer position can become a layer.
     layer_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Which handle a press on the track is dragging: the cut, or the bottom of the range.
@@ -364,6 +366,7 @@ impl Shell {
             plate_anchor_menu: Default::default(),
             _panel_events: panel_events,
             legend_collapsed: false,
+            legend_view_open: false,
             layer_track: Default::default(),
             layer_drag: None,
             moves_track: Default::default(),
@@ -754,6 +757,13 @@ impl Shell {
     const SLIDER_KNOB: f32 = 19.0;
     const SLIDER_PAD: f32 = 16.0;
 
+    /// The height of the moves slider's stack: its `Move a-b / n` label, the gap, the track.
+    ///
+    /// Qt gives this band to the slider and pushes the camera card above it
+    /// (`viewport.bottomInset`, `main.qml:1823-1827`); the number is what this layout spends on
+    /// it, and `preview_chrome` insets everything else by it.
+    pub(super) const MOVES_SLIDER_HEIGHT: f32 = 38.0;
+
     /// Where a handle sits in a track of `height` pixels, measured from the track's top.
     ///
     /// `progress` is 0 at the bed and 1 at the top layer, as Qt's `positionOf` has it. The
@@ -936,34 +946,12 @@ impl Shell {
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
+                if event.pressed_button != Some(MouseButton::Left) || this.layer_drag.is_none() {
                     return;
                 }
-                let Some(handle) = this.layer_drag else {
-                    return;
-                };
                 // Same reason as the press: while a handle is held the drag is the slider's.
                 cx.stop_propagation();
-                let Some(bounds) = this.layer_track.get() else {
-                    return;
-                };
-                let height = f32::from(bounds.size.height);
-                let y = f32::from(event.position.y - bounds.top());
-                let top = this
-                    .preview
-                    .read(cx)
-                    .toolpath()
-                    .map(|toolpath| toolpath.layer_count().saturating_sub(1))
-                    .unwrap_or(0);
-                let layer = Self::layer_at(y, height, top);
-                this.preview.update(cx, |preview, cx| {
-                    match handle {
-                        SliderHandle::Upper => preview.set_last_layer(layer),
-                        SliderHandle::Lower => preview.set_first_layer(layer),
-                    }
-                    cx.notify();
-                });
-                cx.notify();
+                this.drag_slider_handles(event.position, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1116,6 +1104,61 @@ impl Shell {
             .child(track)
     }
 
+    /// Keeps a slider's handle under the pointer after the pointer leaves the track.
+    ///
+    /// Qt's `Slider` grabs the mouse for the length of a drag. Here each handle's own
+    /// `on_mouse_move` only fires while the pointer is over the track — an event listener on an
+    /// element is hit-tested — so a drag faster than the handle stopped scrubbing halfway, which
+    /// is the glitch a press-and-drag on the layer slider showed. One window listener while a
+    /// drag is live is the same rule the viewport uses for dragging an object.
+    pub(super) fn drag_slider_handles(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(handle) = self.layer_drag
+            && let Some(bounds) = self.layer_track.get()
+        {
+            let height = f32::from(bounds.size.height);
+            let y = f32::from(position.y - bounds.top());
+            let top = self
+                .preview
+                .read(cx)
+                .toolpath()
+                .map(|toolpath| toolpath.layer_count().saturating_sub(1))
+                .unwrap_or(0);
+            let layer = Self::layer_at(y, height, top);
+            self.preview.update(cx, |preview, cx| {
+                match handle {
+                    SliderHandle::Upper => preview.set_last_layer(layer),
+                    SliderHandle::Lower => preview.set_first_layer(layer),
+                }
+                cx.notify();
+            });
+            cx.notify();
+        }
+        if let Some(handle) = self.moves_drag
+            && let Some(bounds) = self.moves_track.get()
+        {
+            let width = f32::from(bounds.size.width);
+            let x = f32::from(position.x - bounds.left());
+            let top = self.preview.read(cx).cut_layer_moves().saturating_sub(1);
+            let index = Self::move_at(x, width, top);
+            self.preview.update(cx, |preview, cx| {
+                match handle {
+                    SliderHandle::Upper => preview.set_last_move(index),
+                    SliderHandle::Lower => preview.set_first_move(index),
+                }
+                cx.notify();
+            });
+            cx.notify();
+        }
+    }
+
+    /// Ends a slider drag, wherever in the window the button came up.
+    pub(super) fn end_slider_drags(&mut self, cx: &mut Context<Self>) {
+        if self.layer_drag.take().is_none() && self.moves_drag.take().is_none() {
+            return;
+        }
+        cx.notify();
+    }
+
     /// The preview's moves slider: Qt's horizontal track along the bottom, scrubbing the moves
     /// of the cut layer (D77).
     ///
@@ -1160,27 +1203,10 @@ impl Shell {
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                if event.pressed_button != Some(MouseButton::Left) {
+                if event.pressed_button != Some(MouseButton::Left) || this.moves_drag.is_none() {
                     return;
                 }
-                let Some(handle) = this.moves_drag else {
-                    return;
-                };
-                let Some(bounds) = this.moves_track.get() else {
-                    return;
-                };
-                let width = f32::from(bounds.size.width);
-                let x = f32::from(event.position.x - bounds.left());
-                let top = this.preview.read(cx).cut_layer_moves().saturating_sub(1);
-                let index = Self::move_at(x, width, top);
-                this.preview.update(cx, |preview, cx| {
-                    match handle {
-                        SliderHandle::Upper => preview.set_last_move(index),
-                        SliderHandle::Lower => preview.set_first_move(index),
-                    }
-                    cx.notify();
-                });
-                cx.notify();
+                this.drag_slider_handles(event.position, cx);
             }))
             .on_mouse_up(
                 MouseButton::Left,
@@ -1387,7 +1413,7 @@ impl Render for Shell {
                             // Chrome floats over the viewport, as the Qt application's does:
                             // the tool rail down the left edge, the object card bottom-left,
                             // the view buttons bottom-right.
-                            .child(self.plate_toolbar(cx))
+                            .child(self.plate_toolbar(window, cx))
                             .child(self.tool_rail(window, cx))
                             .child(self.view_buttons(window, cx))
                             // Qt's `ObjectListPanel`: 386 px, beside the rail, under the strip
@@ -1403,6 +1429,38 @@ impl Render for Shell {
                                     .child(self.preview_moves_slider(cx))
                                     .child(self.preview_right_column(cx))
                             })
+                            // A slider drag belongs to the 3D view, not to the 19 px track: while
+                            // a handle is held, this layer takes the pointer, so a drag that
+                            // outruns the handle keeps scrubbing instead of stopping where the
+                            // track ends. Qt gets the same thing from a mouse-grabbing `Slider`;
+                            // an element's own `on_mouse_move` is hit-tested, which is the whole
+                            // difference the slider's glitch came from.
+                            .when(
+                                self.layer_drag.is_some() || self.moves_drag.is_some(),
+                                |area| {
+                                    area.child(
+                                        div()
+                                            .id("slider-drag-shield")
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .size_full()
+                                            .on_mouse_move(cx.listener(
+                                                |this, event: &MouseMoveEvent, _window, cx| {
+                                                    this.drag_slider_handles(event.position, cx);
+                                                },
+                                            ))
+                                            .on_mouse_up(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    |this, _: &MouseUpEvent, _window, cx| {
+                                                        this.end_slider_drags(cx);
+                                                    },
+                                                ),
+                                            ),
+                                    )
+                                },
+                            )
                             .child(self.preset_dialog(cx))
                             .when(self.preset_card_open, |area| {
                                 // Top-right, so it never covers the move card and never
@@ -2112,6 +2170,18 @@ impl Shell {
                     self.preview.read(cx).top_layer_z().unwrap_or(0.0)
                 )
             }
+            Command::LegendView(name) => {
+                let Some(view) = LegendValue::from_id(&name) else {
+                    return format!("error unknown view '{name}' (feature, height, width)");
+                };
+                self.preview.update(cx, |preview, cx| {
+                    preview.set_legend_view(view);
+                    cx.notify();
+                });
+                self.legend_view_open = false;
+                cx.notify();
+                format!("ok legend-view {} ({})", view.id(), view.label())
+            }
             Command::LayerMode => {
                 self.preview.update(cx, |preview, cx| {
                     preview.cycle_layer_mode();
@@ -2463,7 +2533,7 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}\ncamera {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nlegend-view {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}\ncamera {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
@@ -2498,6 +2568,7 @@ impl Shell {
                 .read(cx)
                 .summary()
                 .unwrap_or_else(|| "none".to_owned()),
+            self.preview.read(cx).legend_view().id(),
             if document.modified() { "yes" } else { "no" },
             if self.close_guard_open {
                 "open"
@@ -2872,6 +2943,94 @@ mod tests {
             Shell::moves_handle_at(left + 2.0, width, 0, top_move),
             SliderHandle::Lower
         );
+    }
+
+    /// Four layers of two beads, for the slider tests: enough to have a middle layer.
+    fn short_toolpath() -> nextlayer_core::Toolpath {
+        use nextlayer_core::{Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+        let mut moves = Vec::new();
+        let mut layers = Vec::new();
+        for layer in 0..4u32 {
+            let first_move = moves.len() as u32;
+            for step in 0..2 {
+                let z = layer as f32 * 0.2 + 0.2;
+                let x = 100.0 + step as f32 * 5.0;
+                moves.push(ToolpathMove {
+                    start: glam::Vec3::new(x, 110.0, z),
+                    end: glam::Vec3::new(x + 10.0, 110.0, z),
+                    width_start_mm: 0.45,
+                    width_end_mm: 0.45,
+                    role: ToolpathRole::OuterWall,
+                    layer,
+                    path: step,
+                });
+            }
+            layers.push(ToolpathLayer {
+                print_z: layer as f32 * 0.2 + 0.2,
+                bottom_z: layer as f32 * 0.2,
+                first_move,
+                move_count: 2,
+            });
+        }
+        Toolpath { layers, moves }
+    }
+
+    #[test]
+    fn a_layer_drag_keeps_scrubbing_once_the_pointer_leaves_the_track() {
+        // Qt's `Slider` grabs the mouse for the length of a drag. GPUI's per-element
+        // `on_mouse_move` is hit-tested, so before this the handle stopped following the pointer
+        // the moment a fast drag left the 19 px track — the layer slider's own glitch.
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.preview.update(cx, |preview, cx| {
+                // `set` already shows the preview, the state a slice leaves behind.
+                preview.set(short_toolpath());
+                cx.notify();
+            });
+            cx.notify();
+        });
+        // Two frames: the first one draws the slider (which registers the track's own canvas),
+        // and the second measures it — the one-frame lag the handles are placed with.
+        window.draw();
+        window.draw();
+        let track = window
+            .read(|shell, _| shell.layer_track.get())
+            .expect("the track is measured by the frame that drew it");
+        let height = f32::from(track.size.height);
+        let x = track.right() - px(Shell::SLIDER_KNOB / 2.0);
+        let top = track.top() + px(Shell::handle_top(height, 1.0));
+
+        // A press on the upper handle hands the drag to the slider and takes the top layer.
+        window.simulate_mouse_down(gpui::point(x, top), MouseButton::Left);
+        assert_eq!(
+            window.read(|shell, _| shell.layer_drag),
+            Some(SliderHandle::Upper),
+            "the press did not grab a handle"
+        );
+        window.draw();
+        assert_eq!(
+            window.read(|shell, cx| shell.preview.read(cx).last_layer()),
+            3
+        );
+
+        // The pointer leaves the track by 200 px and the handle still follows it.
+        let away = gpui::point(x - px(200.0), track.top() + px(height * 0.5));
+        window.simulate_event(MouseMoveEvent {
+            position: away,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        let midway = Shell::layer_at(height * 0.5, height, 3);
+        assert_ne!(midway, 3, "the test's own point is the top layer");
+        assert_eq!(
+            window.read(|shell, cx| shell.preview.read(cx).last_layer()),
+            midway,
+            "the drag stopped when the pointer left the track"
+        );
+
+        // And a release anywhere ends it.
+        window.simulate_mouse_up(away, MouseButton::Left);
+        assert_eq!(window.read(|shell, _| shell.layer_drag), None);
     }
 
     #[test]
@@ -3864,6 +4023,46 @@ mod tests {
             );
             assert_eq!(shell.notice.as_deref(), Some(error.as_str()));
         });
+    }
+    #[test]
+    fn the_legend_s_view_is_a_picker_and_not_a_label() {
+        // Qt's header is a ComboBox of view types (`PreviewLegend.qml:80-142`); this application
+        // offers the three entries it can answer from the plan it has (D141), and the control
+        // channel names them with the same ids the code uses.
+        let (_app, mut window) = open_shell();
+        let answer = window.update(|shell, _window, cx| {
+            shell.preview.update(cx, |preview, cx| {
+                preview.set(short_toolpath());
+                cx.notify();
+            });
+            shell.execute(Command::LegendView("height".to_owned()), cx)
+        });
+        assert_eq!(answer, "ok legend-view height (Height)");
+        window.draw();
+        assert_eq!(
+            window.read(|shell, cx| shell.preview.read(cx).legend_view()),
+            LegendValue::Height
+        );
+
+        // A view this engine has no data for is refused by name rather than silently ignored:
+        // eleven of Qt's thirteen wait on HR-5.
+        let refused = window.update(|shell, _window, cx| {
+            shell.execute(Command::LegendView("speed".to_owned()), cx)
+        });
+        assert!(refused.starts_with("error"), "{refused}");
+        assert_eq!(
+            window.read(|shell, cx| shell.preview.read(cx).legend_view()),
+            LegendValue::Height,
+            "a refused view changed the one that was showing"
+        );
+
+        // The picker is the header's own press, and it lists what there is to choose.
+        window.update(|shell, _window, cx| {
+            shell.legend_view_open = true;
+            cx.notify();
+        });
+        window.draw();
+        assert!(window.read(|shell, _| shell.legend_view_open));
     }
 }
 

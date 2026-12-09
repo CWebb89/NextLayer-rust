@@ -167,3 +167,54 @@ it is not. Worth checking before the words "too much top surface" are used.
 **Who calls it**: `crates/nextlayer-render` draws a bead at the width the plan gives it, and the
 application's legend counts what the plan says — nothing in this repository can inset a region.
 
+
+## HR-4 — the moves that do not extrude: travel, wipe, retract, unretract, seam  **wanted 2026-12-09**
+
+Measured 2026-12-09 against the Qt reference while comparing the two preview legends side by side:
+Qt's legend carries an **Options** group of nine toggles — Travel, Wipe, Retract, Unretract, Seam,
+Filament change, Color change, Pause print, Custom G-code (`GcodeView.cpp`, `OPTION_TYPE_ENTRIES`) —
+and this application has none of them, because `Toolpath` carries nothing but extruded beads.
+
+`crates/nextlayer-core/src/toolpath.rs`, `ToolpathMove`: `start`, `end`, `width_start_mm`,
+`width_end_mm`, `role`, `layer`, `path`. Every one of them is a bead. There is no move with no
+extrusion and no per-move flag that could say "this one travels".
+
+**Wanted**: on each layer, the non-extruding moves with the same shape —
+
+```json
+{ "start": [...], "end": [...], "kind": "travel" | "wipe" | "retract" | "unretract" | "seam" }
+```
+
+— or a per-move `kind` on the existing list, so one list stays one list. A count per kind is
+enough for the legend's toggle to be honest ("2 338 travels, 4m 12s") but the geometry is what the
+preview draws, so geometry is what is asked for.
+
+**Who calls it**: `apps/nextlayer-desktop/src/shell/preview_chrome.rs` (`preview_legend`), and
+`crates/nextlayer-render` to draw them; the control channel gains their toggles.
+
+**What happens today**: the legend shows only the ten extruding roles, and the preview cannot draw
+a travel move, so the Options group that the reference puts under its rows has nothing to open.
+
+## HR-5 — what a move is printed at: speed, volumetric flow, fan, temperature  **wanted 2026-12-09**
+
+Same comparison, same session: Qt's legend header is a view-type picker with **thirteen** entries —
+Feature type, Height, Line width, Speed, Actual speed, Fan speed, Temperature, Flow, Actual flow,
+Layer time, Layer time (log), Tool, Filament (`GcodeView.cpp`, `VIEW_TYPE_ENTRIES`, each a
+libvgcode `ViewType`) — and it colours the beads by the chosen value and lists colour bands with
+the value each band stands for. This application offers one entry, `Feature type`.
+
+Two of the thirteen can already be built from what `ToolpathMove` carries: **Height** (the layer's
+own `height_mm`) and **Line width** (`width_start_mm`/`width_end_mm`). The other eleven cannot,
+because the plan carries no printing value: no `speed`, no `flow`, no `fan`, no `temperature`.
+
+**Wanted**: per move, the speed it is printed at (mm/s), the volumetric flow it produces (mm³/s),
+the fan duty (0-100 %) and the nozzle temperature (°C) — as the plan's own numbers, not recomputed
+here; plus the tool index and the filament index for the last two view types. Per layer, the
+estimated time of the layer, which is what "Layer time" colouring needs.
+
+**Who calls it**: `preview_legend`'s header (a picker today a label), the band palette, and
+`crates/nextlayer-render` for a per-bead colour instead of a per-role colour.
+
+**What happens today**: the header draws `Feature type` as text with the comment that the
+toolpath has no speed or flow bands yet. Height and Line width are buildable now and are the honest next step;
+everything past them waits for this.

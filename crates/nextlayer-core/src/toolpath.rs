@@ -273,6 +273,89 @@ impl Toolpath {
     }
 }
 
+/// What the preview colours its beads by: Qt's legend header (D141).
+///
+/// Qt's list has thirteen entries (`GcodeView.cpp`, `VIEW_TYPE_ENTRIES`); eleven of them need
+/// printing values the plan does not carry yet (HR-5). These three are the ones this engine can
+/// answer today: the line type, the layer's height, and the bead's own width — the last two read
+/// from `ToolpathLayer::height_mm` and `ToolpathMove`'s two widths, which the plan already has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LegendValue {
+    /// One colour per extrusion role, the reference's own palette.
+    #[default]
+    Feature,
+    /// The layer's own height, in millimetres.
+    Height,
+    /// The bead's width, in millimetres.
+    LineWidth,
+}
+
+impl LegendValue {
+    /// Every entry this engine can offer, in Qt's own order: `Feature type`, `Height`,
+    /// `Line width` are the first, second and third of its thirteen.
+    pub const ALL: [LegendValue; 3] = [
+        LegendValue::Feature,
+        LegendValue::Height,
+        LegendValue::LineWidth,
+    ];
+
+    /// What the legend's header prints, Qt's own words.
+    pub fn label(self) -> &'static str {
+        match self {
+            LegendValue::Feature => "Feature type",
+            LegendValue::Height => "Height",
+            LegendValue::LineWidth => "Line width",
+        }
+    }
+
+    /// The unit a band's value is printed with (`GcodeView.cpp`'s `rangeLegend` switch).
+    pub fn unit(self) -> &'static str {
+        match self {
+            LegendValue::Feature => "",
+            LegendValue::Height | LegendValue::LineWidth => "mm",
+        }
+    }
+
+    /// The control channel's spelling, and the inverse of [`Self::label`].
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "feature" => Some(LegendValue::Feature),
+            "height" => Some(LegendValue::Height),
+            "width" | "line-width" => Some(LegendValue::LineWidth),
+            _ => None,
+        }
+    }
+
+    /// The channel's spelling of this entry.
+    pub fn id(self) -> &'static str {
+        match self {
+            LegendValue::Feature => "feature",
+            LegendValue::Height => "height",
+            LegendValue::LineWidth => "width",
+        }
+    }
+
+    /// True when the legend lists colour bands instead of line types.
+    pub fn is_range(self) -> bool {
+        self != LegendValue::Feature
+    }
+}
+
+impl Toolpath {
+    /// The value one bead is coloured by, or `None` for a view that colours by role.
+    ///
+    /// The plan's own numbers: a layer's `height_mm` and a bead's wider end. Nothing is
+    /// recomputed from the toolpath's geometry, because a colour that disagrees with the slice is
+    /// worse than no colour.
+    pub fn legend_value(&self, kind: LegendValue, bead: &ToolpathMove) -> Option<f32> {
+        match kind {
+            LegendValue::Feature => None,
+            LegendValue::Height => self.layer(bead.layer).map(ToolpathLayer::height_mm),
+            LegendValue::LineWidth => Some(bead.max_width_mm()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

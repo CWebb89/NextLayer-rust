@@ -188,6 +188,11 @@ pub enum Command {
     PlaceOnBed,
     /// Shows or hides one line type in the preview legend, by its label.
     Legend(String),
+    /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
+    ///
+    /// Qt's header is a `ComboBox` of thirteen view types; these are the three this engine can
+    /// answer from the plan it already has.
+    LegendView(String),
     /// The layer range the preview draws: `layers 20-40`, or `layers all`.
     Layers(String),
     /// Cycles the layer slider's chip: `RANGE`, `ALL`, `1 LAYER`.
@@ -479,6 +484,7 @@ impl Command {
             "object-uniform" => Command::ObjectUniform,
             "place-on-bed" => Command::PlaceOnBed,
             "legend" => Command::Legend(rest.trim().to_owned()),
+            "legend-view" => Command::LegendView(need("legend-view")?),
             // `roles` is the legend's state as data: a look that depends on which line types are
             // showing cannot be reproduced without it (D108).
             "roles" => Command::Roles,
@@ -558,6 +564,7 @@ impl Command {
             "place-on-bed              put every object on the plate",
             "roles                     every line type, and whether it is drawn",
             "legend ROLE               show or hide one line type in the preview legend",
+            "legend-view feature|height|width   what the legend colours beads by",
             "layers A-B|all            the layer range the preview draws",
             "layer-mode                cycle RANGE / ALL / 1 LAYER",
             "layer N                   cut the model at layer N (1-based)",
@@ -748,6 +755,12 @@ mod tests {
         assert_eq!(
             Command::parse("legend Support interface"),
             Ok(Command::Legend("Support interface".to_owned()))
+        );
+        // The legend's header is a picker of colour views, and the channel names it with the
+        // same three ids the code uses (D141).
+        assert_eq!(
+            Command::parse("legend-view height"),
+            Ok(Command::LegendView("height".to_owned()))
         );
         assert_eq!(
             Command::parse("menu plate"),

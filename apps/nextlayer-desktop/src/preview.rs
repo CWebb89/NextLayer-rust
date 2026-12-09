@@ -11,7 +11,8 @@
 
 use std::sync::Arc;
 
-use nextlayer_core::{Toolpath, ToolpathRole};
+use nextlayer_core::{LegendValue, Toolpath, ToolpathRole};
+use nextlayer_render::scene::BandScale;
 
 /// What the layer slider's chip says: which layers of the preview are drawn (D76).
 ///
@@ -59,6 +60,12 @@ pub struct ToolpathState {
     /// legend does — the model is inside them, so hiding infill is how a person looks at
     /// what the walls did.
     visible_roles: [bool; ToolpathRole::ALL.len()],
+    /// What the beads are coloured by: Qt's legend header (D141).
+    ///
+    /// `Feature` lists one row per line type; `Height` and `Line width` list colour bands
+    /// and paint each bead by its own value. Every other entry of Qt's thirteen needs printing
+    /// values the plan does not carry (HR-5), so it is not offered rather than faked.
+    view: LegendValue,
 }
 
 /// What one line type contributed to the preview: what the legend's row shows.
@@ -91,6 +98,7 @@ impl ToolpathState {
             first_move: 0,
             last_move: 0,
             visible_roles: [true; ToolpathRole::ALL.len()],
+            view: LegendValue::Feature,
         }
     }
 
@@ -189,6 +197,63 @@ impl ToolpathState {
     /// The layer the model is cut at, 0-based.
     pub fn last_layer(&self) -> usize {
         self.last_layer
+    }
+
+    /// What the legend's header shows, and what the beads are coloured by.
+    pub fn legend_view(&self) -> LegendValue {
+        self.view
+    }
+
+    /// Picks a colour view for the legend and the preview (D141).
+    ///
+    /// Only the entries this application can answer are accepted: `LegendValue` has three, so a
+    /// caller cannot ask for a band of a number the plan never reported.
+    pub fn set_legend_view(&mut self, view: LegendValue) {
+        self.view = view;
+    }
+
+    /// The range a range view paints, or `None` for the per-role palette.
+    ///
+    /// The extremes are the plan's own values — a layer's height, a bead's wider end — so the
+    /// colour of a bead and the row the legend prints for it cannot disagree. `None` when the
+    /// view is `Feature`, when there is no toolpath, or when it has no beads to measure.
+    pub fn bands(&self) -> Option<BandScale> {
+        if !self.view.is_range() {
+            return None;
+        }
+        let toolpath = self.toolpath.as_ref()?;
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for bead in &toolpath.moves {
+            let Some(value) = toolpath.legend_value(self.view, bead) else {
+                continue;
+            };
+            min = min.min(value);
+            max = max.max(value);
+        }
+        min.is_finite().then_some(BandScale {
+            min,
+            max,
+            kind: self.view,
+        })
+    }
+
+    /// The rows a range legend prints: the value of each band and the colour it is painted.
+    ///
+    /// Empty in `Feature` mode, which lists line types instead ([`Self::role_stats`]).
+    pub fn legend_rows(&self) -> Vec<(String, [f32; 3])> {
+        let Some(bands) = self.bands() else {
+            return Vec::new();
+        };
+        let Some(toolpath) = self.toolpath.as_ref() else {
+            return Vec::new();
+        };
+        let unit = self.view.unit();
+        bands
+            .legend_rows(toolpath)
+            .into_iter()
+            .map(|(value, colour)| (format!("{value:.2} {unit}"), colour))
+            .collect()
     }
 
     /// What the slider's chip prints.
@@ -602,5 +667,49 @@ mod tests {
         let mut state = ToolpathState::new();
         state.set(toolpath(2));
         assert_eq!(state.roles(), vec![ToolpathRole::OuterWall]);
+    }
+
+    #[test]
+    fn the_legend_colours_by_role_by_default_and_by_band_on_request() {
+        // Qt's header picks what the beads are coloured by (D141). Switching to a band view must
+        // take the range from the plan's own numbers and give the legend one row per band it
+        // actually has.
+        let mut state = ToolpathState::new();
+        state.set(toolpath(5));
+        assert_eq!(state.legend_view(), LegendValue::Feature);
+        assert_eq!(state.bands(), None, "a feature view has no range");
+        assert!(state.legend_rows().is_empty());
+
+        // Every layer is 0.2 mm tall, so a Height view has one value and one row.
+        state.set_legend_view(LegendValue::Height);
+        let bands = state.bands().expect("a range to colour");
+        assert!((bands.min - 0.2).abs() < 1e-5 && (bands.max - 0.2).abs() < 1e-5);
+        let rows = state.legend_rows();
+        assert_eq!(rows.len(), 1, "one height, one row; {rows:?}");
+        assert_eq!(rows[0].0, "0.20 mm");
+
+        // The beads are all 0.45 mm wide, so Line width is a single row as well.
+        state.set_legend_view(LegendValue::LineWidth);
+        let rows = state.legend_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "0.45 mm");
+        // A flat range is drawn at the ramp's foot rather than divided by zero.
+        assert_eq!(rows[0].1, nextlayer_render::scene::band_color(0.0));
+
+        // Two widths are two rows, and the wider bead takes the ramp's head.
+        let mut wide = toolpath(2);
+        wide.moves[1].width_start_mm = 0.9;
+        wide.moves[1].width_end_mm = 0.9;
+        let mut state = ToolpathState::new();
+        state.set(wide);
+        state.set_legend_view(LegendValue::LineWidth);
+        let rows = state.legend_rows();
+        assert_eq!(rows.len(), 2, "two widths, two rows: {rows:?}");
+        assert_eq!(rows[1].0, "0.90 mm");
+        assert_eq!(rows[1].1, nextlayer_render::scene::band_color(1.0));
+        assert_eq!(
+            state.bands().map(|bands| bands.kind),
+            Some(LegendValue::LineWidth)
+        );
     }
 }

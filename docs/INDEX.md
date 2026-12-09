@@ -143,6 +143,9 @@ D136 | The toolpath's lights follow the camera, as OrcaSlicer's do | 5242
 D137 | A switch sets its mode; and the legend's dead click could not recur | 5279
 D138 | Lay on face: Qt's fourth tool of the first group | 5322
 D139 | A piece of plate furniture behind the camera ate every press in the viewport | 5365
+D140 | The face under the pointer is tinted before the press, and the sliders own their bands | 5394
+D141 | The legend's header is a picker, and two of Qt's thirteen views are real | 5439
+D142 | The strip over the viewport is Qt's, control for control | 5479
 
 ## `docs/STATE.md`
 
@@ -151,14 +154,14 @@ STATE:44 | The comparison that settled it, 2026-12-09
 STATE:97 | Run it, gate it, look at it
 STATE:141 | What works — verified by a measurement or a capture
 STATE:170 | What is broken — the list that has to empty before new features
-STATE:214 | Measured against the Qt reference frame, 2026-12-06
-STATE:240 | Where the engine stands against libslic3r, re-measured per change
-STATE:370 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
-STATE:434 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
-STATE:478 | The plan, in order — and printing is not on it yet
-STATE:578 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
-STATE:590 | Rules for the next session, to stop the churn
-STATE:600 | How this file was made, and what it replaced
+STATE:224 | Measured against the Qt reference frame, 2026-12-06
+STATE:250 | Where the engine stands against libslic3r, re-measured per change
+STATE:380 | Done 2026-12-06: the profile reaches objects, and the internal bridge is a re-plan
+STATE:444 | Done 2026-12-06: a wall's bead width comes from the strip it runs along
+STATE:488 | The plan, in order — and printing is not on it yet
+STATE:588 | Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
+STATE:605 | Rules for the next session, to stop the churn
+STATE:615 | How this file was made, and what it replaced
 
 ## `docs/ARCHITECTURE.md`
 

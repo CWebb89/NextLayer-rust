@@ -5390,3 +5390,127 @@ channel; the defect was that a *pointer* press was delivered to the wrong elemen
 `tools/nl-cockpit click` (D137) could see it. Two of the three defects this instrument has found so
 far are of that kind.
 
+
+## D140 — The face under the pointer is tinted before the press, and the sliders own their bands
+
+Three gaps closed in one pass, all of them found by comparing this application against the Qt
+reference frame rather than by reading its code first.
+
+**1. The lay-on-face hover (STATE item 8).** Qt's `hoverNode` (`Viewport.qml:672-688`) draws the
+face under the pointer while the tool is armed, and `PlateScene::setHoverFacet`
+(`PlateScene.cpp:176-262`) decides *which* face: the seed triangle, then a flood fill through
+shared vertices that keeps only facets whose normal agrees with the seed's to `dot >= 0.9995` and
+which lie within 0.05 mm of its plane. It draws them in `QVector4D(0.18, 0.74, 0.99, 1)` with
+`NoLighting` and `NoCulling`, lifted `centre + (v - centre) * 1.004` — a scale about the model's
+own centre, because a stored triangle's winding may point either way and a normal-shaped lift
+would sink inside the model exactly when it does.
+
+Here: `nextlayer_core::orient::face_facets` and `face_patch` are that rule, over the triangle soup
+this mesh actually is — "shared vertex" means "the same point at a micrometre", and degenerate
+facets are refused exactly as `facet_normal` refuses them. `ObjectDraw` grew an `unlit` flag that
+lands in the uniform's spare `tint.w`; the shader returns the flat colour when it is set, so no
+second pipeline was needed. The viewport tracks the pointer only while the tool is armed
+(`track_hover_face`), rebuilds the patch only when the facet changes, and puts it away when the
+tool is disarmed. Photographed on the Benchy: the cabin's roof is one flat cyan face, two
+triangles, before the click.
+
+**2. The moves slider was drawn through the camera cluster.** Qt gives each slider a band and
+insets everything else by it (`main.qml:1682-1827`: the right column's bottom margin is
+`md + bottomInset + cameraBarHeight + md`, and the camera card rides `bottomInset` above the moves
+slider). This layout put the camera cluster at the viewport's bottom edge and the moves track
+behind it, so the track's right end and its `Move 1-217 / 217` label were drawn through the icons.
+`MOVES_BAND` is now that band: the camera cluster sits above it, and the right column ends above
+both. The layer slider keeps the right edge, and the column starts left of it, as Qt's
+`rightInset` does.
+
+**3. A layer drag stopped when it outran the handle.** Qt's `Slider` grabs the mouse; GPUI's
+per-element `on_mouse_move` is hit-tested, so a drag faster than the 19 px track stopped scrubbing
+the moment the pointer left it. While a handle is held, a transparent shield over the 3D view now
+takes the pointer and keeps scrubbing. The test proves both directions: with the shield the layer
+under a pointer 200 px off the track is the layer at that height, and with the shield removed the
+same test fails on the layer the press had set.
+
+**Still missing from the legend, measured rather than guessed**: Qt's legend header is a view-type
+picker with thirteen entries and its Options group has nine toggles; this one offers
+`Feature type` and no options. Height and Line width are computable from what the plan already
+carries; the other eleven view types and every option need engine data, and are asked for as
+HR-4 and HR-5 rather than faked.
+
+## D141 — The legend's header is a picker, and two of Qt's thirteen views are real
+
+The owner compared the two preview legends side by side: *"the top legend in the nextlayer-qt 3d
+viewport, it has way more clickable options than the rust version has."* Measured, Qt's header is
+a `ComboBox` of **thirteen** view types and its Options group has **nine** toggles
+(`GcodeView.cpp`, `VIEW_TYPE_ENTRIES` and `OPTION_TYPE_ENTRIES`); ours was a label reading
+`Feature type` and had no options at all.
+
+**What is now real.** `nextlayer_core::LegendValue` has the three entries this engine can answer
+from the plan it already carries — `Feature type`, `Height` (a layer's `height_mm`), `Line width`
+(`ToolpathMove`'s wider end) — and `Toolpath::legend_value` reads them from the plan rather than
+recomputing anything. The header is a picker with Qt's two hit areas: the name opens the list,
+the chevron folds the card, and one press does not do both (`PreviewLegend.qml:80-142`).
+
+**The colours are libvgcode's.** `BAND_PALETTE` is `DEFAULT_RANGES_COLORS`,
+`ColorRange.hpp`, value for value — eleven stops from bluish to reddish — and `band_color`
+interpolates between two bins the way `ColorRange::color_at` does, so a range view is a gradient
+rather than eleven flat steps. The legend's rows follow `ColorRange::values`: **one** row when the
+print has a single value, **two** when it has exactly two, otherwise one row per palette colour.
+Values are compared at a micrometre, because `print_z - bottom_z` in f32 gives the same 0.2 mm
+layer as 0.20000000298 on one layer and 0.19999998808 on the next — comparing bit patterns turned
+one value into eleven identical legend rows, which is how that bug was found.
+
+**Beads are coloured per bead, not per chain.** The wall of a chain already took one colour; a
+width view needs each span to take its own, so `push_chain` carries a colour per bead and the lids
+take their own end's. The control channel names the same three ids: `legend-view feature|height|
+width`, and `state` reports which one is showing.
+
+**Photographed** on the Benchy at Voron 0.2 (`tools/nl-cockpit start --file
+~/downloads/3DBenchy.stl`, `cmd slice`, `cmd preview`): `Line width` lists eleven bands from
+0.14 mm to 0.60 mm and paints the hull's wide beads red-orange and the chimney's narrow ones
+blue; `Height` lists the one row `0.20 mm` the print actually has; the picker's open list shows
+`Feature type`, `Height`, ✓ `Line width`.
+
+**What still waits, and is asked for rather than faked**: the Options group (travel, wipe, retract,
+unretract, seam…) needs non-extruding moves the plan never carries (HR-4), and the other eleven
+view types — speed, flow, fan, temperature, layer time, tool, filament — need per-move printing
+values (HR-5). Qt's `Time` column is in the same request: the plan carries no per-role time. A
+`legend-view speed` is refused by name today, not silently ignored.
+
+## D142 — The strip over the viewport is Qt's, control for control
+
+The owner's words: *"the top legend in the 3d viewport still doesnt have as many clickable
+options as nextlayer. You need to actually open next layer and look at it."* So it was opened:
+`~/.local/bin/next-layer ~/downloads/3DBenchy.stl` on a workspace of its own, then a capture of
+the window (`/tmp/qt-live.png`) cropped to the strip (`/tmp/qt-toolbar-left.png`), and the same
+file read afterwards — `ViewportToolbar.qml` for the row, `main.qml:206-229` for the action list,
+which is where Qt keeps the names, icons, hints and enabled rules.
+
+**Qt's row**, left to right: the plate selector (`Plate 1 ▾`, accent, with a lock glyph while the
+plate is locked), then the plate cluster — `add`, `content_copy` (clone), `lock`/`lock_open`,
+`delete` (disabled at one plate), `more_vert` (the plate menu) — a divider, `add_box`, a divider,
+then ten object actions: `folder_open` (add model), `undo`, `redo`, `list` (the object drawer),
+`delete` (danger), `content_copy` (duplicate), `filter_center_focus` (centre),
+`vertical_align_bottom` (drop to bed), `grid_view` (arrange), `autorenew` (auto-orient) — then the
+`Slice plate ▾` and `Export G-code ▾` split pills.
+
+This bar had five of those controls and drew duplicate before delete, so the two bars did not line
+up. It now draws them in Qt's order with Qt's icons and Qt's hints, and every one of them drives
+something: clone and delete a plate, lock and unlock, the plate menu, add a model, undo, redo, the
+object drawer, delete, duplicate, centre, drop, arrange, orient.
+
+**One control is deliberately absent**: Qt's `add_box` ("Add a shape or modifier volume"). This
+application has no primitive shapes and no modifier volumes, and a button that opens nothing is a
+lie — the tool rail's own rule (`QT-PARITY-SPEC.md:242`: a tool the engine cannot drive is left
+out, not drawn greyed) applies to the strip as well. It goes in when the shapes do.
+
+**Measured against the reference frame**: Qt draws **16** controls between the selector and the
+pills; this one now draws **15** — the 16th being `add_box`.
+
+**Not done, and named rather than faked**: Qt's header carries four mode chips (`Home`, `Model`,
+`Preview`, `Device`) against this application's two, because Home and Device are screens that do
+not exist yet (stage 13 of `docs/PARITY-PLAN.md`); and the tool rail's remaining nine icons —
+`cut`, `measure`, `text`, `fuzzy`, `support`, `seam`, `colour`, `layers`, `calibrate` — need engine
+work the plan does not carry (HR-4/HR-5 and beyond), which is why the rail draws Qt's first group
+of four and stops. The printer row's second button in Qt (`grid_view`, "All machines") opens a
+machine catalogue; this application has no catalogue surface, so that button waits for it rather
+than duplicating the row's own list.

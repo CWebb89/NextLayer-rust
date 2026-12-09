@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Mat4, Vec3};
-use nextlayer_core::{ModelMesh, Toolpath, ToolpathMove, ToolpathRole};
+use nextlayer_core::{LegendValue, ModelMesh, Toolpath, ToolpathMove, ToolpathRole};
 
 /// Grid spacing in millimetres. Every fifth line is drawn brighter.
 pub const GRID_MM: f32 = 10.0;
@@ -313,6 +313,12 @@ pub struct ObjectDraw {
     /// Multiplied into the vertex colour: the model's own tone, the selection tint, or the
     /// off-bed warning. Uploaded vertices are white, so changing this never re-uploads one.
     pub tint: [f32; 3],
+    /// Drawn as its own colour, with no light on it — Qt's `PrincipledMaterial.NoLighting`.
+    ///
+    /// The lay-on-face tool's hovered face is a flat tint by design: lit, the patch would take the
+    /// part's own shading and stop reading as a highlight at the angles where a face is darkest
+    /// (D138). One flag in the uniform rather than a second pipeline.
+    pub unlit: bool,
 }
 
 impl ObjectDraw {
@@ -321,7 +327,14 @@ impl ObjectDraw {
             mesh: mesh.into(),
             model,
             tint,
+            unlit: false,
         }
+    }
+
+    /// The same draw, lit by nothing: a flat tint, for a highlight.
+    pub fn unlit(mut self) -> Self {
+        self.unlit = true;
+        self
     }
 
     /// The matrix the normals are transformed by, in the shader.
@@ -386,7 +399,7 @@ pub struct Scene {
 /// tuned for a black canvas disappears on a warm grey one. `DARK` is the fixed blue-grey set
 /// The part of a toolpath a preview draws: a layer band, the line types that are on, and
 /// the moves of the cut layer to draw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolpathView<'a> {
     pub first_layer: usize,
     pub last_layer: usize,
@@ -395,6 +408,12 @@ pub struct ToolpathView<'a> {
     /// The moves of the cut layer to draw, as 0-based inclusive offsets inside that layer;
     /// `None` draws the layer whole.
     pub cut_layer_moves: Option<(usize, usize)>,
+    /// The value the beads are coloured by, or `None` for the reference's per-role palette.
+    ///
+    /// The legend's own header decides this (D141): `Feature type` draws
+    /// [`role_color`], and `Height` or `Line width` colour each bead by its place in
+    /// [`BandScale`]'s range instead.
+    pub bands: Option<BandScale>,
 }
 
 impl Default for ToolpathView<'_> {
@@ -405,6 +424,7 @@ impl Default for ToolpathView<'_> {
             last_layer: usize::MAX,
             roles: &[],
             cut_layer_moves: None,
+            bands: None,
         }
     }
 }
@@ -591,6 +611,20 @@ impl Scene {
         self.objects.push(ObjectDraw::new(mesh, model, tint));
     }
 
+    /// Adds an object drawn in its own colour, with no lighting: Qt's `NoLighting` material.
+    ///
+    /// One use so far — the face under the pointer while the lay-on-face tool is armed, which has
+    /// to stay the same tint whichever way it is turned (D138).
+    pub fn push_unlit_object(
+        &mut self,
+        mesh: impl Into<Arc<ModelMesh>>,
+        model: Mat4,
+        tint: [f32; 3],
+    ) {
+        self.objects
+            .push(ObjectDraw::new(mesh, model, tint).unlit());
+    }
+
     /// Lays a picture on the plate: `uv` is the part of the chrome atlas to show, and the
     /// rectangle is in bed-plane millimetres.
     ///
@@ -672,7 +706,7 @@ impl Scene {
                 }
                 Some(bead)
             });
-        self.push_chains(toolpath, visible);
+        self.push_chains(toolpath, visible, view.bands);
     }
 
     /// Beads of the toolpath, up to `visible_layers`, skipping the line types the legend
@@ -695,6 +729,7 @@ impl Scene {
                 last_layer,
                 roles: visible_roles,
                 cut_layer_moves: None,
+                bands: None,
             },
         );
     }
@@ -710,6 +745,7 @@ impl Scene {
                 last_layer: visible_layers - 1,
                 roles: &[],
                 cut_layer_moves: None,
+                bands: None,
             },
         );
     }
@@ -725,12 +761,22 @@ impl Scene {
         &mut self,
         toolpath: &Toolpath,
         beads: impl Iterator<Item = &'a ToolpathMove>,
+        bands: Option<BandScale>,
     ) {
-        let mut chain: Vec<&ToolpathMove> = Vec::new();
+        // each bead with the colour the legend asked for, so a chain's wall can shade along its
+        // length in a range view (D141) while a feature view keeps one colour per chain.
+        let colored = beads.map(|bead| {
+            let color = match bands {
+                Some(scale) => scale.color_of(toolpath, bead),
+                None => role_color(bead.role),
+            };
+            (bead, color)
+        });
+        let mut chain: Vec<(&ToolpathMove, [f32; 3])> = Vec::new();
         let diag = std::env::var_os("NEXTLAYER_DIAG_CHAINS").is_some();
         let mut stats = [0usize; 6];
         let mut lengths: Vec<usize> = Vec::new();
-        for bead in beads {
+        for (bead, color) in colored {
             // A bead with no direction has no section to sweep: it would be a disc lying on the
             // plate, which is the black speck this used to draw.
             if direction(bead).is_none() {
@@ -745,42 +791,47 @@ impl Scene {
             // on either side — one pair per layer, aligned with the seam's corner, which is the row
             // of teeth up the cabin's corners the owner photographed (D133).
             let mut skip = false;
-            let continues = chain.last().is_some_and(|previous: &&ToolpathMove| {
-                // The plan says where a path starts and stops. Joining across that boundary
-                // mitres two different loops through a point they happen to share, which on a
-                // wall is a tab standing out of the surface (D110).
-                if previous.role != bead.role {
-                    return false;
-                }
-                if previous.layer != bead.layer {
-                    return false;
-                }
-                if previous.path != bead.path {
-                    return false;
-                }
-                // A hairline is a step, not a break: see `BRIDGE_MM`.
-                if previous.end.distance(bead.start) >= BRIDGE_MM {
-                    return false;
-                }
-                let (Some(before), Some(after)) = (direction(previous), direction(bead)) else {
-                    return false;
-                };
-                // A fold is not a joint. Where the plan doubles back on itself — which it does at
-                // the seam, twice a layer on the Benchy — the bisector of the two directions is
-                // perpendicular to both, so mitring there turns the reversal into a tooth standing
-                // out of the wall. A reversal *stroke* (a fill line turning back at the end of a
-                // line) ends the chain and gets its flat lid. A reversal bead shorter than
-                // `FOLD_SKIP_FRACTION` of its width is not material at all: it is dropped and the
-                // chain steps over it, so the two real beads either side stay one tube.
-                if before.dot(after) <= FOLD_COS {
-                    if (bead.end - bead.start).length() <= FOLD_SKIP_FRACTION * bead.max_width_mm()
-                    {
-                        skip = true;
-                    }
-                    return false;
-                }
-                true
-            });
+            let continues =
+                chain
+                    .last()
+                    .is_some_and(|(previous, _): &(&ToolpathMove, [f32; 3])| {
+                        // The plan says where a path starts and stops. Joining across that boundary
+                        // mitres two different loops through a point they happen to share, which on a
+                        // wall is a tab standing out of the surface (D110).
+                        if previous.role != bead.role {
+                            return false;
+                        }
+                        if previous.layer != bead.layer {
+                            return false;
+                        }
+                        if previous.path != bead.path {
+                            return false;
+                        }
+                        // A hairline is a step, not a break: see `BRIDGE_MM`.
+                        if previous.end.distance(bead.start) >= BRIDGE_MM {
+                            return false;
+                        }
+                        let (Some(before), Some(after)) = (direction(previous), direction(bead))
+                        else {
+                            return false;
+                        };
+                        // A fold is not a joint. Where the plan doubles back on itself — which it does at
+                        // the seam, twice a layer on the Benchy — the bisector of the two directions is
+                        // perpendicular to both, so mitring there turns the reversal into a tooth standing
+                        // out of the wall. A reversal *stroke* (a fill line turning back at the end of a
+                        // line) ends the chain and gets its flat lid. A reversal bead shorter than
+                        // `FOLD_SKIP_FRACTION` of its width is not material at all: it is dropped and the
+                        // chain steps over it, so the two real beads either side stay one tube.
+                        if before.dot(after) <= FOLD_COS {
+                            if (bead.end - bead.start).length()
+                                <= FOLD_SKIP_FRACTION * bead.max_width_mm()
+                            {
+                                skip = true;
+                            }
+                            return false;
+                        }
+                        true
+                    });
             if skip {
                 if diag {
                     stats[5] += 1;
@@ -790,7 +841,7 @@ impl Scene {
             if diag {
                 if continues {
                     stats[0] += 1;
-                } else if let Some(previous) = chain.last() {
+                } else if let Some((previous, _)) = chain.last() {
                     let reason = if previous.role != bead.role {
                         1
                     } else if previous.layer != bead.layer {
@@ -812,7 +863,7 @@ impl Scene {
                 self.push_chain(toolpath, &chain);
                 chain.clear();
             }
-            chain.push(bead);
+            chain.push((bead, color));
         }
         if !chain.is_empty() {
             if diag {
@@ -857,10 +908,15 @@ impl Scene {
     ///    twelve times longer than the bead it caps and juts out of the perimeter as a bump. That
     ///    is the "dots and little bumps in the perimeters" a reader sees before anything else.
     /// 4. **The reference's colours** ([`role_color`]).
-    fn push_chain(&mut self, toolpath: &Toolpath, beads: &[&ToolpathMove]) {
-        let Some(first) = beads.first() else {
+    fn push_chain(&mut self, toolpath: &Toolpath, chain: &[(&ToolpathMove, [f32; 3])]) {
+        let Some(first) = chain.first().map(|(bead, _)| *bead) else {
             return;
         };
+        // One colour per bead, so a range view shades along a wall while a feature view gives the
+        // whole chain the reference's role colour.
+        let colors: Vec<[f32; 3]> = chain.iter().map(|(_, color)| *color).collect();
+        let beads: Vec<&ToolpathMove> = chain.iter().map(|(bead, _)| *bead).collect();
+        let beads = beads.as_slice();
         let height = toolpath
             .layer(first.layer)
             .map(|layer| layer.height_mm())
@@ -871,7 +927,6 @@ impl Scene {
         let mid_z = first.start.z - 0.5 * height;
         let rise = 0.5 * height * BEAD_BULGE;
         let half_of = |width: f32| (width * 0.5 * (1.0 + BEAD_OVERLAP_FRACTION)).max(1e-3);
-        let color = role_color(first.role);
         let count = beads.len();
         // A path is closed when its own last end meets its own first start; the plan has already
         // said which paths are loops, so this is a check rather than a guess. The tolerance is the
@@ -935,7 +990,8 @@ impl Scene {
         }
 
         // The tube's wall: one quad per facet, between consecutive rings.
-        for pair in rings.windows(2) {
+        for (span, pair) in rings.windows(2).enumerate() {
+            let color = colors[span.min(count - 1)];
             for corner in 0..BEAD_CORNERS {
                 let next = (corner + 1) % BEAD_CORNERS;
                 self.push_quad_shaded(
@@ -957,8 +1013,8 @@ impl Scene {
             let tail = rings.last().expect("one ring per vertex").clone();
             let head_facing = direction(beads[0]).unwrap_or(Vec3::Z);
             let tail_facing = direction(beads[count - 1]).unwrap_or(Vec3::Z);
-            self.push_lid(&head, -head_facing, color);
-            self.push_lid(&tail, tail_facing, color);
+            self.push_lid(&head, -head_facing, colors[0]);
+            self.push_lid(&tail, tail_facing, colors[count - 1]);
         }
         let _ = half_of;
     }
@@ -1395,6 +1451,126 @@ mod perf_tests {
             bytes / (1024 * 1024)
         );
     }
+}
+
+/// libvgcode's colour ramp for a range view: `DEFAULT_RANGES_COLORS`,
+/// `ColorRange.hpp`, value for value (D141).
+///
+/// The comments are libvgcode's own names for the ends of the ramp. Qt renders every range view
+/// with these eleven colours and no others, so a band's colour here is the colour the reference
+/// draws for the same value.
+pub const BAND_PALETTE: [[f32; 3]; 11] = [
+    [0.043, 0.173, 0.478], // bluish
+    [0.075, 0.349, 0.522],
+    [0.110, 0.533, 0.569],
+    [0.016, 0.839, 0.059],
+    [0.667, 0.949, 0.000],
+    [0.988, 0.976, 0.012],
+    [0.961, 0.808, 0.039],
+    [0.890, 0.533, 0.125],
+    [0.820, 0.408, 0.188],
+    [0.761, 0.322, 0.235],
+    [0.580, 0.149, 0.086], // reddish
+];
+
+/// The colour a value takes, as `ColorRange::color_at` computes it.
+///
+/// `t` is the value's place in the range, `0..=1`: the palette is spread evenly across it and the
+/// colour is interpolated between the two bins either side, which is what makes the reference's
+/// ramp a gradient rather than eleven flat steps (`ColorRange.cpp`, `color_at`).
+pub fn band_color(t: f32) -> [f32; 3] {
+    let top = (BAND_PALETTE.len() - 1) as f32;
+    let scaled = (t.clamp(0.0, 1.0) * top).min(top);
+    let low = scaled.floor() as usize;
+    let high = (low + 1).min(BAND_PALETTE.len() - 1);
+    let between = scaled - low as f32;
+    let (a, b) = (BAND_PALETTE[low], BAND_PALETTE[high]);
+    [
+        a[0] + (b[0] - a[0]) * between,
+        a[1] + (b[1] - a[1]) * between,
+        a[2] + (b[2] - a[2]) * between,
+    ]
+}
+
+/// What a range view colours beads by, and over what span (D141).
+///
+/// `min` and `max` are the extremes the plan reports for this value; a bead's colour is its
+/// position between them, so a print at a single layer height is one colour and a tapered wall
+/// shades along its length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BandScale {
+    pub min: f32,
+    pub max: f32,
+    pub kind: LegendValue,
+}
+
+impl BandScale {
+    /// Where a value sits in the range, `0..=1`. A flat range is drawn at the ramp's foot rather
+    /// than divided by zero.
+    pub fn position(&self, value: f32) -> f32 {
+        let span = self.max - self.min;
+        if span <= 1e-6 {
+            0.0
+        } else {
+            ((value - self.min) / span).clamp(0.0, 1.0)
+        }
+    }
+
+    /// The colour one bead is drawn in, or the reference's role colour for a feature view.
+    pub fn color_of(&self, toolpath: &Toolpath, bead: &ToolpathMove) -> [f32; 3] {
+        match toolpath.legend_value(self.kind, bead) {
+            Some(value) => band_color(self.position(value)),
+            None => role_color(bead.role),
+        }
+    }
+
+    /// The rows a range legend prints: one value and one colour per row.
+    ///
+    /// libvgcode's own rule (ColorRange::values, D141): **one** row when the print only ever has
+    /// one value, **two** when it has exactly two, and otherwise one row per palette colour,
+    /// evenly spread across the range. A print sliced at a single layer height is one colour, and
+    /// a legend that printed eleven identical rows for it would be lying about the data.
+    pub fn legend_rows(&self, toolpath: &Toolpath) -> Vec<(f32, [f32; 3])> {
+        let values = match distinct_values(toolpath, self.kind) {
+            0 | 1 => vec![self.min],
+            2 => vec![self.min, self.max],
+            _ => {
+                let step = (self.max - self.min) / (BAND_PALETTE.len() as f32 - 1.0);
+                (0..BAND_PALETTE.len())
+                    .map(|index| self.min + index as f32 * step)
+                    .collect()
+            }
+        };
+        values
+            .into_iter()
+            .map(|value| (value, band_color(self.position(value))))
+            .collect()
+    }
+}
+
+/// How many different values the plan reports for a colour range, counting up to four.
+///
+/// The exact count does not matter past "one, two, or many" — that is all libvgcode's legend
+/// rule asks — so this stops counting as soon as it knows, instead of hashing a hundred thousand
+/// beads.
+fn distinct_values(toolpath: &Toolpath, kind: LegendValue) -> usize {
+    let mut seen: Vec<i32> = Vec::new();
+    for bead in &toolpath.moves {
+        let Some(value) = toolpath.legend_value(kind, bead) else {
+            continue;
+        };
+        // Keyed at a micrometre: a layer height is `print_z - bottom_z` in f32, so the same
+        // 0.2 mm layer comes out as 0.20000000298 on one layer and 0.19999998808 on the next, and
+        // comparing bit patterns turned one value into eleven legend rows.
+        let key = (value * 1000.0).round() as i32;
+        if !seen.contains(&key) {
+            seen.push(key);
+            if seen.len() > 3 {
+                return seen.len();
+            }
+        }
+    }
+    seen.len()
 }
 
 #[cfg(test)]
@@ -2455,5 +2631,123 @@ mod tests {
         // attribute offsets (0, 12, 24, 36) are these fields' offsets.
         assert_eq!(std::mem::size_of::<MeshVertex>(), 44);
         assert_eq!(std::mem::size_of::<LineVertex>(), 24);
+    }
+
+    #[test]
+    fn the_range_palette_is_libvgcodes_value_for_value() {
+        // libvgcode's DEFAULT_RANGES_COLORS, both ends and a middle bin (D141). A range view in a
+        // different palette is a preview of a different application.
+        assert_eq!(BAND_PALETTE[0], [0.043, 0.173, 0.478], "bluish");
+        assert_eq!(BAND_PALETTE[5], [0.988, 0.976, 0.012]);
+        assert_eq!(BAND_PALETTE[10], [0.580, 0.149, 0.086], "reddish");
+        assert_eq!(band_color(0.0), BAND_PALETTE[0]);
+        assert_eq!(band_color(1.0), BAND_PALETTE[10]);
+        // Between two bins the colour is interpolated, which is what makes the ramp a gradient.
+        let between = band_color(0.05);
+        for axis in 0..3 {
+            let want =
+                BAND_PALETTE[0][axis] + (BAND_PALETTE[1][axis] - BAND_PALETTE[0][axis]) * 0.5;
+            assert!(
+                (between[axis] - want).abs() < 1e-6,
+                "{between:?} against {want:?} on axis {axis}"
+            );
+        }
+        // Out of range clamps to the ends rather than wrapping.
+        assert_eq!(band_color(-1.0), BAND_PALETTE[0]);
+        assert_eq!(band_color(2.0), BAND_PALETTE[10]);
+    }
+
+    #[test]
+    fn a_range_view_colours_each_bead_by_its_own_value() {
+        // Two beads on one layer, 0.4 and 0.8 mm wide: in a Line width view they must not be the
+        // same colour, or the view says nothing about the widths it is colouring.
+        let toolpath = two_beads();
+        let scale = BandScale {
+            min: 0.4,
+            max: 0.8,
+            kind: LegendValue::LineWidth,
+        };
+        let mut scene = Scene::default();
+        scene.push_toolpath_view(
+            &toolpath,
+            &ToolpathView {
+                bands: Some(scale),
+                ..ToolpathView::default()
+            },
+        );
+        assert!(
+            scene
+                .mesh
+                .iter()
+                .any(|vertex| vertex.color == band_color(0.0)),
+            "the 0.4 mm bead did not take the ramp's foot"
+        );
+        assert!(
+            scene
+                .mesh
+                .iter()
+                .any(|vertex| vertex.color == band_color(1.0)),
+            "the 0.8 mm bead did not take the ramp's head"
+        );
+
+        // A feature view still paints the reference's role colours.
+        let mut plain = Scene::default();
+        plain.push_toolpath_view(&toolpath, &ToolpathView::default());
+        assert!(
+            plain
+                .mesh
+                .iter()
+                .any(|vertex| vertex.color == role_color(ToolpathRole::Sparse)),
+            "the feature view lost its palette"
+        );
+    }
+
+    #[test]
+    fn a_legend_prints_one_row_per_value_it_actually_has() {
+        // libvgcode's rule: one value is one row, two are two, many are the palette's eleven.
+        let beads = two_beads();
+        let widths = BandScale {
+            min: 0.4,
+            max: 0.8,
+            kind: LegendValue::LineWidth,
+        };
+        assert_eq!(widths.legend_rows(&beads).len(), 2, "two widths, two rows");
+
+        let heights = BandScale {
+            min: 0.2,
+            max: 0.2,
+            kind: LegendValue::Height,
+        };
+        let rows = heights.legend_rows(&beads);
+        assert_eq!(rows.len(), 1, "one layer height is one row");
+        assert!((rows[0].0 - 0.2).abs() < 1e-6);
+
+        let wide = toolpath_of(vec![
+            ToolpathMove {
+                width_start_mm: 0.2,
+                width_end_mm: 0.2,
+                ..straight(Vec3::new(0.0, 0.0, 0.2), Vec3::new(1.0, 0.0, 0.2))
+            },
+            ToolpathMove {
+                width_start_mm: 0.5,
+                width_end_mm: 0.5,
+                ..straight(Vec3::new(0.0, 1.0, 0.2), Vec3::new(1.0, 1.0, 0.2))
+            },
+            ToolpathMove {
+                width_start_mm: 0.9,
+                width_end_mm: 0.9,
+                ..straight(Vec3::new(0.0, 2.0, 0.2), Vec3::new(1.0, 2.0, 0.2))
+            },
+        ]);
+        let measured = BandScale {
+            min: 0.2,
+            max: 0.9,
+            kind: LegendValue::LineWidth,
+        };
+        assert_eq!(
+            measured.legend_rows(&wide).len(),
+            11,
+            "more than two values, one row per palette colour"
+        );
     }
 }

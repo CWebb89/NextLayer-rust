@@ -81,7 +81,8 @@ struct ModelUniform {
     /// Inverse-transpose of the model's linear part: three columns padded to 16 bytes each,
     /// which is exactly what `mat3x3<f32>` occupies in a uniform block.
     normal: [[f32; 4]; 3],
-    /// Multiplies the vertex colour. `w` is padding.
+    /// Multiplies the vertex colour. `w` is the **no-lighting** flag: 1.0 draws the object in
+    /// its own colour, flat, which is what a highlight wants (Qt's `NoLighting`, D138).
     tint: [f32; 4],
 }
 
@@ -112,7 +113,12 @@ impl ModelUniform {
                 [normal.y_axis.x, normal.y_axis.y, normal.y_axis.z, 0.0],
                 [normal.z_axis.x, normal.z_axis.y, normal.z_axis.z, 0.0],
             ],
-            tint: [draw.tint[0], draw.tint[1], draw.tint[2], 0.0],
+            tint: [
+                draw.tint[0],
+                draw.tint[1],
+                draw.tint[2],
+                if draw.unlit { 1.0 } else { 0.0 },
+            ],
         }
     }
 }
@@ -1305,6 +1311,18 @@ mod tests {
         assert_eq!(translation, &[1.0, 2.0, 3.0, 1.0]);
         let tint: &[f32] = bytemuck::cast_slice(&bytes[112..128]);
         assert_eq!(tint, &[0.25, 0.5, 0.75, 0.0]);
+    }
+
+    #[test]
+    fn an_unlit_draw_carries_the_no_lighting_flag() {
+        // The one caller is the face under the pointer: it has to be flat in its own colour
+        // whichever way the face is turned, or it stops reading as a highlight (D138).
+        let draw =
+            ObjectDraw::new(ModelMesh::default(), Mat4::IDENTITY, [0.18, 0.74, 0.99]).unlit();
+        let uniform = ModelUniform::for_object(&draw);
+        let bytes = bytemuck::bytes_of(&uniform);
+        let tint: &[f32] = bytemuck::cast_slice(&bytes[112..128]);
+        assert_eq!(tint, &[0.18, 0.74, 0.99, 1.0]);
     }
 
     #[test]

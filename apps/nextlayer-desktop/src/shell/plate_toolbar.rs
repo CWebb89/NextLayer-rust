@@ -63,16 +63,54 @@ impl Shell {
     /// `Slice plate` / `Export G-code` split pills at the right. This is that strip with the
     /// actions this application has: one plate, so the selector names it; add/clone/delete are
     /// the document's object actions, which is what those icons do in a one-plate session.
-    pub(super) fn plate_toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The strip across the viewport's top: Qt's `ViewportToolbar`, in Qt's own order (D142).
+    ///
+    /// Qt's row is the plate cluster (selector, add, clone, lock, delete, menu), a divider, then
+    /// the ten object actions — open, undo, redo, objects, delete, duplicate, centre, drop,
+    /// arrange, orient — then `Slice plate ▾` and `Export G-code ▾` at the right
+    /// (`ViewportToolbar.qml`, and `main.qml:206-229` for the action list). This strip had five
+    /// of those and drew duplicate before delete, so the two bars did not line up: the counts and
+    /// the order below are measured off the reference frame.
+    ///
+    /// Qt's `add_box` ("Add a shape or modifier volume") is not drawn: this application has no
+    /// primitive shapes and no modifier volumes, and a button that cannot do its job is worse
+    /// than a button that is not there.
+    pub(super) fn plate_toolbar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        use crate::viewport_view::PlateAction;
         let palette = Theme::current(cx).palette;
         let slice = self.slice.read(cx);
         let running = slice.is_running();
-        let can_slice = !self.document.read(cx).objects().is_empty() && !running;
         let can_save = slice.result().is_some();
-        let has_objects = !self.document.read(cx).objects().is_empty();
+        let (has_objects, plate, plates, locked, can_undo, can_redo, plate_name, has_selection) = {
+            let document = self.document.read(cx);
+            (
+                !document.objects().is_empty(),
+                document.plate_id(),
+                document.plates().len(),
+                document.plate_locked(document.plate_id()),
+                document.undo_depth() > 0,
+                document.redo_depth() > 0,
+                document.plate_name().to_owned(),
+                document.selection().is_some(),
+            )
+        };
+        let can_slice = has_objects && !running;
 
-        let icon_button = |id: &'static str, name: &'static str, enabled: bool| {
-            div()
+        // Qt hangs a `hint` on every button of this strip (`ToolButton`), and the strip is
+        // icon-only: a glyph with no hint is a glyph a person has to guess at (D95).
+        let bar_button = |id: &'static str,
+                          name: &'static str,
+                          enabled: bool,
+                          danger: bool,
+                          hint: &'static str| {
+            let colour = if !enabled {
+                palette.text_muted
+            } else if danger {
+                palette.error
+            } else {
+                palette.text_dim
+            };
+            let button = div()
                 .id(id)
                 .flex_none()
                 .w(px(Metrics::ROW_HEIGHT))
@@ -86,15 +124,27 @@ impl Shell {
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(palette.surface_high)))
                 })
-                .child(icons::icon(
-                    name,
-                    18.0,
-                    if enabled {
-                        palette.text_dim
-                    } else {
-                        palette.text_muted
-                    },
-                ))
+                .child(icons::icon(name, 18.0, colour));
+            crate::tooltip::attach(
+                button,
+                &crate::tooltip::Hint {
+                    id,
+                    text: hint,
+                    size: (Metrics::ROW_HEIGHT, Metrics::ROW_HEIGHT),
+                    place: crate::tooltip::Place::above(),
+                },
+                &palette,
+                &self.tooltip,
+                window,
+                cx,
+            )
+        };
+        let divider = || {
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(24.0))
+                .bg(rgb(palette.edge))
         };
 
         div()
@@ -106,16 +156,16 @@ impl Shell {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(4.0))
             .px(px(Metrics::SPACING))
             .rounded(px(Metrics::RADIUS_MEDIUM))
             .bg(rgb(palette.surface_container))
             .border_1()
             .border_color(rgb(palette.edge))
-            // Plate name, in the accent colour and bold, as the Qt selector draws it.
+            // The plate selector: the name in the accent colour and bold, the lock glyph in
+            // front of it while the plate is read-only, as Qt's `plateSelector` draws it.
             .child({
                 let report = self.plate_anchor_menu.clone();
-                let plate_name = self.document.read(cx).plate_name().to_owned();
                 div()
                     .id("plate-selector")
                     .flex_none()
@@ -134,7 +184,10 @@ impl Shell {
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.primary))
                     .cursor_pointer()
-                    .child(format!("{}  ▾", plate_name))
+                    .when(locked, |selector| {
+                        selector.child(icons::icon("lock", 14.0, palette.primary))
+                    })
+                    .child(format!("{plate_name}  ▾"))
                     .child(
                         gpui::canvas(
                             move |bounds, _window, _cx| report.set(Some(bounds)),
@@ -151,52 +204,307 @@ impl Shell {
             })
             .child(
                 div()
-                    .flex_none()
-                    .w(px(1.0))
-                    .h(px(24.0))
-                    .bg(rgb(palette.edge)),
-            )
-            .child(
-                div()
                     .id("plate-add")
-                    // Qt's plus in the plate cluster is "Add a build plate", not "open a
-                    // file": opening a model is File ▸ Open, and it stays there.
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.add_plate(cx);
                     }))
-                    .child(icon_button("plate-add", "add", true)),
+                    .child(bar_button(
+                        "plate-add",
+                        "add",
+                        true,
+                        false,
+                        "Add a build plate",
+                    )),
             )
-            // Qt's strip carries the object list's own toggle: `icon: "list"`,
-            // `hint: "Show the objects on this plate (Ctrl+L)"`, `enabled: hasModel`, and it
-            // comes first among the object actions (`main.qml:213`, and the reference frame
-            // `/tmp/qt-model.png` from the spec's `--smoke --shot`). D98.
+            .child(
+                div()
+                    .id("plate-clone")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let active = this.document.read(cx).plate_id();
+                        let copied = this.document.update(cx, |document, cx| {
+                            let copied = document.duplicate_plate(active);
+                            if copied.is_some() {
+                                cx.notify();
+                            }
+                            copied
+                        });
+                        if let Some(id) = copied {
+                            this.select_plate(id, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "plate-clone",
+                        "content_copy",
+                        true,
+                        false,
+                        "Clone this plate with everything on it",
+                    )),
+            )
+            .child(
+                div()
+                    .id("plate-lock")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        let changed = this.document.update(cx, |document, cx| {
+                            let changed = document.set_plate_locked(plate, !locked);
+                            if changed {
+                                cx.notify();
+                            }
+                            changed
+                        });
+                        if changed {
+                            this.notice = Some(if locked {
+                                "plate unlocked".to_string()
+                            } else {
+                                "plate locked: it is read-only now".to_string()
+                            });
+                        }
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "plate-lock",
+                        if locked { "lock" } else { "lock_open" },
+                        true,
+                        false,
+                        if locked {
+                            "Unlock this plate"
+                        } else {
+                            "Lock this plate so nothing can be changed on it"
+                        },
+                    )),
+            )
+            .child(
+                div()
+                    .id("plate-delete-plate")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.plate_action(plate, PlateAction::Delete, cx);
+                    }))
+                    .child(bar_button(
+                        "plate-delete-plate",
+                        "delete",
+                        plates > 1,
+                        false,
+                        "Delete this plate",
+                    )),
+            )
+            .child(
+                div()
+                    .id("plate-menu")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.split_menu = Some(SplitMenu::Plate);
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "plate-menu",
+                        "more_vert",
+                        true,
+                        false,
+                        "Plate settings: rename, duplicate, lock, clear",
+                    )),
+            )
+            .child(divider())
+            // The object actions, in Qt's order (`main.qml:206-229`).
+            .child(
+                div()
+                    .id("bar-open")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_file_dialog(window, cx);
+                    }))
+                    .child(bar_button(
+                        "bar-open",
+                        "folder_open",
+                        true,
+                        false,
+                        "Add a model to this plate (Ctrl+O)",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-undo")
+                    .when(can_undo, |button| {
+                        button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.document.update(cx, |document, cx| {
+                                if document.undo() {
+                                    cx.notify();
+                                }
+                            });
+                            cx.notify();
+                        }))
+                    })
+                    .child(bar_button(
+                        "bar-undo",
+                        "undo",
+                        can_undo,
+                        false,
+                        "Undo the last change (Ctrl+Z)",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-redo")
+                    .when(can_redo, |button| {
+                        button.on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.document.update(cx, |document, cx| {
+                                if document.redo() {
+                                    cx.notify();
+                                }
+                            });
+                            cx.notify();
+                        }))
+                    })
+                    .child(bar_button(
+                        "bar-redo",
+                        "redo",
+                        can_redo,
+                        false,
+                        "Redo the last undone change (Ctrl+Shift+Z)",
+                    )),
+            )
             .child(
                 div()
                     .id("plate-objects")
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.toggle_object_list(cx);
                     }))
-                    .child(icon_button("plate-objects", "list", has_objects)),
+                    .child(bar_button(
+                        "plate-objects",
+                        "list",
+                        has_objects,
+                        false,
+                        "Show the objects on this plate (Ctrl+L)",
+                    )),
             )
             .child(
                 div()
-                    .id("plate-duplicate")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.viewport.update(cx, |viewport, cx| {
-                            viewport.duplicate_selection(cx);
-                        });
-                    }))
-                    .child(icon_button("plate-duplicate", "content_copy", has_objects)),
-            )
-            .child(
-                div()
-                    .id("plate-delete")
+                    .id("bar-delete")
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.viewport.update(cx, |viewport, cx| {
                             viewport.delete_selection(cx);
                         });
                     }))
-                    .child(icon_button("plate-delete", "delete", has_objects)),
+                    .child(bar_button(
+                        "bar-delete",
+                        "delete",
+                        has_objects,
+                        true,
+                        "Delete the selected object",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-duplicate")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.viewport.update(cx, |viewport, cx| {
+                            viewport.duplicate_selection(cx);
+                        });
+                    }))
+                    .child(bar_button(
+                        "bar-duplicate",
+                        "content_copy",
+                        has_objects,
+                        false,
+                        "Duplicate the selected object",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-centre")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.document.update(cx, |document, cx| {
+                            if document.centre_selection() {
+                                cx.notify();
+                            }
+                        });
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "bar-centre",
+                        "filter_center_focus",
+                        has_objects,
+                        false,
+                        "Centre the object on the bed",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-drop")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let dropped = this.document.update(cx, |document, cx| {
+                            let Some(id) = document.selection() else {
+                                return false;
+                            };
+                            let dropped = document.place_on_bed(id);
+                            if dropped {
+                                cx.notify();
+                            }
+                            dropped
+                        });
+                        this.notice = Some(if dropped {
+                            "dropped onto the bed".to_string()
+                        } else {
+                            "nothing selected to drop".to_string()
+                        });
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "bar-drop",
+                        "vertical_align_bottom",
+                        has_selection,
+                        false,
+                        "Drop the object onto the bed",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-arrange")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let moved = this.document.update(cx, |document, cx| {
+                            let moved = document.arrange_all();
+                            if moved > 0 {
+                                cx.notify();
+                            }
+                            moved
+                        });
+                        this.notice = Some(if moved > 0 {
+                            format!("arranged {moved} objects")
+                        } else {
+                            "nothing to arrange".to_string()
+                        });
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "bar-arrange",
+                        "grid_view",
+                        has_objects,
+                        false,
+                        "Arrange the plate with the engine's own packer",
+                    )),
+            )
+            .child(
+                div()
+                    .id("bar-orient")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        let oriented = this.document.update(cx, |document, cx| {
+                            let oriented = document.auto_orient_selected();
+                            if oriented {
+                                cx.notify();
+                            }
+                            oriented
+                        });
+                        this.notice = Some(if oriented {
+                            "auto-oriented the selection".to_string()
+                        } else {
+                            "nothing to orient: select an object first".to_string()
+                        });
+                        cx.notify();
+                    }))
+                    .child(bar_button(
+                        "bar-orient",
+                        "autorenew",
+                        has_objects,
+                        false,
+                        "Auto-orient the selection: lowest, least-supported pose",
+                    )),
             )
             .child(div().flex_1())
             // `Slice plate ▾`: the action on the left, the chevron on the right, one pill.

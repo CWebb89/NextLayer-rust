@@ -23,6 +23,28 @@ const CARD_ROW: f32 = CAMERA_BUTTON * 8.0 + 1.0;
 /// What the card adds around its row: `px(6)` either side, plus its one-pixel border.
 const CARD_TRIM: f32 = 6.0 + 1.0;
 
+/// A colour as the `0xRRGGBB` the interface paints with.
+///
+/// The legend's swatches come out of the renderer on the GPU's own 0..=1 scale, so one place
+/// converts them: the role rows and the band rows must not round a colour differently.
+fn swatch(colour: [f32; 3]) -> u32 {
+    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
+    channel(colour[0]) << 16 | channel(colour[1]) << 8 | channel(colour[2])
+}
+
+/// The height the camera card occupies: its one row plus the trim above and below it.
+const CARD_HEIGHT: f32 = CAMERA_BUTTON + 2.0 * CARD_TRIM;
+
+/// How much of the viewport's bottom edge the moves slider owns while the preview is up.
+///
+/// Qt gives the two sliders bands of their own and pushes everything else out of them: the right
+/// column's bottom margin is `md + bottomInset + cameraBarHeight + md` and the camera card rides
+/// `bottomInset` above the moves slider (`main.qml:1682-1827`). Here the same two numbers keep
+/// the G-code card off the slider and the camera cluster out of the band the track runs along —
+/// before this, the track's right end and its `Move 1-217 / 217` label were drawn through the
+/// camera cluster's icons.
+const MOVES_BAND: f32 = Shell::MOVES_SLIDER_HEIGHT;
+
 impl Shell {
     /// A duration as a legend prints it: `3h25m`, `44m12s`, `7s` — no spaces, because the
     /// time column is narrow (`PreviewLegend.qml`'s own `clock`).
@@ -81,6 +103,11 @@ impl Shell {
         let preview = self.preview.read(cx);
         let slice = self.slice.read(cx);
         let collapsed = self.legend_collapsed;
+        let picker_open = self.legend_view_open;
+        // What the beads are coloured by (D141): the header's picker, and the shape of the rows
+        // under it — one row per line type, or one per colour band.
+        let view = preview.legend_view();
+        let range = view.is_range();
         let stats = preview.role_stats();
         let density = slice.filament_density();
         // The share is of the filament each line type lays down: the legend's own volumes,
@@ -126,9 +153,10 @@ impl Shell {
             .border_color(rgb(palette.edge))
             .text_size(px(TypeScale::CAPTION));
 
-        // Header: `</>`, the view type, and the chevron that folds the card away. The combo
-        // has one entry — the toolpath has no speed/flow bands yet — so it is a label, not a
-        // control that opens a list of one (D75).
+        // Header: `</>` and the view picker, then the chevron that folds the card away. Qt
+        // splits the same two hit areas (`PreviewLegend.qml:80-142`): the `ComboBox` opens the
+        // list of view types, the chevron folds the card. One press for both would lose the card
+        // every time a view is chosen.
         card = card.child(
             div()
                 .id("legend-header")
@@ -137,29 +165,147 @@ impl Shell {
                 .flex_row()
                 .items_center()
                 .gap(px(8.0))
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    this.legend_collapsed = !this.legend_collapsed;
-                    cx.notify();
-                }))
                 .child(caption("</>".to_string(), palette.text_muted, false))
-                .child(div().flex_1().child(caption(
-                    "Feature type".to_string(),
-                    palette.text,
-                    false,
-                )))
-                .child(caption(
-                    if collapsed {
-                        "▸".to_string()
-                    } else {
-                        "▾".to_string()
-                    },
-                    palette.text_dim,
-                    false,
-                )),
+                .child(
+                    div()
+                        .id("legend-view")
+                        .flex_1()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.legend_view_open = !this.legend_view_open;
+                            cx.notify();
+                        }))
+                        .child(caption(view.label().to_string(), palette.text, false))
+                        .child(caption(
+                            if picker_open { "▴" } else { "▾" }.to_string(),
+                            palette.text_muted,
+                            false,
+                        )),
+                )
+                .child(
+                    div()
+                        .id("legend-collapse")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.legend_collapsed = !this.legend_collapsed;
+                            cx.notify();
+                        }))
+                        .child(caption(
+                            if collapsed { "▸" } else { "▾" }.to_string(),
+                            palette.text_dim,
+                            false,
+                        )),
+                ),
         );
 
-        if !collapsed {
+        if !collapsed && picker_open {
+            // Qt's `ComboBox` list. Only the entries this engine can answer are offered; the
+            // eleven that need printing values the plan does not carry are HR-5, not rows here.
+            let mut chooser = div().flex().flex_col().gap(px(2.0));
+            for entry in LegendValue::ALL {
+                let current = entry == view;
+                chooser = chooser.child(
+                    div()
+                        .id(format!("legend-view-{}", entry.id()))
+                        .h(px(Metrics::ROW_HEIGHT))
+                        .px(px(4.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.preview.update(cx, |preview, cx| {
+                                preview.set_legend_view(entry);
+                                cx.notify();
+                            });
+                            this.legend_view_open = false;
+                            cx.notify();
+                        }))
+                        .child(caption(
+                            if current { "✓" } else { " " }.to_string(),
+                            if current {
+                                palette.primary
+                            } else {
+                                palette.text_muted
+                            },
+                            false,
+                        ))
+                        .child(caption(
+                            entry.label().to_string(),
+                            if current {
+                                palette.primary
+                            } else {
+                                palette.text
+                            },
+                            false,
+                        )),
+                );
+            }
+            card = card.child(chooser);
+        }
+
+        if !collapsed && range {
+            // Qt's range legend (`PreviewLegend.qml`, the `rangeMode` column): one row per colour
+            // band with the value it stands for, and no time, share, usage or eye — a band is not
+            // a line type and cannot be switched off.
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pb(px(2.0))
+                    .border_b_1()
+                    .border_color(rgb(palette.edge))
+                    .child(div().flex_1().child(caption(
+                        "Color".to_string(),
+                        palette.text_muted,
+                        true,
+                    ))),
+            );
+            let mut bands = div()
+                .id("legend-bands")
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .max_h(px(Self::LEGEND_LIST_HEIGHT))
+                .overflow_y_scroll();
+            for (label, colour) in preview.legend_rows() {
+                bands = bands.child(
+                    div()
+                        .h(px(Metrics::ROW_HEIGHT))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded(px(2.0))
+                                .bg(rgb(swatch(colour))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .text_color(rgb(palette.text))
+                                .child(label),
+                        ),
+                );
+            }
+            card = card.child(bands);
+        } else if !collapsed {
             // Column headings, as Qt prints them: line type, share, usage.
             card = card.child(
                 div()
@@ -311,7 +457,11 @@ impl Shell {
                     );
             }
             card = card.child(list);
+        }
 
+        // The totals belong to neither mode: Qt draws them under the row list, whichever list
+        // it is (the totals column after both repeaters in the reference's legend).
+        if !collapsed {
             // The totals, in Qt's rows. Cost is a dash because this application has no price
             // for a material; prepare time is the slice's own elapsed time, not a constant.
             card = card.child(
@@ -488,10 +638,14 @@ impl Shell {
     pub(super) fn preview_right_column(&self, cx: &Context<Self>) -> impl IntoElement {
         div()
             .absolute()
-            .right(px(Self::SLIDER_WIDTH + 12.0))
+            // Qt: `Metrics.md + viewport.rightInset`, and the inset is the layer slider's own
+            // width plus a margin — the column stops left of the slider it is beside.
+            .right(px(Self::SLIDER_WIDTH + Metrics::SPACING + 12.0))
             .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
-            // Clear of the camera cluster at the bottom-right, which owns that corner.
-            .bottom(px(130.0))
+            // Qt: `md + bottomInset + cameraBarHeight + md`. The moves slider's band, then the
+            // camera cluster above it, then a margin: the column and the G-code card end above
+            // both instead of being drawn through them.
+            .bottom(px(MOVES_BAND + CARD_HEIGHT + Metrics::SPACING * 3.0))
             .w(relative(0.46))
             .max_w(px(430.0))
             .flex()
@@ -715,10 +869,18 @@ impl Shell {
             .into_any_element(),
         );
 
+        // Qt binds the viewport's `bottomInset` to the moves slider's height and the card rides
+        // above it (`main.qml:1823-1827`); without that the track and its label ran through
+        // these icons.
+        let bottom = if self.preview.read(cx).show() {
+            MOVES_BAND + Metrics::SPACING * 2.0
+        } else {
+            Metrics::SPACING
+        };
         div()
             .absolute()
             .right(px(Metrics::SPACING))
-            .bottom(px(Metrics::SPACING))
+            .bottom(px(bottom))
             .flex()
             .flex_row()
             .items_center()

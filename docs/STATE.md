@@ -207,9 +207,19 @@ Details, per feature, with the test or command that proves it: `docs/FEATURES.md
    the near plane projected to 407 086 px wide: its div covered the window and took every press,
    with no tool armed. `chrome_is_sane` now drops an item that is off the canvas or larger than it,
    and five cases pin the rule including that number. Found by clicking a facet, not by a command.
-8. **The facet under the pointer is not tinted while `face` is armed** — Qt's `hoverNode`
-   (`Viewport.qml:670-687`). It is the same primitive `measure` and `cut` need for their previews,
-   so it is the next piece of the rail rather than a nicety.
+8. ~~**The facet under the pointer is not tinted while `face` is armed**~~ **Closed
+   2026-12-09** (D140). Qt's `hoverNode` tints the whole *flat* face — its normal within
+   `dot >= 0.9995` of the seed's and its plane within 0.05 mm — lifted `1.004` about the model's
+   centre and drawn with `NoLighting`. `orient::face_facets`/`face_patch` are that rule over this
+   triangle soup, the renderer grew an `unlit` draw for it (the uniform's spare `tint.w`, so no
+   second pipeline), and the viewport tracks the pointer only while the tool is armed.
+   Photographed on the Benchy: the cabin's roof, two triangles, one flat cyan face.
+9. ~~**The moves slider was drawn through the camera cluster, and a fast layer drag stopped.**~~
+   **Closed 2026-12-09** (D140). Qt gives each slider a band and insets everything else by it
+   (`main.qml:1682-1827`); `MOVES_BAND` is that band here, the camera cluster sits above it and the
+   right column ends above both. A drag now hands the pointer to a shield over the 3D view while a
+   handle is held, so it keeps scrubbing after it has outrun the 19 px track — the test fails with
+   the shield removed.
 
 ## Measured against the Qt reference frame, 2026-12-06
 
@@ -220,10 +230,10 @@ This is the current application-parity list, most visible first. It is *not* an 
 | --- | --- | --- |
 | 1 | ~~Settings row labels are the engine's keys, not the reference's titles.~~ **Fixed 2026-12-07** (HFW `c651608`, HR-1): the surface carries `label` and `full_label` per setting, read from the reference's own definition table, and the Layer height section now draws `First layer height`, `Layer height`, `Max`, `Min` — the reference's rows. Confirmed in `/tmp/labels.png`. | done |
 | 2 | No **Home / Preview / Device** in the header; Qt has four mode buttons, we have two. | stage 13 (`PARITY-PLAN.md`) |
-| 3 | The preset rows carry one button (a gear); Qt carries a **second icon** per row. | sidebar row anatomy |
+| 3 | The preset rows carry one button (a gear); Qt carries a **second icon** on the printer row (`grid_view`, “All machines”), which opens a machine catalogue this application has not got. | the catalogue surface |
 | 4 | The category strip **wraps to two lines** (`Surface … Adhesion` then `Multi-tool Output Advanced`); Qt fits one row and ends with a chevron. | `shell/sidebar.rs` |
 | 5 | The tool rail draws **3 tools in 2 groups with no dividers**; Qt draws 11 in 5 groups. | stage 9e |
-| 6 | The plate toolbar carries 7 controls; Qt carries ~16 (lock, `⋮`, framing, arrange, orient…). | `shell/plate_toolbar.rs` |
+| 6 | ~~The plate toolbar carries 7 controls; Qt carries ~16.~~ **Fixed 2026-12-09** (D142): Qt's row was opened and measured — the bar now draws 15 of Qt's 16, in Qt's order with Qt's hints; the missing one is `add_box` (no primitive shapes or modifier volumes yet). | done |
 | 7 | The bed is a bare grid with no **VORON artwork** and no `Plate 1` label printed on it. | D58 — the Qt artwork is AGPL; the owner supplies a PNG |
 | 8 | The badge reads `v0.1.0`; Qt reads `0.1.2`. | `Cargo.toml` |
 
@@ -578,11 +588,16 @@ is a defect on a shape this machine has measured, which is why they sit behind t
 ## Application-side gaps, in the order `docs/PARITY-PLAN.md` closes them
 
 The tool rail draws **4 of Qt's 13** — the whole first group, `move · rotate · scale · face`
-(D138) — and `face` is missing one piece of Qt's: the hovered facet is not tinted before the click
-(`hoverNode`), because the renderer has no path for one tinted triangle yet. **Home / Welcome /
-Device / the setup flow** and the **per-scope preset editors** are not started; **Save-as for
-presets** is the next library step; **G-code thumbnails** and **Moonraker upload** are stage 12;
-**calibration** is stage 14.
+(D138, and `face` complete since D140). **Home / Welcome / Device / the setup flow** and the
+**per-scope preset editors** are not started; **Save-as for presets** is the next library step;
+**G-code thumbnails** and **Moonraker upload** are stage 12; **calibration** is stage 14.
+
+The preview legend gained its picker (D141): **Feature type**, **Height** and **Line width**, on
+libvgcode's own eleven-colour ramp, with a row per value the print actually has. That is 3 of Qt's
+**13** view types. The rest, and the **Options** group of **nine** toggles
+(`GcodeView.cpp`, `VIEW_TYPE_ENTRIES` and `OPTION_TYPE_ENTRIES`), need engine data and are asked
+for as **HR-4** (travel/wipe/retract/seam geometry) and **HR-5** (speed, flow, fan, temperature per
+move, plus per-layer time — Qt's `Time` column is in the same request).
 
 Two defects of the same family as D137/D139 were found by clicking rather than by command and are
 worth remembering when the rail grows again: a control can answer `cmd` and not a pointer.

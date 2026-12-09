@@ -40,7 +40,8 @@ struct Model {
     model: mat4x4<f32>,
     // Inverse-transpose of `model`'s linear part: three columns, each padded to 16 bytes.
     normal: mat3x3<f32>,
-    // Multiplies the vertex colour. `w` is padding.
+    // Multiplies the vertex colour. `w` is the no-lighting flag: 1.0 leaves the object flat
+    // in its own colour, which is what the hovered face wants (Qt's `NoLighting`, D138).
     tint: vec4<f32>,
 };
 
@@ -110,6 +111,12 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     var albedo = input.color;
     if (input.uv.x >= 0.0) {
         albedo = textureSample(plate_artwork, plate_sampler, input.uv).rgb;
+    }
+
+    // A flat highlight: the face under the pointer is its own colour, not a lit surface, so
+    // it reads the same from every angle instead of going dark where the part does.
+    if (object.tint.w > 0.5) {
+        return vec4<f32>(min(albedo, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
     }
 
     // Each light already carries its own ambient, diffuse and highlight; the sum is multiplied by

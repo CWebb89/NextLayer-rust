@@ -16,6 +16,8 @@
 //! support volume — it needs no support generation, only the mesh's own faces — and the
 //! standing face is excluded, since resting on a face is not an overhang.
 
+use std::collections::HashMap;
+
 use glam::{Mat3, Quat, Vec3};
 
 use crate::mesh::ModelMesh;
@@ -240,6 +242,133 @@ pub fn lay_facet_flat(mesh: &ModelMesh, current: Placement, facet: usize) -> Opt
         translation_mm: Vec3::new(placed.x - centre.x, placed.y - centre.y, -min.z),
         rotation_deg: euler_degrees(turned),
         scale: current.scale,
+    })
+}
+
+/// How close two facets' normals must point to be one flat face: about 1.8°, which is the
+/// reference's own threshold for the face it highlights under the pointer
+/// (`PlateScene::setHoverFacet`, `unit.dot(normal) < 0.9995`).
+const SAME_FACE_NORMAL_DOT: f32 = 0.9995;
+
+/// How far off a face's own plane a facet may sit and still belong to it, in millimetres. The
+/// reference's number: two triangles of one triangulated slab are never exactly coplanar after a
+/// float round-trip through an STL.
+const SAME_FACE_PLANE_MM: f32 = 0.05;
+
+/// How far the hovered face is lifted off the surface, as a factor about the model's own centre.
+///
+/// The reference's `1.004`, and a *scale* rather than a nudge along the normal for its reason: a
+/// stored triangle's winding may point either way, and a normal-shaped lift sinks inside the
+/// model exactly when it does.
+pub const FACE_PATCH_LIFT: f32 = 1.004;
+
+/// Every facet of the flat face `facet` belongs to (D138).
+///
+/// A flat face is several triangles, so the lay-on-face tool has to highlight the whole of it: one
+/// triangle of a square reads as a broken highlight, not as a face. The flood fill goes out through
+/// **shared corner positions** and keeps only facets whose own normal agrees with the seed's and
+/// whose plane it lies in, so it stops at the first crease, fillet or coplanar-but-detached facet.
+///
+/// This mesh is a triangle soup — three vertices per facet, no index list — so "shared vertex" has
+/// to mean "the same point", and the key is a micrometre: far below what an STL resolves on a
+/// 200 mm part, far above f32's own error at that size.
+///
+/// Empty for a facet that is not there or has no normal, which is the same refusal
+/// [`facet_normal`] makes: a sliver has no face to stand on.
+pub fn face_facets(mesh: &ModelMesh, facet: usize) -> Vec<usize> {
+    let facets = mesh.triangle_count();
+    if facet >= facets {
+        return Vec::new();
+    }
+    let Some(normal) = facet_normal(mesh, facet) else {
+        return Vec::new();
+    };
+    let plane = normal.dot(Vec3::from(mesh.positions[facet * 3]));
+
+    let mut corners: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+    for index in 0..facets {
+        for corner in 0..3 {
+            corners
+                .entry(corner_key(mesh.positions[index * 3 + corner]))
+                .or_default()
+                .push(index);
+        }
+    }
+
+    let mut visited = vec![false; facets];
+    let mut chosen = Vec::new();
+    let mut pending = vec![facet];
+    visited[facet] = true;
+    while let Some(current) = pending.pop() {
+        chosen.push(current);
+        for corner in 0..3 {
+            let key = corner_key(mesh.positions[current * 3 + corner]);
+            for neighbour in corners.get(&key).into_iter().flatten() {
+                if visited[*neighbour] || !in_the_same_face(mesh, *neighbour, normal, plane) {
+                    continue;
+                }
+                visited[*neighbour] = true;
+                pending.push(*neighbour);
+            }
+        }
+    }
+    chosen.sort_unstable();
+    chosen
+}
+
+/// Whether `facet` faces the same way as `normal` and lies in the plane through `plane`.
+fn in_the_same_face(mesh: &ModelMesh, facet: usize, normal: Vec3, plane: f32) -> bool {
+    let Some(unit) = facet_normal(mesh, facet) else {
+        return false;
+    };
+    unit.dot(normal) >= SAME_FACE_NORMAL_DOT
+        && (unit.dot(Vec3::from(mesh.positions[facet * 3])) - plane).abs() <= SAME_FACE_PLANE_MM
+}
+
+/// A corner's position as a key, at a micrometre.
+fn corner_key(position: [f32; 3]) -> [i64; 3] {
+    [
+        (position[0] * 1000.0).round() as i64,
+        (position[1] * 1000.0).round() as i64,
+        (position[2] * 1000.0).round() as i64,
+    ]
+}
+
+/// The face under the pointer, as a mesh to draw: every triangle of [`face_facets`], lifted
+/// [`FACE_PATCH_LIFT`] off the surface so it is not a z-fight with the part it lies on (D138).
+///
+/// In the object's own frame, like the mesh it came from, so the caller draws it with the object's
+/// own placement matrix. `None` when the facet has no face to show.
+pub fn face_patch(mesh: &ModelMesh, facet: usize) -> Option<ModelMesh> {
+    let normal = facet_normal(mesh, facet)?;
+    let facets = face_facets(mesh, facet);
+    if facets.is_empty() {
+        return None;
+    }
+    let centre = (Vec3::from(mesh.min_mm) + Vec3::from(mesh.max_mm)) * 0.5;
+    let mut positions = Vec::with_capacity(facets.len() * 3);
+    let mut normals = Vec::with_capacity(facets.len() * 3);
+    for index in facets {
+        // Each facet keeps its own normal: they agree with the seed's to within
+        // `SAME_FACE_DOT`, and a flat colour does not care about the last thousandth.
+        let facet_normal = facet_normal(mesh, index).unwrap_or(normal);
+        for corner in &mesh.positions[index * 3..index * 3 + 3] {
+            let lifted = centre + (Vec3::from(*corner) - centre) * FACE_PATCH_LIFT;
+            positions.push(lifted.to_array());
+            normals.push(facet_normal.to_array());
+        }
+    }
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for position in &positions {
+        min = min.min(Vec3::from(*position));
+        max = max.max(Vec3::from(*position));
+    }
+    Some(ModelMesh {
+        positions,
+        normals,
+        min_mm: min.to_array(),
+        max_mm: max.to_array(),
     })
 }
 
@@ -606,6 +735,57 @@ mod tests {
         assert_eq!(facet_normal(&mesh, facet), None);
         assert_eq!(lay_facet_flat(&mesh, Placement::IDENTITY, facet), None);
         assert_eq!(lay_facet_flat(&mesh, Placement::IDENTITY, 9_999), None);
+    }
+
+    #[test]
+    fn a_flat_face_is_every_triangle_in_its_own_plane() {
+        let mesh = box_mesh(Vec3::new(40.0, 20.0, 10.0));
+        // Facets 0 and 1 are the two triangles of the box's -Z side. The fill stops at the four
+        // creases round them instead of taking the neighbouring sides.
+        assert_eq!(face_facets(&mesh, 0), vec![0, 1]);
+        assert_eq!(face_facets(&mesh, 1), vec![0, 1]);
+        assert_eq!(face_facets(&mesh, 10), vec![10, 11]);
+
+        // The wedge's slanted top is two coplanar triangles and its base two more; neither
+        // takes the other's, because the two faces meet along a crease.
+        let wedge = wedge();
+        assert_eq!(face_facets(&wedge, 2), vec![2, 3]);
+        assert_eq!(face_facets(&wedge, 0), vec![0, 1]);
+    }
+
+    #[test]
+    fn a_patch_is_the_whole_face_lifted_off_it() {
+        let mesh = box_mesh(Vec3::new(40.0, 20.0, 10.0));
+        let patch = face_patch(&mesh, 0).expect("a face to draw");
+        assert_eq!(patch.positions.len(), 6, "the face's two triangles");
+        assert_eq!(patch.normals.len(), 6);
+        let centre = (Vec3::from(mesh.min_mm) + Vec3::from(mesh.max_mm)) * 0.5;
+        for (drawn, source) in patch.positions.iter().zip(&mesh.positions) {
+            let expected = centre + (Vec3::from(*source) - centre) * FACE_PATCH_LIFT;
+            assert!(
+                (Vec3::from(*drawn) - expected).length() < 1e-4,
+                "{drawn:?} is not {expected:?}"
+            );
+        }
+        // The lift is outward, so the patch stands just clear of the part it lies on.
+        assert!(
+            patch.min_mm[2] < mesh.min_mm[2],
+            "the patch did not leave the surface: {} against {}",
+            patch.min_mm[2],
+            mesh.min_mm[2]
+        );
+        assert!((patch.min_mm[2] - mesh.min_mm[2] * FACE_PATCH_LIFT).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_facet_that_is_not_there_has_no_face_to_show() {
+        let mut mesh = wedge();
+        mesh.positions.extend_from_slice(&[[5.0, 5.0, 5.0]; 3]);
+        let sliver = mesh.positions.len() / 3 - 1;
+        assert_eq!(face_facets(&mesh, sliver), Vec::<usize>::new());
+        assert_eq!(face_patch(&mesh, sliver), None);
+        assert_eq!(face_facets(&mesh, 9_999), Vec::<usize>::new());
+        assert_eq!(face_patch(&mesh, 9_999), None);
     }
 }
 

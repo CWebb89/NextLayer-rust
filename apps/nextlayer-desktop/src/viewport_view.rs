@@ -59,6 +59,12 @@ const SELECTED_COLOR: [f32; 3] = [0.98, 0.82, 0.73];
 /// Colour of an object that hangs off the plate: it will not slice, and saying so in
 /// the viewport is faster than a failed slice twenty seconds later.
 const OFF_BED_COLOR: [f32; 3] = [0.85, 0.32, 0.28];
+/// Colour of the face under the pointer while the lay-on-face tool is armed (D138).
+///
+/// The reference's own value — `QVector4D(0.18f, 0.74f, 0.99f, 1.0f)` in
+/// `PlateScene::setHoverFacet` — drawn with no lighting, so the highlight is one flat tone
+/// from every angle rather than a shaded patch that disappears on a dark side.
+const HOVER_COLOR: [f32; 3] = [0.18, 0.74, 0.99];
 
 /// The stage colours for this frame, derived the way the Qt application derives them.
 ///
@@ -531,6 +537,16 @@ pub struct ViewportView {
     /// Whether the lay-on-face tool is armed: the next press on the model chooses a facet and
     /// puts it on the bed (D138).
     face_tool: bool,
+    /// The face under the pointer while `face_tool` is armed: the object and the facet a press
+    /// would lay down (D138). A fact about the pointer, not about the plate.
+    hover_facet: Option<(ObjectId, usize)>,
+    /// The mesh drawn for [`Self::hover_facet`], with the facet it was built from, so a pointer
+    /// resting on one face does not rebuild it sixty times a second.
+    hover_patch: Option<(
+        ObjectId,
+        usize,
+        std::sync::Arc<nextlayer_core::mesh::ModelMesh>,
+    )>,
     /// Whether the last left press already decided the selection.
     ///
     /// Selection is a press gesture, as it is in Qt: the release only picks up what the press
@@ -631,6 +647,8 @@ impl ViewportView {
             camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
             move_tool: false,
             face_tool: false,
+            hover_facet: None,
+            hover_patch: None,
             press_consumed: false,
             preset: Some(ViewPreset::Isometric),
             drag: None,
@@ -889,6 +907,9 @@ impl ViewportView {
                     last_layer: preview.last_layer(),
                     roles: preview.visible_roles(),
                     cut_layer_moves: preview.cut_move_range(),
+                    // The legend's header decides the colouring (D141): one colour per line type,
+                    // or a bead's own height or width on libvgcode's ramp.
+                    bands: preview.bands(),
                 },
             );
             let active = self
@@ -1028,6 +1049,22 @@ impl ViewportView {
                 std::sync::Arc::clone(&object.mesh),
                 placement.matrix(),
                 color,
+            );
+        }
+
+        // The face under the pointer while the lay-on-face tool is armed (D138): the whole flat
+        // face, lifted clear of the surface and drawn as one flat tint, so the face a press would
+        // lay down is visible before the press. Drawn last, after the parts and their chrome, and
+        // carried by the object's own placement so it follows a part that was just turned.
+        if self.face_tool
+            && let Some((id, _, patch)) = &self.hover_patch
+            && let Some(object) = document.object(*id)
+        {
+            let placement = self.preview_placement(object.id, &object.placement);
+            scene.push_unlit_object(
+                std::sync::Arc::clone(patch),
+                placement.matrix(),
+                HOVER_COLOR,
             );
         }
 
@@ -2099,6 +2136,59 @@ impl ViewportView {
             return;
         }
         self.face_tool = on;
+        if !on {
+            // The highlight belongs to the tool, so putting the tool away takes the face with
+            // it — the reference draws its `hoverNode` only while `layOnFaceActive`.
+            self.hover_facet = None;
+            self.hover_patch = None;
+            self.scene_dirty = true;
+        }
+        cx.notify();
+    }
+
+    /// The face under the pointer while the lay-on-face tool is armed, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn hovered_face(&self) -> Option<(ObjectId, usize, usize)> {
+        self.hover_patch
+            .as_ref()
+            .map(|(id, facet, patch)| (*id, *facet, patch.triangle_count()))
+    }
+
+    /// Puts the highlight on the face under the pointer, or takes it away (D138).
+    ///
+    /// The reference tints the face before the press, not only after it (`Viewport.qml:1748`
+    /// sets it on every move, `1497` clears it when the pointer leaves), and it tints the *whole*
+    /// flat face rather than the triangle under the pointer. `None` is the pointer off the
+    /// canvas: a highlight left behind on the plate would be a lie about where it would land.
+    ///
+    /// The cast is the same one a press makes. It is a linear scan over the visible objects —
+    /// about a millisecond on the Benchy — and a move that stays on one face rebuilds nothing.
+    fn track_hover_face(&mut self, position: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        if !self.face_tool {
+            return;
+        }
+        let found = position
+            .and_then(|position| self.ray_at(position))
+            .and_then(|ray| self.object_facet_at(ray, cx));
+        self.set_hover_facet(found, cx);
+    }
+
+    /// Moves the highlight to `found`, rebuilding the patch only when the face changed.
+    fn set_hover_facet(&mut self, found: Option<(ObjectId, usize)>, cx: &mut Context<Self>) {
+        if self.hover_facet == found {
+            return;
+        }
+        let patch = found.and_then(|(id, facet)| {
+            let document = self.document.read(cx);
+            let patch = nextlayer_core::orient::face_patch(&document.object(id)?.mesh, facet)?;
+            Some(std::sync::Arc::new(patch))
+        });
+        self.hover_facet = found;
+        self.hover_patch = match (found, patch) {
+            (Some((id, facet)), Some(patch)) => Some((id, facet, patch)),
+            _ => None,
+        };
+        self.scene_dirty = true;
         cx.notify();
     }
 
@@ -2363,21 +2453,30 @@ impl Render for ViewportView {
                         });
 
                         let view = weak.clone();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, _phase, _w, cx| {
-                            let _ = view.update(cx, |view, cx| match event.pressed_button {
-                                Some(MouseButton::Left) if view.object_drag.is_some() => {
-                                    let modifiers = event.modifiers;
-                                    view.continue_left_drag(event, modifiers, cx);
+                        let hover_hitbox = hitbox.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, _phase, window, cx| {
+                            // The face under the pointer, while the lay-on-face tool is armed
+                            // (D138). A move outside the canvas, or out of the window, takes it
+                            // away: the highlight says where a press would land, and off the
+                            // canvas it would land nowhere.
+                            let inside = hover_hitbox.is_hovered(window);
+                            let _ = view.update(cx, |view, cx| {
+                                view.track_hover_face(inside.then_some(event.position), cx);
+                                match event.pressed_button {
+                                    Some(MouseButton::Left) if view.object_drag.is_some() => {
+                                        let modifiers = event.modifiers;
+                                        view.continue_left_drag(event, modifiers, cx);
+                                    }
+                                    Some(MouseButton::Left)
+                                    | Some(MouseButton::Middle)
+                                    | Some(MouseButton::Right)
+                                        if view.drag.is_some() =>
+                                    {
+                                        view.continue_camera_drag(event, viewport_height, aspect);
+                                        cx.notify();
+                                    }
+                                    _ => {}
                                 }
-                                Some(MouseButton::Left)
-                                | Some(MouseButton::Middle)
-                                | Some(MouseButton::Right)
-                                    if view.drag.is_some() =>
-                                {
-                                    view.continue_camera_drag(event, viewport_height, aspect);
-                                    cx.notify();
-                                }
-                                _ => {}
                             });
                         });
 
@@ -3883,6 +3982,74 @@ mod tests {
         window.draw();
         let again = window.read(|view, cx| view.scene_for_test(800.0, 600.0, cx));
         assert_eq!(again.decals.len(), plain.decals.len());
+    }
+
+    #[test]
+    fn the_face_under_the_pointer_is_tinted_before_the_press() {
+        // Qt's `hoverNode` (`Viewport.qml:672-688`) draws the whole flat face under the pointer,
+        // with no lighting, only while the lay-on-face tool is armed; the press then lays *that*
+        // face down. Without the tint a person picks a face blind (D138).
+        let (_dir, path) = write_corner_cube();
+        let (_app, mut window, _document, _preview) = open_viewport();
+        load(&mut window, &path).expect("the cube should load");
+        window.draw();
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        // The fixture is a 20 mm cube standing at the origin, so (10, 10, 20) is the middle of
+        // its top face; where that lands on screen is the camera's business.
+        let target = window.read(|view, cx| {
+            let document = view.document.read(cx);
+            let object = document.visible_objects().next().expect("the cube");
+            object
+                .transform()
+                .transform_point3(glam::Vec3::new(10.0, 10.0, 20.0))
+        });
+        let pixel = window
+            .read(|view, _| view.camera().world_to_screen(target, width, height))
+            .expect("the top face should be on screen");
+        let over_the_face = point(px(pixel.x), px(pixel.y));
+
+        // Nothing is tinted while no tool is armed: a highlight under the pointer would promise
+        // a gesture the pointer cannot make.
+        window.simulate_mouse_move(over_the_face);
+        window.draw();
+        assert_eq!(window.read(|view, _| view.hovered_face()), None);
+
+        window.update(|view, _window, cx| view.set_face_tool(true, cx));
+        window.simulate_mouse_move(over_the_face);
+        window.draw();
+        let (_, _, triangles) = window
+            .read(|view, _| view.hovered_face())
+            .expect("a face under the pointer");
+        assert_eq!(
+            triangles, 2,
+            "the cube's top face is two triangles, and one of them is a broken highlight"
+        );
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        let highlight: Vec<_> = scene.objects.iter().filter(|draw| draw.unlit).collect();
+        assert_eq!(highlight.len(), 1, "the highlight is drawn once");
+        assert_eq!(highlight[0].tint, HOVER_COLOR);
+        assert_eq!(highlight[0].mesh.triangle_count(), 2);
+
+        // Off the model the highlight goes: bare plate is not a face to lay down. Chrome is not
+        // pickable here either, which is why a corner of the canvas answers with nothing.
+        window.simulate_mouse_move(point(px(2.0), px(2.0)));
+        window.draw();
+        assert_eq!(window.read(|view, _| view.hovered_face()), None);
+
+        // And putting the tool away takes the highlight with it.
+        window.simulate_mouse_move(over_the_face);
+        window.draw();
+        assert!(window.read(|view, _| view.hovered_face()).is_some());
+        window.update(|view, _window, cx| view.set_face_tool(false, cx));
+        window.draw();
+        assert_eq!(window.read(|view, _| view.hovered_face()), None);
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            scene.objects.iter().all(|draw| !draw.unlit),
+            "the highlight outlived the tool"
+        );
     }
 
     #[test]
