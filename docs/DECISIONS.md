@@ -7023,3 +7023,37 @@ has gone is reported as already running rather than as opened.
 **What would make Layer a row like Mainsail:** something serving it — a web build on the printer, or
 any host — and then it is a **Page** row with that path. The address field already shows any address
 whole (D171), so no code is needed for it; only an address that exists.
+## D174 — The preview carries the file's own printing values, and a test ties them to the file
+
+HR-5 closed with HFW `4e6534e`: every planned move carries the speed, flow, fan duty and nozzle
+temperature it is printed at, and every layer the seconds it takes. The preview did not use them —
+`ToolpathMove` had no such field, and `LegendValue::ALL` is three of Qt's thirteen entries — so this
+is the first step of putting ten more view types in the legend header.
+
+**Carried, not recomputed.** `toolpath_from_moves` reads HFW's `Gcode::moves`, and each `PlannedMove`
+already holds those four numbers: they are what the writer *writes*, so a legend colour and an `F` word
+in the file cannot disagree. `ToolpathMove` gains `speed_mm_s`, `flow_mm3_s`, `fan_percent`,
+`temperature_c` and `ToolpathLayer` gains `seconds`, filled straight from the plan — no second
+calculation of a speed from a profile, which is how a preview starts disagreeing with its own G-code.
+
+**What the test proves** (`the_preview_carries_the_printing_values_the_file_writes`, in `slice.rs`): it
+slices the checked-in cube with the demo bundle, writes the G-code, reads the *file's own* words (`F`
+divided by 60 is the speed in mm/s, `M106 S` scaled by 255/100 is the fan duty, `M104 S`/`M109 S` are
+the nozzle targets), converts the plan into the toolpath the preview draws, and asserts:
+
+- one preview move per planned move, and every extruding move has a positive speed and flow;
+- every speed the preview carries is a feed the file writes, and every temperature a temperature the
+  file sets — the check that would catch a unit slip (mm/min against mm/s) or a second calculation;
+- a non-extruding move deposits nothing (`flow == 0`);
+- the layer times sum to the file's own estimate within 5 %.
+
+**The other converter says so.** `toolpath_from_job_with_skirt` builds geometry from the engine's `Job`,
+which has no printing values at all; its moves get zeros with a comment saying zero means "not known
+here". A silent zero is the one thing that would let a band palette colour everything the same and look
+plausible, so the two paths are not allowed to be confused: `toolpath_from_moves` is what the
+application slices through (`slice_document`).
+
+**Next, in this ladder:** Speed, Fan speed, Temperature and Flow as bands (palette + legend rows +
+`legend-view <id>`), then Actual speed and Actual flow — which need post-limit numbers the plan does not
+compute, so they are an HR-6 rather than a row that shows a planned value under a name that says
+"actual" — then Tool and Filament, which are 0 for every move in a single-extruder engine.

@@ -1008,6 +1008,145 @@ mod tests {
         (document, id)
     }
 
+    /// The printing values reach the preview **from the file's own plan**, and the file agrees:
+    /// a bead's speed is an `F` word the writer emits, its fan a `M106` duty, its temperature a
+    /// `M104` target (HR-5, D174).
+    ///
+    /// Slices the short cube, writes the G-code, converts the writer's plan into the toolpath the
+    /// preview draws, and checks the two against each other and against the text: every extruding
+    /// move has a positive speed and flow, the temperature is a plausible PLA one, and every value
+    /// the preview carries exists in the file it was written from.
+    #[test]
+    fn the_preview_carries_the_printing_values_the_file_writes() {
+        let profile = demo_profile();
+        let (document, _) = document_with(short_cube(), on_demo_bed());
+        let plate = plate_from_document(&document, profile.settings())
+            .expect("the plate should build")
+            .expect("the plate should not be empty");
+        let job = plate
+            .slice_using(
+                profile.settings(),
+                profile.first_layer_height_mm(),
+                profile.layer_height_mm(),
+                profile.order(),
+            )
+            .expect("the cube should slice");
+        let mut config = profile.config().clone();
+        config.keep_position = true;
+        let written = hfw_gcode::generate_with_extras(
+            &job.layers,
+            &config,
+            Some("cube"),
+            &hfw_gcode::Extras {
+                seam_paint: &job.seam_paint,
+                markers: &job.markers,
+                in_layer: &job.in_layer,
+            },
+        )
+        .expect("the G-code should write");
+
+        // What the file says, read the way a printer reads it.
+        let mut feeds: Vec<f64> = Vec::new();
+        let mut fans: Vec<f64> = Vec::new();
+        let mut temperatures: Vec<f64> = Vec::new();
+        for word in written.text.split_whitespace() {
+            if let Some(value) = word.strip_prefix('F') {
+                if let Ok(feed) = value.parse::<f64>() {
+                    feeds.push(feed / 60.0); // mm/min in the file, mm/s here
+                }
+            } else if let Some(value) = word.strip_prefix("S") {
+                // M106's duty, 0..=255, and this engine prints PLA in whole percents.
+                if let Ok(duty) = value.parse::<f64>()
+                    && (0.0..=255.0).contains(&duty)
+                {
+                    fans.push(duty / 255.0 * 100.0);
+                }
+            }
+        }
+        for line in written.text.lines() {
+            if let Some(rest) = line
+                .strip_prefix("M104 ")
+                .or_else(|| line.strip_prefix("M109 "))
+            {
+                for word in rest.split_whitespace() {
+                    if let Some(value) = word.strip_prefix('S')
+                        && let Ok(target) = value.parse::<f64>()
+                    {
+                        temperatures.push(target);
+                    }
+                }
+            }
+        }
+        assert!(!feeds.is_empty(), "the file writes feeds");
+        assert!(
+            !temperatures.is_empty(),
+            "the file sets a nozzle temperature"
+        );
+
+        let toolpath = crate::toolpath::toolpath_from_moves(&written.moves, 0);
+        assert_eq!(
+            toolpath.moves.len(),
+            written.moves.moves.len(),
+            "one preview move per planned move"
+        );
+
+        let near = |value: f64, haystack: &[f64]| {
+            haystack
+                .iter()
+                .any(|candidate| (candidate - value).abs() < 0.51)
+        };
+        let mut extruding = 0;
+        for (bead, planned) in toolpath.moves.iter().zip(written.moves.moves.iter()) {
+            let speed = planned.speed;
+            assert_eq!(
+                bead.speed_mm_s, speed as f32,
+                "the preview keeps the plan's speed"
+            );
+            assert_eq!(bead.flow_mm3_s, planned.flow as f32, "and its flow");
+            assert_eq!(
+                bead.fan_percent,
+                planned.fan.clamp(0.0, 100.0) as f32,
+                "and its fan"
+            );
+            assert_eq!(
+                bead.temperature_c, planned.temperature as f32,
+                "and its temperature"
+            );
+            if planned.kind == hfw_gcode::MoveKind::Extrude {
+                extruding += 1;
+                assert!(bead.speed_mm_s > 0.0, "an extruding move has a speed");
+                assert!(bead.flow_mm3_s > 0.0, "an extruding move has a flow");
+                assert!(
+                    near(speed, &feeds),
+                    "speed {speed} mm/s is not a feed the file writes"
+                );
+                assert!(
+                    near(planned.temperature, &temperatures),
+                    "nozzle {} C is not a temperature the file sets",
+                    planned.temperature
+                );
+                if planned.fan > 0.0 {
+                    assert!(
+                        near(planned.fan, &fans),
+                        "fan {} % is not a duty the file sets",
+                        planned.fan
+                    );
+                }
+            } else {
+                assert_eq!(bead.flow_mm3_s, 0.0, "a travel deposits nothing");
+            }
+        }
+        assert!(extruding > 100, "the cube prints beads, not only travel");
+
+        // The layers carry the writer's own time, and the total is the job's estimate.
+        let total: f32 = toolpath.layers.iter().map(|layer| layer.seconds).sum();
+        assert!(total > 0.0, "layer times are not all zero");
+        let estimate = written.stats.est_seconds as f32;
+        assert!(
+            (total - estimate).abs() <= estimate.max(1.0) * 0.05,
+            "layer times sum to {total} s, the file estimates {estimate} s"
+        );
+    }
     #[test]
     fn the_demo_profile_carries_the_layer_heights_and_the_wall_width() {
         let profile = demo_profile();

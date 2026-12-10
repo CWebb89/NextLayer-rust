@@ -173,17 +173,18 @@ D170 | The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the 
 D171 | Printer's page` is a list of front ends, and no second window exists | 6864
 D172 | One button, two front ends, no status row, and a window nobody is looking at | 6938
 D173 | Layer cannot be a page, and what "show Layer" can honestly mean | 6982
+D174 | The preview carries the file's own printing values, and a test ties them to the file | 7026
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:42 | Run it, gate it, look at it
 STATE:69 | What works, and what proves it
-STATE:99 | What is broken, or differs and is not yet closed
-STATE:141 | The Device screen: landed, and what it cost to get right
-STATE:268 | Then, in order (biggest visible difference per hour)
-STATE:282 | Rules for the next session
-STATE:293 | Where the history went
+STATE:104 | What is broken, or differs and is not yet closed
+STATE:146 | The Device screen: landed, and what it cost to get right
+STATE:273 | Then, in order (biggest visible difference per hour)
+STATE:287 | Rules for the next session
+STATE:298 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

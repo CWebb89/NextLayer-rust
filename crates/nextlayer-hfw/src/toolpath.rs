@@ -70,6 +70,7 @@ pub fn toolpath_from_job_with_skirt(
             bottom_z: layer.bottom_z as f32,
             first_move,
             move_count: moves.len() as u32 - first_move,
+            seconds: 0.0,
         });
     }
 
@@ -114,6 +115,12 @@ fn push_skirt(
             layer,
             path: index_in_layer,
             kind: MoveKind::Extrude,
+            // The Job-based converter has no writer plan, so no printing values: zero means
+            // "not known here", and `toolpath_from_moves` is the path that carries them (D174).
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         });
     }
 }
@@ -165,6 +172,12 @@ fn push_path(
             layer,
             path: index_in_layer,
             kind: MoveKind::Extrude,
+            // The Job-based converter has no writer plan, so no printing values: zero means
+            // "not known here", and `toolpath_from_moves` is the path that carries them (D174).
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         });
     }
 }
@@ -1325,6 +1338,11 @@ pub fn toolpath_from_moves(plan: &hfw_gcode::MovePlan, bottom_layers: usize) -> 
             ),
             width_start_mm: planned.width_start.max(0.0) as f32,
             width_end_mm: planned.width_end.max(0.0) as f32,
+            // The writer's own printing values, carried rather than recomputed (HR-5, D174).
+            speed_mm_s: planned.speed.max(0.0) as f32,
+            flow_mm3_s: planned.flow.max(0.0) as f32,
+            fan_percent: planned.fan.clamp(0.0, 100.0) as f32,
+            temperature_c: planned.temperature.max(0.0) as f32,
             role,
             layer: planned.layer,
             kind,
@@ -1340,6 +1358,7 @@ pub fn toolpath_from_moves(plan: &hfw_gcode::MovePlan, bottom_layers: usize) -> 
             bottom_z: layer.bottom_z as f32,
             first_move: layer.first_move,
             move_count: layer.move_count,
+            seconds: layer.seconds.max(0.0) as f32,
         })
         .collect();
     Toolpath { layers, moves }

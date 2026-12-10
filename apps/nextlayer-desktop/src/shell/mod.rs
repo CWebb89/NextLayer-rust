@@ -3518,6 +3518,11 @@ mod tests {
                     layer,
                     path: step,
                     kind: MoveKind::Extrude,
+
+                    speed_mm_s: 0.0,
+                    flow_mm3_s: 0.0,
+                    fan_percent: 0.0,
+                    temperature_c: 0.0,
                 });
             }
             layers.push(ToolpathLayer {
@@ -3525,6 +3530,8 @@ mod tests {
                 bottom_z: layer as f32 * 0.2,
                 first_move,
                 move_count: 2,
+
+                seconds: 0.0,
             });
         }
         Toolpath { layers, moves }

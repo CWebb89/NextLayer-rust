@@ -3101,6 +3101,8 @@ mod tests {
                         bottom_z: 0.0,
                         first_move: 0,
                         move_count: 1,
+
+                        seconds: 0.0,
                     }],
                     moves: vec![ToolpathMove {
                         start: glam::Vec3::new(10.0, 10.0, 0.2),
@@ -3111,6 +3113,11 @@ mod tests {
                         layer: 0,
                         path: 0,
                         kind: MoveKind::Extrude,
+
+                        speed_mm_s: 0.0,
+                        flow_mm3_s: 0.0,
+                        fan_percent: 0.0,
+                        temperature_c: 0.0,
                     }],
                 });
                 cx.notify();

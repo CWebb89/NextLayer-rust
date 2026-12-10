@@ -198,6 +198,17 @@ pub struct ToolpathMove {
     pub layer: u32,
     /// What the move does: a bead, or one of the writer's own non-extruding moves (D146).
     pub kind: MoveKind,
+    /// Speed the move is printed or travelled at, millimetres per second.
+    ///
+    /// The writer's own number, not a recomputation: the plan records what the file will say, so a
+    /// colour in the legend and an `F` word in the file cannot disagree (HR-5, D174).
+    pub speed_mm_s: f32,
+    /// Volumetric flow of an extruding move, cubic millimetres per second; zero for the rest.
+    pub flow_mm3_s: f32,
+    /// Fan duty while the move runs, 0-100.
+    pub fan_percent: f32,
+    /// Nozzle target while the move runs, degrees Celsius.
+    pub temperature_c: f32,
     /// Which of its layer's paths this bead belongs to.
     ///
     /// A layer is a list of paths — wall loops, fill lines, strands — and a path is what a
@@ -232,6 +243,11 @@ pub struct ToolpathLayer {
     pub first_move: u32,
     /// How many moves belong to this layer.
     pub move_count: u32,
+    /// The writer's estimate of how long this layer takes, in seconds.
+    ///
+    /// Qt colours by layer time; the number is HFW's, so "Layer time" and the file's own total
+    /// cannot disagree (HR-5, D174).
+    pub seconds: f32,
 }
 
 impl ToolpathLayer {
@@ -432,6 +448,10 @@ mod tests {
             end: Vec3::new(10.0, 0.0, layer as f32 * 0.2),
             width_start_mm: 0.45,
             width_end_mm: 0.45,
+            speed_mm_s: 60.0,
+            flow_mm3_s: 5.4,
+            fan_percent: 100.0,
+            temperature_c: 210.0,
             role,
             layer,
             path: 0,
@@ -453,6 +473,7 @@ mod tests {
                 bottom_z: layer as f32 * 0.2,
                 first_move,
                 move_count: 2,
+                seconds: 12.0,
             });
         }
         Toolpath { layers, moves }
@@ -521,6 +542,7 @@ mod tests {
                 bottom_z: layer as f32 * 0.2,
                 first_move,
                 move_count: 2,
+                seconds: 12.0,
             });
         }
         assert_eq!(two_stacks.layer_count(), 6);
@@ -549,12 +571,17 @@ mod tests {
                 bottom_z: 0.0,
                 first_move: 0,
                 move_count: 1,
+                seconds: 3.0,
             }],
             moves: vec![ToolpathMove {
                 start: Vec3::new(10.0, 10.0, 0.2),
                 end: Vec3::new(20.0, 10.0, 0.2),
                 width_start_mm: 1.0,
                 width_end_mm: 2.0,
+                speed_mm_s: 30.0,
+                flow_mm3_s: 6.0,
+                fan_percent: 100.0,
+                temperature_c: 210.0,
                 role: ToolpathRole::Solid,
                 layer: 0,
                 path: 0,

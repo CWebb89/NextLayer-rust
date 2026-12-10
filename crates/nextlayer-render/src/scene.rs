@@ -1961,6 +1961,7 @@ mod tests {
             print_z: 0.2,
             bottom_z: 0.0,
             first_move: 0,
+            seconds: 5.0,
             move_count: count,
         });
         toolpath
@@ -1972,6 +1973,10 @@ mod tests {
             end,
             width_start_mm: 0.4,
             width_end_mm: 0.4,
+            speed_mm_s: 40.0,
+            flow_mm3_s: 4.0,
+            fan_percent: 100.0,
+            temperature_c: 210.0,
             role: ToolpathRole::TopSolid,
             layer: 0,
             path: 0,
@@ -2324,6 +2329,8 @@ mod tests {
                 bottom_z: 0.0,
                 first_move: 0,
                 move_count: 2,
+
+                seconds: 0.0,
             }],
             moves: vec![
                 ToolpathMove {
@@ -2335,6 +2342,11 @@ mod tests {
                     layer: 0,
                     path: 0,
                     kind: MoveKind::Extrude,
+
+                    speed_mm_s: 0.0,
+                    flow_mm3_s: 0.0,
+                    fan_percent: 0.0,
+                    temperature_c: 0.0,
                 },
                 ToolpathMove {
                     start: Vec3::new(10.0, 20.0, 0.2),
@@ -2345,6 +2357,11 @@ mod tests {
                     layer: 0,
                     path: 0,
                     kind: MoveKind::Extrude,
+
+                    speed_mm_s: 0.0,
+                    flow_mm3_s: 0.0,
+                    fan_percent: 0.0,
+                    temperature_c: 0.0,
                 },
             ],
         }
@@ -2400,12 +2417,19 @@ mod tests {
             layer: 0,
             path: 0,
             kind: MoveKind::Extrude,
+
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         };
         let layer = ToolpathLayer {
             print_z: 0.2,
             bottom_z: 0.0,
             first_move: 0,
             move_count: 2,
+
+            seconds: 0.0,
         };
         let mut scene = Scene::default();
         scene.push_toolpath(
@@ -2448,6 +2472,8 @@ mod tests {
                 bottom_z: 0.2,
                 first_move: 0,
                 move_count: 1,
+
+                seconds: 0.0,
             }],
             moves: vec![ToolpathMove {
                 start: Vec3::new(10.0, 10.0, 0.4),
@@ -2458,6 +2484,11 @@ mod tests {
                 layer: 0,
                 path: 0,
                 kind: MoveKind::Extrude,
+
+                speed_mm_s: 0.0,
+                flow_mm3_s: 0.0,
+                fan_percent: 0.0,
+                temperature_c: 0.0,
             }],
         };
         scene.push_toolpath(&toolpath, 10);
@@ -2516,6 +2547,11 @@ mod tests {
                     layer: 0,
                     path: 0,
                     kind: MoveKind::Extrude,
+
+                    speed_mm_s: 0.0,
+                    flow_mm3_s: 0.0,
+                    fan_percent: 0.0,
+                    temperature_c: 0.0,
                 });
             }
             Toolpath {
@@ -2524,6 +2560,8 @@ mod tests {
                     bottom_z: 0.0,
                     first_move: 0,
                     move_count: 2,
+
+                    seconds: 0.0,
                 }],
                 moves,
             }
@@ -2600,6 +2638,11 @@ mod tests {
             layer: 0,
             path: 0,
             kind: MoveKind::Extrude,
+
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         };
         let toolpath = toolpath_of(vec![
             bend(Vec3::new(0.0, 0.0, 0.2), Vec3::new(5.0, 0.0, 0.2)),
@@ -2631,6 +2674,11 @@ mod tests {
             layer: 0,
             path: 0,
             kind: MoveKind::Extrude,
+
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         };
         let toolpath = toolpath_of(vec![
             bead(Vec3::new(0.0, 0.0, 0.2), Vec3::new(5.0, 0.0, 0.2)),
@@ -2670,6 +2718,11 @@ mod tests {
             layer: 0,
             path: 0,
             kind: MoveKind::Extrude,
+
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         };
         let toolpath = toolpath_of(vec![
             bead(Vec3::new(0.0, 0.0, 0.2), Vec3::new(10.0, 0.0, 0.2)),
@@ -2692,6 +2745,8 @@ mod tests {
                 bottom_z: 0.0,
                 first_move: 0,
                 move_count: 1,
+
+                seconds: 0.0,
             }],
             moves: vec![ToolpathMove {
                 start: Vec3::ZERO,
@@ -2702,6 +2757,11 @@ mod tests {
                 layer: 0,
                 path: 0,
                 kind: MoveKind::Extrude,
+
+                speed_mm_s: 0.0,
+                flow_mm3_s: 0.0,
+                fan_percent: 0.0,
+                temperature_c: 0.0,
             }],
         };
         let mut scene = Scene::default();
@@ -2849,6 +2909,11 @@ mod tests {
             layer: 0,
             kind,
             path: 0,
+
+            speed_mm_s: 0.0,
+            flow_mm3_s: 0.0,
+            fan_percent: 0.0,
+            temperature_c: 0.0,
         };
         let toolpath = toolpath_of(vec![
             bead(MoveKind::Extrude, [0.0, 0.0, 0.2], [10.0, 0.0, 0.2], 0.45),
