@@ -274,15 +274,17 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **The remaining view types** — Speed, Flow, Fan speed, Temperature, Layer time, from the
-   per-move numbers HFW already returns (HR-5). Ten picker rows and a band palette; the data is
-   in the plan today.
-8. **Preset lifecycle** — Save-as first (it is what the owner asked for), then the per-scope
-   editor window, then rename/delete/compare.
-9. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: measure (rays only), then
+7. **Preset lifecycle** - Save-as first (it is what the owner asked for), then the per-scope
+   editor window, then rename/delete/compare. The library is read-only today: a tweak made in the
+   settings page lives only in the project, which is the gap a person hits on their first real
+   print setup.
+8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: measure (rays only), then
    cut, then text, then the paint brushes and layer-height painting.
-10. **Calibration** (ten tests) — only if the owner wants it; it is a stage of its own.
+9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
 
+**Closed from this list:** *the remaining view types* (it was item 7 here). D175 and D176 took the
+legend to 9 of Qt's 13 - every view type the engine can answer - so what is left of that item is
+HR-6 (post-limit numbers) and nothing this repository can do alone.
 **Printing is not on this list.** D127: no test prints until the engine and the application are
 judged good on their own. `~/dev/HFW/docs/PRINT-TESTS.md` stays an empty sheet on purpose.
 
