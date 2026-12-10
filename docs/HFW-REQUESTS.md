@@ -243,3 +243,21 @@ estimated time of the layer, which is what "Layer time" colouring needs.
 **What happens today**: the header draws `Feature type` as text with the comment that the
 toolpath has no speed or flow bands yet. Height and Line width are buildable now and are the honest next step;
 everything past them waits for this.
+
+## HR-6 — the speed and flow a move actually reaches, not the ones it asks for  **open**
+
+Qt's legend offers thirteen view types; two of them, `Actual speed` and `Actual flow`, colour by what
+the machine *reaches* rather than what the file requests. libvgcode computes those from the printed
+G-code plus the acceleration and jerk limits, which is why its `Actual speed` on a 0.4 mm wall is a
+ramp, not a number.
+
+**Wanted**: per move, the speed the toolhead actually attains (mm/s) and the flow that follows from it
+(mm³/s), given the profile's acceleration, square-corner velocity, minimum cruise rate and the
+extrusion width. HFW already has every input: it plans the moves, it knows the limits, and its time
+estimator must be using them to produce the per-layer seconds this application now reads (D174).
+
+**Who calls it**: `LegendValue::Speed` and `LegendValue::Flow` would gain their `Actual` twins as two
+more palette rows and two more picker entries — the band machinery needs nothing new (D175).
+
+**What happens today**: neither row is offered. Showing the planned value under a name that says
+"actual" would be a legend that lies about what it colours, which is worse than a missing row.

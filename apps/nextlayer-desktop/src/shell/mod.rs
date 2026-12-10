@@ -2668,7 +2668,9 @@ impl Shell {
             }
             Command::LegendView(name) => {
                 let Some(view) = LegendValue::from_id(&name) else {
-                    return format!("error unknown view '{name}' (feature, height, width)");
+                    return format!(
+                        "error unknown view '{name}' (feature, height, width, speed, fan, temperature, flow)"
+                    );
                 };
                 self.preview.update(cx, |preview, cx| {
                     preview.set_legend_view(view);
@@ -4616,8 +4618,8 @@ mod tests {
     #[test]
     fn the_legend_s_view_is_a_picker_and_not_a_label() {
         // Qt's header is a ComboBox of view types (`PreviewLegend.qml:80-142`); this application
-        // offers the three entries it can answer from the plan it has (D141), and the control
-        // channel names them with the same ids the code uses.
+        // offers the seven entries it can answer from the plan it has (D141, D174), and the
+        // control channel names them with the same ids the code uses.
         let (_app, mut window) = open_shell();
         let answer = window.update(|shell, _window, cx| {
             shell.preview.update(cx, |preview, cx| {
@@ -4633,15 +4635,26 @@ mod tests {
             LegendValue::Height
         );
 
-        // A view this engine has no data for is refused by name rather than silently ignored:
-        // eleven of Qt's thirteen wait on HR-5.
-        let refused = window.update(|shell, _window, cx| {
+        // The four printing values HR-5 brought are rows now, not refusals (D174): a speed
+        // view is accepted, and the legend reads its bands from the plan.
+        let accepted = window.update(|shell, _window, cx| {
             shell.execute(Command::LegendView("speed".to_owned()), cx)
+        });
+        assert_eq!(accepted, "ok legend-view speed (Speed)");
+        assert_eq!(
+            window.read(|shell, cx| shell.preview.read(cx).legend_view()),
+            LegendValue::Speed
+        );
+
+        // A view this engine has no data for is refused by name rather than silently ignored:
+        // Qt's `Actual speed` and `Actual flow` wait on post-limit numbers (HR-6).
+        let refused = window.update(|shell, _window, cx| {
+            shell.execute(Command::LegendView("actual-speed".to_owned()), cx)
         });
         assert!(refused.starts_with("error"), "{refused}");
         assert_eq!(
             window.read(|shell, cx| shell.preview.read(cx).legend_view()),
-            LegendValue::Height,
+            LegendValue::Speed,
             "a refused view changed the one that was showing"
         );
 

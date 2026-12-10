@@ -169,22 +169,23 @@ D166 | The page has a zoom, and the scale was never the problem | 6633
 D167 | The wheel was backwards, a notch was 300 px, and the page's scale was measured, not guessed | 6672
 D168 | The pin moves to HFW `3a39f07`, where fill rows are joined and the seam has one anchor | 6715
 D169 | It froze": the Device tab repaints the window once a second | 6744
-D170 | The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the rate cap ramps | 6831
-D171 | Printer's page` is a list of front ends, and no second window exists | 6864
-D172 | One button, two front ends, no status row, and a window nobody is looking at | 6938
-D173 | Layer cannot be a page, and what "show Layer" can honestly mean | 6982
-D174 | The preview carries the file's own printing values, and a test ties them to the file | 7026
+D170 | The pin moves to HFW `28e967f`, where the shell band is sub-bead and the rate cap ramps | 6831
+D171 | Printer's page` is a list of front ends, and no second window exists | 6868
+D172 | One button, two front ends, no status row, and a window nobody is looking at | 6942
+D173 | Layer cannot be a page, and what "show Layer" can honestly mean | 6986
+D174 | The preview carries the file's own printing values, and a test ties them to the file | 7030
+D175 | Four more view types: speed, fan, temperature and flow are bands now | 7064
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:42 | Run it, gate it, look at it
 STATE:69 | What works, and what proves it
-STATE:104 | What is broken, or differs and is not yet closed
-STATE:146 | The Device screen: landed, and what it cost to get right
-STATE:273 | Then, in order (biggest visible difference per hour)
-STATE:287 | Rules for the next session
-STATE:298 | Where the history went
+STATE:105 | What is broken, or differs and is not yet closed
+STATE:147 | The Device screen: landed, and what it cost to get right
+STATE:274 | Then, in order (biggest visible difference per hour)
+STATE:288 | Rules for the next session
+STATE:299 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

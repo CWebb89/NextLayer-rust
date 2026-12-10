@@ -7061,3 +7061,50 @@ application slices through (`slice_document`).
 `legend-view <id>`), then Actual speed and Actual flow — which need post-limit numbers the plan does not
 compute, so they are an HR-6 rather than a row that shows a planned value under a name that says
 "actual" — then Tool and Filament, which are 0 for every move in a single-extruder engine.
+## D175 — Four more view types: speed, fan, temperature and flow are bands now
+
+Qt's legend header is a picker of thirteen view types. This application offered three — `Feature
+type`, `Height`, `Line width` — because the plan carried no printing value; HR-5 closed that and D174
+carried the writer's numbers into the preview. The four that follow directly from those numbers are
+now rows: **Speed**, **Fan speed**, **Temperature**, **Flow**.
+
+Seven of thirteen, in Qt's order, which is the order `LegendValue::ALL` holds:
+
+    feature, height, width, speed, fan, temperature, flow
+
+Each is a range view, so the machinery that already existed for height and line width does the work:
+the extremes are the plan's own values, the bands are libvgcode's rule (one value, one row; two
+values, two; otherwise one per palette colour), and a bead wears its band's colour. What is new is
+which number each view reads, and what a row prints —
+
+| view | the number | a row reads |
+| --- | --- | --- |
+| Speed | `speed_mm_s` (an `F` word ÷ 60) | `30.0 mm/s` |
+| Fan speed | `fan_percent` (an `M106` duty) | `100 %` |
+| Temperature | `temperature_c` (an `M104` target) | `210 °C` |
+| Flow | `flow_mm3_s` (the file's own `E` volume) | `7.25 mm³/s` |
+
+**Precision is a decision, not a format string.** `100.00 %` and `210.00 °C` read as measurements to
+four significant figures that the machine never had, so `LegendValue::decimals` gives a flow cents, a
+speed one decimal, and a fan duty or a temperature none. The units are printed, which the Qt legend
+does not do in range mode — its header has a `%` column for the *role* list instead. That is a
+difference kept on purpose: a band labelled `100` means nothing without knowing of what.
+
+**What proves it.** Three tests, one per layer of the thing:
+
+- `every_range_view_reads_its_own_number_from_the_bead` (core) — each view reads its own field, `ALL`
+  is Qt's order, and every id round-trips through `from_id`;
+- `a_speed_view_makes_bands_out_of_the_writers_numbers` (render) — two speeds make two rows and each
+  bead wears its band's colour, not a role colour;
+- `every_range_view_prints_its_own_unit_and_precision` (app) — the row strings are exactly
+  `30.0 mm/s`, `0 %`, `210 °C`, `3.50 mm³/s`, and the feature view has no band rows at all.
+
+And a capture: the same sliced Benchy in five views, with the viewport palette measured to differ
+between them (feature/speed/fan/temperature/flow are five different sets of colours, not one palette
+under five labels).
+
+**What is left of Qt's thirteen** is written down rather than faked: `Actual speed` and `Actual flow`
+need post-limit numbers — the plan records what the file *asks* for, not what the machine reaches
+after acceleration — so they are **HR-6**; `Layer time` and `Layer time (log)` have their number
+(`ToolpathLayer::seconds`) but not yet their two colour scales; `Tool` and `Filament` are 0 for every
+move in a single-extruder engine.

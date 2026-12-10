@@ -1661,6 +1661,34 @@ mod tests {
     /// `role_color` as their own oracle, so they prove the plumbing and not the palette. A single
     /// wrong row here is a bead the owner sees in the wrong colour.
     #[test]
+    fn a_speed_view_makes_bands_out_of_the_writers_numbers() {
+        // Two speeds, two bands: the legend rule is libvgcode's (one value, one row; two values,
+        // two; otherwise one per palette colour, D141), and the value comes from the plan (D174).
+        let mut slow = straight(Vec3::new(0.0, 0.0, 0.2), Vec3::new(1.0, 0.0, 0.2));
+        slow.speed_mm_s = 30.0;
+        let mut fast = straight(Vec3::new(0.0, 1.0, 0.2), Vec3::new(1.0, 1.0, 0.2));
+        fast.speed_mm_s = 120.0;
+        let toolpath = toolpath_of(vec![slow, fast]);
+        let bands = BandScale {
+            min: 30.0,
+            max: 120.0,
+            kind: LegendValue::Speed,
+        };
+        let rows = bands.legend_rows(&toolpath);
+        assert_eq!(rows.len(), 2, "two speeds are two rows");
+        assert!((rows[0].0 - 30.0).abs() < 1e-4);
+        assert!((rows[1].0 - 120.0).abs() < 1e-4);
+        // And the bead wears the band's colour, not a role colour.
+        assert_eq!(
+            bands.color_of(&toolpath, &toolpath.moves[0]),
+            band_color(0.0)
+        );
+        assert_eq!(
+            bands.color_of(&toolpath, &toolpath.moves[1]),
+            band_color(1.0)
+        );
+    }
+    #[test]
     fn the_preview_palette_is_the_references_value_for_value() {
         // Front to back of the reference's own list, hex for hex. The two rows the reference has
         // that this engine has no role for are its wipe tower (#b58cff) and its grey fallback

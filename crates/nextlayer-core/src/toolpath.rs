@@ -357,10 +357,13 @@ impl Toolpath {
 
 /// What the preview colours its beads by: Qt's legend header (D141).
 ///
-/// Qt's list has thirteen entries (`GcodeView.cpp`, `VIEW_TYPE_ENTRIES`); eleven of them need
-/// printing values the plan does not carry yet (HR-5). These three are the ones this engine can
-/// answer today: the line type, the layer's height, and the bead's own width — the last two read
-/// from `ToolpathLayer::height_mm` and `ToolpathMove`'s two widths, which the plan already has.
+/// Qt's list has thirteen entries (`GcodeView.cpp`, `VIEW_TYPE_ENTRIES`). These seven are the ones
+/// this application can answer from what the plan carries: the line type, the layer's height, the
+/// bead's own width, and — since HR-5 closed and D174 carried the writer's numbers into the preview
+/// — the speed, the fan duty, the nozzle temperature and the volumetric flow. Qt's remaining six are
+/// `Actual speed` and `Actual flow` (post-limit numbers the plan does not compute; HR-6),
+/// `Layer time` and `Layer time (log)` (the per-layer seconds are there, the two colour scales are
+/// not), and `Tool`/`Filament` (always 0 in a single-extruder engine).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LegendValue {
     /// One colour per extrusion role, the reference's own palette.
@@ -370,15 +373,27 @@ pub enum LegendValue {
     Height,
     /// The bead's width, in millimetres.
     LineWidth,
+    /// The speed the move is printed or travelled at, in millimetres per second (HR-5).
+    Speed,
+    /// The fan duty while the move runs, 0-100 (HR-5).
+    FanSpeed,
+    /// The nozzle target while the move runs, in degrees Celsius (HR-5).
+    Temperature,
+    /// The volumetric flow of an extruding move, cubic millimetres per second (HR-5).
+    Flow,
 }
 
 impl LegendValue {
     /// Every entry this engine can offer, in Qt's own order: `Feature type`, `Height`,
     /// `Line width` are the first, second and third of its thirteen.
-    pub const ALL: [LegendValue; 3] = [
+    pub const ALL: [LegendValue; 7] = [
         LegendValue::Feature,
         LegendValue::Height,
         LegendValue::LineWidth,
+        LegendValue::Speed,
+        LegendValue::FanSpeed,
+        LegendValue::Temperature,
+        LegendValue::Flow,
     ];
 
     /// What the legend's header prints, Qt's own words.
@@ -387,6 +402,10 @@ impl LegendValue {
             LegendValue::Feature => "Feature type",
             LegendValue::Height => "Height",
             LegendValue::LineWidth => "Line width",
+            LegendValue::Speed => "Speed",
+            LegendValue::FanSpeed => "Fan speed",
+            LegendValue::Temperature => "Temperature",
+            LegendValue::Flow => "Flow",
         }
     }
 
@@ -395,15 +414,33 @@ impl LegendValue {
         match self {
             LegendValue::Feature => "",
             LegendValue::Height | LegendValue::LineWidth => "mm",
+            LegendValue::Speed => "mm/s",
+            LegendValue::FanSpeed => "%",
+            LegendValue::Temperature => "°C",
+            LegendValue::Flow => "mm³/s",
         }
     }
 
+    /// How many decimals a band value is printed with: a flow has cents, a speed one, and a fan
+    /// duty or a temperature none — `100.00 %` and `210.00 °C` read as measurements to four
+    /// significant figures that the machine never had.
+    pub fn decimals(self) -> usize {
+        match self {
+            LegendValue::Height | LegendValue::LineWidth | LegendValue::Flow => 2,
+            LegendValue::Speed => 1,
+            LegendValue::FanSpeed | LegendValue::Temperature | LegendValue::Feature => 0,
+        }
+    }
     /// The control channel's spelling, and the inverse of [`Self::label`].
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "feature" => Some(LegendValue::Feature),
             "height" => Some(LegendValue::Height),
             "width" | "line-width" => Some(LegendValue::LineWidth),
+            "speed" => Some(LegendValue::Speed),
+            "fan" | "fan-speed" => Some(LegendValue::FanSpeed),
+            "temperature" | "temp" => Some(LegendValue::Temperature),
+            "flow" => Some(LegendValue::Flow),
             _ => None,
         }
     }
@@ -414,6 +451,10 @@ impl LegendValue {
             LegendValue::Feature => "feature",
             LegendValue::Height => "height",
             LegendValue::LineWidth => "width",
+            LegendValue::Speed => "speed",
+            LegendValue::FanSpeed => "fan",
+            LegendValue::Temperature => "temperature",
+            LegendValue::Flow => "flow",
         }
     }
 
@@ -434,6 +475,12 @@ impl Toolpath {
             LegendValue::Feature => None,
             LegendValue::Height => self.layer(bead.layer).map(ToolpathLayer::height_mm),
             LegendValue::LineWidth => Some(bead.max_width_mm()),
+            // The writer's own numbers, carried into the preview by D174: an `F` word, an `M106`
+            // duty, an `M104` target and the flow the file's `E` words produce.
+            LegendValue::Speed => Some(bead.speed_mm_s),
+            LegendValue::FanSpeed => Some(bead.fan_percent),
+            LegendValue::Temperature => Some(bead.temperature_c),
+            LegendValue::Flow => Some(bead.flow_mm3_s),
         }
     }
 }
@@ -479,6 +526,69 @@ mod tests {
         Toolpath { layers, moves }
     }
 
+    #[test]
+    fn every_range_view_reads_its_own_number_from_the_bead() {
+        // The four HR-5 views are the writer's numbers carried into the preview (D174): a colour
+        // that read the wrong field would be a legend labelling one thing and colouring another.
+        let mut bead = bead(0, ToolpathRole::OuterWall);
+        bead.speed_mm_s = 42.5;
+        bead.flow_mm3_s = 7.25;
+        bead.fan_percent = 60.0;
+        bead.temperature_c = 215.0;
+        let toolpath = toolpath();
+        assert_eq!(toolpath.legend_value(LegendValue::Speed, &bead), Some(42.5));
+        assert_eq!(toolpath.legend_value(LegendValue::Flow, &bead), Some(7.25));
+        assert_eq!(
+            toolpath.legend_value(LegendValue::FanSpeed, &bead),
+            Some(60.0)
+        );
+        assert_eq!(
+            toolpath.legend_value(LegendValue::Temperature, &bead),
+            Some(215.0)
+        );
+        assert_eq!(toolpath.legend_value(LegendValue::Feature, &bead), None);
+        // The picker is Qt's order, restricted to what this engine can answer.
+        let ids: Vec<&str> = LegendValue::ALL.iter().map(|view| view.id()).collect();
+        assert_eq!(
+            ids,
+            [
+                "feature",
+                "height",
+                "width",
+                "speed",
+                "fan",
+                "temperature",
+                "flow"
+            ]
+        );
+        for view in LegendValue::ALL {
+            assert_eq!(
+                LegendValue::from_id(view.id()),
+                Some(view),
+                "{} round-trips",
+                view.id()
+            );
+            assert!(!view.label().is_empty());
+        }
+        // A control channel may spell a view out; the legend prints it short.
+        assert_eq!(
+            LegendValue::from_id("line-width"),
+            Some(LegendValue::LineWidth)
+        );
+        assert_eq!(
+            LegendValue::from_id("fan-speed"),
+            Some(LegendValue::FanSpeed)
+        );
+        assert_eq!(
+            LegendValue::from_id("speed").map(|v| v.label()),
+            Some("Speed")
+        );
+        assert_eq!(LegendValue::from_id("nonsense"), None);
+        assert_eq!(LegendValue::FanSpeed.decimals(), 0);
+        assert_eq!(LegendValue::Speed.decimals(), 1);
+        assert_eq!(LegendValue::Flow.decimals(), 2);
+        assert_eq!(LegendValue::Temperature.unit(), "°C");
+    }
     #[test]
     fn roles_keep_hfws_order_and_have_readable_labels() {
         assert_eq!(ToolpathRole::Skirt.index(), 0);

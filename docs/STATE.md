@@ -86,13 +86,14 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   (D147). It folds to the five line types that printed the most, plus `Show all 21 ▾`, so it is a
   legend beside the print rather than a panel over it. The card holds the wheel; the camera
   behind it does not zoom while the pointer is on it.
-- **Preview view types.** `Feature type`, `Height`, `Line width` (D141) — 3 of Qt's 13. The numbers
-  behind the other ten now reach the preview itself: `ToolpathMove` carries the writer's speed, flow,
-  fan duty and nozzle temperature, and `ToolpathLayer` its time, filled straight from the plan and
-  tied to the file by a test that reads the G-code's own `F`/`M106`/`M104` words (D174). What is left
-  is the palette and the picker rows: Speed, Fan speed, Temperature, Flow, then Actual speed and
-  Actual flow (which need post-limit numbers the plan does not compute — HR-6), then Tool and
-  Filament.
+- **Preview view types.** `Feature type`, `Height`, `Line width` (D141), then `Speed`, `Fan speed`,
+  `Temperature`, `Flow` (D175) — **7 of Qt's 13**, in Qt's order, each a band palette over the
+  writer's own numbers (D174: `ToolpathMove` carries the speed, flow, fan duty and nozzle
+  temperature the file writes, and a test reads the G-code's `F`/`M106`/`M104` words back to prove
+  it). A row prints its unit and a precision that fits it — `30.0 mm/s`, `100 %`, `210 °C`,
+  `7.25 mm³/s`. What is left: `Actual speed` and `Actual flow` (post-limit numbers the plan does not
+  compute — **HR-6**), `Layer time` and `Layer time (log)` (the number is there, the two colour
+  scales are not), and `Tool`/`Filament` (0 for every move in a single-extruder engine).
 - **Settings.** 383 of HFW's settings in Qt's 8/8/7 pages, `− value unit +` cells, per-row revert,
   overrides that reach the G-code.
 - **Files.** Project save/open (HFW 3MF, manifest v3, plate beds, print setup), G-code export, the

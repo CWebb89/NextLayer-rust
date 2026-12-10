@@ -262,7 +262,7 @@ impl ToolpathState {
         bands
             .legend_rows(toolpath)
             .into_iter()
-            .map(|(value, colour)| (format!("{value:.2} {unit}"), colour))
+            .map(|(value, colour)| (format!("{:.*} {unit}", self.view.decimals(), value), colour))
             .collect()
     }
 
@@ -533,6 +533,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn every_range_view_prints_its_own_unit_and_precision() {
+        // The legend row text is what a person reads: a speed with one decimal and mm/s, a fan
+        // duty as a whole percent, a temperature to the degree, a flow with cents (D174).
+        use nextlayer_core::{LegendValue, Toolpath, ToolpathLayer, ToolpathMove, ToolpathRole};
+        let mut preview = ToolpathState::default();
+        let bead = |speed: f32, fan: f32, temperature: f32, flow: f32| ToolpathMove {
+            start: glam::Vec3::new(0.0, 0.0, 0.2),
+            end: glam::Vec3::new(1.0, 0.0, 0.2),
+            width_start_mm: 0.4,
+            width_end_mm: 0.4,
+            speed_mm_s: speed,
+            flow_mm3_s: flow,
+            fan_percent: fan,
+            temperature_c: temperature,
+            role: ToolpathRole::OuterWall,
+            layer: 0,
+            kind: nextlayer_core::MoveKind::Extrude,
+            path: 0,
+        };
+        let toolpath = Toolpath {
+            layers: vec![ToolpathLayer {
+                print_z: 0.2,
+                bottom_z: 0.0,
+                first_move: 0,
+                move_count: 2,
+                seconds: 4.0,
+            }],
+            moves: vec![bead(30.0, 0.0, 210.0, 3.5), bead(120.0, 100.0, 215.0, 7.25)],
+        };
+        preview.set(toolpath);
+        let rows = |preview: &mut ToolpathState, view: LegendValue| {
+            preview.set_legend_view(view);
+            preview
+                .legend_rows()
+                .into_iter()
+                .map(|(text, _)| text)
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            rows(&mut preview, LegendValue::Speed),
+            ["30.0 mm/s", "120.0 mm/s"]
+        );
+        assert_eq!(rows(&mut preview, LegendValue::FanSpeed), ["0 %", "100 %"]);
+        assert_eq!(
+            rows(&mut preview, LegendValue::Temperature),
+            ["210 °C", "215 °C"]
+        );
+        assert_eq!(
+            rows(&mut preview, LegendValue::Flow),
+            ["3.50 mm³/s", "7.25 mm³/s"]
+        );
+        // The per-role view lists line types instead, and has no band rows.
+        assert!(rows(&mut preview, LegendValue::Feature).is_empty());
+    }
     #[test]
     fn a_new_preview_is_shown_with_every_layer_visible() {
         let mut state = ToolpathState::new();
