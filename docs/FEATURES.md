@@ -115,8 +115,9 @@ The Qt application is the reference, not the destination — `DECISIONS.md` D56.
 ## What this inventory says to do next
 
 Not this file's job — `docs/STATE.md` holds the next piece of work and its acceptance. What the
-table says is where the holes are, in its own words: **nothing here can reach a printer** (no
-Device screen, no upload, no thumbnail), the **tool rail draws 4 of Qt's 13**, **presets are
-read-only**, and the legend offers **3 of Qt's 13 view types** although the numbers behind the
-other ten now arrive with every move. On the engine side the open items are in
-`docs/HFW-REQUESTS.md` (HR-3) and in HFW's own `docs/BUGS.md`; none of them is application work.
+table says is where the holes are, in its own words: **a sliced file reaches a printer and its page
+is drawn in the tab** (D148, D158-D173), but the file carries **no G-code thumbnail** and the window
+has **no job control**; the **tool rail draws 4 of Qt's 13**; **presets are read-only**; and the
+legend offers **3 of Qt's 13 view types** although the numbers behind the other ten arrive with every
+move (HR-5). On the engine side every request this application made is closed (HR-1 to HR-5); what
+HFW still knows about is its own `docs/BUGS.md`, and none of it is application work.

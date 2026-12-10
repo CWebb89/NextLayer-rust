@@ -152,10 +152,11 @@ only rays, which we have).
 
 ## Stage 12 — What a host needs before it will show the print nicely
 
-**Status 2026-12-09: not started, and its order changed.** docs/STATE.md makes the host the next
-piece of work, because a Device screen with nothing to send is a shell: the upload and the thumbnail
-become steps (c) and (d) *inside* that piece rather than a stage that follows it. The Device screen
-is stage 13's item, so the two stages run together, host first.
+**Status 2026-12-10: the upload landed (D148, step c) and the thumbnail did not.** A sliced file
+reaches a printer today — the real Voron 2.4 took 4 300 162 bytes with a sha256 equal to the local
+file — so the first bullet below is the whole of what is left in this stage, and it is the smallest
+visible thing this project owes the printer flow: Mainsail shows a blank card where the print should
+be.
 
 - **G-code thumbnails**: capture the viewport when the slice is asked for, embed
   512 × 512 and 32 × 32 `; thumbnail begin` blocks at the top of the file, streamed,
@@ -170,11 +171,10 @@ is stage 13's item, so the two stages run together, host first.
 
 ## Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
 
-**Status 2026-12-09: Home landed (D144, D145); Device is the next piece of work and is being built
-as a native Moonraker panel, not the embedded web view Qt has** — gpui-ce 0.3 has no web-view
-element and no wry is in the tree, so the page area is the printer's state, temperatures, progress
-and files. Welcome, the setup flow and the per-scope preset editors are untouched. The four accept
-steps are in docs/STATE.md.
+**Status 2026-12-10: Home landed (D144, D145) and Device is at Qt's shape** — and the page area is
+*not* a native substitute any more: CEF draws the printer's own front end inside the tab (D155-D173),
+which is what Qt's `WebEngineView` does. What is untouched here is Welcome, the setup flow, the
+per-scope preset editors, the preset lifecycle (still read-only) and the foreign preset import.
 
 - **Home** (three action cards, recently opened), **Welcome** (first run), **Setup
   flow** (machine → material → quality → review, keyboard navigable), **Device**.

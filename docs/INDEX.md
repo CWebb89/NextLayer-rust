@@ -263,7 +263,7 @@ PARITY-PLAN:22 | Stage 9 — The look of the workspace (finish what stage 8 star
 PARITY-PLAN:119 | Stage 10 — Multi-plate and the workspace state that survives a restart
 PARITY-PLAN:133 | Stage 11 — The object drawer and per-object editing
 PARITY-PLAN:153 | Stage 12 — What a host needs before it will show the print nicely
-PARITY-PLAN:171 | Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
+PARITY-PLAN:172 | Stage 13 — Home, Welcome, Device, and the presets' full lifecycle
 PARITY-PLAN:189 | Stage 14 — Calibration (only if the owner wants it)
 PARITY-PLAN:199 | Deliberately not on this plan
 PARITY-PLAN:209 | The one thing to stop doing
