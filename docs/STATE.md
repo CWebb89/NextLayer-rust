@@ -22,12 +22,13 @@ quote three different counts.
 ## Two layers
 
 This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`c3cd035`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D170 — the same revision
+`28e967f`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D170 — the same revision
 as HFW's own `HEAD` when this was written, so there is nothing to bump). That pin carries the
 sub-bead shell band (a wall narrower than one bead is laid while it still is one), a volumetric-rate
-cap solved on the move it is written on, and everything the two pins before it carried: HFW's
-skin-anchor fix (HR-3), B-11 (the solid band inside the perimeters is filled along its own ring),
-island-ordered layers, fill rows joined end to end, and an aligned seam that is one anchor per object.
+cap solved on the move it is written on, a crossing counter that no longer counts a wipe as one, and everything
+the pins before it carried: HFW's skin-anchor fix (HR-3), B-11 (the solid band inside the
+perimeters is filled along its own ring), island-ordered layers, fill rows joined end to end, and an
+aligned seam that is one anchor per object.
 On a 3-wall, 15 % Benchy the join and seam changes took travel from 34 288 to 24 170 mm, crossings
 from 1 263 to 929, and unretracted hops under 1.5 mm from 7 022 to 4 017.
 

@@ -179,13 +179,13 @@ D175 | Four more view types: speed, fan, temperature and flow are bands now | 70
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
-STATE:42 | Run it, gate it, look at it
-STATE:69 | What works, and what proves it
-STATE:105 | What is broken, or differs and is not yet closed
-STATE:147 | The Device screen: landed, and what it cost to get right
-STATE:274 | Then, in order (biggest visible difference per hour)
-STATE:288 | Rules for the next session
-STATE:299 | Where the history went
+STATE:43 | Run it, gate it, look at it
+STATE:70 | What works, and what proves it
+STATE:106 | What is broken, or differs and is not yet closed
+STATE:148 | The Device screen: landed, and what it cost to get right
+STATE:275 | Then, in order (biggest visible difference per hour)
+STATE:289 | Rules for the next session
+STATE:300 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
