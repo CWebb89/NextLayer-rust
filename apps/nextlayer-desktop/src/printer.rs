@@ -648,6 +648,26 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_address_keeps_its_path_and_query() {
+        // The page gets what was typed, exactly as Qt's DeviceView.connect() does; the API keeps
+        // the bare host and port. `device_url` wins in `page_url()`.
+        let mut config = Config {
+            host: "10.0.0.22".to_owned(),
+            port: String::new(),
+            device_url: "http://10.0.0.22/layer/".to_owned(),
+            ..Config::default()
+        };
+        assert_eq!(config.page_url(), "http://10.0.0.22/layer/");
+        // A port with a path: kept, with Qt's one trailing slash (`normalized()` strips then adds
+        // one), which is what a directory-style front end needs.
+        config.device_url = "http://127.0.0.1:18093".to_owned();
+        assert_eq!(config.page_url(), "http://127.0.0.1:18093/");
+        // And a bare host falls back to host, port and the chosen front end.
+        config.device_url = String::new();
+        config.page_path = "/?_fl=fluid".to_owned();
+        assert_eq!(config.page_url(), "http://10.0.0.22/?_fl=fluid");
+    }
+    #[test]
     fn each_front_end_address_is_the_one_the_panel_opens() {
         let mut config = Config {
             host: "10.0.0.22".to_owned(),

@@ -6912,3 +6912,25 @@ had none because a **second instance** — left running by this session — held
 so the engine never started. With no other instance: the tab loads Mainsail by itself, 26.6 fps.
 Left as it is, the failure is silent: the screen should say the profile is in use rather than draw an
 empty box, and that is named as the next piece of work.
+**The zoom is 1.0, decided.** The owner, after seeing both: "1.0 is good". The page keeps laying out
+one CSS pixel per device pixel, which is what Qt's `WebEngineView` and Chromium at the same width do.
+
+**Any page can be shown, which is how Layer got into the Qt application.** Qt's Device tab is a
+browser: `DeviceView.connect(text)` runs the typed text through `normalized()`, stores the whole
+address in `PrinterLink.deviceUrl`, and gives it to the web view. Nothing in the reference is
+Layer-specific, and nothing here is either — so a Layer (or a camera, or a local server) that has an
+address can be shown in this tab by typing that address and pressing Connect. What was missing was
+that this panel **dropped the path**: a typed `10.0.0.22/layer/` became the host alone. It now keeps
+it, as Qt does, with the host and port stored separately for the API — which is the one place this
+is *better* than the reference: Qt's `bare.lastIndexOf(":")` leaves `10.0.0.22/layer` as the host, so
+its API calls go to a host that does not exist. Measured through the control channel:
+
+| typed | the page loads |
+| --- | --- |
+| `127.0.0.1:18093` | `http://127.0.0.1:18093/` |
+| `10.0.0.22/layer/` | `http://10.0.0.22/layer/` |
+| `10.0.0.22` | `http://10.0.0.22/` |
+
+A chosen front end does not follow the person to another printer: connecting to a new host starts at
+its root unless the typed address carries a path. And the reference's one papercut is mirrored
+on purpose: `normalized()` appends a slash, so a typed *file* address gains one.

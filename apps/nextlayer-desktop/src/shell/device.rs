@@ -74,6 +74,30 @@ impl DeviceState {
 /// Qt's `normalized()`: strip a scheme and a trailing slash, and read `host[:port]` apart. A bare
 /// host is the API on Moonraker's port; the page on 80 is what the host serves, which this window
 /// does not draw (D148).
+/// The whole page address when the typed text carries more than a host: a path or a query.
+///
+/// Qt's `DeviceView.connect()` gives its web view exactly what was typed, which is how any page — a
+/// second front end, a camera, a local server — can be shown without this application knowing it
+/// exists (D171). The API still needs the bare host and port, so that pair is stored on its own and
+/// this whole address is kept beside it in `device_url`, which `page_url()` prefers. A bare host
+/// answers `None`: there, the host, the port and the chosen front end build the address.
+pub(crate) fn page_address_for_typed(address: &str, host: &str, port: &str) -> Option<String> {
+    let typed = address.trim();
+    if typed.is_empty() || host.is_empty() {
+        return None;
+    }
+    let after_scheme = typed.split_once("://").map_or(typed, |(_, after)| after);
+    let (_, tail) = after_scheme.split_once(['/', '?', '#'])?;
+    let prefix = if port.is_empty() {
+        format!("http://{host}")
+    } else {
+        format!("http://{host}:{port}")
+    };
+    // The path is kept **as typed**: `/layer/` and `/layer` can be different routes, and the one
+    // slash this adds is the one after the host.
+    Some(format!("{prefix}/{tail}"))
+}
+
 pub(crate) fn split_address(text: &str) -> Option<(String, String)> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -1089,11 +1113,24 @@ impl Shell {
             return;
         };
         let mut config = Config::load();
-        config.host = host;
-        config.port = port;
+        let host_changed = config.host.trim() != host.trim();
+        config.host = host.clone();
+        config.port = port.clone();
         if config.kind.trim().is_empty() {
             config.kind = "Moonraker".to_owned();
         }
+        // A typed address may carry a path or a query — `10.0.0.22/layer/`, `10.0.0.22/?_fl=fluid` —
+        // and Qt's `DeviceView.connect()` gives the page exactly what was typed. The API still needs
+        // the bare host, so the whole address is kept apart from it in `device_url`, which
+        // `page_url()` prefers. A bare host clears it: the host, the port and the chosen front end
+        // then build the address (D171).
+        let typed_page = page_address_for_typed(&address, &host, &port);
+        // A front-end choice belongs to the printer it was made on: connecting somewhere else
+        // starts from that host's root unless the typed address says otherwise.
+        if host_changed && typed_page.is_none() {
+            config.page_path = "/".to_owned();
+        }
+        config.device_url = typed_page.unwrap_or_default();
         if let Err(error) = config.save() {
             self.device.line = format!("the address could not be stored: {error}");
             self.device.failure = Some(error.to_string());
@@ -1445,6 +1482,25 @@ impl Shell {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_typed_address_with_a_path_reaches_the_page_whole() {
+        // This is how a page this application knows nothing about gets shown — a second front end,
+        // a camera, a local server. Qt gives its web view exactly what was typed (D171).
+        let layer = page_address_for_typed("10.0.0.22/layer/", "10.0.0.22", "");
+        assert_eq!(layer.as_deref(), Some("http://10.0.0.22/layer/"));
+        let fluid = page_address_for_typed("http://10.0.0.22/?_fl=fluid", "10.0.0.22", "");
+        assert_eq!(fluid.as_deref(), Some("http://10.0.0.22/?_fl=fluid"));
+        // A port the person typed is where the page is, not where the API is.
+        let local = page_address_for_typed("127.0.0.1:18093/layer", "127.0.0.1", "18093");
+        assert_eq!(local.as_deref(), Some("http://127.0.0.1:18093/layer"));
+        // A bare host carries no page address: the host, the port and the chosen front end make it.
+        assert_eq!(page_address_for_typed("10.0.0.22", "10.0.0.22", ""), None);
+        assert_eq!(
+            page_address_for_typed("10.0.0.22:7125", "10.0.0.22", "7125"),
+            None
+        );
+        assert_eq!(page_address_for_typed("   ", "10.0.0.22", ""), None);
+    }
     #[test]
     fn an_address_is_read_the_way_qt_reads_it() {
         // `DeviceView.normalized()`: a scheme and a trailing slash are noise, a typed port is kept,
