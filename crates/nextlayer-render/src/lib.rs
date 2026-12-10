@@ -10,6 +10,7 @@
 
 pub mod plate_asset;
 pub mod scene;
+pub mod thumbnail;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;

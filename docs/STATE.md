@@ -129,10 +129,15 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
    screen are still missing.** Closed since this item was written: `Send to printer…` posts the file
    to Moonraker (the real Voron 2.4 took 4 300 162 bytes, sha256 equal to the local file) and the
    Device screen exists (D148), with the printer's own page inside it through CEF (D158-D173).
-   Still open, in order of what a person notices: **no G-code thumbnail in the file** (stage 12d), so
-   Mainsail shows a blank card where the print should be; **no job control** — pause, resume, cancel
-   are Mainsail's, not this window's; and pasting the address of a printer whose page is already
-   open in another instance of this application leaves the page empty, with no message saying why.
+   Closed since this item was written: `Send to printer...` posts the file to Moonraker (the real
+Voron 2.4 took a 4 300 162-byte file whose sha256 matched the local one), the Device screen exists
+(D148) with the printer's own page inside it through CEF (D158-D178), and a sliced file
+now carries **both thumbnail blocks** in OrcaSlicer's own format - 48x48 and 300x300,
+transparent background, the plate's teal, 22.6 % coverage against the reference's 22.2 %
+(D179) - so Mainsail draws the print instead of an empty card. Still open, in order of what a
+person notices: **no job control** - pause, resume and cancel are Mainsail's, not this
+window's; and pasting the address of a printer whose page is already open in another
+instance of this application leaves the page empty, with no message saying why.
 5. **The tool rail draws 4 of Qt's 13** (move, rotate, scale, face), with drop-to-bed, auto-orient,
    arrange, duplicate, delete, frame and preview beside them. Missing: cut, measure, text, fuzzy,
    the three paint brushes, layer-height painting, calibrate. Measure needs only rays, which exist;

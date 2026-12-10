@@ -7265,3 +7265,56 @@ emits the gear event, draws, and asserts both that a preset window is open and t
 (D177) rather than always present; `Share…`, `Import…`, `Compare…` and `Add printer` are not built;
 the per-tool filament row for a multi-tool machine is not drawn (this engine slices with one
 filament); the resize grip is not there.
+
+## D179 — A saved file carries the plate's picture, in OrcaSlicer's own blocks
+
+The last piece of the send-to-printer flow: a sliced file had no thumbnail, so the printer's own
+front end drew an empty card where the print should be. Stage 12d is closed.
+
+**The format was measured, not remembered.** `~/downloads/3DBenchy_PLA_39m45s.gcode` is a file
+OrcaSlicer 2.5.3 wrote, so it is the oracle a consumer has been written against. It holds two
+blocks, 48x48 then 300x300, and each one is:
+
+    ; THUMBNAIL_BLOCK_START
+    <blank>
+    ;
+    ; thumbnail begin 300x300 19068
+    ; <base64, 78 characters a line, prefixed '; '>
+    ; ==   (the padding ends its own line)
+    ; thumbnail end
+    ; THUMBNAIL_BLOCK_END
+    <blank>
+
+and the number on the `begin` line is the payload's length, which is what the test checks against
+the payload itself. Its 300x300 image is **RGBA with a transparent background** (corner pixel
+`(0,0,0,0)`), the part in the slicer's teal (`(20,88,82)` to `(36,155,144)`), and the Benchy filling
+a **183 x 198 px** box of the square. Those three numbers are why the renderer looks the way it
+does: a light-grey background and a sphere-fitted camera were both wrong, and both were caught by
+measuring rather than by taste.
+
+**The renderer is a software rasteriser**, in `crates/nextlayer-render/src/thumbnail.rs`.
+
+- It runs in a save path, which has no window, no surface and no reason to own a GPU context; the
+  viewport's renderer draws into a texture somebody else owns. A z-buffered triangle fill is
+  deterministic, testable with no GPU, and fast: the Benchy's 225 706 triangles fill 300x300 in
+  milliseconds.
+- The camera is the reference's isometric angle; the fit is a **projected-box fit** (the part's
+  longer side at 0.66 of the square), because a bounding sphere left the Benchy at 13 % coverage
+  against the reference's 22 %. Our coverage now measures **22.6 %**, Orca's 22.2 %.
+
+**Comments only, and the tests prove it.** `insert` puts the blocks after the prologue's comments
+and before the first command; `strip` is its inverse. Two tests hold that: the renderer's, on
+fixture text, and the panel's, on a real slice - `strip(saved) == result.gcode`, so the file on
+disk is still the file HFW's verifier accepted, plus comments. The panel test also decodes both
+blocks out of the written file, checks their declared lengths, their PNG dimensions, and that each
+has a plate in it.
+
+**Done end to end, by the application rather than by the example:**
+`cargo run -p nextlayer-desktop --features cef -- --slice --save-gcode /tmp/thumb-demo.gcode
+--open ~/downloads/3DBenchy.stl` wrote a 2 684 588-byte file whose blocks declare 1588 and 23 424
+base64 characters, decode to 48x48 and 300x300 PNGs, and cover 22.4 % and 22.6 % of their frames
+(`/tmp/from-file-300.png`).
+
+**Not done**: the thumbnail is the plate's models, not the sliced toolpath, and it does not carry
+the filament's colour (this engine slices one filament and has no per-plate colour to read). Orca
+draws the toolpath in some of its sizes; matching that is a second picture, not this one.

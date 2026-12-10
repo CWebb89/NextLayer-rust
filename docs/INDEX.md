@@ -178,6 +178,7 @@ D175 | Four more view types: speed, fan, temperature and flow are bands now | 70
 D176 | Layer time and Layer time (log): 9 of 13, and two corrections D175 needed | 7111
 D177 | A preset can be saved into, renamed and deleted, and only one this application wrote | 7159
 D178 | Every gear opens that scope's preset window, and the window has the categories Qt's has | 7218
+D179 | A saved file carries the plate's picture, in OrcaSlicer's own blocks | 7269
 
 ## `docs/STATE.md`
 
@@ -185,10 +186,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:70 | What works, and what proves it
 STATE:106 | What is broken, or differs and is not yet closed
-STATE:159 | The Device screen: landed, and what it cost to get right
-STATE:286 | Then, in order (biggest visible difference per hour)
-STATE:302 | Rules for the next session
-STATE:313 | Where the history went
+STATE:164 | The Device screen: landed, and what it cost to get right
+STATE:291 | Then, in order (biggest visible difference per hour)
+STATE:307 | Rules for the next session
+STATE:318 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
@@ -250,9 +251,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:60 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:98 | Application behaviour (brief stage 7)
-FEATURES:117 | What this inventory says to do next
+FEATURES:61 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:99 | Application behaviour (brief stage 7)
+FEATURES:118 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

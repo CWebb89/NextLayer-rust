@@ -1465,11 +1465,17 @@ impl SlicePanel {
     ///
     /// The text written is exactly the text HFW's verifier accepted: no
     /// post-processing here, so the file on disk is the file that was checked.
-    pub fn save_gcode_path(&mut self, path: &Path, _cx: &App) -> Result<PathBuf, String> {
+    pub fn save_gcode_path(&mut self, path: &Path, cx: &App) -> Result<PathBuf, String> {
         let Some(result) = self.result() else {
             return Err("nothing to save: slice the plate first".to_string());
         };
-        std::fs::write(path, &result.gcode).map_err(|error| write_error(path, &error))?;
+        // The plate's picture, as comment blocks in the prologue (D179). Comments only, so the
+        // file is still the file HFW verified - the test checks that removing the blocks gives
+        // that text back character for character.
+        let document = self.document.read(cx);
+        let blocks = thumbnail_blocks(document);
+        let gcode = nextlayer_render::thumbnail::insert(&result.gcode, &blocks);
+        std::fs::write(path, &gcode).map_err(|error| write_error(path, &error))?;
         self.saved_path = Some(path.to_path_buf());
         self.save_error = None;
         Ok(path.to_path_buf())
@@ -1808,6 +1814,43 @@ fn cost_line(result: &SliceResult, grams: Option<f64>) -> String {
 #[cfg(test)]
 pub fn project_path(dir: &Path, name: &str) -> PathBuf {
     gcode_path(dir, name).with_extension("3mf")
+}
+
+/// The plate's picture for the file's `; thumbnail` blocks: the active plate's triangles,
+/// placed, hidden objects left out.
+///
+/// Both sizes are the ones the reference writes (48x48 and 300x300), small first. A render that
+/// fails gives no blocks rather than a broken file: a comment block is a nicety, the G-code is the
+/// point.
+fn thumbnail_blocks(document: &nextlayer_core::Document) -> String {
+    let mut triangles = Vec::new();
+    for object in document.visible_objects() {
+        let transform = object.transform();
+        for chunk in object.mesh.positions.chunks(3) {
+            if chunk.len() < 3 {
+                break;
+            }
+            triangles.push([
+                transform.transform_point3(glam::Vec3::from(chunk[0])),
+                transform.transform_point3(glam::Vec3::from(chunk[1])),
+                transform.transform_point3(glam::Vec3::from(chunk[2])),
+            ]);
+        }
+    }
+    if triangles.is_empty() {
+        return String::new();
+    }
+    let mut images = Vec::new();
+    for size in [48u32, 300] {
+        match nextlayer_render::thumbnail::png(&triangles, size) {
+            Ok(png) => images.push((size, png)),
+            Err(reason) => {
+                eprintln!("nextlayer: no thumbnail at {size} px: {reason}");
+                return String::new();
+            }
+        }
+    }
+    nextlayer_render::thumbnail::blocks(&images)
 }
 
 /// A scratch preset store for the tests: three presets, written by this application's own
@@ -3156,17 +3199,23 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
 
-        let (path, expected_len) = window.update(|panel, _window, cx| {
-            let expected = panel.result().expect("a result").gcode.len();
+        let (path, verified) = window.update(|panel, _window, cx| {
+            let expected = panel.result().expect("a result").gcode.clone();
             let path = panel.save_to(&dir, cx).expect("saving should work");
             (path, expected)
         });
 
         let written = std::fs::read_to_string(&path).expect("the file should exist");
+        // The file is the verified text plus the plate's picture, and nothing else: taking the
+        // thumbnail blocks out gives the verifier's own text back, character for character (D179).
         assert_eq!(
-            written.len(),
-            expected_len,
+            nextlayer_render::thumbnail::strip(&written),
+            verified,
             "the saved file is not the verified text"
+        );
+        assert!(
+            written.len() > verified.len(),
+            "no thumbnail blocks were written"
         );
         assert!(
             written.contains(";LAYER_CHANGE"),
@@ -3178,6 +3227,122 @@ mod tests {
             path.display()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_file_carries_the_plates_picture_and_is_still_the_verified_text() {
+        // The accept for stage 12d: a sliced file carries two thumbnail blocks a decoder can
+        // read, and the G-code under them is unchanged. Removing the blocks gives HFW's verified
+        // text back, which is what makes comments-only a fact rather than a hope.
+        let mut app = TestApp::new();
+        let document = document_with_cube(&mut app);
+        let (mut window, _preview) = open_panel(&mut app, document);
+        window.update(|panel, _window, cx| panel.start(cx));
+        wait_for_result(&mut window, Duration::from_secs(120));
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-thumb-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, gcode) = window.update(|panel, _window, cx| {
+            let expected = panel.result().expect("a result").gcode.clone();
+            let path = panel.save_to(&dir, cx).expect("saving should work");
+            (path, expected)
+        });
+        let text = std::fs::read_to_string(&path).expect("read the file");
+        // Both blocks, in the reference's sizes and order.
+        let sizes: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("; thumbnail begin "))
+            .map(|rest| rest.split(' ').next().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            sizes,
+            ["48x48", "300x300"],
+            "the blocks are not the reference's pair"
+        );
+
+        // Each one decodes, at its own size, with the plate in it.
+        let mut blocks = Vec::new();
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            if !line.starts_with("; thumbnail begin ") {
+                continue;
+            }
+            let size: u32 = line
+                .split(' ')
+                .nth(3)
+                .and_then(|token| token.split('x').next())
+                .and_then(|token| token.parse().ok())
+                .expect("a size on the begin line");
+            let mut payload = String::new();
+            for body in lines.by_ref() {
+                if body == "; thumbnail end" {
+                    break;
+                }
+                payload.push_str(body.strip_prefix("; ").expect("a comment line"));
+            }
+            blocks.push((size, payload));
+        }
+        assert_eq!(blocks.len(), 2);
+        for (size, payload) in &blocks {
+            let png = base64_decode(payload);
+            assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+            let image = image::load_from_memory(&png).expect("decode").to_rgba8();
+            assert_eq!(image.dimensions(), (*size, *size));
+            let inked = image.pixels().filter(|pixel| pixel[3] != 0).count();
+            let coverage = inked as f32 / (size * size) as f32;
+            assert!(
+                coverage > 0.10 && coverage < 0.40,
+                "{size}x{size} has {:.0} % of a part in it",
+                coverage * 100.0
+            );
+        }
+
+        // And the executable file is the verified one: the blocks are comments, and taking them
+        // out gives HFW's own text back byte for byte.
+        assert_eq!(
+            nextlayer_render::thumbnail::strip(&text),
+            gcode,
+            "the file is not the verified text plus comments"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Standard base64 with padding, decoded - the file has to be readable, not just written.
+    fn base64_decode(input: &str) -> Vec<u8> {
+        let mut values = Vec::new();
+        for byte in input.bytes() {
+            let value = match byte {
+                b'A'..=b'Z' => byte - b'A',
+                b'a'..=b'z' => byte - b'a' + 26,
+                b'0'..=b'9' => byte - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => continue,
+            };
+            values.push(value);
+        }
+        let mut out = Vec::new();
+        for chunk in values.chunks(4) {
+            let mut triple = 0u32;
+            for (index, value) in chunk.iter().enumerate() {
+                triple |= (*value as u32) << (18 - 6 * index);
+            }
+            out.push((triple >> 16) as u8);
+            if chunk.len() > 2 {
+                out.push((triple >> 8) as u8);
+            }
+            if chunk.len() > 3 {
+                out.push(triple as u8);
+            }
+        }
+        out
     }
 
     #[test]
