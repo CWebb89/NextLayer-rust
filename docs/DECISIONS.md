@@ -6934,3 +6934,48 @@ its API calls go to a host that does not exist. Measured through the control cha
 A chosen front end does not follow the person to another printer: connecting to a new host starts at
 its root unless the typed address carries a path. And the reference's one papercut is mirrored
 on purpose: `normalized()` appends a slash, so a typed *file* address gains one.
+
+## D172 — One button, two front ends, no status row, and a window nobody is looking at
+
+Four things the owner found by using the window, and one measurement that explains a log he pasted.
+
+**The button was one control pretending to be two.** `Printer's page` and its chevron were a label and
+an icon inside a wrapper with **no size of its own**; the wrapper held the press handler, so its press
+region was laid out by its children while the button's own box sat somewhere else — the owner's
+"it opens upload file" is a press landing on a control behind it. It is now one control: the label and
+the arrow in the same 38-pixel box, on the same border, the arrow inside the hit area, and the border
+lights when the list is open. Verified with a calibrated press: `tools/nl-cockpit click 1830 84` hits
+the button (one trace line), and the list is drawn at rows 108-192 under it.
+
+**The list is the owner's two, not Qt's.** Qt offered `Mainsail` and `Fluid`; he has never used Fluid,
+and asked for `Mainsail` and `Layer`. `Fluid` is gone. `Layer` points at a path stored as
+`page_layer_path` (default `/layer/`), so the day the real address turns up it is one config line, not
+a rebuild. It is still true that `10.0.0.22/layer/` answers with Mainsail: the printer serves one front
+end, and no other port answers.
+
+**The status row is gone.** A green dot, the printer's sentence and a `loading` word sat over a page
+that already says all three in its own words. Qt's Device tab has no such row. The panel below still
+carries the state for a screen with no page to show, and `is_failure` went with the row (its own test
+too). The page is 31 pixels taller for it: 1856x938 where it was 1856x907.
+
+**The terminal is quiet, and the stall it used to print has a cause.** The `shell trace:` lines
+(one a second, "the window's thread was held for ~1 s") are now behind `NEXTLAYER_TRACE=1`. They were
+telling the truth, though:
+
+| where the window was | stalls |
+| --- | --- |
+| in front, Device open, Mainsail painting | **0 in 12 s** |
+| behind another window, same page | **13 in 14 s** |
+
+GPUI's `Window::is_visible()` documents exactly this case, so the ticker now asks it and does not
+upload a page frame for a window nobody can see — and it did not help, because the compositor does not
+tell an **X11** client it is occluded, so the answer stays true. What is measured instead is the cost:
+a gap far longer than the 40 ms tick means the last frame was expensive, so the next eight ticks are
+skipped (`"backstop by measurement"`). That took it from 13 stalls in 14 s to 11 in 14: it does not fix
+the present itself, it stops asking so often. The honest statement is that a hidden window still costs
+about a second per present; it is recorded as open rather than solved.
+
+**Also measured, and worth keeping:** `tools/nl-cockpit click X Y` is calibrated for this seat's
+ydotool absolute space (it reported "clicked 1839,97 (screen)" for a window-relative 1830,84); raw
+`ydotool mousemove --absolute` is not, and lands elsewhere. A press that "does nothing" was the tool,
+not the button — again.

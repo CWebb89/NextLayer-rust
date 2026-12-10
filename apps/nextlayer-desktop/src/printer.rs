@@ -36,18 +36,24 @@ const PAUSED: &str = "paused";
 /// zooming out on purpose, and that value is a decision, so it is this constant and not a guess.
 pub const DEFAULT_PAGE_ZOOM: f32 = 1.0;
 
-/// The front ends this panel can show, as (label, path under the printer's address).
+/// Where the owner's other front end lives, until he names its real address.
 ///
-/// **Qt's two chips, and nothing else** (`DeviceView.qml`, the empty-state row): `Mainsail` is the
-/// host's root and `Fluid` is that root with `?_fl=fluid`, which is how the reference asks a host
-/// that serves both to show Fluidd rather than Mainsail.
+/// He is certain Layer worked inside the Qt application, and it can have: that tab is a browser, so
+/// any address shows. This is the address this panel tries for it, stored in the config as
+/// `page_layer_path` so it needs no rebuild when the real one turns up.
+pub const LAYER_DEFAULT_PATH: &str = "/layer/";
+
+/// The front ends this panel offers, as (label, path under the printer's address).
 ///
-/// Layer is **not** here, and the reason is worth writing down: it is the owner's Moonraker control
-/// surface in `~/dev/layer`, a Quickshell/QML *desktop application* (its README's own badges) with
-/// no HTTP server anywhere in it, so there is no page for a printer to serve and no address for
-/// this list to offer. The printer at `10.0.0.22` answers every path — `/`, `/layer/`, `/fluidd/`,
-/// `/?_fl=fluid` — with the same bytes (identical md5), because Mainsail's router claims them all.
-pub const FRONT_ENDS: [(&str, &str); 2] = [("Mainsail", "/"), ("Fluid", "/?_fl=fluid")];
+/// `Mainsail` is the host's root. `Layer` is the owner's own control surface, at whatever path he
+/// has stored for it — `/layer/` until he says otherwise. Fluid is deliberately absent: the owner
+/// has never used it, and a row nobody wants is a row in the way (D172).
+pub fn front_ends(config: &Config) -> Vec<(&'static str, String)> {
+    vec![
+        ("Mainsail", "/".to_owned()),
+        ("Layer", config.page_layer_path()),
+    ]
+}
 
 /// Where the printer is, and what it takes to talk to it.
 ///
@@ -74,6 +80,8 @@ pub struct Config {
     /// Which of the printer's own front ends the Device tab shows, as a path under its address:
     /// `/` for Mainsail, `/layer/` for Layer. Chosen from the `Printer's page` list (D171).
     pub page_path: String,
+    /// Where Layer is served, when it is: `/layer/` unless the owner says otherwise (D172).
+    pub page_layer_path: String,
 }
 
 impl Config {
@@ -88,6 +96,16 @@ impl Config {
             self.page_zoom
         } else {
             DEFAULT_PAGE_ZOOM
+        }
+    }
+
+    /// Layer's path with a floor: an empty stored value means the default, never "no address".
+    pub fn page_layer_path(&self) -> String {
+        let stored = self.page_layer_path.trim();
+        if stored.is_empty() {
+            LAYER_DEFAULT_PATH.to_owned()
+        } else {
+            stored.to_owned()
         }
     }
 
@@ -700,6 +718,7 @@ mod tests {
             device_url: "http://voron.local/".to_owned(),
             page_zoom: 0.8,
             page_path: "/?_fl=fluid".to_owned(),
+            page_layer_path: "/layer/".to_owned(),
         };
         config.save_to(&path).expect("written");
         assert_eq!(Config::load_from(&path), config);

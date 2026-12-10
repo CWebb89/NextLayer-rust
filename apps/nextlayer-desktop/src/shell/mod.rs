@@ -249,6 +249,12 @@ pub struct Shell {
     page_texture: std::rc::Rc<std::cell::RefCell<Option<PageTexture>>>,
     /// GPUI's device and queue, taken the first time the page area is painted.
     page_gpu: std::rc::Rc<std::cell::RefCell<Option<PageGpu>>>,
+    /// Whether the window is actually being shown (GPUI knows: a window fully behind another,
+    /// minimised, or on a sleeping display is not). A page frame the compositor will not show
+    /// costs a stalled present, measured at about a second, so it is not uploaded (D172).
+    page_shown: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The subscription that keeps `page_shown` true; kept alive by being stored.
+    page_shown_watch: std::rc::Rc<std::cell::RefCell<Option<gpui::Subscription>>>,
     /// The page's own load state, as the engine reports it: Qt's "loading" word is the first of
     /// these, and the other two are the sentences it puts on screen instead of a silent picture
     /// (D162).
@@ -511,6 +517,8 @@ impl Shell {
             page_popup: None,
             page_texture: std::rc::Rc::new(std::cell::RefCell::new(None)),
             page_gpu: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            page_shown: std::rc::Rc::new(std::cell::Cell::new(true)),
+            page_shown_watch: std::rc::Rc::new(std::cell::RefCell::new(None)),
             page_loading: false,
             page_error: None,
             page_stopped: None,
@@ -714,7 +722,9 @@ impl Shell {
                     .update(cx, |shell, cx| shell.execute(command.clone(), cx))
                     .unwrap_or_else(|_| "error the window is gone".to_owned());
                 let took = started.elapsed();
-                if took > std::time::Duration::from_millis(120) {
+                if took > std::time::Duration::from_millis(120)
+                    && std::env::var_os("NEXTLAYER_TRACE").is_some()
+                {
                     eprintln!("shell trace: {command:?} took {took:?} on the window's thread");
                 }
                 request.reply(answer);

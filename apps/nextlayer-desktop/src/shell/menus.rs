@@ -720,7 +720,7 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge))
             .py(px(4.0));
-        for (label, path) in crate::printer::FRONT_ENDS {
+        for (label, path) in crate::printer::front_ends(&config) {
             let active = chosen == path.trim_matches('/');
             let hint = if config.configured() {
                 let host = config.host.trim().to_owned();
@@ -764,7 +764,7 @@ impl Shell {
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.page_menu = false;
-                        this.show_front_end(path, cx);
+                        this.show_front_end(&path, cx);
                     })),
             );
         }
@@ -792,10 +792,10 @@ impl Shell {
         config.page_path = path.to_owned();
         let url = config.page_url();
         let _ = config.save();
-        let label = crate::printer::FRONT_ENDS
-            .iter()
-            .find(|(_, candidate)| *candidate == path)
-            .map(|(label, _)| *label)
+        let label = crate::printer::front_ends(&config)
+            .into_iter()
+            .find(|(_, candidate)| candidate == path)
+            .map(|(label, _)| label)
             .unwrap_or("the printer's page");
         match self.page.as_mut() {
             Some(page) => page.navigate(url.as_str()),

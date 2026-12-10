@@ -136,11 +136,6 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-/// Whether the line is a failure Qt colours urgent: its three sentences.
-fn is_failure(line: &str) -> bool {
-    line.contains("did not answer") || line.contains("unreachable") || line.contains("no printer")
-}
-
 impl Shell {
     /// The screen itself: the whole area under the header, over the plate, as Home is.
     pub(super) fn device_screen(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -153,16 +148,7 @@ impl Shell {
         }
         let device = &self.device;
         let config = Config::load();
-        // Qt's status line is the printer's sentence, unless the page's own process died: then the
-        // line says so, because a still picture that never moves looks alive (`DeviceView.qml:240`).
-        let line = self
-            .page_stopped
-            .clone()
-            .unwrap_or_else(|| device.line.clone());
         let failure = device.failure.clone();
-        // Qt's "loading" word is the *page's* load, not a refresh of the printer's state: it is the
-        // engine saying it is fetching an address (`DeviceWebView.qml:24-27`).
-        let loading = self.page_loading;
         let page_error = self.page_error.clone();
         // The address the panel names: what the page is showing, or what was asked for.
         let address_for_panel = self
@@ -172,7 +158,6 @@ impl Shell {
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| config.host.clone());
         let status = device.status.clone();
-        let failure_colour = is_failure(&line);
         let files = device.files.clone();
         let files_error = device.files_error.clone();
         // The frame the page last painted, if the helper has produced one.
@@ -514,23 +499,44 @@ impl Shell {
                             .child(button("device-reload", "Reload", config.configured())),
                     )
                     // The third button of Qt's row, which there re-points the embedded browser. It
-                    // opens the list of front ends the printer serves and navigates the page that is
-                    // already in this tab — no second window, ever (D171).
+                    // opens the list of front ends and navigates the page that is already in this tab
+                    // — no second window, ever (D171).
+                    //
+                    // **One control, one hit area.** The arrow is inside the button's own box, on the
+                    // button's own height and border, because a label with an arrow beside it reads
+                    // as two controls and was one: the wrapper that held them had no size of its own,
+                    // so its press region landed on whatever was behind it (D172).
                     .child({
                         let report = self.page_anchor.clone();
+                        let enabled = config.configured();
                         div()
                             .id("device-page")
+                            .relative()
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .px(px(Metrics::CONTROL_PADDING_X))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
-                            .when(self.page_menu, |element| {
-                                element
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .border_1()
-                                    .border_color(rgb(palette.primary))
-                            })
-                            .child(button("device-page", "Printer's page", config.configured()))
+                            .gap(px(Metrics::SPACING))
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .bg(rgb(if enabled {
+                                palette.surface_container
+                            } else {
+                                palette.surface
+                            }))
+                            .border_1()
+                            .border_color(rgb(if self.page_menu {
+                                palette.primary
+                            } else {
+                                palette.edge_strong
+                            }))
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(if enabled {
+                                palette.text
+                            } else {
+                                palette.text_muted
+                            }))
+                            .child("Printer's page")
                             .child(icons::icon("expand_more", 16.0, palette.text_dim))
                             .child(
                                 gpui::canvas(
@@ -540,7 +546,23 @@ impl Shell {
                                 .absolute()
                                 .size_full(),
                             )
+                            .when(enabled, |element| {
+                                element
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(rgb(palette.surface_high)))
+                            })
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                if std::env::var_os("NEXTLAYER_TRACE").is_some() {
+                                    eprintln!("shell trace: printer's page pressed");
+                                }
+                                if !Config::load().configured() {
+                                    this.notice = Some(
+                                        "no printer is configured — type its address first"
+                                            .to_owned(),
+                                    );
+                                    cx.notify();
+                                    return;
+                                }
                                 this.page_menu = !this.page_menu;
                                 if this.page_menu {
                                     this.file_menu = false;
@@ -550,46 +572,12 @@ impl Shell {
                             }))
                     }),
             )
-            // 2. The status row: a dot, the sentence, and Qt's `loading`.
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(Metrics::SPACING))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(Metrics::SPACING * 2.0))
-                            .h(px(Metrics::SPACING * 2.0))
-                            .rounded_full()
-                            .bg(rgb(if failure_colour {
-                                palette.error
-                            } else {
-                                palette.success
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_dim))
-                            .child(line.clone()),
-                    )
-                    .when(loading, |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(TypeScale::CAPTION))
-                                .text_color(rgb(palette.text_muted))
-                                .child("loading"),
-                        )
-                    }),
-            )
-            // 3. The page, or the panel while there is no page to show (D152).
+            // No status row above the page. Qt's Device tab has none: the printer's own page
+            // says what the printer is doing, in its own words and its own place, and a dot, a
+            // sentence and a `loading` word over it are this application saying it twice (D172).
+            // The panel below still carries the state for a screen with no page to show.
+            //
+            // 2. The page, or the panel while there is no page to show (D152).
             // The page is drawn from this screen's own texture (D169); a `RenderImage` is only the
             // fallback for the first frames, before that texture exists.
             .when(self.page.is_some(), |screen| {
@@ -665,17 +653,37 @@ impl Shell {
                                 // The window is in hand here, and it is the only place that is true:
                                 // its scale decides how the page is laid out (D165), and its GPU
                                 // device is what the page's texture is written to (D169).
-                                move |bounds, window, _cx| {
-                                    report.set(Some(bounds));
-                                    scale_report.set(window.scale_factor());
-                                    if gpu_report.borrow().is_none()
-                                        && let Some(context) =
-                                            gpui_ce_wgpu::WgpuContextHandle::from_window(window)
-                                    {
-                                        *gpu_report.borrow_mut() = Some((
-                                            context.device().clone(),
-                                            context.queue().clone(),
-                                        ));
+                                {
+                                    let shown = self.page_shown.clone();
+                                    let watch = self.page_shown_watch.clone();
+                                    move |bounds, window, _cx| {
+                                        report.set(Some(bounds));
+                                        scale_report.set(window.scale_factor());
+                                        // Watched once, from here, because this is where a window is in
+                                        // hand. A page frame nobody can see is not uploaded (D172).
+                                        if watch.borrow().is_none() {
+                                            let shown = shown.clone();
+                                            shown.set(window.is_visible());
+                                            *watch.borrow_mut() =
+                                                Some(window.observe_window_visibility(
+                                                    // `window.refresh()` is the window asking to be
+                                                    // drawn again; the observer has no entity to
+                                                    // notify, and does not need one.
+                                                    move |visibility, window, _cx| {
+                                                        shown.set(visibility.is_visible());
+                                                        window.refresh();
+                                                    },
+                                                ));
+                                        }
+                                        if gpu_report.borrow().is_none()
+                                            && let Some(context) =
+                                                gpui_ce_wgpu::WgpuContextHandle::from_window(window)
+                                        {
+                                            *gpu_report.borrow_mut() = Some((
+                                                context.device().clone(),
+                                                context.queue().clone(),
+                                            ));
+                                        }
                                     }
                                 },
                                 move |bounds, _prepared, window, _cx| {
@@ -1234,15 +1242,46 @@ impl Shell {
         self.page_ticking = true;
         cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
             let mut last_tick = std::time::Instant::now();
+            // Ticks to skip after an expensive frame; see the writer below (D172).
+            let mut backoff: u32 = 0;
             loop {
                 // The screen should get a turn every 40 ms. A longer gap means something held the
                 // window's thread; logging it turns "it froze" into a number with a timestamp
                 // (D168).
                 let stalled = last_tick.elapsed();
-                if stalled > std::time::Duration::from_millis(250) {
+                // A diagnostic, off unless asked for: printed by default it filled the terminal
+                // of every launch with one line a second, which reads as a fault where it is a
+                // measurement (`NEXTLAYER_TRACE=1 next-layer-rust`) (D172).
+                if stalled > std::time::Duration::from_millis(250)
+                    && std::env::var_os("NEXTLAYER_TRACE").is_some()
+                {
                     eprintln!("shell trace: the window's thread was held for {stalled:?}");
                 }
                 last_tick = std::time::Instant::now();
+                // **Backing off from a stall we cannot see.** GPUI's own `is_visible()` answers
+                // true for a window hidden behind another one on this seat — the compositor does
+                // not tell an X11 client it is occluded — so a hidden window presented anyway and
+                // stalled for about a second, once a second, for as long as it stayed hidden
+                // (measured: 13 stalls in 14 s). What *can* be measured is the cost: a gap far
+                // longer than the 40 ms tick means the last frame was expensive, so the next few
+                // are not asked for. A visible window never stalls, so it never backs off.
+                if stalled > std::time::Duration::from_millis(250) {
+                    backoff = 8;
+                } else if stalled < std::time::Duration::from_millis(120) && backoff > 0 {
+                    backoff -= 1;
+                }
+                if backoff > 0 {
+                    // Take the frame and drop it: the engine must not be left holding one.
+                    let _ = shell.update(cx, |shell, _cx| {
+                        if let Some(page) = shell.page.as_mut() {
+                            let _ = page.poll_pixels();
+                        }
+                    });
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(40))
+                        .await;
+                    continue;
+                }
                 cx.background_executor()
                     .timer(std::time::Duration::from_millis(40))
                     .await;
@@ -1320,13 +1359,17 @@ impl Shell {
                         if (page.scale() - scale).abs() > f32::EPSILON {
                             page.set_scale(scale);
                         }
-                        // One upload into the screen's own texture per frame. The image path stays as
-                        // the fallback for the first frames, before the page area has been painted
-                        // once and the GPU handle exists (D169).
                         // One upload into the screen's own texture per frame. If there is no GPU
                         // handle yet (the very first frames, before the page area has been painted
                         // once) the picture stays as it was rather than flickering (D169).
-                        if let Some((width, height, pixels)) = page.poll_pixels() {
+                        //
+                        // **Only when the window is shown.** A page frame nobody can see costs a
+                        // present that stalls for about a second on this machine, once a second,
+                        // for as long as the window stays behind another one (D172). The frame is
+                        // taken and dropped either way, so the engine is never left holding one.
+                        if let Some((width, height, pixels)) = page.poll_pixels()
+                            && shell.page_shown.get()
+                        {
                             upload_page_frame(
                                 &shell.page_texture,
                                 &shell.page_gpu,
@@ -1567,17 +1610,6 @@ mod tests {
         assert_eq!(device.status.clone().unwrap().nozzle, 210.0);
         assert_eq!(device.failure.as_deref(), Some("connection refused"));
         assert!(!device.loading);
-    }
-
-    #[test]
-    fn the_dot_is_urgent_for_qt_s_three_sentences() {
-        assert!(is_failure("no printer is configured"));
-        assert!(is_failure("voron.local did not answer"));
-        assert!(is_failure("voron.local is unreachable"));
-        assert!(!is_failure(
-            "printing 42 % - x.gcode  |  bed 60 C, nozzle 210 C"
-        ));
-        assert!(!is_failure("complete  |  bed 23 C, nozzle 24 C"));
     }
 
     #[test]

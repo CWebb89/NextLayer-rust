@@ -217,14 +217,18 @@ e. **The printer's own page inside this window — in progress, and it is what t
    answers while it paints: the page image is one texture of the Device screen's own, written per
    frame (D169), so with Mainsail at **11.5 fps** in a 1856x493 panel a `state` command answers in a
    **median of 53 ms** (worst 98) where it used to take 700-1000 (ten commands over the control
-   socket, window in front). `Printer's page ▾` lists the two front ends the Qt application offers —
-   `Mainsail` and `Fluid` — and navigates the page in the tab (D171): no Chromium window exists at
-   all, and the choice is kept as `page_path` in `printer.json`. Layer is not in that list
-   because it is not a page: it is the Quickshell desktop application in `~/dev/layer`, and the
-   printer answers every path with Mainsail (identical md5). The page's scale is the reference's:
+   socket, window in front). `Printer's page ▾` is **one control** — label and arrow in one box, one hit
+   area — that lists `Mainsail` and `Layer` and navigates the page in the tab (D172): no Chromium
+   window exists at all, and the choice is kept as `page_path` in `printer.json`. Layer's address
+   is data (`page_layer_path`, default `/layer/`): the printer answers that path with Mainsail, and
+   nothing else on it answers at all. There is **no status row** above the page (D172): the page says
+   its own state, and the row cost 31 pixels of page. The page's scale is the reference's:
    `window.innerWidth` answers **1856** in a 1856-pixel panel at zoom 1.0, which is what Qt's
    `WebEngineView` (no `zoomFactor`) and Chromium at that width both do. Orca's device tab is native
-   widgets, not a page, so it is not the same measurement. Two instances cannot share one CEF profile, so a second launch shows an empty page
+   widgets, not a page, so it is not the same measurement. **Open:** a window that is hidden behind
+   another still stalls about a second per present (0 stalls in 12 s in front, 11 in 14 s hidden) —
+   the compositor does not tell an X11 client it is occluded, so `is_visible()` stays true and the
+   ticker backs off by measured cost rather than avoiding the present. Two instances cannot share one CEF profile, so a second launch shows an empty page
    area rather than saying why — that message is the next thing to write. Presses are exact: a page that reports where it was pressed says
 `clicked (100, 200) -> page saw 100,200` (`fixtures/pages/press.html`). Timing this screen
    requires the window to be *in front* — a window on a workspace nobody is looking at stalls GPUI
