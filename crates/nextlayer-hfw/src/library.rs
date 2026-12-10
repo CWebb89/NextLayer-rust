@@ -29,6 +29,12 @@ pub struct Preset {
     pub values: Vec<(String, String)>,
     /// The file it came from, in the message when it cannot be used.
     pub path: PathBuf,
+    /// The preset this one was copied from, when the file records one.
+    ///
+    /// Kept because a rewrite has to preserve it: a preset saved from "Voron 2.4 350" and
+    /// then edited is still based on Voron 2.4 350, and losing that line on the second save
+    /// would quietly detach it from the preset it differs from.
+    pub based_on: Option<String>,
 }
 
 /// Which of the store's kinds a list is built from.
@@ -261,6 +267,7 @@ fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> Result<(), Strin
 pub fn parse_preset(text: &str, path: &Path) -> Result<Option<Preset>, String> {
     let mut kind = String::new();
     let mut name = String::new();
+    let mut based_on: Option<String> = None;
     let mut values: Vec<(String, String)> = Vec::new();
     let mut in_values = false;
     let mut list_key: Option<String> = None;
@@ -308,6 +315,10 @@ pub fn parse_preset(text: &str, path: &Path) -> Result<Option<Preset>, String> {
             match key {
                 "kind" => kind = unquote(value).to_owned(),
                 "name" => name = unquote(value).to_owned(),
+                "from" => {
+                    based_on =
+                        Some(unquote(value).to_owned()).filter(|t: &String| !t.trim().is_empty())
+                }
                 "values" => {
                     in_values = value.is_empty();
                     // A `values:` written inline as `{}` carries no settings.
@@ -341,6 +352,7 @@ pub fn parse_preset(text: &str, path: &Path) -> Result<Option<Preset>, String> {
         name,
         values,
         path: path.to_path_buf(),
+        based_on,
     }))
 }
 
@@ -453,6 +465,109 @@ pub fn write_preset(
     std::fs::write(&path, text)
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     Ok(path)
+}
+
+/// Rewrites a preset this application wrote, in place.
+///
+/// The reference's Save button, which only a user preset offers (PresetEditorDialog.qml:
+/// `visible: root.currentIsUser`): the file keeps its name and its `from` line and takes the
+/// values the caller hands it, so a tweak made on top of a saved preset stays in that preset
+/// instead of producing a third copy of it. A file this application did not write is refused -
+/// the Qt store keeps its own indexes, and rewriting one of its files behind its back is how
+/// two writers over one directory drift.
+pub fn overwrite_preset(
+    dir: &Path,
+    kind: Kind,
+    name: &str,
+    values: &BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let path = dir.join(preset_file_name(kind, name));
+    if !path.is_file() {
+        return Err(format!(
+            "only a preset you saved can be rewritten, and '{name}' is not one of them"
+        ));
+    }
+    if values.is_empty() {
+        return Err(format!("'{name}' would be written with no settings"));
+    }
+    let based_on = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| parse_preset(&text, &path).ok().flatten())
+        .and_then(|preset| preset.based_on);
+    let text = render_preset(kind, name, based_on.as_deref(), values);
+    std::fs::write(&path, text)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    Ok(path)
+}
+
+/// Renames a preset this application wrote.
+///
+/// The reference's Rename (PresetEditorDialog.qml, enabled only when `currentIsUser`): the file
+/// is written under its new name and the old one is removed, so a rename is one directory entry
+/// either way. A name that is already taken is refused rather than replacing somebody's preset,
+/// and the old file is removed only after the new one exists - a rename that deleted first would
+/// lose the preset if the write failed.
+pub fn rename_preset(dir: &Path, kind: Kind, from: &str, to: &str) -> Result<PathBuf, String> {
+    let to = to.trim();
+    if to.is_empty() {
+        return Err("a preset needs a name".to_owned());
+    }
+    let old = dir.join(preset_file_name(kind, from));
+    if !old.is_file() {
+        return Err(format!(
+            "only a preset you saved can be renamed, and '{from}' is not one of them"
+        ));
+    }
+    if to == from {
+        return Ok(old);
+    }
+    let new = dir.join(preset_file_name(kind, to));
+    if new.exists() {
+        return Err(format!("a preset called '{to}' already exists"));
+    }
+    let text = std::fs::read_to_string(&old)
+        .map_err(|error| format!("could not read {}: {error}", old.display()))?;
+    let preset = parse_preset(&text, &old)
+        .map_err(|reason| format!("{}: {reason}", old.display()))?
+        .ok_or_else(|| format!("{} is not a preset", old.display()))?;
+    let values: BTreeMap<String, String> = preset.values.into_iter().collect();
+    let text = render_preset(kind, to, preset.based_on.as_deref(), &values);
+    std::fs::write(&new, text)
+        .map_err(|error| format!("could not write {}: {error}", new.display()))?;
+    std::fs::remove_file(&old)
+        .map_err(|error| format!("could not remove {}: {error}", old.display()))?;
+    Ok(new)
+}
+
+/// Deletes a preset this application wrote.
+///
+/// The reference's Delete behind its second, confirming press (PresetEditorDialog.qml): the file
+/// is removed from disk, and only a file this application wrote can be - a preset that ships with
+/// the store is not ours to remove.
+pub fn delete_preset(dir: &Path, kind: Kind, name: &str) -> Result<PathBuf, String> {
+    let path = dir.join(preset_file_name(kind, name));
+    if !path.is_file() {
+        return Err(format!(
+            "only a preset you saved can be deleted, and '{name}' is not one of them"
+        ));
+    }
+    std::fs::remove_file(&path)
+        .map_err(|error| format!("could not remove {}: {error}", path.display()))?;
+    Ok(path)
+}
+
+/// Whether a preset file is one this application wrote, given the directory it writes into.
+///
+/// The test the three operations above agree on: a preset is ours when its file sits in the
+/// directory we write to, whatever store it was listed beside.
+pub fn is_own(dir: &Path, path: &Path) -> bool {
+    path.parent().is_some_and(|parent| {
+        let parent = parent
+            .canonicalize()
+            .unwrap_or_else(|_| parent.to_path_buf());
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        parent == dir
+    })
 }
 
 /// The file a preset of this kind and name is written to.
@@ -647,6 +762,114 @@ mod probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preset_this_application_wrote_can_be_rewritten_renamed_and_removed() {
+        // The reference's three verbs (PresetEditorDialog.qml): Save, Rename, Delete, all gated
+        // on `currentIsUser`. The gate is a file's directory here, so the test writes one preset
+        // in a store directory, checks the three operations on it, and checks that a preset
+        // outside that directory is refused by each of them.
+        let dir = std::env::temp_dir().join(format!("nl-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let own = dir.join(OWN_DIR);
+        let values = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        // One preset of ours, and one that ships with the store.
+        write_preset(
+            &dir,
+            Kind::Process,
+            "Shipped 0.2",
+            None,
+            &values(&[("layer_height", "0.2")]),
+        )
+        .expect("the shipped preset");
+        write_preset(
+            &own,
+            Kind::Process,
+            "Mine 0.2",
+            Some("Shipped 0.2"),
+            &values(&[("layer_height", "0.2")]),
+        )
+        .expect("my own preset");
+
+        // Rewritten in place: same file, new number, and the `from` line survives - a preset
+        // saved from another and then edited is still based on it.
+        let path = overwrite_preset(
+            &own,
+            Kind::Process,
+            "Mine 0.2",
+            &values(&[("layer_height", "0.24")]),
+        )
+        .expect("rewrite my own preset");
+        let text = std::fs::read_to_string(&path).expect("read it back");
+        assert!(text.contains("layer_height: '0.24'"), "{text}");
+        assert!(text.contains("from: 'Shipped 0.2'"), "{text}");
+
+        // Renamed: the new file reads, the old name is gone.
+        let renamed = rename_preset(&own, Kind::Process, "Mine 0.2", "Mine 0.24").expect("rename");
+        assert!(renamed.is_file(), "{}", renamed.display());
+        assert!(
+            !own.join(preset_file_name(Kind::Process, "Mine 0.2"))
+                .exists()
+        );
+        let store = Store::discover(&dir).expect("the store still reads");
+        let preset = store
+            .find(Kind::Process, "Mine 0.24")
+            .expect("the new name");
+        assert_eq!(
+            preset_pairs(preset).get("layer_height").map(String::as_str),
+            Some("0.24")
+        );
+
+        // A name already taken is refused rather than replacing somebody's preset.
+        write_preset(
+            &own,
+            Kind::Process,
+            "Mine 0.3",
+            None,
+            &values(&[("layer_height", "0.3")]),
+        )
+        .expect("a second own preset");
+        let clash = rename_preset(&own, Kind::Process, "Mine 0.24", "Mine 0.3");
+        assert!(clash.is_err(), "a taken name was allowed: {clash:?}");
+        assert!(
+            own.join(preset_file_name(Kind::Process, "Mine 0.24"))
+                .exists(),
+            "a refused rename removed the file it was renaming"
+        );
+
+        // Deleted: the file goes, and the presets that ship are still there.
+        delete_preset(&own, Kind::Process, "Mine 0.3").expect("delete");
+        assert!(
+            !own.join(preset_file_name(Kind::Process, "Mine 0.3"))
+                .exists()
+        );
+        assert!(
+            dir.join(preset_file_name(Kind::Process, "Shipped 0.2"))
+                .exists()
+        );
+
+        // And every one of the three refuses a preset this application did not write, with a
+        // sentence that says so rather than a bare failure.
+        for error in [
+            overwrite_preset(&own, Kind::Process, "Shipped 0.2", &values(&[("x", "1")])),
+            rename_preset(&own, Kind::Process, "Shipped 0.2", "Renamed"),
+            delete_preset(&own, Kind::Process, "Shipped 0.2"),
+        ] {
+            let error = error.expect_err("a shipped preset was changed");
+            assert!(error.contains("only a preset you saved"), "{error}");
+        }
+        assert!(
+            dir.join(preset_file_name(Kind::Process, "Shipped 0.2"))
+                .exists()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     const PRINTER: &str = "\
 kind: printer

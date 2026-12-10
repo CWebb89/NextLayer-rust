@@ -207,6 +207,12 @@ pub struct Shell {
     /// The "save these settings as a preset" card, and whether it is showing.
     preset_card: Entity<PresetCard>,
     preset_card_open: bool,
+    /// Whether the preset dialog's Delete is one press from removing the file.
+    ///
+    /// Qt asks twice - `Delete` becomes `Confirm delete` - because the file leaves the disk
+    /// and there is no undo (PresetEditorDialog.qml, `confirmingDelete`). A bool here, in the
+    /// shell, because the dialog is redrawn from it and nothing else holds the press.
+    preset_delete_confirm: bool,
     _preset_card_events: Subscription,
     /// Keeps the viewport's plate-badge presses subscribed.
     _viewport_events: Subscription,
@@ -484,6 +490,7 @@ impl Shell {
             preset_card,
             preset_card_open: false,
             preset_editor: None,
+            preset_delete_confirm: false,
             _preset_card_events: preset_card_events,
             name_prompt,
             name_prompt_open: false,
@@ -1908,6 +1915,36 @@ impl Shell {
                 },
                 None => "error preset-save wants machine, process or filament".to_owned(),
             },
+            Command::PresetWrite { kind } => match preset_kind(&kind) {
+                Some(kind) => match self
+                    .slice
+                    .update(cx, |slice, cx| slice.save_preset(kind, cx))
+                {
+                    Ok(path) => format!("ok wrote {}", path.display()),
+                    Err(reason) => format!("error {reason}"),
+                },
+                None => "error preset-write wants machine, process or filament".to_owned(),
+            },
+            Command::PresetRename { kind, to } => match preset_kind(&kind) {
+                Some(kind) => match self
+                    .slice
+                    .update(cx, |slice, cx| slice.rename_preset(kind, &to, cx))
+                {
+                    Ok(path) => format!("ok renamed {}", path.display()),
+                    Err(reason) => format!("error {reason}"),
+                },
+                None => "error preset-rename wants machine, process or filament".to_owned(),
+            },
+            Command::PresetDelete { kind } => match preset_kind(&kind) {
+                Some(kind) => match self
+                    .slice
+                    .update(cx, |slice, cx| slice.delete_preset(kind, cx))
+                {
+                    Ok(path) => format!("ok removed {}", path.display()),
+                    Err(reason) => format!("error {reason}"),
+                },
+                None => "error preset-delete wants machine, process or filament".to_owned(),
+            },
             Command::PresetEditor(kind) => match preset_kind(&kind) {
                 Some(kind) => {
                     self.open_preset_editor(kind, cx);
@@ -1923,6 +1960,10 @@ impl Shell {
                 }
                 None => "error preset-editor wants machine, process or filament".to_owned(),
             },
+            Command::PresetEditorClose => {
+                self.close_preset_editor(cx);
+                "ok preset editor closed".to_owned()
+            }
             Command::PresetCard(kind) => match preset_kind(&kind) {
                 Some(kind) => {
                     self.open_preset_card(kind, cx);
@@ -3155,6 +3196,8 @@ impl Shell {
     /// Opens the preset dialog on one scope: the Qt application's gear behaviour.
     pub fn open_preset_editor(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
         let location = kind.location().to_owned();
+        // A confirm is about the preset that was on screen when it was pressed.
+        self.preset_delete_confirm = false;
         match self.preset_editor.clone() {
             Some(page) => page.update(cx, |page, cx| page.as_compact(&location, cx)),
             None => {
@@ -4497,6 +4540,62 @@ mod tests {
                 cx,
             );
             assert!(refused.starts_with("error "), "{refused}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_preset_dialog_opens_and_a_shipped_preset_gates_its_three_verbs() {
+        // The dialog is a picture, so its evidence is a capture (D177: the buttons' glyphs read 198
+        // for a shipped preset and 226 for our own, while Save-as and Close do not move). What a
+        // test can hold is the state behind it: the dialog opens on a scope, and the three verbs
+        // refuse a preset this application did not write.
+        let dir = crate::slice_panel::scratch_store("shell-dialog");
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::PresetEditor("process".to_owned()), cx),
+                "ok preset editor open for process"
+            );
+            assert!(shell.preset_editor_open());
+            assert_eq!(
+                shell.execute(Command::PresetEditorClose, cx),
+                "ok preset editor closed"
+            );
+            assert!(!shell.preset_editor_open());
+        });
+        // The fixture's presets live in the store's directory, so none is ours and all three
+        // verbs are refused by name.
+        window.update(|shell, _window, cx| {
+            assert!(!shell.slice.read(cx).preset_is_own(PresetKind::Process));
+            for answer in [
+                shell.execute(
+                    Command::PresetWrite {
+                        kind: "process".to_owned(),
+                    },
+                    cx,
+                ),
+                shell.execute(
+                    Command::PresetDelete {
+                        kind: "process".to_owned(),
+                    },
+                    cx,
+                ),
+                shell.execute(
+                    Command::PresetRename {
+                        kind: "process".to_owned(),
+                        to: "Anything".to_owned(),
+                    },
+                    cx,
+                ),
+            ] {
+                assert!(answer.starts_with("error "), "{answer}");
+                assert!(answer.contains("only a preset you saved"), "{answer}");
+            }
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

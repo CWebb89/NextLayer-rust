@@ -36,12 +36,27 @@ pub enum PresetCardEvent {
 
 impl gpui::EventEmitter<PresetCardEvent> for PresetCard {}
 
+/// What a card's confirming press does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardMode {
+    /// Write the scope's settings as a new preset under the typed name.
+    SaveAs,
+    /// Rename the preset in force to the typed name.
+    Rename,
+}
+
 pub struct PresetCard {
     slice: Entity<SlicePanel>,
     /// Held so the card redraws when the settings under it change.
     _slice_subscription: gpui::Subscription,
     /// Which of the three scopes this card saves.
     kind: PresetKind,
+    /// What the card commits: a new preset, or a new name for the one in force.
+    ///
+    /// The reference has both (PresetEditorDialog.qml: "Save as" and "Rename") and they
+    /// are the same three fields - scope, name, commit - so they are one card with two
+    /// verbs rather than two cards that would have to be kept looking alike.
+    mode: CardMode,
     /// The name being typed, starting as "<preset> (mine)".
     field: TextField,
     focus_handle: FocusHandle,
@@ -56,6 +71,7 @@ impl PresetCard {
             slice,
             _slice_subscription: subscription,
             kind: PresetKind::Process,
+            mode: CardMode::SaveAs,
             field: TextField::default(),
             focus_handle: cx.focus_handle(),
             error: None,
@@ -65,12 +81,25 @@ impl PresetCard {
     /// Points the card at one scope and pre-fills a name that will not collide by accident.
     pub fn open(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
         self.kind = kind;
+        self.mode = CardMode::SaveAs;
         self.error = None;
         let current = self.slice.read(cx).preset_name(kind).to_owned();
         self.field = TextField::starting_from(format!("{current} (mine)"));
         cx.notify();
     }
 
+    /// Points the card at renaming the preset in force, prefilled with its own name.
+    ///
+    /// The reference does the same: Rename reads the name field, which holds the preset
+    /// being renamed (PresetEditorDialog.qml, root.nameField).
+    pub fn open_rename(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
+        self.kind = kind;
+        self.mode = CardMode::Rename;
+        self.error = None;
+        let current = self.slice.read(cx).preset_name(kind).to_owned();
+        self.field = TextField::starting_from(current);
+        cx.notify();
+    }
     // The four accessors below are what the headless tests drive the card with: GPUI's test
     // harness cannot click into a field, so the name is set and read directly.
     #[cfg(test)]
@@ -107,10 +136,15 @@ impl PresetCard {
             cx.notify();
             return Err("give the preset a name first".to_owned());
         }
-        match self
-            .slice
-            .update(cx, |slice, cx| slice.save_preset_as(self.kind, &name, cx))
-        {
+        let kind = self.kind;
+        let rename = self.mode == CardMode::Rename;
+        match self.slice.update(cx, |slice, cx| {
+            if rename {
+                slice.rename_preset(kind, &name, cx)
+            } else {
+                slice.save_preset_as(kind, &name, cx)
+            }
+        }) {
             Ok(path) => {
                 self.error = None;
                 cx.emit(PresetCardEvent::Saved(path.clone()));

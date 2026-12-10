@@ -804,6 +804,104 @@ impl SlicePanel {
         Ok(path)
     }
 
+    /// Whether the preset in force for one scope is one this application wrote.
+    ///
+    /// The reference offers Save, Rename and Delete only for a preset a person saved
+    /// (PresetEditorDialog.qml, `root.currentIsUser`), and so does this: a preset that ships with
+    /// the store has no file here to rewrite, rename or remove.
+    pub fn preset_is_own(&self, kind: PresetKind) -> bool {
+        self.library
+            .as_ref()
+            .is_ok_and(|library| library.is_own(kind.library_kind(), self.preset_name(kind)))
+    }
+
+    /// Writes the changes made on top of the preset in force into that preset's own file.
+    ///
+    /// The reference's Save: it differs from Save-as in one way that matters - the preset keeps
+    /// its name, so the changes stop being "changes" without a second copy appearing in the
+    /// list. Refused for a preset this application did not write, rather than silently falling
+    /// back to Save-as: a press that says Save must not create a file.
+    pub fn save_preset(
+        &mut self,
+        kind: PresetKind,
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, String> {
+        let name = self.preset_name(kind).to_owned();
+        let path = {
+            let library = self.library.as_ref().map_err(|reason| reason.clone())?;
+            let values = self.scope_values(kind);
+            if values.is_empty() {
+                return Err(format!(
+                    "nothing to save: no {} settings are set",
+                    kind.location().to_lowercase()
+                ));
+            }
+            library
+                .overwrite_preset(kind.library_kind(), &name, &values)
+                .map_err(|error| error.to_string())?
+        };
+        self.reload_library();
+        self.choose_preset(kind, &name, cx);
+        if self.overrides.count_in(kind.location()) > 0 {
+            let mut next = self.overrides.clone();
+            next.reset_location(kind.location());
+            self.apply_overrides(next, cx);
+        }
+        Ok(path)
+    }
+
+    /// Renames the preset in force, and stays on it under its new name.
+    pub fn rename_preset(
+        &mut self,
+        kind: PresetKind,
+        to: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, String> {
+        let from = self.preset_name(kind).to_owned();
+        let to = to.trim().to_owned();
+        let path = {
+            let library = self.library.as_ref().map_err(|reason| reason.clone())?;
+            library
+                .rename_preset(kind.library_kind(), &from, &to)
+                .map_err(|error| error.to_string())?
+        };
+        self.reload_library();
+        // The old name is gone, so the panel has to be pointed at the new one explicitly:
+        // `choose_preset` on a name the library no longer offers would leave the row empty.
+        self.choose_preset(kind, &to, cx);
+        Ok(path)
+    }
+
+    /// Deletes the preset in force and falls back to the first the library still offers.
+    ///
+    /// The fallback is the point: a deleted preset that stayed on screen would be a name with no
+    /// file behind it, and the next slice would report a missing preset instead of just working.
+    pub fn delete_preset(
+        &mut self,
+        kind: PresetKind,
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, String> {
+        let name = self.preset_name(kind).to_owned();
+        let path = {
+            let library = self.library.as_ref().map_err(|reason| reason.clone())?;
+            library
+                .delete_preset(kind.library_kind(), &name)
+                .map_err(|error| error.to_string())?
+        };
+        // The overrides that belonged to the deleted preset go with it: they were changes made
+        // on top of numbers that no longer exist, and keeping them would slice with a preset
+        // nobody can see.
+        if self.overrides.count_in(kind.location()) > 0 {
+            let mut next = self.overrides.clone();
+            next.reset_location(kind.location());
+            self.apply_overrides(next, cx);
+        }
+        self.reload_library();
+        if let Some(fallback) = self.preset_names_for(kind).first().cloned() {
+            self.choose_preset(kind, &fallback, cx);
+        }
+        Ok(path)
+    }
     /// Where a saved preset will be written, for the editor card to say.
     pub fn preset_save_dir(&self) -> Option<String> {
         self.library
@@ -2277,6 +2375,185 @@ mod save_tests {
             .as_ref()
             .map(|profile| profile.layer_height_mm())
             .unwrap_or(-1.0)
+    }
+
+    #[test]
+    fn save_rename_and_delete_touch_only_this_application_s_own_presets() {
+        // Through the panel, because that is where the three verbs meet the overrides: Save has
+        // to fold them into the preset, Delete has to take them with it, and Rename has to leave
+        // the panel on the preset it renamed.
+        let mut app = TestAppContext::single();
+        let dir = scratch_store("preset-verbs");
+        let panel = panel(&mut app, dir.clone());
+
+        // The fixture's presets were written straight into the store's directory, which is the
+        // Qt application's own, so none of them is ours to edit - the shipped-preset test below
+        // checks exactly that. This one starts the way a person does: by saving a preset, which
+        // is the file all three verbs are allowed to touch.
+        let name = panel.update(&mut app, |panel, cx| {
+            panel
+                .save_preset_as(PresetKind::Process, "Test 0.24", cx)
+                .expect("save the first copy");
+            panel.preset_name(PresetKind::Process).to_owned()
+        });
+        assert_eq!(name, "Test 0.24", "Save-as did not select what it wrote");
+        panel.update(&mut app, |panel, _cx| {
+            assert!(
+                panel.preset_is_own(PresetKind::Process),
+                "a preset this application just wrote is not editable"
+            );
+        });
+
+        // Save: the change stops being a change, and no second preset appears.
+        let before = app.update(|cx| panel.read(cx).preset_names_for(PresetKind::Process).len());
+        panel.update(&mut app, |panel, cx| {
+            panel
+                .set_override("layer_height", "0.28", cx)
+                .expect("layer height");
+            panel.save_preset(PresetKind::Process, cx).expect("save");
+        });
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            assert_eq!(
+                panel.preset_names_for(PresetKind::Process).len(),
+                before,
+                "Save added a preset to the list"
+            );
+            assert!(
+                !panel.overrides().is_set("layer_height"),
+                "the saved change is still a change"
+            );
+            assert_eq!(panel.preset_value("layer_height"), Some("0.28"));
+        });
+        let store = Store::discover(&dir).expect("the store reads back");
+        let preset = store
+            .find(Kind::Process, "Test 0.24")
+            .expect("the saved preset is still there");
+        assert_eq!(
+            nextlayer_hfw::library::preset_pairs(preset)
+                .get("layer_height")
+                .map(String::as_str),
+            Some("0.28"),
+            "Save did not write the file"
+        );
+        // And the preset it was copied from is untouched: Save writes one file.
+        let shipped = store.find(Kind::Process, "Test 0.2").expect("the original");
+        assert_eq!(
+            nextlayer_hfw::library::preset_pairs(shipped)
+                .get("layer_height")
+                .map(String::as_str),
+            Some("0.2")
+        );
+        // Rename: one file, the new name, and the panel follows it.
+        panel.update(&mut app, |panel, cx| {
+            panel
+                .rename_preset(PresetKind::Process, "Test 0.28", cx)
+                .expect("rename");
+        });
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            assert_eq!(panel.preset_name(PresetKind::Process), "Test 0.28");
+            assert!(
+                panel
+                    .preset_names_for(PresetKind::Process)
+                    .iter()
+                    .any(|name| name == "Test 0.28")
+            );
+            assert!(
+                !panel
+                    .preset_names_for(PresetKind::Process)
+                    .iter()
+                    .any(|name| name == "Test 0.24"),
+                "the name it was renamed from is still in the list"
+            );
+        });
+
+        // Delete: the file goes, the panel falls back to what is left, and the changes made on
+        // top of the deleted preset go with it.
+        panel.update(&mut app, |panel, cx| {
+            panel
+                .set_override("perimeters", "4", cx)
+                .expect("perimeters");
+            panel
+                .delete_preset(PresetKind::Process, cx)
+                .expect("delete");
+        });
+        app.update(|cx| {
+            let panel = panel.read(cx);
+            assert!(
+                !panel
+                    .preset_names_for(PresetKind::Process)
+                    .iter()
+                    .any(|name| name == "Test 0.28")
+            );
+            assert!(
+                !panel.preset_names_for(PresetKind::Machine).is_empty(),
+                "deleting a Print preset took the machines with it"
+            );
+            assert!(
+                !panel.overrides().is_set("perimeters"),
+                "a deleted preset left its changes behind"
+            );
+        });
+        assert!(
+            !dir.join(nextlayer_hfw::library::OWN_DIR)
+                .join(nextlayer_hfw::library::preset_file_name(
+                    Kind::Process,
+                    "Test 0.28"
+                ))
+                .exists()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preset_that_ships_with_the_store_cannot_be_rewritten_or_removed() {
+        // The gate the reference puts on the three buttons (`currentIsUser`): a preset outside
+        // this application's own directory is not ours to change, and the panel says so before
+        // anything is written.
+        let mut app = TestAppContext::single();
+        let dir = scratch_store("preset-not-ours");
+        // A preset beside the store, in the store's own directory, as a shipped one would be.
+        nextlayer_hfw::library::write_preset(
+            &dir,
+            Kind::Process,
+            "Shipped 0.16",
+            None,
+            &[("layer_height".to_owned(), "0.16".to_owned())]
+                .into_iter()
+                .collect(),
+        )
+        .expect("the shipped preset");
+        let panel = panel(&mut app, dir.clone());
+        let results = panel.update(&mut app, |panel, cx| {
+            panel.choose_preset(PresetKind::Process, "Shipped 0.16", cx);
+            (
+                panel.preset_is_own(PresetKind::Process),
+                panel.save_preset(PresetKind::Process, cx).is_err(),
+                panel
+                    .rename_preset(PresetKind::Process, "Nope", cx)
+                    .is_err(),
+                panel.delete_preset(PresetKind::Process, cx).is_err(),
+            )
+        });
+        assert_eq!(
+            results,
+            (false, true, true, true),
+            "a shipped preset was offered an edit, or an edit was allowed"
+        );
+        // And the file is still there, unchanged.
+        let store = Store::discover(&dir).expect("the store reads");
+        let shipped = store
+            .find(Kind::Process, "Shipped 0.16")
+            .expect("the shipped preset survived");
+        assert_eq!(
+            nextlayer_hfw::library::preset_pairs(shipped)
+                .get("layer_height")
+                .map(String::as_str),
+            Some("0.16")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

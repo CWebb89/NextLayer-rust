@@ -138,8 +138,12 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
    the three paint brushes, layer-height painting, calibrate. Measure needs only rays, which exist;
    the rest need HFW surfaces (volume/triangle paint, text prisms) that are inventoried in
    `docs/HARVEST.md`.
-6. **Presets are read-only.** No Save-as, no per-scope editor window, no rename/delete/compare, so
-   a tweak made in the settings page lives only in the project.
+6. **The preset lifecycle is complete for one preset at a time.** Save-as writes a new file,
+   Save rewrites the preset in force, Rename moves it, Delete removes it behind a second
+   press - all four only for a preset this application wrote, with all three refusals proved
+   by test and the gate measured in the dialog's own pixels (D177). What is missing from
+   Qt's dialog is the other three rows: Share..., Import..., Compare..., and the per-printer
+   creation its `Add printer` does.
 7. **Preview polish the reference has and this does not:** ambient occlusion, seam markers,
    per-move ticks on the moves slider (a texture at 371 moves), the top/bottom view legend.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.

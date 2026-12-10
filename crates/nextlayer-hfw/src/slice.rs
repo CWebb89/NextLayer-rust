@@ -55,6 +55,17 @@ enum Backend {
     Store(crate::library::Store),
 }
 
+impl Backend {
+    /// The YAML store this library read, when it read one. A bundle has no files of its own to
+    /// edit, so nothing that changes a preset can work on it.
+    fn store(&self) -> Option<&crate::library::Store> {
+        match self {
+            Backend::Store(store) => Some(store),
+            Backend::Bundle(_) => None,
+        }
+    }
+}
+
 impl PresetLibrary {
     /// Indexes a directory, whichever of the two formats it holds.
     ///
@@ -163,6 +174,69 @@ impl PresetLibrary {
         crate::library::write_preset(dir, kind, name, based_on, values).map_err(SliceError::Profile)
     }
 
+    /// The directory this application writes into, or the error a caller shows.
+    fn own_dir(&self) -> Result<&Path, SliceError> {
+        self.write_dir.as_deref().ok_or_else(|| {
+            SliceError::Profile(format!(
+                "{} is a preset bundle, not a store, so a preset here cannot be changed",
+                self.root.display()
+            ))
+        })
+    }
+
+    /// Whether one preset is a file this application wrote.
+    ///
+    /// The reference's `currentIsUser`: Save, Rename and Delete are offered for a preset a
+    /// person saved and not for one that ships with the engine (PresetEditorDialog.qml). The
+    /// answer is the file's own directory, not a flag in memory, so a preset that was copied
+    /// into the write directory by hand is editable too.
+    pub fn is_own(&self, kind: crate::library::Kind, name: &str) -> bool {
+        let Some(dir) = self.write_dir.as_deref() else {
+            return false;
+        };
+        self.backend
+            .store()
+            .and_then(|store| store.find(kind, name))
+            .is_some_and(|preset| crate::library::is_own(dir, &preset.path))
+    }
+
+    /// Rewrites a preset this application wrote, in place (the reference's Save).
+    pub fn overwrite_preset(
+        &self,
+        kind: crate::library::Kind,
+        name: &str,
+        values: &std::collections::BTreeMap<String, String>,
+    ) -> Result<std::path::PathBuf, SliceError> {
+        let dir = self.own_dir()?;
+        if !self.is_own(kind, name) {
+            return Err(SliceError::Profile(format!(
+                "only a preset you saved can be rewritten, and '{name}' is not one of them"
+            )));
+        }
+        crate::library::overwrite_preset(dir, kind, name, values).map_err(SliceError::Profile)
+    }
+
+    /// Renames a preset this application wrote (the reference's Rename).
+    pub fn rename_preset(
+        &self,
+        kind: crate::library::Kind,
+        from: &str,
+        to: &str,
+    ) -> Result<std::path::PathBuf, SliceError> {
+        let dir = self.own_dir()?;
+        crate::library::rename_preset(dir, kind, from, to).map_err(SliceError::Profile)
+    }
+
+    /// Deletes a preset this application wrote (the reference's Delete).
+    pub fn delete_preset(
+        &self,
+        kind: crate::library::Kind,
+        name: &str,
+    ) -> Result<std::path::PathBuf, SliceError> {
+        let dir = self.own_dir()?;
+        crate::library::delete_preset(dir, kind, name).map_err(SliceError::Profile)
+    }
+
     /// The directory a saved preset would be written to, for a panel that asks first.
     pub fn write_dir(&self) -> Option<&Path> {
         self.write_dir.as_deref()
@@ -249,6 +323,7 @@ impl PresetLibrary {
                     name: machine.to_owned(),
                     values: values.into_iter().collect(),
                     path: std::path::PathBuf::new(),
+                    based_on: None,
                 };
                 preset.values.sort();
                 let preset = merge(&preset, overrides);

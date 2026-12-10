@@ -64,10 +64,18 @@ pub enum Command {
     Preset { kind: String, name: String },
     /// Save one scope's settings as a new preset and select it.
     PresetSave { kind: String, name: String },
+    /// Write the changes made on top of the preset in force into that preset itself.
+    PresetWrite { kind: String },
+    /// Rename the preset in force.
+    PresetRename { kind: String, to: String },
+    /// Delete the preset in force.
+    PresetDelete { kind: String },
     /// Show the save-as card for one scope, for a screenshot without a pointer.
     PresetCard(String),
     /// Show the preset dialog (what the gear beside a preset row opens) for one scope.
     PresetEditor(String),
+    /// Close it again, so a capture can show the window with and without it.
+    PresetEditorClose,
     /// Change one setting, as the settings page does.
     Set { name: String, value: String },
     /// Put one setting back to its preset value.
@@ -300,6 +308,25 @@ impl Command {
                     name,
                 }
             }
+            "preset-write" => Command::PresetWrite {
+                kind: rest.trim().to_owned(),
+            },
+            "preset-rename" => {
+                let (kind, to) = rest.split_once(' ').ok_or_else(|| {
+                    "preset-rename wants <machine|process|filament> <new name>".to_owned()
+                })?;
+                let to = to.trim().to_owned();
+                if to.is_empty() {
+                    return Err("preset-rename needs a new name".to_owned());
+                }
+                Command::PresetRename {
+                    kind: kind.to_owned(),
+                    to,
+                }
+            }
+            "preset-delete" => Command::PresetDelete {
+                kind: rest.trim().to_owned(),
+            },
             "set" => {
                 let (name, value) = rest.split_once('=').ok_or_else(|| {
                     "set wants NAME=VALUE, as the settings page's rows do".to_owned()
@@ -312,6 +339,7 @@ impl Command {
             "reset" => Command::Reset(need("reset")?),
             "preset-card" => Command::PresetCard(need("preset-card")?),
             "preset-editor" => Command::PresetEditor(need("preset-editor")?),
+            "preset-editor-close" => Command::PresetEditorClose,
             "overrides" => Command::Overrides,
             "shortcuts" => Command::Shortcuts,
             "objects" => Command::Objects,
@@ -604,6 +632,7 @@ impl Command {
             "preset-save machine|process|filament NAME   save these settings as a new preset",
             "preset-card machine|process|filament   show the save-as card",
             "preset-editor machine|process|filament   what the gear opens: that scope's settings",
+            "preset-editor-close                      close that dialog",
             "set NAME=VALUE            change a setting, as the page does",
             "reset NAME                put one setting back",
             "overrides                 every changed setting",

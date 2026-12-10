@@ -286,6 +286,11 @@ impl Shell {
         let location = page.read(cx).location().to_owned();
         let kind = PresetKind::from_location(&location).unwrap_or(PresetKind::Process);
         let name = slice.preset_name(kind).to_owned();
+        // Save, Rename and Delete are for a preset this application wrote, exactly as the
+        // reference gates them on currentIsUser, and the delete asks twice because the file
+        // leaves the disk.
+        let own = slice.preset_is_own(kind);
+        let confirming = self.preset_delete_confirm;
         div()
             .absolute()
             .left(px(0.0))
@@ -345,9 +350,115 @@ impl Shell {
                                     .child("Save as preset")
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
+                                            if !this.slice.read(cx).preset_is_own(kind) {
+                                                return;
+                                            }
                                             this.open_preset_card(kind, cx);
                                             this.preset_card
                                                 .update(cx, |card, cx| card.focus(window, cx));
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("preset-dialog-save")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(rgb(palette.surface_high))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if own {
+                                        palette.text
+                                    } else {
+                                        palette.text_dim
+                                    }))
+                                    .cursor_pointer()
+                                    .child("Save")
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            // Qt disables these three for a preset that ships
+                                            // with the store (PresetEditorDialog.qml: enabled is
+                                            // currentIsUser), and a press whose only outcome is a
+                                            // refusal is worse than one that does nothing.
+                                            if !this.slice.read(cx).preset_is_own(kind) {
+                                                return;
+                                            }
+                                            let _ = this.slice.update(cx, |slice, cx| {
+                                                slice.save_preset(kind, cx)
+                                            });
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("preset-dialog-rename")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(rgb(palette.surface_high))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if own {
+                                        palette.text
+                                    } else {
+                                        palette.text_dim
+                                    }))
+                                    .cursor_pointer()
+                                    .child("Rename")
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.open_preset_card(kind, cx);
+                                            this.preset_card.update(cx, |card, cx| {
+                                                card.open_rename(kind, cx);
+                                                card.focus(window, cx);
+                                            });
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("preset-dialog-delete")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(rgb(if confirming {
+                                        palette.error
+                                    } else {
+                                        palette.surface_high
+                                    }))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if confirming {
+                                        palette.on_primary
+                                    } else if own {
+                                        palette.text
+                                    } else {
+                                        palette.text_dim
+                                    }))
+                                    .cursor_pointer()
+                                    .child(if confirming {
+                                        "Confirm delete"
+                                    } else {
+                                        "Delete"
+                                    })
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            if !this.slice.read(cx).preset_is_own(kind) {
+                                                return;
+                                            }
+                                            if !this.preset_delete_confirm {
+                                                this.preset_delete_confirm = true;
+                                                cx.notify();
+                                                return;
+                                            }
+                                            this.preset_delete_confirm = false;
+                                            let _ = this.slice.update(cx, |slice, cx| {
+                                                slice.delete_preset(kind, cx)
+                                            });
                                         },
                                     )),
                             )

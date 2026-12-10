@@ -7155,3 +7155,62 @@ reference's guard, six views plus Speed), and the app test whose row strings are
 plan holds what the file asks for, not what the machine reaches after acceleration), and
 `Tool`/`Filament`, which are 0 for every move in a single-extruder engine. Every view type this
 engine can answer is now offered.
+
+## D177 — A preset can be saved into, renamed and deleted, and only one this application wrote
+
+The preset lifecycle had Save-as and a per-scope editor; what it lacked was the three verbs Qt puts
+beside them. `PresetEditorDialog.qml` has `Save` (`visible: root.currentIsUser`), `Rename` and
+`Delete` (with a second, confirming press), and this has the same three, on the same gate.
+
+**The gate is a file's directory, not a flag.** A preset is *ours* when its file sits in the
+directory this application writes into (`nextlayer-rust/` inside the store, or
+`NEXTLAYER_PRESET_WRITE_DIR`), which is `library::is_own`. So a preset copied into that directory by
+hand is editable, and one that ships with the store never is, whatever the panel remembers. Save,
+Rename and Delete each refuse a preset that is not ours with a sentence that says so, and the
+dialog's three buttons do nothing at all in that state — Qt disables them, and a press whose only
+outcome is a refusal is worse than a press that does nothing.
+
+**What each one does to the files**:
+
+| verb | the file |
+| --- | --- |
+| Save | rewrites the preset's own file in place, keeping its name and its `from:` line |
+| Rename | writes the file under the new name, then removes the old one — and only then |
+| Delete | removes the file, after a second press |
+
+Rename's order matters: removing first would lose the preset if the write failed. A taken name is
+refused rather than replaced, and `Preset` gained a `based_on` field so a rewrite cannot quietly
+detach a preset from the one it was copied from — that line is the only record of where its numbers
+came from.
+
+**In the panel**, each verb also fixes up what the panel is showing, because a list that disagrees
+with the disk is how a person slices with a preset that no longer exists: Save folds the scope's
+changes into the preset and clears them, Rename re-selects the new name, and Delete clears the
+changes made on top of the deleted preset and falls back to the first name the library still
+offers.
+
+**Proved by** `a_preset_this_application_wrote_can_be_rewritten_renamed_and_removed` (the three
+verbs on a real directory, plus all three refusal messages, plus "a refused rename removed the file
+it was renaming"), `save_rename_and_delete_touch_only_this_application_s_own_presets` and
+`a_preset_that_ships_with_the_store_cannot_be_rewritten_or_removed` (through the panel: the gate
+reports false, all three verbs fail, and the shipped file is unchanged on disk).
+
+**And by a measurement, because a button is a picture**: `preset-editor-close` was added so a capture
+can show the window with and without the dialog (opening it changes 900 x 680 pixels of the frame —
+the card's own size), and the three buttons' glyphs were measured in two captures of the same dialog:
+
+| button | shipped preset | own preset |
+| --- | --- | --- |
+| Save as preset | 199 | 199 |
+| Save | 198 | **226** |
+| Rename | 198 | **226** |
+| Delete | 198 | **226** |
+| Close | 226 | 226 |
+
+(peak luminance of the button's glyph pixels, `/tmp/dlg-shipped.png` against `/tmp/dlg-ours.png`; the
+shipped state is the dim one). The two controls that are always available do not move, so the
+difference is the gate and not the theme.
+
+**Not done, and listed rather than hidden**: Qt's `Share…`, `Import…` and `Compare…` are not here,
+and neither is the per-printer creation Qt's `Add printer` does. They are the next three rows of the
+same dialog, not a different feature.
