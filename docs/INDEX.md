@@ -169,7 +169,7 @@ D166 | The page has a zoom, and the scale was never the problem | 6633
 D167 | The wheel was backwards, a notch was 300 px, and the page's scale was measured, not guessed | 6672
 D168 | The pin moves to HFW `3a39f07`, where fill rows are joined and the seam has one anchor | 6715
 D169 | It froze": the Device tab repaints the window once a second | 6744
-D170 | The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the rate cap ramps | 6802
+D170 | The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the rate cap ramps | 6817
 
 ## `docs/STATE.md`
 
@@ -178,9 +178,9 @@ STATE:42 | Run it, gate it, look at it
 STATE:69 | What works, and what proves it
 STATE:99 | What is broken, or differs and is not yet closed
 STATE:137 | The next piece of work: the Device screen, as a native Moonraker surface
-STATE:235 | Then, in order (biggest visible difference per hour)
-STATE:249 | Rules for the next session
-STATE:260 | Where the history went
+STATE:243 | Then, in order (biggest visible difference per hour)
+STATE:257 | Rules for the next session
+STATE:268 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

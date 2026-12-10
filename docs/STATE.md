@@ -213,7 +213,15 @@ e. **The printer's own page inside this window — in progress, and it is what t
    `cloud_off` panel and a working **Try again**, and a dead render process writes
    `the device page stopped (status N, code M)` into the status line, with the page's last good frame
    still drawn beside it (D163: the blank surface Chromium hands back after a crash never reaches the
-   screen — the page area's mean colour holds at 35.8 through a killed renderer). `page eval` asks the
+   screen — the page area's mean colour holds at 35.8 through a killed renderer). The tab also
+   answers while it paints: the page image is one texture of the Device screen's own, written per
+   frame (D169), so with Mainsail at **11.5 fps** in a 1856x493 panel a `state` command answers in a
+   **median of 53 ms** (worst 98) where it used to take 700-1000 (ten commands over the control
+   socket, window in front). Presses are exact: a page that reports where it was pressed says
+`clicked (100, 200) -> page saw 100,200` (`fixtures/pages/press.html`). Timing this screen
+   requires the window to be *in front* — a window on a workspace nobody is looking at stalls GPUI
+   on presentation and reports 700 ms whatever the application does, which is why
+`nl-cockpit cmd` now raises the app's workspace first. `page eval` asks the
    page a question and returns the answer through its own hash (D164) — it is how "does Mainsail have a
    native select?" was settled: it does not, on any page, so what D161 fixed is the *native* control
    and Chromium's own UI, tested by `fixtures/pages/select.html`. The page is laid out in CSS pixels

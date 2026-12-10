@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Reports where a press landed. The Device screen's press path converts screen pixels into page
+  pixels; this page writes the coordinates it actually received into its own title, so the conversion
+  can be measured instead of assumed (D158, D171).
+-->
+<html><head><meta charset="utf-8"><title>none</title>
+<style>html,body{margin:0;height:100%;background:#111;color:#eee;font:14px monospace}
+#marks{position:fixed;inset:0}#marks div{position:absolute;width:2px;height:2px;background:#0f0}</style>
+</head><body><div id="marks"></div>
+<script>
+  const marks = document.getElementById('marks');
+  addEventListener('mousedown', (event) => {
+    document.title = event.clientX + ',' + event.clientY;
+    const mark = document.createElement('div');
+    mark.style.left = event.clientX + 'px';
+    mark.style.top = event.clientY + 'px';
+    marks.appendChild(mark);
+  });
+</script>
+</body></html>

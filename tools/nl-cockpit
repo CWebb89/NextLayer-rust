@@ -386,6 +386,20 @@ def raise_window() -> tuple[int | None, int]:
     return previous, workspace
 
 
+def reveal_window() -> None:
+    """Puts the app's workspace in front, without waiting for a capture's worth of frames.
+
+    A timing taken against a window the compositor is not showing measures the compositor:
+    GPUI presenting to a hidden window stalls for hundreds of milliseconds per frame (D169).
+    Commands therefore raise the workspace first — dispatching is cheap, and the frame the
+    switch costs is one frame, not a stall.
+    """
+    workspace = window_workspace()
+    if workspace is None or workspace == active_workspace():
+        return
+    dispatch(f'hl.dsp.focus({{workspace="{workspace}"}})')
+
+
 def pointer_position() -> tuple[int, int] | None:
     """Where the pointer is, in screen pixels.
 
@@ -580,10 +594,15 @@ def main(argv: list[str]) -> int:
             if not args:
                 print("error cmd needs a command (try: nl-cockpit cmd state)")
                 return 1
+            # The window has to be *in front* for a timing to mean anything: GPUI presenting to a
+            # window the compositor is not showing stalls for hundreds of milliseconds per frame,
+            # which measures the compositor rather than the application (D169).
+            reveal_window()
             answer = send(" ".join(args))
             print(answer)
             return 0 if not answer.startswith("error ") else 1
         case "state":
+            reveal_window()
             print(send("state"))
             return 0
         case "raise":

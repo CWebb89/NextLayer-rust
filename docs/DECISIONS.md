@@ -6790,9 +6790,24 @@ on 1, so GPUI was presenting to a window nobody could see and each frame stalled
 on a visible window is the 88-100 ms above. Any future measurement of this screen has to say whether
 the window was in front.
 
-Still open: 88-100 ms per command while a 60 fps page animates is three or four frames of lag behind
-the paint, where an idle page answers in 1 ms. It is no longer a freeze, and the remaining cost is the
-per-frame upload and composite of a 6.7 MB image at animation rate.
+The printer's own Mainsail, the same way (window in front, panel 1856x493, the page at **11.5 fps** by
+its own counter in `page info`): a `state` command answers in a **median of 53 ms**, worst 98 ms,
+over ten commands. That is the figure that matters: it is three frames of a page that repaints eleven
+times a second, and a person pressing a tab notices nothing.
+
+Two more things were settled in the same session, both by measurement rather than by reading code:
+
+- Presses are **exact**. `fixtures/pages/press.html` writes the coordinates it received into its own
+  title; `page click 100 200` makes it say `100,200`, at (400,300) and (40,40) too. An apparent
+  48-pixel offset against Mainsail was my own selector matching a duplicate link in a hidden drawer,
+  not the conversion.
+- `tools/nl-cockpit` was manufacturing the stall it was used to measure: `start` launches on a
+  workspace of its own and leaves the desktop where it was, so every `cmd` timing was taken against a
+  window the compositor was not showing. `cmd` and `state` now raise that workspace first (no
+  capture sleep — that is `shot`'s job), which is also what a person measuring by hand is looking at.
+
+Still open: 53 ms median during an 11.5 fps page is three frames of lag, where an idle page answers in
+1 ms; the remaining cost is uploading and compositing a 6.7 MB image at animation rate.
 
 **Also seen, and not a bug in this application:** a launch with another window on the same
 workspace opens half-tiled at 948 px, and the Device tab is then squeezed; and a launch with
