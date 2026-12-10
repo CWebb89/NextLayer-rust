@@ -217,7 +217,10 @@ e. **The printer's own page inside this window — in progress, and it is what t
    answers while it paints: the page image is one texture of the Device screen's own, written per
    frame (D169), so with Mainsail at **11.5 fps** in a 1856x493 panel a `state` command answers in a
    **median of 53 ms** (worst 98) where it used to take 700-1000 (ten commands over the control
-   socket, window in front). Presses are exact: a page that reports where it was pressed says
+   socket, window in front). `Printer's page ▾` lists the printer's front ends and navigates the page
+   in the tab (D171): no Chromium window exists at all, and the choice is kept as `page_path` in
+   `printer.json`. Two instances cannot share one CEF profile, so a second launch shows an empty page
+   area rather than saying why — that message is the next thing to write. Presses are exact: a page that reports where it was pressed says
 `clicked (100, 200) -> page saw 100,200` (`fixtures/pages/press.html`). Timing this screen
    requires the window to be *in front* — a window on a workspace nobody is looking at stalls GPUI
    on presentation and reports 700 ms whatever the application does, which is why

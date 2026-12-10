@@ -6860,3 +6860,38 @@ passed, 17 skipped**, and the doc tests after them.
 
 **Reverses** by moving the five `rev =` lines back to `3a39f07` and `cargo update -p hfw-engine`.
 
+
+## D171 — `Printer's page` is a list of front ends, and no second window exists
+
+Qt's Device tab has a third button that re-points its embedded web view. This application had
+turned it into "open the printer's page in a Chromium window of its own", which was never what the
+panel was for: the page is already in the tab (D158), and the owner's first sight of the button was
+a Chromium new-tab window and an empty Device panel.
+
+**What it does now.** The button is `Printer's page ▾`: a list of the front ends the printer can serve,
+each row showing the address it will use, with a tick on the one being shown. Choosing a row
+**navigates the page already in the tab**, stores the choice in `printer.json` as `page_path`, and
+touches no window. The list is data — `nextlayer_hfw`-free, one constant in `printer.rs` —
+because "which front ends a printer runs" is a property of the printer, not of this application.
+
+    const FRONT_ENDS: [(&str, &str); 2] = [("Mainsail", "/"), ("Layer", "/layer/")];
+
+**Measured.** Fresh launch on a workspace of its own, Device open: `page 1856x907 … 26.6 fps, loaded`
+with **zero** chromium processes. Opening the list and pressing its second row stored
+`"page_path": "/layer/"` and moved the page to `http://10.0.0.22/layer/`; pressing the first stored
+`"/"` and moved it back; a restart came up on the stored one. (A first pass stored `/layer/` and
+built `http://10.0.0.22/layer//` — the slash either way is now trimmed, and the test above reads the
+address back.)
+
+**Layer is not served by that printer.** `curl` on `/ /layer/ /fluidd/ /mainsail/` returns the title
+`Mainsail` for all four: the printer runs one front end and Mainsail's router claims every path. The
+row is kept because the list is where such a choice belongs, and its address needs a real answer —
+the owner's `Layer` is a Quickshell control surface in `~/dev/layer`, which serves no page at the
+printer's address.
+
+**What the empty panel actually was.** The owner's broken run had the page area blank and the
+printer's panel under it. That is what the screen draws when the page has no picture, and the page
+had none because a **second instance** — left running by this session — held CEF's user-data directory,
+so the engine never started. With no other instance: the tab loads Mainsail by itself, 26.6 fps.
+Left as it is, the failure is silent: the screen should say the profile is in use rather than draw an
+empty box, and that is named as the next piece of work.

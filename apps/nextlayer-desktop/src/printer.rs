@@ -36,6 +36,15 @@ const PAUSED: &str = "paused";
 /// zooming out on purpose, and that value is a decision, so it is this constant and not a guess.
 pub const DEFAULT_PAGE_ZOOM: f32 = 1.0;
 
+/// The front ends this panel can show, as (label, path under the printer's address).
+///
+/// Mainsail is what the host serves at its root. Layer is the owner's own Moonraker control
+/// surface, and the address here is the one he named for it — `10.0.0.22/layer/`. A path that the
+/// printer does not serve shows the printer's fallback page, which is a wrong address, not a wrong
+/// guess about *which* applications a printer can run: the list is data, and one line above moves
+/// it.
+pub const FRONT_ENDS: [(&str, &str); 2] = [("Mainsail", "/"), ("Layer", "/layer/")];
+
 /// Where the printer is, and what it takes to talk to it.
 ///
 /// Field for field what Qt's `PrinterLink` stores, because the Device screen has to be able to be
@@ -58,6 +67,9 @@ pub struct Config {
     /// page — Qt's DeviceView has the same knob in its webview (`zoomFactor`), and Orca's device tab
     /// exposes it through `wxWebView::SetZoomFactor` (D166).
     pub page_zoom: f32,
+    /// Which of the printer's own front ends the Device tab shows, as a path under its address:
+    /// `/` for Mainsail, `/layer/` for Layer. Chosen from the `Printer's page` list (D171).
+    pub page_path: String,
 }
 
 impl Config {
@@ -104,10 +116,20 @@ impl Config {
             };
         }
         let port = self.port.trim();
-        if port.is_empty() || port == DEFAULT_PORT {
-            format!("http://{}/", self.host.trim())
+        // The chosen front end: `/` is the host's root, and anything else is a path under it.
+        let path = self.page_path.trim();
+        // One slash either way: `/layer/` is stored as typed, and appending another would give
+        // `http://host/layer//`, which some front ends treat as a different route.
+        let path = path.trim_matches('/');
+        let path = if path.is_empty() {
+            String::new()
         } else {
-            format!("http://{}:{port}/", self.host.trim())
+            format!("/{path}")
+        };
+        if port.is_empty() || port == DEFAULT_PORT {
+            format!("http://{}{path}/", self.host.trim())
+        } else {
+            format!("http://{}:{port}{path}/", self.host.trim())
         }
     }
 
@@ -624,6 +646,7 @@ mod tests {
             api_key: "not-a-real-key".to_owned(),
             device_url: "http://voron.local/".to_owned(),
             page_zoom: 0.8,
+            page_path: "/layer/".to_owned(),
         };
         config.save_to(&path).expect("written");
         assert_eq!(Config::load_from(&path), config);

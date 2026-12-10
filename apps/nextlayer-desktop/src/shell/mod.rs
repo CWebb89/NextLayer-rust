@@ -183,6 +183,9 @@ pub struct Shell {
     /// Where each chevron is, separately: one shared cell would anchor both menus to
     /// whichever chevron painted last, and the Slice menu would open under Export.
     slice_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// `Printer's page ▾` is open, and the button it opens under (D171).
+    page_menu: bool,
+    page_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     export_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     plate_anchor_menu: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The armed tool. Only `move` exists so far, and it is what draws the axis handles and
@@ -486,6 +489,8 @@ impl Shell {
             file_anchor: Default::default(),
             split_menu: None,
             slice_anchor_menu: Default::default(),
+            page_menu: false,
+            page_anchor: Default::default(),
             export_anchor_menu: Default::default(),
             plate_anchor_menu: Default::default(),
             _panel_events: panel_events,
@@ -645,6 +650,7 @@ impl Shell {
     /// presses, and a menu row that opened a file dialog is how "Reload" looked broken (D151).
     pub(super) fn close_popups(&mut self, cx: &mut Context<Self>) {
         self.file_menu = false;
+        self.page_menu = false;
         self.split_menu = None;
         self.legend_view_open = false;
         self.preset_card_open = false;
@@ -1691,6 +1697,7 @@ impl Render for Shell {
             .child(self.name_prompt_modal(cx))
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
+            .child(self.page_popup(cx))
             .child(self.split_popup(cx))
             // A window-level modal, as Qt's `ShortcutMapDialog` is: centred over the whole
             // window rather than over the viewport, which at a narrow size it would not fit.

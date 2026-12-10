@@ -693,3 +693,115 @@ impl Shell {
         popup
     }
 }
+
+impl Shell {
+    /// Which of the printer's own front ends the Device tab shows (D171).
+    ///
+    /// The list replaces the button that opened a Chromium window: a second window was never what
+    /// this panel was for, and a printer can serve more than one front end. Choosing one navigates
+    /// the page that is already there, keeps the choice in the config, and leaves the window alone.
+    pub(super) fn page_popup(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let mut popup = div();
+        if !self.page_menu {
+            return popup;
+        }
+        let Some(anchor) = self.page_anchor.get() else {
+            return popup;
+        };
+        let config = crate::printer::Config::load();
+        let chosen = config.page_path.trim().trim_matches('/').to_owned();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .w(px(260.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .py(px(4.0));
+        for (label, path) in crate::printer::FRONT_ENDS {
+            let active = chosen == path.trim_matches('/');
+            let hint = if config.configured() {
+                let host = config.host.trim().to_owned();
+                format!("{host}{path}")
+            } else {
+                "no printer configured".to_owned()
+            };
+            list = list.child(
+                div()
+                    .id(format!("page-front-{}", path.trim_matches('/')))
+                    .h(px(Metrics::ROW_HEIGHT))
+                    .px(px(Metrics::CONTROL_PADDING_X))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Metrics::SPACING))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(if config.configured() {
+                        palette.text
+                    } else {
+                        palette.text_muted
+                    }))
+                    .when(config.configured(), |row| {
+                        row.cursor_pointer()
+                            .hover(|style| style.bg(rgb(palette.surface_container)))
+                    })
+                    // The tick on the one being shown, and the same width of space on the other,
+                    // so the names stay in one column.
+                    .child(div().flex_none().child(if active { "✓" } else { " " }))
+                    .child(div().flex_none().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_align(gpui::TextAlign::Right)
+                            .text_size(px(TypeScale::SMALL - 3.0))
+                            .text_color(rgb(palette.text_muted))
+                            .child(hint),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.page_menu = false;
+                        this.show_front_end(path, cx);
+                    })),
+            );
+        }
+        popup = popup.child(gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .snap_to_window()
+                .child(list),
+        ));
+        popup
+    }
+
+    /// Show one of the printer's front ends in the Device tab, and remember the choice.
+    ///
+    /// The page is navigated, not reopened: reopening would throw away the engine's session and
+    /// flash the panel. A page that does not exist yet (no printer configured) is opened by
+    /// [`Shell::start_page`] instead, which is what the Device tab's own open does.
+    pub(super) fn show_front_end(&mut self, path: &str, cx: &mut Context<Self>) {
+        let mut config = crate::printer::Config::load();
+        if !config.configured() {
+            self.notice = Some("no printer is configured — type its address first".to_owned());
+            cx.notify();
+            return;
+        }
+        config.page_path = path.to_owned();
+        let url = config.page_url();
+        let _ = config.save();
+        let label = crate::printer::FRONT_ENDS
+            .iter()
+            .find(|(_, candidate)| *candidate == path)
+            .map(|(label, _)| *label)
+            .unwrap_or("the printer's page");
+        match self.page.as_mut() {
+            Some(page) => page.navigate(url.as_str()),
+            None => self.start_page(cx),
+        }
+        self.notice = Some(format!("{label}: {url}"));
+        cx.notify();
+    }
+}

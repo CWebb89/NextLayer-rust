@@ -489,16 +489,42 @@ impl Shell {
                             }))
                             .child(button("device-reload", "Reload", config.configured())),
                     )
-                    // The third button of Qt's row. There it re-points the embedded browser; here
-                    // the printer's own front end opens in a window of its own (D151).
-                    .child(
+                    // The third button of Qt's row, which there re-points the embedded browser. It
+                    // opens the list of front ends the printer serves and navigates the page that is
+                    // already in this tab — no second window, ever (D171).
+                    .child({
+                        let report = self.page_anchor.clone();
                         div()
                             .id("device-page")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when(self.page_menu, |element| {
+                                element
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .border_1()
+                                    .border_color(rgb(palette.primary))
+                            })
+                            .child(button("device-page", "Printer's page", config.configured()))
+                            .child(icons::icon("expand_more", 16.0, palette.text_dim))
+                            .child(
+                                gpui::canvas(
+                                    move |bounds, _window, _cx| report.set(Some(bounds)),
+                                    |_bounds, _prepared, _window, _cx| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            )
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.open_printer_page(cx);
+                                this.page_menu = !this.page_menu;
+                                if this.page_menu {
+                                    this.file_menu = false;
+                                    this.split_menu = None;
+                                }
+                                cx.notify();
                             }))
-                            .child(button("device-page", "Printer's page", config.configured())),
-                    ),
+                    }),
             )
             // 2. The status row: a dot, the sentence, and Qt's `loading`.
             .child(
@@ -1036,8 +1062,10 @@ impl Shell {
         cx.notify();
     }
 
-    /// Open the printer's own front end — Mainsail, Fluid, whatever the host serves — in a
-    /// browser window of its own.
+    /// The printer's own page, in *this* window: the button that used to open a Chromium window
+    /// now opens the list of front ends and navigates the page in the tab (D171).
+    ///
+    /// Kept as the control channel's `page` verb, which is how the tests reach it.
     ///
     /// The honest shape of "full Mainsail": this application draws with GPUI over wgpu and has no
     /// web-view element, so the page cannot sit inside the Device screen (D148). Chromium's
@@ -1045,27 +1073,10 @@ impl Shell {
     /// embedded there is, and it is titled with the address so it is obviously that printer's
     /// page. Without Chromium the URL goes to the desktop's own handler.
     pub fn open_printer_page(&mut self, cx: &mut Context<Self>) {
-        let config = Config::load();
-        if !config.configured() {
-            self.notice = Some("no printer is configured — type its address first".to_owned());
-            cx.notify();
-            return;
-        }
-        let url = config.page_url();
-        let opened = std::process::Command::new("chromium")
-            .arg(format!("--app={url}"))
-            .arg("--class=nextlayer-printer")
-            .arg("--new-window")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        self.notice = Some(match opened {
-            Ok(_) => format!("the printer's page is open: {url}"),
-            Err(_) => match std::process::Command::new("xdg-open").arg(&url).spawn() {
-                Ok(_) => format!("the printer's page is open: {url}"),
-                Err(error) => format!("the printer's page could not be opened: {error}"),
-            },
-        });
+        // The list, not a window: `show_front_end` is what a row does (D171).
+        self.page_menu = true;
+        self.file_menu = false;
+        self.split_menu = None;
         cx.notify();
     }
 
@@ -1142,7 +1153,7 @@ impl Shell {
 
     /// The printer's own page, embedded (D152): spawn the helper, then pull a frame whenever the
     /// page has painted something new.
-    fn start_page(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_page(&mut self, cx: &mut Context<Self>) {
         let config = Config::load();
         if !config.configured() {
             self.page = None;
