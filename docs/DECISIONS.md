@@ -6828,9 +6828,9 @@ workspace opens half-tiled at 948 px, and the Device tab is then squeezed; and a
 `CEF_PATH` unset builds without the CEF feature and runs the WebKit bridge instead (the fish
 config exports `CEF_PATH`, so that is only a hazard for a shell that does not).
 
-## D170 — The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the rate cap ramps
+## D170 — The pin moves to HFW `28e967f`, where the shell band is sub-bead and the rate cap ramps
 
-**What changed under the app.** Two engine changes, both measured in HFW:
+**What changed under the app.** Three engine changes, all measured in HFW:
 
 - HFW `DECISION-38`: the vertical-shell band is laid while it is still narrower than one bead.
   `band_for` floored the band to whole beads, so a boundary receding less than a bead over the skin
@@ -6844,6 +6844,10 @@ config exports `CEF_PATH`, so that is only a hazard for a shell that does not).
 - HFW `DECISION-39`: the volumetric-rate slope cap is solved on the move being written and ramped,
   instead of once per bead path against its widest section. Two ledger rows went `partial` ->
   `applied` (312 -> 314 of 374). Default output is unchanged — the cap is 0 in every shipped profile.
+- The crossing counter no longer counts a wipe as a travel crossing a printed perimeter, nor a move
+  that begins on the segment it has not crossed (HFW `BUGS.md`, "The crossing count counted wipes").
+  A profile with `wipe` on read 2 208 crossings against 931 for the same slice without it; it now
+  reads 1 240 against 933, the remainder being wipes that leave the nozzle 0.13 mm off a curved bead.
 
 **What the app sees.** Nothing in the API moves: this pin adds no field and removes none. Two things
 the app should notice:
@@ -6854,8 +6858,8 @@ the app should notice:
 - The preview's move plan gains nothing structurally, but a profile that sets either slope now emits
   `F` words inside a bead, so the per-move speeds in the plan vary where they used to be constant.
 
-**The pin moves `3a39f07 -> c3cd035` and no application source changes**: five `rev =` lines and
-`Cargo.lock`. `tools/nl-build gate` is green on the new pin: fmt, clippy, **502 tests run, 502
+**The pin moves `3a39f07 -> 28e967f` and no application source changes**: five `rev =` lines and
+`Cargo.lock`. `tools/nl-build gate` is green on the new pin: fmt, clippy, **505 tests run, 505
 passed, 17 skipped**, and the doc tests after them.
 
 **Reverses** by moving the five `rev =` lines back to `3a39f07` and `cargo update -p hfw-engine`.
