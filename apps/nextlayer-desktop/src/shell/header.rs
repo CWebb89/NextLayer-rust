@@ -31,27 +31,10 @@ impl Shell {
     pub(super) fn header(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
+        // Qt's `Button.qml`: an outline, not a filled chip, with a bold tracked caption - see
+        // `controls::action_button` (D195).
         let chip = |id: &'static str, label: String, accent: bool| {
-            div()
-                .id(id)
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .flex()
-                .items_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(if accent {
-                    palette.primary
-                } else {
-                    palette.surface_container
-                }))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if accent {
-                    palette.on_primary
-                } else {
-                    palette.text
-                }))
-                .cursor_pointer()
-                .child(label)
+            crate::controls::action_button(id, label, accent, true, palette).cursor_pointer()
         };
         div()
             .h(px(Metrics::HEADER_HEIGHT))
@@ -155,37 +138,29 @@ impl Shell {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let report = self.file_anchor.clone();
-        div()
-            .id("file-menu")
-            .h(px(Metrics::CONTROL_HEIGHT))
-            .px(px(12.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .border_1()
-            .border_color(rgb(if self.file_menu {
-                palette.primary
-            } else {
-                palette.edge_strong
-            }))
-            .text_size(px(TypeScale::CAPTION))
-            .text_color(rgb(palette.text))
-            .cursor_pointer()
-            .child(icons::icon("menu", 18.0, palette.text_dim))
-            .child("File")
-            .child(
-                gpui::canvas(
-                    move |bounds, _window, _cx| report.set(Some(bounds)),
-                    |_bounds, _prepared, _window, _cx| {},
-                )
-                .absolute()
-                .size_full(),
+        // Qt's `≡ File` is the same `Button.qml` as every other: an outline, a bold tracked
+        // caption, a glyph in front of it, and the accent border while its menu is open (D195).
+        crate::controls::action_button_with_lead(
+            "file-menu",
+            "File",
+            Some(icons::icon("menu", 18.0, palette.text_dim).into_any_element()),
+            self.file_menu,
+            true,
+            palette,
+        )
+        .cursor_pointer()
+        .child(
+            gpui::canvas(
+                move |bounds, _window, _cx| report.set(Some(bounds)),
+                |_bounds, _prepared, _window, _cx| {},
             )
-            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                this.file_menu = !this.file_menu;
-                cx.notify();
-            }))
+            .absolute()
+            .size_full(),
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.file_menu = !this.file_menu;
+            cx.notify();
+        }))
     }
 }
 
@@ -209,32 +184,12 @@ impl Shell {
         let showing = self.preview.read(cx).show();
         let home = self.home_open;
         let device = self.device_open;
+        // Qt uses the same `Button` for the mode switch, with `primary` set by the active mode
+        // (`Header.qml:200-227`), so the switch is one call to the shared button (D195).
         let chip = |id: &'static str, label: &'static str, active: bool, enabled: bool| {
-            div()
-                .id(id)
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .flex()
-                .items_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(palette.surface_container))
-                .border_1()
-                .border_color(rgb(if active {
-                    palette.primary
-                } else {
-                    palette.edge_strong
-                }))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if !enabled {
-                    palette.text_muted
-                } else if active {
-                    palette.text
-                } else {
-                    palette.text_dim
-                }))
-                .when(enabled, |button| button.cursor_pointer())
-                .child(label)
+            crate::controls::action_button(id, label.to_owned(), active, enabled, palette)
         };
+
         div()
             .flex_none()
             .flex()

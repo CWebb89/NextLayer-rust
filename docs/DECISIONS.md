@@ -7780,3 +7780,29 @@ change over the window **0.051 levels**; pixels that *alternate* rather than mov
 (the shape real flicker has) **769 of 2.0 million, 0.04 %**, and those sit on the silhouette. A
 static camera: **0** pixels change at all. The logo's share of the plate holds at 0.0076 / 0.0079 /
 0.0081 across 60 degrees of orbit, where before it lost half of itself.
+
+## D195 — The buttons are Qt's `Button.qml`, and the settings panel was never meant to close
+
+**Buttons.** Beside the Qt window, this application's action buttons read as *chips*: filled with
+`surfaceContainer`, unbolded, set solid. Qt's `components/Button.qml` is the other way round, and
+every part of it is visible at 14 px:
+
+| Qt | this application, before |
+| --- | --- |
+| plain button is **transparent** with a 1 px `edge` outline | filled `surfaceContainer` |
+| label **bold**, `letterSpacing: 0.8` | regular weight, no tracking |
+| hover: `hoverFill` (text at 8 %) and `edgeStrong` border | nothing |
+| press: `pressedFill` (text at 22 %) and the whole control at 0.96 | nothing |
+| primary: accent wash, accent border at 40 % / 80 % hovered, accent ink | a solid accent chip |
+
+All of it is now one function, `controls::action_button`, used by `File` and by the Home / Model /
+Preview switch (`Header.qml:200-227` passes `primary: mode === ...` to the same component).
+GPUI's refinement has no scale transform, so the press is the 22 % fill alone - noted here rather
+than faked by moving neighbours.
+
+**The missing side panel was a command of mine.** D193 added `settings-close` because a capture of
+a page was being read as a dead renderer. The "page" was the settings panel itself, which is the
+left side of the window: shutting it removes the panel, and every capture that used the command
+took a screenshot of a window the owner does not have. The command is withdrawn and the panel is
+back on launch; the lesson is in the memory file - a capture of a window with no panel is a
+capture of a window that has been told to hide it.

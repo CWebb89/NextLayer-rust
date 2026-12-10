@@ -17,6 +17,7 @@ mod app;
 mod brand;
 mod chrome_atlas;
 mod control;
+mod controls;
 mod icons;
 mod keymap;
 mod model;

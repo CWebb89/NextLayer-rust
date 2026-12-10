@@ -2180,11 +2180,6 @@ impl Shell {
                 }
                 format!("theme {}", Theme::current(cx).scheme.label())
             }
-            Command::SettingsClose => {
-                self.settings_open = false;
-                cx.notify();
-                "ok plate shown".to_owned()
-            }
             Command::Settings(location) => {
                 self.settings_open = true;
                 if let Some(location) = location {
