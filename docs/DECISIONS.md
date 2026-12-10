@@ -7674,3 +7674,43 @@ is dragging, so a quick drag slid the pointer off the 10 px strip and the move e
 panel lagged and then stopped following. While a drag is in flight the whole workspace row now
 takes the pointer (`panel-drag-shield`), the same pattern the layer slider uses, so the drag follows
 the pointer however fast it moves.
+
+## D190 — The bed picture blends, and the grid is a shader field
+
+Two rendering faults behind "the plate doesn't look right":
+
+**The bed picture was painted opaque.** The Voron `bed.png` is 99.1 % transparent - it is a logo
+and a sheet edge on nothing - and it was sampled *by the plate's own lit material*, which returns
+alpha 1: every transparent pixel became `(0,0,0)`, so the whole plate rendered black. That is what
+"the background is very dark" was. The picture is now its own pass: a quad through the decal
+pipeline, which blends, does not write depth, and samples the picture's own texture.
+
+**The grid was line geometry.** A thousand 1-px lines over a 350 mm plate turn into floating moire
+the moment the camera moves, because at a grazing angle the lines crowd far faster than their own
+width. It is now one fan of triangles with a *distance-field* shader ported from the reference's
+`bedgrid.frag`: 10 mm minor at alpha .55, 50 mm major at 1.0, one pixel wide measured with `fwidth`
+at every fragment, and a spacing faded out (`smoothstep(2, 5, cell)`) once its cells get small.
+
+**Pass order** is picture, then grid, then chrome - the order Qt composites them in, and the order
+that matters because none of the three writes depth.
+
+## D191 — Nothing on the bed is coplanar, and the bias is constant
+
+"Weird artefacts on the bed when rotating" is z-fighting, and there were three sources:
+
+1. **The rim line sat exactly on the plate's top face.** A line and a surface at the same depth is
+   resolved per pixel by whichever the rasteriser wrote last, so the plate's outline flickered.
+   The rim is now `RIM_LIFT_MM` (20 um) above it.
+2. **The picture quad was 10 um above the plate** - below the depth resolution of a perspective
+   camera 500 mm away (about 15 um per unit at this near/far). It is at 10 um *and* carries a
+   constant depth bias now, the way Qt's `depthBias: -64` lifts its own.
+3. **A slope-scaled bias made it worse**: `slope_scale: -1.0` grows with how steeply a triangle is
+   seen, so at a grazing angle the quad bled through the plate in dark bands. The bias is constant
+   on the picture, grid and line passes, with the reasoning written in the source.
+
+**The grid hangs off the plate no more**: it is drawn as a fan rounded to the plate's own outline,
+over the *plate's* footprint (the Voron mesh is 355 x 365 mm round a 350 mm bed), so no lines hang
+in the air past a rounded corner and none stop short of the edge.
+
+**Measured**: two frames 0.15 degrees apart, per-pixel temporal standard deviation on a flat plate
+patch: mean 0.75, max 7.7 levels. Before, the black quad's z-fight speckled the whole plate.

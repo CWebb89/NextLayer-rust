@@ -382,6 +382,20 @@ impl ObjectDraw {
     }
 }
 
+/// The smallest box a mesh's vertices fit in.
+fn mesh_bounds(mesh: &ModelMesh) -> (Vec3, Vec3) {
+    let mut low = Vec3::splat(f32::INFINITY);
+    let mut high = Vec3::splat(f32::NEG_INFINITY);
+    for position in mesh.positions.as_chunks::<3>().0.iter().flatten() {
+        let point = Vec3::from(*position);
+        low = low.min(point);
+        high = high.max(point);
+    }
+    if !low.is_finite() || !high.is_finite() {
+        return (Vec3::ZERO, Vec3::ZERO);
+    }
+    (low, high)
+}
 /// Inverse-transpose of a transform's linear part, with identity for a degenerate one.
 ///
 /// One definition, used by the CPU path ([`Scene::push_mesh`]) and the GPU path
@@ -585,6 +599,11 @@ impl Scene {
         printed: bool,
         plate: Option<&ModelMesh>,
     ) {
+        // Where the plate actually reaches. The printer's mesh is often bigger than the
+        // printable area - the Voron plate is 355 x 365 mm round a 350 mm bed - and the grid
+        // has to lie on the *plate*, or it stops short of its edge and its corners hang in the
+        // air past a rounded corner nothing is under (D191).
+        let mut footprint = (origin_mm, width_mm, depth_mm);
         match plate {
             Some(mesh) => {
                 // The mesh is authored around its own origin and centred on the bed; the
@@ -597,6 +616,16 @@ impl Scene {
                 ));
                 let colour = self.colors.plate;
                 self.push_bed_mesh(mesh, model, colour);
+                let (low, high) = mesh_bounds(mesh);
+                let size = high - low;
+                footprint = (
+                    [
+                        origin_mm[0] + width_mm * 0.5 + low.x,
+                        origin_mm[1] + depth_mm * 0.5 + low.y,
+                    ],
+                    size.x,
+                    size.y,
+                );
             }
             None => self.push_bed_at(origin_mm, width_mm, depth_mm),
         }
@@ -605,7 +634,14 @@ impl Scene {
         }
         // Qt draws its grid whether or not the plate carries a printed picture
         // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the artwork).
-        self.push_grid_at(origin_mm, width_mm, depth_mm, GRID_MM);
+        let (grid_origin, grid_width, grid_depth) = footprint;
+        self.push_grid_rect(
+            grid_origin,
+            grid_width,
+            grid_depth,
+            GRID_MM,
+            PLATE_CORNER_MM,
+        );
     }
 
     /// Adds one plate's bed (and its grid, unless the bed is a printed artwork) to a scene.
@@ -1512,31 +1548,48 @@ impl Scene {
     }
 
     fn push_grid_at_origin(&mut self, width_mm: f32, depth_mm: f32, step_mm: f32) {
-        if !step_mm.is_finite() || step_mm <= 0.0 {
+        self.push_grid_rect([0.0, 0.0], width_mm, depth_mm, step_mm, PLATE_CORNER_MM);
+    }
+
+    /// The grid over one rectangle, rounded at the corners, as a fan the shader fills in.
+    ///
+    /// The fan is rounded because the plate is: a plain quad's corners hang in the air past the
+    /// plate's own rounded corners, and the lines drawn there have nothing under them - the
+    /// specks that appeared to slide round the bed as the camera turned (D191).
+    ///
+    /// `uv` carries plate millimetres, which is what the field is anchored on.
+    pub fn push_grid_rect(
+        &mut self,
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        step_mm: f32,
+        corner_mm: f32,
+    ) {
+        if !step_mm.is_finite() || step_mm <= 0.0 || width_mm <= 0.0 || depth_mm <= 0.0 {
             return;
         }
-        // One quad, and the shader does the rest. The fade the reference applies to a spacing
-        // whose cells get too small lives in the shader now, measured from `fwidth` at every
-        // fragment, so it is right at the far edge of a grazing plate and not only at the
-        // origin (D190).
         let z = GRID_LIFT_MM;
         let colour = self.colors.grid;
-        let corners = [
-            ([0.0, 0.0, z], [0.0, 0.0]),
-            ([width_mm, 0.0, z], [width_mm, 0.0]),
-            ([width_mm, depth_mm, z], [width_mm, depth_mm]),
-            ([0.0, 0.0, z], [0.0, 0.0]),
-            ([width_mm, depth_mm, z], [width_mm, depth_mm]),
-            ([0.0, depth_mm, z], [0.0, depth_mm]),
-        ];
-        for (position, uv) in corners {
+        let outline = rounded_outline(width_mm, depth_mm, corner_mm, 0.0, z);
+        let centre = [width_mm * 0.5, depth_mm * 0.5, z];
+        let [ox, oy] = origin_mm;
+        let mut push = |position: [f32; 3]| {
+            let world = [position[0] + ox, position[1] + oy, position[2]];
             self.grid.push(DecalVertex {
-                position,
+                position: world,
                 // The shader applies its own coverage; the alpha here is the one the
                 // reference gives a major line.
                 color: [colour[0], colour[1], colour[2], 1.0],
-                uv,
+                uv: [world[0], world[1]],
             });
+        };
+        for index in 0..outline.len() {
+            let a = outline[index];
+            let b = outline[(index + 1) % outline.len()];
+            push(centre);
+            push(a.to_array());
+            push(b.to_array());
         }
     }
     /// X, Y and Z axes from the plate's origin corner, lifted clear of the bed.
@@ -2138,7 +2191,12 @@ mod tests {
             scene.lines.is_empty(),
             "the grid is not line geometry any more"
         );
-        assert_eq!(scene.grid.len(), 6, "one quad, two triangles");
+        // A fan round the plate's rounded outline: one triangle per outline segment.
+        assert_eq!(
+            scene.grid.len(),
+            PLATE_OUTLINE_POINTS * 3,
+            "one triangle per outline segment of the rounded plate"
+        );
         for vertex in &scene.grid {
             assert!(
                 (vertex.position[2] - GRID_LIFT_MM).abs() < 1e-6,

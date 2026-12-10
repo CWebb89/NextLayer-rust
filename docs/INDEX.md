@@ -190,6 +190,8 @@ D187 | The plate is Qt's plate: unlit, the reference's triad, the printer's own 
 D188 | The plate is the printer's own mesh, and the canvas uses the right roles | 7606
 D189 | A shield under every overlay, so a click never reaches the plate | 7652
 D185 | amended) — The drag shield | 7670
+D190 | The bed picture blends, and the grid is a shader field | 7678
+D191 | Nothing on the bed is coplanar, and the bias is constant | 7697
 
 ## `docs/STATE.md`
 
