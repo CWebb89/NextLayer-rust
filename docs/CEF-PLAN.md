@@ -404,10 +404,14 @@ uploading and compositing 6.7 MB at animation rate. Not a freeze.
 
 ## Next concrete step
 
-1. **The scale against Orca's and Qt's device tab** (D167): our page is at browser density; one capture
-   or one sentence turns "theirs looks smaller" into a number for `DEFAULT_PAGE_ZOOM`.
-2. **A 60 fps page still costs ~90 ms a command** (D169): the next lever is not uploading when the
-   painter has not caught up — one upload in flight, at most one queued.
-3. **`Printer's page`** — a decision, not a bug.
+1. **Answered — the scale is 1.0** (D171): `window.innerWidth` answers 1856 in a 1856-pixel panel,
+   which is what Qt's `WebEngineView` (no `zoomFactor`) and Chromium at that width both do. Orca's
+   device tab is native widgets, so it is not the same measurement.
+2. **Answered — `Printer's page` is a list** (D171, D172, D173): one control, Mainsail as a page,
+   Layer as an application row. No Chromium window exists.
+3. **A hidden window still stalls** about a second per present (D172): the compositor never tells an
+   X11 client it is occluded, so `Window::is_visible()` stays true and the ticker backs off on measured
+   cost. The next lever is a signal that survives occlusion — focus, or the frame's own cost trend —
+   and it is the one item here that a person feels as "frozen".
 4. **A press inside an open list at zoom != 1** (D167).
 5. **The GPUI Wayland question** (D159) and **accelerated OSR** (D160), both parked on upstream.

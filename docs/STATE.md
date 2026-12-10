@@ -22,14 +22,14 @@ quote three different counts.
 ## Two layers
 
 This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`3a39f07`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D168). That pin carries
-HFW's skin-anchor fix (HR-3 below), B-11 (the solid band inside the perimeters is filled along its own
-ring instead of across it), the solid fill's own wall overlap, island-ordered layers (HFW DECISION-36),
-the fill rows joined end to end in the plan (HFW DECISION-37) and an aligned seam that is one anchor
-per object instead of one vertex per loop. On a 3-wall, 15 % Benchy the two last changes take travel
-from 34 288 to 24 170 mm, crossings from 1 263 to 929, and unretracted hops under 1.5 mm from 7 022
-to 4 017. The deposit over the model at 100 % density moved from -0.15..-0.71 % to -0.45..+0.28 %,
-the plus being the bead each join lays in a corner two rows already covered.
+`c3cd035`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D170 — the same revision
+as HFW's own `HEAD` when this was written, so there is nothing to bump). That pin carries the
+sub-bead shell band (a wall narrower than one bead is laid while it still is one), a volumetric-rate
+cap solved on the move it is written on, and everything the two pins before it carried: HFW's
+skin-anchor fix (HR-3), B-11 (the solid band inside the perimeters is filled along its own ring),
+island-ordered layers, fill rows joined end to end, and an aligned seam that is one anchor per object.
+On a 3-wall, 15 % Benchy the join and seam changes took travel from 34 288 to 24 170 mm, crossings
+from 1 263 to 929, and unretracted hops under 1.5 mm from 7 022 to 4 017.
 
 - **Against the Qt NextLayer** the engine is the *same*, so every remaining difference is an
   interface claim, and every interface claim is checked against `docs/QT-PARITY-SPEC.md` and two
@@ -49,7 +49,7 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-09: `tools/nl-build gate` → **fmt ok, clippy ok, 495 passed, 17 skipped**.
+Last run, 2026-12-10: `tools/nl-build gate` → **fmt ok, clippy ok, 504 passed, 17 skipped**.
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
@@ -118,10 +118,14 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
 
 **Application-side, in the order they cost a person something:**
 
-4. **Nothing reaches a printer.** `Send to printer…` is drawn disabled with the reason "no printer
-   host yet", there is no G-code thumbnail in the file, and there is no Device screen. This is the
-   largest remaining hole against the Qt application — it is the one whole screen with no
-   counterpart, and the only feature that ends outside this machine.
+4. **A sliced file reaches a printer, and now its page is drawn in the tab — two pieces of that
+   screen are still missing.** Closed since this item was written: `Send to printer…` posts the file
+   to Moonraker (the real Voron 2.4 took 4 300 162 bytes, sha256 equal to the local file) and the
+   Device screen exists (D148), with the printer's own page inside it through CEF (D158-D173).
+   Still open, in order of what a person notices: **no G-code thumbnail in the file** (stage 12d), so
+   Mainsail shows a blank card where the print should be; **no job control** — pause, resume, cancel
+   are Mainsail's, not this window's; and pasting the address of a printer whose page is already
+   open in another instance of this application leaves the page empty, with no message saying why.
 5. **The tool rail draws 4 of Qt's 13** (move, rotate, scale, face), with drop-to-bed, auto-orient,
    arrange, duplicate, delete, frame and preview beside them. Missing: cut, measure, text, fuzzy,
    the three paint brushes, layer-height painting, calibrate. Measure needs only rays, which exist;
@@ -134,11 +138,13 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
 9. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
 
-## The next piece of work: the Device screen, as a native Moonraker surface
+## The Device screen: landed, and what it cost to get right
 
-**Why now.** It is the largest untouched surface, it is the only feature whose result leaves this
-machine, it makes the already-sliced file useful, and both halves of it are small enough to
-finish: an HTTP GET to read state and a multipart POST to send a file.
+**Why it was chosen.** It was the largest untouched surface, the only feature whose result leaves
+this machine, and both halves of it are small: an HTTP GET to read state and a multipart POST to send
+a file. It is here rather than in a dated section because the decisions it produced (D148-D173) are
+the most recent thing this project learned, and the four open items at the end of this section are
+what it still owes.
 
 **What Qt does, exactly** (`~/dev/NextLayer/src/qt/qml/views/DeviceView.qml`, 327 lines):
 an address field (`10.0.0.22` is accepted, scheme and port filled in), `Connect`, `Reload`,
@@ -178,9 +184,10 @@ b. **The Device screen — landed 2026-12-09.** `shell/device.rs` and the header
    application's own Device frame was **not** produced this session — the comparison is against
    `DeviceView.qml`'s anatomy, control for control, and the two captures above. Next: (c).
    **Amended by D151**: the panel scrolls its whole file list, a screen change closes every popup
-   (an open Export menu was taking the presses meant for `Reload`), and `Printer's page` opens the
-   printer's own front end — full Mainsail — in a Chromium app window of its own, because
-   `gpui-ce` has no web-view element to put it inside this one.
+   (an open Export menu was taking the presses meant for `Reload`), and `Printer's page` opened the
+   printer's own front end in a Chromium app window of its own, because `gpui-ce` has no web-view
+   element — **superseded**: D155-D173 put the page inside the tab and removed the window entirely,
+   so nothing in this list describes a second window any more.
 c. **`Send to printer…` — landed 2026-12-09.** Two rows where Qt has a dialog: `Send to
    printer…` and `Send and print` (the address is already stored, so the dialog had nothing to
    ask). Multipart `POST /server/files/upload`, `print=true|false`, API key honoured, progress in
@@ -243,7 +250,9 @@ e. **The printer's own page inside this window — in progress, and it is what t
    and Chromium's own UI, tested by `fixtures/pages/select.html`. The page is laid out in CSS pixels
    at the window's own scale (D165: 928 CSS pixels in a 1856-pixel panel at 2x, measured by forcing
    `NEXTLAYER_PAGE_SCALE=2`), so a HiDPI seat fits the same amount of page, only finer. Still
-   differing: `devicePixelRatio` answers 1 at 2x, and `Printer's page` is a second view. X11 is
+   differing: `devicePixelRatio` answers 1 at 2x. `Printer's page` is not a second view any more: it
+   is a list of front ends that navigates the page in the tab (D171, D172), and its second row is
+   Layer, which is a desktop application and cannot be a page (D173). X11 is
    still the window's backend because Wayland measured **38.6 %** of one
    core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
    lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need
