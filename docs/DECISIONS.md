@@ -6781,3 +6781,36 @@ one `wgpu::Texture` owned by the screen, written per frame, drawn with `gpui::su
 workspace opens half-tiled at 948 px, and the Device tab is then squeezed; and a launch with
 `CEF_PATH` unset builds without the CEF feature and runs the WebKit bridge instead (the fish
 config exports `CEF_PATH`, so that is only a hazard for a shell that does not).
+
+## D170 — The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the rate cap ramps
+
+**What changed under the app.** Two engine changes, both measured in HFW:
+
+- HFW `DECISION-38`: the vertical-shell band is laid while it is still narrower than one bead.
+  `band_for` floored the band to whole beads, so a boundary receding less than a bead over the skin
+  window earned no ring at all — nine layers of a sphere, every layer where the recession never
+  reached 0.4 mm. The threshold was measured, not guessed: cones whose slope makes the band exact, read
+  back from OrcaSlicer's own "Internal solid infill" ring (`scripts/band-sweep.py`), put the last
+  dropped band at 0.77 of the line width. Sphere skin 716.1 -> 787.0 mm3 (-8.5 -> +0.6 % of
+  OrcaSlicer), total 4830.1 -> 4897.4 (-1.0 -> +0.4 %). Only the curved models move: sphere +67.3,
+  torus +34.1, the Benchy +27.9 mm3 at 15 %; every other fixture is unchanged to 0.1 mm3. At 100 %
+  density nothing moves, because the band lies inside solid fill there.
+- HFW `DECISION-39`: the volumetric-rate slope cap is solved on the move being written and ramped,
+  instead of once per bead path against its widest section. Two ledger rows went `partial` ->
+  `applied` (312 -> 314 of 374). Default output is unchanged — the cap is 0 in every shipped profile.
+
+**What the app sees.** Nothing in the API moves: this pin adds no field and removes none. Two things
+the app should notice:
+
+- A slice's deposit on a curved model is now 0.4-1.4 % higher at low density. The `STATE` slice
+  figures in this repository are labelled with an older engine rev (`e488ff5`) and are not restated
+  here; they must be re-measured before they are quoted again.
+- The preview's move plan gains nothing structurally, but a profile that sets either slope now emits
+  `F` words inside a bead, so the per-move speeds in the plan vary where they used to be constant.
+
+**The pin moves `3a39f07 -> c3cd035` and no application source changes**: five `rev =` lines and
+`Cargo.lock`. `tools/nl-build gate` is green on the new pin: fmt, clippy, **502 tests run, 502
+passed, 17 skipped**, and the doc tests after them.
+
+**Reverses** by moving the five `rev =` lines back to `3a39f07` and `cargo update -p hfw-engine`.
+
