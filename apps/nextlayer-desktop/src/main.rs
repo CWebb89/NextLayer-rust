@@ -12,7 +12,9 @@
 //! A `.3mf` is read as a project first and as a mesh if that fails, so one command
 //! line opens either.
 
+mod about;
 mod app;
+mod brand;
 mod chrome_atlas;
 mod control;
 mod icons;
@@ -160,6 +162,11 @@ fn main() {
             // of parameters; the header's selector replaces it at run time.
             let theme = theme::Theme::load();
             eprintln!("nextlayer: theme {}", theme.scheme.label());
+            if !brand::available() {
+                eprintln!(
+                    "nextlayer: the embedded product mark did not decode; the header has none"
+                );
+            }
             if !icons::available() {
                 eprintln!(
                     "nextlayer: '{}' is not installed; the tool icons will draw as words",

@@ -474,6 +474,40 @@ pub fn config_set(key: &str, value: &str) {
     let _ = std::fs::write(&path, lines.join("\n") + "\n");
 }
 
+/// Where the preferences file lives, as the card prints it.
+///
+/// A home-relative path: a screenshot of the card should not carry a username, and the file is
+/// the reader's own.
+pub fn config_display() -> String {
+    let path = config_path();
+    match std::env::var_os("HOME").map(std::path::PathBuf::from) {
+        Some(home) => path
+            .strip_prefix(&home)
+            .map(|rest| format!("~/{}", rest.to_string_lossy()))
+            .unwrap_or_else(|_| path.to_string_lossy().into_owned()),
+        None => path.to_string_lossy().into_owned(),
+    }
+}
+/// How long a said sentence stays in the viewport's toast, in seconds.
+///
+/// Qt's `statusTimer` interval is 6 000 ms (`main.qml:1035`) and its Preferences has a slider for
+/// it; this reads the same setting, defaulting to Qt's number. Stored in the same
+/// `ui.conf` as the theme, because a window has one set of preferences and not two (D184).
+pub fn status_seconds() -> f64 {
+    config_get("status_seconds")
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| (1.0..=30.0).contains(value))
+        .unwrap_or(6.0)
+}
+
+/// Stores that setting, clamped to the range the Preferences card draws.
+pub fn set_status_seconds(seconds: f64) {
+    config_set(
+        "status_seconds",
+        &format!("{:.0}", seconds.clamp(1.0, 30.0)),
+    );
+}
+
 /// `theme=<slug>` out of a config file's text, for the tests that check the format.
 #[cfg_attr(not(test), allow(dead_code))]
 fn scheme_from_config(text: &str) -> Option<Scheme> {

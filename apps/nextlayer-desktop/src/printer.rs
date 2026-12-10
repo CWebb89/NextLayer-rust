@@ -873,16 +873,32 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
         let port = listener.local_addr().unwrap().port();
         let handle = std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader, Write};
+            use std::io::{BufRead, BufReader, Read, Write};
             let (stream, _) = listener.accept().expect("one connection");
+            // A timeout so a stub that is never answered cannot hang a test run, and a bounded
+            // wait after the reply so the socket is not closed while the client is still
+            // writing its request: a close mid-write is an EPIPE the client cannot tell from a
+            // refusal, and that is exactly what made this test flaky (D180).
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut request = String::new();
+            let mut length = 0usize;
             loop {
                 let mut line = String::new();
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
                     break;
                 }
+                if let Some(rest) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = rest.trim().parse().unwrap_or(0);
+                }
                 request.push_str(&line);
+            }
+            // The body has to be taken off the socket before the reply is written and the
+            // connection closed: a socket dropped with unread bytes in it answers with a
+            // reset, and the client - correctly - reports that instead of the reply (D180).
+            if length > 0 {
+                let mut body = vec![0u8; length];
+                let _ = reader.read_exact(&mut body);
             }
             let mut writer = stream;
             let _ = write!(
@@ -892,6 +908,10 @@ mod tests {
                 reply.len(),
                 reply
             );
+            let _ = writer.flush();
+            // Wait for the client to hang up rather than dropping the socket under it.
+            let mut drain = String::new();
+            let _ = reader.read_to_string(&mut drain);
             request
         });
         (format!("127.0.0.1:{port}"), handle)

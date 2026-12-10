@@ -61,15 +61,28 @@ pub enum Command {
     /// The names one preset list offers.
     Presets(String),
     /// Choose a preset: `preset machine NAME`.
-    Preset { kind: String, name: String },
+    Preset {
+        kind: String,
+        name: String,
+    },
     /// Save one scope's settings as a new preset and select it.
-    PresetSave { kind: String, name: String },
+    PresetSave {
+        kind: String,
+        name: String,
+    },
     /// Write the changes made on top of the preset in force into that preset itself.
-    PresetWrite { kind: String },
+    PresetWrite {
+        kind: String,
+    },
     /// Rename the preset in force.
-    PresetRename { kind: String, to: String },
+    PresetRename {
+        kind: String,
+        to: String,
+    },
     /// Delete the preset in force.
-    PresetDelete { kind: String },
+    PresetDelete {
+        kind: String,
+    },
     /// Show the save-as card for one scope, for a screenshot without a pointer.
     PresetCard(String),
     /// Show the preset dialog (what the gear beside a preset row opens) for one scope.
@@ -77,7 +90,10 @@ pub enum Command {
     /// Close it again, so a capture can show the window with and without it.
     PresetEditorClose,
     /// Change one setting, as the settings page does.
-    Set { name: String, value: String },
+    Set {
+        name: String,
+        value: String,
+    },
     /// Put one setting back to its preset value.
     Reset(String),
     /// Every setting that has been changed.
@@ -92,7 +108,11 @@ pub enum Command {
     /// Select everything on the plate, as `Ctrl+A` does.
     SelectAll,
     /// Move the selection, in the printer's millimetres.
-    Placement { x: f32, y: f32, z: f32 },
+    Placement {
+        x: f32,
+        y: f32,
+        z: f32,
+    },
     /// Arm a tool: `move`, or `none`.
     Tool(String),
     /// Show the settings page, optionally on one location.
@@ -127,9 +147,15 @@ pub enum Command {
     /// pointer can be injected, so without this a menu could only be trusted, not seen.
     Menu(String),
     /// Turns the selection, in degrees about X, Y and Z.
-    Rotate { x: f32, y: f32, z: f32 },
+    Rotate {
+        x: f32,
+        y: f32,
+        z: f32,
+    },
     /// Scales the selection uniformly, as the scale card's one field does (D100).
-    Scale { factor: f32 },
+    Scale {
+        factor: f32,
+    },
     /// Puts text in the settings page's search box: the way to photograph or read a
     /// particular row without a pointer.
     Search(String),
@@ -138,9 +164,15 @@ pub enum Command {
     /// The drawer is a control with a toggle in the strip, and nothing here can press it.
     ObjectsPanel(String),
     /// Hides or shows an object: `visible N on|off`, N being the 1-based row the drawer draws.
-    Visible { index: usize, on: bool },
+    Visible {
+        index: usize,
+        on: bool,
+    },
     /// Renames an object: `rename-object N NAME`.
-    RenameObject { index: usize, name: String },
+    RenameObject {
+        index: usize,
+        name: String,
+    },
     /// Centres the selection on the bed in X/Y, as the drawer's `Centre` does.
     Centre,
     /// Opens or shuts Qt's object settings dialog: `object-settings open|close|toggle` (D99).
@@ -148,11 +180,18 @@ pub enum Command {
     /// Its rows are toggles with a value under them; without this, a value could only be typed.
     ObjectSettings(String),
     /// Sets one setting on one object: `object-setting walls=4` (D99).
-    ObjectSetting { key: String, value: String },
+    ObjectSetting {
+        key: String,
+        value: String,
+    },
     /// Puts one setting back to the plate's: `object-reset walls`.
     ObjectReset(String),
     /// Sets the layer-height band of one object: `object-band FROM TO HEIGHT` (D99).
-    ObjectBand { from: f64, to: f64, height: f64 },
+    ObjectBand {
+        from: f64,
+        to: f64,
+        height: f64,
+    },
     /// Gives one object the plate's uniform layer height.
     ObjectUniform,
     /// Answers the close guard the way its own keys do: `close-guard save|discard|cancel`.
@@ -179,13 +218,19 @@ pub enum Command {
     Hover(String),
     /// Turns the camera: `orbit DX DY` in degrees, as a middle-drag does. The only way to
     /// photograph an orbit on this machine — nothing here can inject a pointer.
-    Orbit { dx: f32, dy: f32 },
+    Orbit {
+        dx: f32,
+        dy: f32,
+    },
     /// Sits the camera at a named view: `view iso|top|bottom|front|back|left|right`.
     View(String),
     /// Zooms by wheel lines: `zoom 5` moves the eye closer, `zoom -5` further away (D102).
     Zoom(f32),
     /// Pan the camera by a drag of `dx dy` pixels, as a middle or right drag does.
-    Pan { dx: f32, dy: f32 },
+    Pan {
+        dx: f32,
+        dy: f32,
+    },
     /// Report the camera: heading, tilt, distance and what it is looking at.
     Camera,
     /// Report every line type and whether it is drawn.
@@ -218,7 +263,10 @@ pub enum Command {
     /// page <click X Y | scroll N | type TEXT | key NAME>: drive the embedded page.
     PageInput(String),
     /// One row of the legend's Options group: the kind and whether it is drawn (D147).
-    Option { kind: String, on: bool },
+    Option {
+        kind: String,
+        on: bool,
+    },
     /// What the preview legend colours beads by: `feature`, `height` or `width` (D141).
     ///
     /// Qt's header is a `ComboBox` of thirteen view types; these are the three this engine can
@@ -227,6 +275,10 @@ pub enum Command {
     /// legend-rows all|folded: whether the row list shows every line type or the five busiest.
     LegendRows(String),
     /// legend-options open|shut: the fold Qt keeps travel, wipe, the retractions and the seam in.
+    /// preferences [open|close]: the Preferences card the File menu opens.
+    Preferences(String),
+    /// about [open|close]: the About card.
+    About(String),
     LegendOptions(String),
     /// The layer range the preview draws: `layers 20-40`, or `layers all`.
     Layers(String),
@@ -238,8 +290,8 @@ pub enum Command {
     Layer(usize),
     /// The plate the profile prints on.
     Bed,
-    /// The colour scheme's name.
-    Theme,
+    /// theme [NAME|next]: a colour scheme by name, or the next one; no word reports it.
+    Theme(Option<String>),
     /// The gizmo/handle state, which is what a screenshot of a selection depends on.
     Tools,
     /// Help, in one line per command.
@@ -388,6 +440,8 @@ impl Command {
             "arrange" => Command::Arrange,
             "duplicate" => Command::Duplicate,
             "menu" => Command::Menu(need("menu")?),
+            "preferences" => Command::Preferences(rest.trim().to_owned()),
+            "about" => Command::About(rest.trim().to_owned()),
             "rename-prompt" => Command::RenamePrompt,
             "plate-lock" => Command::PlateLock(need("plate-lock")?),
             "plate-duplicate" => Command::PlateDuplicate,
@@ -610,7 +664,11 @@ impl Command {
                 Command::Layer(index)
             }
             "bed" => Command::Bed,
-            "theme" => Command::Theme,
+            "theme" => Command::Theme(if rest.trim().is_empty() {
+                None
+            } else {
+                Some(rest.trim().to_owned())
+            }),
             "tools" => Command::Tools,
             "quit" => Command::Quit,
             other => return Err(format!("unknown command '{other}' (try help)")),
@@ -680,6 +738,9 @@ impl Command {
             "legend-view feature|height|width   what the legend colours beads by",
             "legend-rows all|folded              every line type, or the five that printed",
             "legend-options open|shut            the Options fold: travel, wipe, retractions, seam",
+            "theme [NAME|next]                  a colour scheme by name, or the next one",
+            "preferences [open|close]           the Preferences card",
+            "about [open|close]                 the About card",
             "printer                            the printer's state line, or why there is none",
             "printer set HOST[:PORT]             store the printer's address and key it there",
             "device [open|close]                 the Device screen",

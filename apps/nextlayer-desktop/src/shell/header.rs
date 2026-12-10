@@ -67,6 +67,15 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(Metrics::SPACING * 2.0))
+                    // Qt's lockup is mark, wordmark, version, and one unit of spacing between
+                    // them (\`Header.qml:49-85\`). The mark is the owner's artwork, tinted with the
+                    // palette's accent so it follows the theme — and matugen with it (D183).
+                    .child(
+                        gpui::img(crate::brand::mark(&palette))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .w(px(crate::brand::MARK_BOX))
+                            .h(px(crate::brand::MARK_BOX)),
+                    )
                     .child(
                         div()
                             .text_size(px(TypeScale::HEADING))

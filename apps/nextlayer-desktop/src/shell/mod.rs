@@ -20,6 +20,7 @@ mod menus;
 mod object_drawer;
 mod object_settings;
 mod plate_toolbar;
+mod preferences;
 mod preview_chrome;
 mod shortcuts;
 mod sidebar;
@@ -129,6 +130,10 @@ pub struct Shell {
     /// Whether the shortcuts window is open (`?`), which is drawn from the one key table
     /// (`keymap::SHORTCUTS`) the key handler also reads (D88).
     shortcuts_open: bool,
+    /// Whether the Preferences card is up (File ▸ Preferences…, D184).
+    preferences_open: bool,
+    /// Whether the About card is up (File ▸ About NextLayer).
+    about_open: bool,
     /// Whether the close guard is up — Qt's `closeGuardOpen`, the "Save this plate before
     /// closing?" card — and whether it has been given the keyboard yet. `render` is the only
     /// place with a `Window`, so opening it anywhere else sets the flag (D96).
@@ -588,6 +593,8 @@ impl Shell {
             close_guard_focus: cx.focus_handle(),
             close_guard_hooked: false,
             shortcuts_open: false,
+            preferences_open: false,
+            about_open: false,
             shortcuts_needs_focus: false,
             shortcuts_release_focus: false,
             shortcuts_focus: cx.focus_handle(),
@@ -1751,6 +1758,10 @@ impl Render for Shell {
             // A window-level modal, as Qt's `ShortcutMapDialog` is: centred over the whole
             // window rather than over the viewport, which at a narrow size it would not fit.
             .child(self.shortcuts_window(cx))
+            // Preferences and About are the same kind of card: centred, no dim, closed by their
+            // own close button or by the File menu entry that opened them (D184).
+            .child(self.modal_card(self.preferences_card(cx)))
+            .child(self.modal_card(self.about_card(cx)))
             // Qt's close guard is a modal over everything, and the last thing in the tree for
             // the same reason the shortcut list is: nothing may paint over a question about
             // losing work (D96).
@@ -2101,7 +2112,25 @@ impl Shell {
                     .update(cx, |viewport, cx| viewport.place_on_bed(cx));
                 format!("ok {} objects moved", if moved { 1 } else { 0 })
             }
-            Command::Theme => format!("theme {}", Theme::current(cx).scheme.label()),
+            Command::Theme(word) => {
+                // No word reports the scheme; a word sets one. `next` cycles, which is what the
+                // File menu's Theme row does, and a name selects a row of Preferences (D184).
+                let Some(word) = word else {
+                    return format!("theme {}", Theme::current(cx).scheme.label());
+                };
+                if word.eq_ignore_ascii_case("next") {
+                    self.cycle_theme(cx);
+                } else if let Some(scheme) = crate::theme::Scheme::from_slug(&word) {
+                    self.use_scheme(scheme, cx);
+                } else {
+                    let names: Vec<&str> = crate::theme::Scheme::ALL
+                        .iter()
+                        .map(|scheme| scheme.slug())
+                        .collect();
+                    return format!("error unknown scheme '{word}' ({})", names.join(", "));
+                }
+                format!("theme {}", Theme::current(cx).scheme.label())
+            }
             Command::Settings(location) => {
                 self.settings_open = true;
                 if let Some(location) = location {
@@ -2758,6 +2787,38 @@ impl Shell {
                 cx.notify();
                 format!("ok legend-rows {}", if expanded { "all" } else { "folded" })
             }
+            Command::Preferences(word) => {
+                // The card is a look, so it is addressable: a capture of Preferences cannot be
+                // produced without a pointer otherwise (D184).
+                match word.trim().to_lowercase().as_str() {
+                    "" | "open" => {
+                        self.preferences_open = true;
+                        self.about_open = false;
+                        cx.notify();
+                        "ok preferences open".to_owned()
+                    }
+                    "close" | "shut" => {
+                        self.preferences_open = false;
+                        cx.notify();
+                        "ok preferences closed".to_owned()
+                    }
+                    other => format!("error preferences wants open or close, not '{other}'"),
+                }
+            }
+            Command::About(word) => match word.trim().to_lowercase().as_str() {
+                "" | "open" => {
+                    self.about_open = true;
+                    self.preferences_open = false;
+                    cx.notify();
+                    "ok about open".to_owned()
+                }
+                "close" | "shut" => {
+                    self.about_open = false;
+                    cx.notify();
+                    "ok about closed".to_owned()
+                }
+                other => format!("error about wants open or close, not '{other}'"),
+            },
             Command::LegendOptions(word) => {
                 // The Options fold changes how tall the card is, which is a look, so it is
                 // addressable by name for the same reason the row fold is (D108, D182).
@@ -3334,6 +3395,18 @@ impl Shell {
     ///
     /// The look is a global, so the whole window follows without threading a theme
     /// through every panel; `refresh_windows` redraws them all.
+    /// Chooses one colour scheme by name, which is what the Preferences list does.
+    ///
+    /// The File menu's Theme entry cycles; this sets a particular one, because a list of seven
+    /// with a checkmark beside the current is only honest if pressing a row selects that row.
+    pub fn use_scheme(&mut self, scheme: crate::theme::Scheme, cx: &mut Context<Self>) {
+        let theme = Theme::new(scheme);
+        eprintln!("nextlayer: theme {}", theme.scheme.label());
+        theme.save();
+        cx.set_global(theme);
+        cx.refresh_windows();
+        cx.notify();
+    }
     pub fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         let next = Theme::new(Theme::current(cx).scheme.next());
         eprintln!("nextlayer: theme {}", next.scheme.label());
@@ -4285,7 +4358,10 @@ mod tests {
                 "the profile did not follow the setting"
             );
             assert_eq!(
-                shell.execute(Command::Theme, cx).split_whitespace().count(),
+                shell
+                    .execute(Command::Theme(None), cx)
+                    .split_whitespace()
+                    .count(),
                 2
             );
             assert!(shell.execute(Command::Help, cx).contains("slice"));
@@ -5071,13 +5147,29 @@ impl Shell {
     /// 6 000 ms interval clears it (`main.qml:711`, `main.qml:1035`). The timer carries a serial
     /// so a later message is not cleared early by an earlier one's clock — Qt's single
     /// `restart()` gets the same property from having one timer.
+    /// Puts a card in the middle of the window, over everything else.
+    ///
+    /// Qt centres its dialogs on the window rather than on the viewport: at a narrow size a
+    /// card centred on the viewport would sit under the settings sidebar.
+    fn modal_card(&self, card: impl IntoElement) -> impl IntoElement {
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(card)
+    }
     pub(super) fn say(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
         self.notice = Some(text.into());
         self.notice_serial = self.notice_serial.wrapping_add(1);
         let serial = self.notice_serial;
+        // The interval is a preference, as it is in Qt: its Preferences has a slider for the
+        // status message's seconds and this reads the same setting (D184).
+        let seconds = crate::theme::status_seconds();
         cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_secs(6))
+                .timer(std::time::Duration::from_secs_f64(seconds))
                 .await;
             let _ = shell.update(cx, |shell, cx| {
                 if shell.notice_serial == serial && shell.notice.is_some() {

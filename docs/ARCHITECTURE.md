@@ -35,11 +35,14 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── preset_card.rs            the "save these settings as a preset" card (entity)
 ├── text_field.rs             the one text field every panel types into
 ├── theme.rs                  palette (matugen + 5 schemes), metrics, type scale
+├── brand.rs                  the product mark: the owner's artwork as a mask, tinted (D183)
+├── about.rs                  the engine revision and page engine the About card prints
 ├── slice_panel.rs            Slice / Cancel / Save, on a worker thread
 ├── preview.rs                the toolpath the panel produced, and which layers show
 ├── shell/                    the workspace's state and behaviour (mod.rs)
 │   ├── mod.rs                struct Shell, how it is built, wiring, sliders, execute
-│   ├── header.rs             title, File, Save preset, Model/Preview
+│   ├── header.rs             the mark, title, File, Save preset, Home/Model/Preview/Device
+│   ├── preferences.rs        the Preferences and About cards (D184)
 │   ├── sidebar.rs            the settings sidebar, preset block, preset dialog
 │   ├── plate_toolbar.rs      the strip over the viewport and its plate list
 │   ├── tool_rail.rs          the tools down the left of the canvas

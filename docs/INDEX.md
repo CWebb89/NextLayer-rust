@@ -182,6 +182,8 @@ D179 | A saved file carries the plate's picture, in OrcaSlicer's own blocks | 72
 D180 | Pause, Resume and Cancel, so a print can be run from the window that sent it | 7322
 D181 | The rail is Qt's tool groups, and nothing else | 7375
 D182 | The legend's Time column, its Options fold, and a toast that goes away | 7404
+D183 | The product mark: the owner's artwork, one ink, the theme's colour | 7444
+D184 | The File menu learns the rest of Qt's entries, and two of them open a card | 7481
 
 ## `docs/STATE.md`
 
@@ -198,15 +200,15 @@ STATE:320 | Where the history went
 
 ARCHITECTURE:6 | Three projects
 ARCHITECTURE:19 | What is built (Stages 1–4B)
-ARCHITECTURE:100 | Data flow of one frame
-ARCHITECTURE:298 | Camera surface (Stage 3)
-ARCHITECTURE:319 | Coordinate system
-ARCHITECTURE:337 | Scene contents (Stage 2)
-ARCHITECTURE:348 | Planned direction (Stages 5+)
-ARCHITECTURE:373 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
-ARCHITECTURE:390 | Verification today
-ARCHITECTURE:417 | The look
-ARCHITECTURE:426 | Open questions
+ARCHITECTURE:103 | Data flow of one frame
+ARCHITECTURE:301 | Camera surface (Stage 3)
+ARCHITECTURE:322 | Coordinate system
+ARCHITECTURE:340 | Scene contents (Stage 2)
+ARCHITECTURE:351 | Planned direction (Stages 5+)
+ARCHITECTURE:376 | HFW surface available to us (verified in `~/dev/HFW`, 0.8.0)
+ARCHITECTURE:393 | Verification today
+ARCHITECTURE:420 | The look
+ARCHITECTURE:429 | Open questions
 
 ## `docs/DEVELOPMENT.md`
 
@@ -254,9 +256,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:63 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:101 | Application behaviour (brief stage 7)
-FEATURES:120 | What this inventory says to do next
+FEATURES:64 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:102 | Application behaviour (brief stage 7)
+FEATURES:121 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

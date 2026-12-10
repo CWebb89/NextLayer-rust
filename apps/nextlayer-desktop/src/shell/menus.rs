@@ -191,6 +191,8 @@ impl Shell {
         };
         let items: Vec<(&'static str, String, String)> = vec![
             ("file-open", "Open…".to_owned(), keys(Action::Open)),
+            ("file-new-plate", "New plate".to_owned(), String::new()),
+            ("file-home", "Home".to_owned(), String::new()),
             (
                 "file-save-project",
                 "Save project…".to_owned(),
@@ -198,15 +200,19 @@ impl Shell {
             ),
             (
                 "file-save-gcode",
-                "Save G-code…".to_owned(),
+                "Export G-code…".to_owned(),
                 keys(Action::SaveGcode),
             ),
+            ("file-send", "Send to printer…".to_owned(), String::new()),
+            ("file-catalogue", "Printer setup…".to_owned(), String::new()),
+            ("file-preferences", "Preferences…".to_owned(), String::new()),
             (
                 "file-shortcuts",
                 keymap::TITLE.to_owned(),
                 keys(Action::Shortcuts),
             ),
             ("file-theme", theme_label, String::new()),
+            ("file-about", "About NextLayer".to_owned(), String::new()),
             ("file-quit", "Quit".to_owned(), keys(Action::Quit)),
         ];
         let mut list = div()
@@ -243,6 +249,22 @@ impl Shell {
                         this.file_menu = false;
                         match id {
                             "file-open" => this.open_file_dialog(window, cx),
+                            "file-new-plate" => {
+                                this.add_plate(cx);
+                            }
+                            "file-home" => this.open_home(cx),
+                            "file-send" => this.send_to_printer(false, cx),
+                            "file-catalogue" => {
+                                this.open_catalogue(cx);
+                            }
+                            "file-preferences" => {
+                                this.preferences_open = true;
+                                this.about_open = false;
+                            }
+                            "file-about" => {
+                                this.about_open = true;
+                                this.preferences_open = false;
+                            }
                             "file-save-project" => {
                                 this.slice.update(cx, |slice, cx| {
                                     slice.save_project_dialog(window, cx);

@@ -7440,3 +7440,82 @@ against `tools/nl-cockpit shot`):
 **Still different from the reference**, and listed rather than hidden: the legend's view picker is a
 text row rather than Qt's `ComboBox` field, and the eleven view types that need printing values the
 plan does not carry are still HR-5.
+
+## D183 — The product mark: the owner's artwork, one ink, the theme's colour
+
+The header had a wordmark and no mark. The owner drew one (`~/downloads/nextlayer.png`, 1536x1024,
+line art on near-black) and asked for two things: put it in the top-left corner the way Qt's
+`Header.qml` puts its own, and have it use his matugen colours.
+
+**The artwork is not the asset.** It is 1.1 MB, it carries its own background, and its ink is a
+fixed blue. Qt's equivalent is an SVG mark drawn at `Type.iconStandalone * 2` = 44 px beside a
+22 px heading, in the theme's own colours (`Header.qml:49-55`). So:
+
+**`tools/brand`** turns the drawing into a **mask**: it finds the art's bounding box (1031x713 at
+260,136), crops to it, scales the long edge to 128 px (four times the drawn size), and writes
+alpha = the artwork's own luminance between two measured levels — the background measures 0.01–0.02,
+the strokes 0.97–1.0. That is 4 KB instead of 1.1 MB, with no background and no colour of its own.
+
+**`brand.rs`** embeds the mask (`include_bytes!`), decodes it once, and tints it with the palette's
+`primary`: every pixel carries the accent's colour and the artwork's alpha. One ink, the way a
+logotype is, and which ink is the theme's decision — under `Scheme::Matugen` the accent is the
+wallpaper's, so the mark follows the desktop with no regeneration. Tinted images are cached per
+accent colour; the cache is a `OnceLock<Mutex<…>>` rather than a GPUI global because the header
+draws from `&Context<Self>`, which cannot hand out `&mut App`.
+
+**The lesson this cost**: the first capture drew the mark **blue** where the theme's accent was
+peach. `RenderImage` takes its bytes in **BGRA** — GPUI's own test paints `#38BDF8` and expects
+`[F8, BD, 38, FF]` — and a buffer written RGBA draws every channel where the next one belongs.
+The test now asserts the order: `the_mark_is_one_ink_in_bgra_so_the_accent_is_the_colour_that_draws`.
+
+**Proved by measurement, not by eye**: under Gruvbox the mark's ink is `(213,152,33)` — `0xd79921`,
+the scheme's own primary — and under `NextLayer` it is `(253,180,150)`. Two captures,
+`/tmp/l5-gruvbox.png` and `/tmp/l5-matugen.png`; the second is the peach default because **this
+machine has no `nextlayer-colors.json`**: matugen writes `layer`, `klipshell`, `klip-tui` and
+`freecad` palettes, not one for this application, so `Scheme::Matugen` falls back as designed.
+
+**Not done**: no monochrome-mark fallback for a build whose mask is missing (the startup line says
+so and the mark is absent rather than wrong), and the window icon and the taskbar entry still use
+the platform default.
+
+## D184 — The File menu learns the rest of Qt's entries, and two of them open a card
+
+The owner: *"The file button at the top needs more too as next layer qt has more like preference
+ect."* Qt's `fileMenu` has twenty-three rows (`main.qml:2252-2273`); this one had six. The rule
+that decides what was added is the one the rail's cleanup used (D181): **a row is added when it
+does something**, and the ones that cannot are named in `STATE.md` rather than drawn disabled.
+
+| Qt entry | here | what it does |
+| --- | --- | --- |
+| New plate | added | the strip's own add-plate, from the menu |
+| Home | added | the Home screen |
+| Open… | kept | the file dialog |
+| Save project… / Export G-code… | kept | Qt's own two names |
+| Send to printer… | added | `send_to_printer`, refusing in words when there is nothing to send |
+| Printer setup… | added | the machine catalogue |
+| Preferences… | **new card** | theme, and the status message's seconds |
+| Keyboard shortcuts | kept | `F1` |
+| Theme | kept | cycles the seven schemes |
+| About NextLayer | **new card** | version, engine pin, page engine, theme, licence, profile |
+| Calibration…, Load/Export configuration, Export preset bundle, Save for another slicer | **not drawn** | nothing behind them yet |
+
+**Preferences** is Qt's card with the settings this application actually has: the seven schemes as
+a list with a checkmark (Qt's is a combo; a list is what this window can draw honestly today) and
+the status message's seconds as five buttons — 2, 4, 6, 8, 12 — which is the toast's own interval
+(`main.qml:1035`, default 6). The value is stored in `ui.conf` beside the theme and read by
+`Theme::status_seconds`, so `Shell::say` obeys it: the toast got a knob, not a hard-coded 6.
+
+**About** prints only facts the window already knows — `about.rs` reads the HFW `0.8.0 (28e967f)`
+pin out of `Cargo.lock`, the page engine out of `cfg!(feature = "cef")`, the profile out of
+`debug_assertions` — so the card cannot drift from the build it describes.
+
+**For the captures**, two control verbs were added rather than photographing a pointer that cannot
+be placed: `preferences [open|close]`, `about [open|close]`, and `theme [NAME|next]`, which names a
+scheme instead of only reporting the current one.
+
+**Proved**: `about.rs`'s two tests (the revision is read from the lock and is seven characters; the
+page-engine line matches the feature), captures of both cards, and the mark changing colour with
+the scheme (D183). Flakiness found while doing this: the stub Moonraker left unread request bodies
+in its socket and closed on them, which a client reports as `Connection reset`/`Broken pipe`
+instead of the refusal the test was about — the stub now drains the body and waits for the client
+to hang up.
