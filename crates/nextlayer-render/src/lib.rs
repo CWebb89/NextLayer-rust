@@ -40,8 +40,15 @@ struct Globals {
     view: [[f32; 4]; 4],
     /// Where the eye is. `w` is padding.
     eye: [f32; 4],
-    /// Millimetres of plate one screen pixel spans at the orbit target, and three floats of
-    /// padding.
+    /// Three per-frame numbers the bed's passes need, and one float of padding.
+    ///
+    /// `x` - millimetres of plate one screen pixel spans at the orbit target: the grid's line
+    /// width. `y` - how far the bed's pictures stand above the plate, in millimetres. `z` - how
+    /// far the grid and the rim stand above *that*. All three are described where they are
+    /// computed and used, but the reason they are per frame is the same: a 32-bit depth buffer
+    /// resolves about `z^2 * 1e-7 / near` millimetres, so a fixed 10 um lift was below what this
+    /// buffer can tell apart and the artwork and the plate fought over every pixel as the camera
+    /// turned (D194).
     ///
     /// The grid's line width is this, not `fwidth` of the interpolated position: `fwidth` is
     /// resolved per 2x2 quad and per triangle, so on a fan it steps at every triangle seam and
@@ -67,6 +74,10 @@ pub struct Frame {
     pub clear: [f32; 3],
     /// Millimetres of plate per screen pixel at the orbit target: the grid's line width.
     pub mm_per_pixel: f32,
+    /// How far the bed's pictures stand above the plate, in millimetres.
+    pub decal_lift_mm: f32,
+    /// How far the grid and the plate's rim stand above that.
+    pub overlay_lift_mm: f32,
 }
 
 /// White, which is what an object's own vertices are uploaded as.
@@ -301,7 +312,7 @@ impl Renderer {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             view: Mat4::IDENTITY.to_cols_array_2d(),
             eye: [0.0, 0.0, 0.0, 0.0],
-            mm_per_pixel: [0.1, 0.0, 0.0, 0.0],
+            mm_per_pixel: [0.1, 0.3, 0.4, 0.0],
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("nextlayer globals"),
@@ -942,6 +953,8 @@ impl Renderer {
             eye,
             clear,
             mm_per_pixel,
+            decal_lift_mm,
+            overlay_lift_mm,
         } = frame;
         let width = size[0].max(1);
         let height = size[1].max(1);
@@ -951,7 +964,12 @@ impl Renderer {
             view_proj: view_projection.to_cols_array_2d(),
             view: view_matrix.to_cols_array_2d(),
             eye: [eye.x, eye.y, eye.z, 0.0],
-            mm_per_pixel: [mm_per_pixel.max(1.0e-4), 0.0, 0.0, 0.0],
+            mm_per_pixel: [
+                mm_per_pixel.max(1.0e-4),
+                decal_lift_mm.max(0.0),
+                overlay_lift_mm.max(0.0),
+                0.0,
+            ],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
 
@@ -1133,16 +1151,80 @@ impl Renderer {
     }
 }
 
+/// Bytes of one mip level, premultiplied, from the level above it.
+///
+/// Premultiplied *before* the average: a bed picture's transparent pixels carry colour zero, so
+/// averaging straight alpha drags the colour towards black and every edge of the picture gains a
+/// dark halo as it is minified.
+fn downsample_premultiplied(source: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let (next_width, next_height) = ((width / 2).max(1), (height / 2).max(1));
+    let mut out = Vec::with_capacity((next_width * next_height * 4) as usize);
+    for y in 0..next_height {
+        for x in 0..next_width {
+            let mut sum = [0u32; 4];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let sx = (x * 2 + dx).min(width - 1);
+                let sy = (y * 2 + dy).min(height - 1);
+                let index = ((sy * width + sx) * 4) as usize;
+                for channel in 0..4 {
+                    sum[channel] += u32::from(source[index + channel]);
+                }
+            }
+            // Four samples, so the divide is by four and the alpha-weighted colour stays exact.
+            for channel in &sum {
+                out.push((channel / 4) as u8);
+            }
+        }
+    }
+    out
+}
+
+/// The image as a mip chain, premultiplied, level 0 first.
+///
+/// A bed picture is 2048 square and covers a plate a few hundred pixels wide on screen: sampled
+/// from level 0 alone it aliases wherever it is minified, and minification changes with every
+/// camera move - which is the Voron logo shimmering and dropping halves of itself while the plate
+/// turns (D194). Linear filtering on a level-0-only texture cannot fix that: the sampler needs
+/// smaller levels to filter *between*.
+fn mip_chain(image: &PlateTexture) -> Vec<Vec<u8>> {
+    let mut level: Vec<u8> = image
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|texel| {
+            let alpha = f32::from(texel[3]) / 255.0;
+            [
+                (f32::from(texel[0]) * alpha).round() as u8,
+                (f32::from(texel[1]) * alpha).round() as u8,
+                (f32::from(texel[2]) * alpha).round() as u8,
+                texel[3],
+            ]
+        })
+        .collect();
+    let mut levels = vec![level.clone()];
+    let (mut width, mut height) = (image.width, image.height);
+    while width > 1 || height > 1 {
+        level = downsample_premultiplied(&level, width, height);
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+        levels.push(level.clone());
+    }
+    levels
+}
+
 /// Builds bind group 1 from an image: the texture, its view and a filtering sampler.
 ///
 /// Filtering, not nearest: a bed picture is drawn on a surface seen at an angle, and nearest
-/// sampling would show the grid as stair steps along the whole plate.
+/// sampling would show the grid as stair steps along the whole plate. The picture is uploaded as
+/// a full mip chain so that the angle does not cost detail stability (D194).
 fn plate_bind_group(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     image: &PlateTexture,
 ) -> wgpu::BindGroup {
+    let levels = mip_chain(image);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("nextlayer plate artwork"),
         size: wgpu::Extent3d {
@@ -1150,7 +1232,7 @@ fn plate_bind_group(
             height: image.height,
             depth_or_array_layers: 1,
         },
-        mip_level_count: 1,
+        mip_level_count: levels.len() as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -1165,27 +1247,40 @@ fn plate_bind_group(
         address_mode_w: wgpu::AddressMode::ClampToEdge,
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
+        // Between levels, not just within one: without this a minified picture samples level 0
+        // and the levels it uploaded are never read.
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        // Eight samples along the footprint: the plate is a surface seen at a grazing angle, and
+        // trilinear filtering alone blurs a grazing picture into one mip level and shimmers as a
+        // result. Anisotropy is what a print bed needs.
+        anisotropy_clamp: 8,
         ..Default::default()
     });
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        &image.rgba,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(image.width * 4),
-            rows_per_image: Some(image.height),
-        },
-        wgpu::Extent3d {
-            width: image.width,
-            height: image.height,
-            depth_or_array_layers: 1,
-        },
-    );
+    for (index, level) in levels.iter().enumerate() {
+        let (width, height) = (
+            (image.width >> index).max(1),
+            (image.height >> index).max(1),
+        );
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: index as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            level,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("nextlayer plate artwork"),
         layout,
@@ -1362,6 +1457,28 @@ mod tests {
         // and decal shaders declare only the projection, which is a smaller struct over the same
         // buffer and therefore legal (D136, D192).
         assert_eq!(std::mem::size_of::<Globals>(), 160);
+    }
+
+    #[test]
+    fn the_bed_picture_uploads_a_premultiplied_mip_chain() {
+        // A 2048-square picture on a plate a few hundred pixels wide is minified by an order of
+        // magnitude, and sampling level 0 alone is what made the Voron logo shimmer (D194).
+        // The chain also has to premultiply: averaging straight alpha pulls a transparent
+        // pixel's colour towards black, so every edge of the picture would gain a dark halo.
+        let mut rgba = vec![0u8; 2 * 2 * 4];
+        rgba[0..4].copy_from_slice(&[255, 0, 0, 255]);
+        let image = PlateTexture {
+            width: 2,
+            height: 2,
+            rgba,
+        };
+        let levels = mip_chain(&image);
+        assert_eq!(levels.len(), 2, "2 x 2 halves once, then it is 1 x 1");
+        assert_eq!(levels[0].len(), 2 * 2 * 4);
+        assert_eq!(levels[1].len(), 4);
+        // One opaque red texel of four: a quarter of the colour, a quarter of the alpha, and the
+        // transparent neighbours contribute their own colour zero rather than black ink.
+        assert_eq!(&levels[1][0..4], &[63, 0, 0, 63]);
     }
 
     #[test]

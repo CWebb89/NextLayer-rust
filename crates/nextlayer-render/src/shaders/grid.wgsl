@@ -15,11 +15,9 @@ struct Globals {
     view_proj: mat4x4<f32>,
     view: mat4x4<f32>,
     eye: vec4<f32>,
-    // Millimetres of plate one screen pixel spans at the orbit target: the whole frame's line
+    // x: millimetres of plate one screen pixel spans at the orbit target - the whole frame's line
     // width. Measured per fragment with `fwidth` instead, it stepped at every triangle seam of
-    // the fan and changed width as the camera turned, which is a grid that crawls over the bed
-    // (D192).
-    mm_per_pixel: vec4<f32>,
+    bed: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -41,7 +39,9 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = globals.view_proj * vec4<f32>(input.position, 1.0);
+    var position = input.position;
+    position.z = position.z + globals.bed.z;
+    output.clip_position = globals.view_proj * vec4<f32>(position, 1.0);
     output.color = input.color;
     output.millimetres = input.uv;
     return output;
@@ -63,7 +63,7 @@ fn grid_lines(coord: vec2<f32>, spacing: f32, width: f32) -> f32 {
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // One number for the frame, measured at the orbit target.
-    let width = max(globals.mm_per_pixel.x, 0.0001);
+    let width = max(globals.bed.x, 0.0001);
     let minor = grid_lines(input.millimetres, 10.0, width) * 0.55;
     let major = grid_lines(input.millimetres, 50.0, width);
     let coverage = clamp(max(minor, major), 0.0, 1.0) * input.color.a;

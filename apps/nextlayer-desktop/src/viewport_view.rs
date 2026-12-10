@@ -1570,6 +1570,11 @@ impl ViewportView {
                 mm_per_pixel: self
                     .camera
                     .mm_per_pixel(width as f32 / height as f32, height as f32),
+                // Both lifts clear of the depth buffer's own resolution at this distance; the
+                // plate, its picture and its grid were within 60 um of each other and fought
+                // over every pixel as the camera turned (D194).
+                decal_lift_mm: self.camera.decal_lift_mm(),
+                overlay_lift_mm: self.camera.overlay_lift_mm(),
             },
         );
 

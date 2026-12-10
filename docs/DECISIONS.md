@@ -7745,3 +7745,38 @@ log - so change the two together and photograph the window.
 `settings` opened the page and nothing closed it. A session that opened it then photographed a
 flat page and read it as a rendering fault, three rounds running. `settings-close` shuts the page
 and answers `ok plate shown`.
+
+## D194 — The bed's pictures were nearer than the depth buffer can see, and sampled from one level
+
+Two faults under "the Voron image flickers and gets cut off when rotating", and one under "the
+camera still looks bad while turning".
+
+**The picture stood 10 um above the plate.** A 32-bit float depth buffer spends its precision on
+the near half of its range: the depth of a fragment at distance `z` is `1 - near/z`, so
+neighbouring depths differ by about `z² * 1e-7 / near` millimetres - **0.05 mm at the 687 mm this
+view starts from**. Ten micrometres is eight times finer than that, so the plate and the picture
+resolved to the same depth and the winner changed per pixel and per camera angle: halves of the
+logo vanished and reappeared. The grid was 50 um up, which is the same fault one order of
+magnitude out.
+
+Every pass that lies on the plate is now lifted by a per-frame distance computed from the camera
+itself (`decal_lift_mm`, `overlay_lift_mm`): six times the depth resolution, floored at 0.2 mm and
+capped at 4. That is 0.28 mm at the default distance - a quarter of a pixel of parallax on a flat
+decal, and it holds from 200 mm to 2.5 m.
+
+**The picture was sampled from level 0 of a 2048-square texture.** A plate is a few hundred pixels
+wide on screen, so the bed picture is minified about ten times, and minification changes with
+every camera move: the logo's line art aliased, and the aliasing crawled. The picture now uploads
+a full mip chain (**premultiplied before the average**, or every edge gains a dark halo), the
+sampler filters between levels, and it is anisotropic by 8 - a print bed is a grazing surface.
+
+**The picture was a rectangle on a rounded plate.** Its corners hung over the canvas past the
+plate's own rounded corners, which reads as the artwork being cut off as the camera swings. It is
+a fan over the plate's outline now, keeping the bed rectangle for its `uv` so the logo stays where
+the printer put it.
+
+**Measured**, 12 frames at 0.1-degree steps with the model on the plate: mean frame-to-frame
+change over the window **0.051 levels**; pixels that *alternate* rather than move monotonically
+(the shape real flicker has) **769 of 2.0 million, 0.04 %**, and those sit on the silhouette. A
+static camera: **0** pixels change at all. The logo's share of the plate holds at 0.0076 / 0.0079 /
+0.0081 across 60 degrees of orbit, where before it lost half of itself.

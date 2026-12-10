@@ -630,7 +630,18 @@ impl Scene {
             None => self.push_bed_at(origin_mm, width_mm, depth_mm),
         }
         if printed {
-            self.push_plate_artwork(width_mm, depth_mm, origin_mm);
+            // The picture keeps the bed's own rectangle for its `uv` - that is where Qt puts it,
+            // and moving it would move the logo - but it is clipped to the plate's outline so no
+            // corner of it hangs over the canvas as the camera turns (D194).
+            let (plate_origin, plate_width, plate_depth) = footprint;
+            self.push_plate_artwork_over(
+                plate_width,
+                plate_depth,
+                plate_origin,
+                origin_mm,
+                width_mm,
+                depth_mm,
+            );
         }
         // Qt draws its grid whether or not the plate carries a printed picture
         // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the artwork).
@@ -1348,25 +1359,53 @@ impl Scene {
     /// are mostly transparent - the Voron one is 99.1 % - and an opaque draw of it painted the
     /// whole plate black (D190).
     pub fn push_plate_artwork(&mut self, width_mm: f32, depth_mm: f32, origin_mm: [f32; 2]) {
-        let [ox, oy] = origin_mm;
+        self.push_plate_artwork_over(width_mm, depth_mm, origin_mm, origin_mm, width_mm, depth_mm);
+    }
+
+    /// The bed picture, drawn over `plate` (an origin, a width and a depth) while its `uv` maps
+    /// the `bed` rectangle, and clipped to the plate's rounded outline.
+    ///
+    /// Qt draws the artwork as a plain rectangle over its plate (`Viewport.qml:925-943`), which
+    /// works there because its plate *is* the bed: a rectangle over a rounded plate whose corners
+    /// are 5 mm inside it leaves the picture's corner hanging over the canvas, and as the camera
+    /// turns that corner reads as the artwork being cut off. The fan is the plate's own outline,
+    /// so nothing of the picture can be outside the plate it lies on (D194).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_plate_artwork_over(
+        &mut self,
+        plate_x_mm: f32,
+        plate_y_mm: f32,
+        plate_origin_mm: [f32; 2],
+        bed_origin_mm: [f32; 2],
+        bed_width_mm: f32,
+        bed_depth_mm: f32,
+    ) {
         let z = PLATE_TOP_MM + 0.01;
-        let (w, d) = (width_mm, depth_mm);
+        let outline = rounded_outline(plate_x_mm, plate_y_mm, PLATE_CORNER_MM, 0.0, z);
+        let [px, py] = plate_origin_mm;
+        let [bx, by] = bed_origin_mm;
         // `u` runs with X and `v` from the back edge, which is how a bed picture is drawn
         // rather than how the bed is indexed. White leaves the picture as it was painted.
-        let corners = [
-            ([ox, oy, z], [0.0, 1.0]),
-            ([ox + w, oy, z], [1.0, 1.0]),
-            ([ox + w, oy + d, z], [1.0, 0.0]),
-            ([ox, oy, z], [0.0, 1.0]),
-            ([ox + w, oy + d, z], [1.0, 0.0]),
-            ([ox, oy + d, z], [0.0, 0.0]),
-        ];
-        for (position, uv) in corners {
-            self.artwork.push(DecalVertex {
+        let uv_of = |x: f32, y: f32| {
+            [
+                ((x - bx) / bed_width_mm.max(1.0e-3)).clamp(0.0, 1.0),
+                1.0 - ((y - by) / bed_depth_mm.max(1.0e-3)).clamp(0.0, 1.0),
+            ]
+        };
+        let centre = [px + plate_x_mm * 0.5, py + plate_y_mm * 0.5, z];
+        let push = |artwork: &mut Vec<DecalVertex>, position: [f32; 3]| {
+            artwork.push(DecalVertex {
                 position,
                 color: [1.0, 1.0, 1.0, 1.0],
-                uv,
+                uv: uv_of(position[0], position[1]),
             });
+        };
+        for index in 0..outline.len() {
+            let a = outline[index];
+            let b = outline[(index + 1) % outline.len()];
+            push(&mut self.artwork, centre);
+            push(&mut self.artwork, [a.x + px, a.y + py, z]);
+            push(&mut self.artwork, [b.x + px, b.y + py, z]);
         }
     }
     /// The build plate: a rounded, chamfered slab whose top face is the print surface.

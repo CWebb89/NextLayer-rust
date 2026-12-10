@@ -387,6 +387,34 @@ impl Camera {
         self.distance
     }
 
+    /// How far a picture lying on the plate has to stand above it to win the depth test, in
+    /// millimetres.
+    ///
+    /// A 32-bit float depth buffer spends its precision on the near half of its range: the
+    /// depth of a fragment at distance `z` is `1 - near/z`, so neighbouring depths differ by
+    /// about `z^2 * 1e-7 / near` millimetres - 0.05 mm at the 687 mm this view starts from,
+    /// and 0.4 mm at 2000 mm. The bed's pictures used to stand 0.01 mm above the plate, which is
+    /// *below that resolution*: the plate and the picture resolved to the same depth and the
+    /// winner changed per pixel and per camera angle, so the Voron logo flickered and lost halves
+    /// of itself while the camera turned (D194).
+    ///
+    /// Six times the resolution is the margin, floored at a fifth of a millimetre (a third of a
+    /// pixel at the closest zoom this camera allows) and capped at four (the whole plate is a few
+    /// hundred pixels wide by then, and 4 mm of parallax on a flat decal is still nothing).
+    pub fn decal_lift_mm(&self) -> f32 {
+        let resolution = self.distance * self.distance * 1.0e-7 / self.near.max(1.0e-3);
+        (resolution * 6.0).clamp(0.2, 4.0)
+    }
+
+    /// How far the grid and the plate's rim stand above the bed's pictures.
+    ///
+    /// The same margin again, so the grid is above the picture by more than the depth buffer can
+    /// confuse, rather than 10 um above it.
+    pub fn overlay_lift_mm(&self) -> f32 {
+        let resolution = self.distance * self.distance * 1.0e-7 / self.near.max(1.0e-3);
+        (resolution * 8.0).clamp(0.3, 5.0)
+    }
+
     /// How many millimetres one screen pixel spans at the target's depth.
     ///
     /// This is the width of a one-pixel line drawn on the bed, and the only number the grid
@@ -1106,6 +1134,34 @@ mod tests {
             hit.is_some(),
             "centre pixel did not hit the target triangle"
         );
+    }
+
+    #[test]
+    fn a_picture_on_the_plate_stands_clear_of_the_depth_buffer() {
+        // A 32-bit float depth buffer resolves about `z^2 * 1e-7 / near` millimetres at distance
+        // `z`. The bed's pictures stood 0.01 mm above the plate, which is *less* than that at any
+        // usable zoom - so the plate and the picture resolved to one depth and the winner changed
+        // per pixel and per camera angle, which is the Voron logo flickering and losing halves of
+        // itself while the plate turned (D194).
+        for distance in [200.0_f32, 687.0, 1200.0, 2500.0] {
+            let camera = Camera {
+                distance,
+                ..Camera::default()
+            };
+            let resolution = distance * distance * 1.0e-7 / camera.near.max(1.0e-3);
+            let lift = camera.decal_lift_mm();
+            assert!(
+                lift > resolution * 4.0,
+                "{lift} mm of lift has to clear {resolution} mm of depth resolution at {distance} mm"
+            );
+            assert!(
+                camera.overlay_lift_mm() > lift,
+                "the grid and the rim stay above the bed's pictures"
+            );
+        }
+        // And the lift stays small enough to be invisible: at the default distance it is well
+        // under a tenth of a millimetre of parallax on a flat decal.
+        assert!(Camera::default().decal_lift_mm() < 0.5);
     }
 
     #[test]

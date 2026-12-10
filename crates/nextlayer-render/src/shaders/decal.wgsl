@@ -7,10 +7,15 @@
 // `BedQuad` is hidden by it, and a picture's transparent pixels must not punch a hole in whatever
 // is behind them.
 
-// Only the matrix: the rest of the block belongs to the mesh shader's lighting (D136), and a
-// struct smaller than the buffer behind it is legal.
+// Only what this shader reads, in its place in the block: the matrix, then the two matrices and
+// the eye that belong to the mesh shader's lighting (D136), then the per-frame bed numbers.
 struct Globals {
     view_proj: mat4x4<f32>,
+    view: mat4x4<f32>,
+    eye: vec4<f32>,
+    // x: millimetres per screen pixel. y: how far a picture on the plate stands above it.
+    // z: how far the grid and the rim stand above that. See `Renderer::render`.
+    bed: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -36,7 +41,11 @@ struct VertexOutput {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = globals.view_proj * vec4<f32>(input.position, 1.0);
+    // Lifted clear of the plate by more than the depth buffer can resolve: a picture 10 um above
+    // a surface fought it for every pixel as the camera turned (D194).
+    var position = input.position;
+    position.z = position.z + globals.bed.y;
+    output.clip_position = globals.view_proj * vec4<f32>(position, 1.0);
     output.color = input.color;
     output.uv = input.uv;
     return output;

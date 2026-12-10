@@ -194,6 +194,7 @@ D190 | The bed picture blends, and the grid is a shader field | 7678
 D191 | Nothing on the bed is coplanar, and the bias is constant | 7697
 D192 | The viewport is OrcaSlicer's colour, and the grid's width is one number per frame | 7718
 D193 | The cockpit can shut the settings page | 7743
+D194 | The bed's pictures were nearer than the depth buffer can see, and sampled from one level | 7749
 
 ## `docs/STATE.md`
 
