@@ -85,7 +85,10 @@ fn stage_colors(cx: &App) -> StageColors {
         // canvas 38 % toward black for the plate and this renderer now draws that value as it
         // stands, instead of pre-dividing it by the lighting a face used to receive.
         plate: rgb_components(palette.plate()),
-        plate_side: brighten(palette.plate_side(), 0.60),
+        // The rim and the wall are the palette's own `viewportPlateSide`, undivided:
+        // with the stage unlit there is no lighting to compensate for, and the 1/0.6 that used to
+        // be here is what made the plate's edges read grey against a dark face (D188).
+        plate_side: palette.plate_side(),
         bed: palette.plate_side(),
         grid,
         grid_major: blend(grid, palette.text_dim_components(), 0.45),
@@ -99,15 +102,6 @@ fn stage_colors(cx: &App) -> StageColors {
 
 /// Divides a colour by the lighting factor a face will receive, so the lit result is the
 /// colour that was asked for. Clamped, because a compensation above 1 is not a colour.
-fn brighten(colour: [f32; 3], light: f32) -> [f32; 3] {
-    let inv = 1.0 / light.max(0.05);
-    [
-        (colour[0] * inv).min(1.0),
-        (colour[1] * inv).min(1.0),
-        (colour[2] * inv).min(1.0),
-    ]
-}
-
 /// One hex colour as the three floats a GPU colour wants.
 fn rgb_components(colour: u32) -> [f32; 3] {
     [
@@ -587,6 +581,8 @@ pub struct ViewportView {
     /// while the window is open, and a debug build repaints at whatever rate the compositor
     /// asks for.
     plate_texture: Option<std::sync::Arc<PlateTexture>>,
+    /// The printer's own plate mesh, when the bed directory holds one (D188).
+    plate_mesh: Option<std::sync::Arc<nextlayer_core::ModelMesh>>,
     /// Whether the renderer currently holds the artwork. Re-uploading a few megabytes on
     /// every selection change would be wasted work.
     plate_uploaded: bool,
@@ -631,6 +627,7 @@ impl ViewportView {
         // Said out loud once: a flat plate is otherwise a mystery that looks like a bug in
         // the plate rather than a missing picture.
         let artwork = nextlayer_render::load_plate_texture();
+        let plate = nextlayer_render::load_plate_mesh();
         match artwork.as_ref() {
             Some(texture) => eprintln!(
                 "plate artwork: {}x{} from {}",
@@ -682,6 +679,7 @@ impl ViewportView {
             renderer: None,
             adapter: None,
             plate_texture: artwork,
+            plate_mesh: plate.map(std::sync::Arc::new),
             plate_uploaded: false,
             chrome: None,
             chrome_key: String::new(),
@@ -902,13 +900,14 @@ impl ViewportView {
         // resolve: Qt's grid fades a spacing out once its cells fall below a few pixels, and
         // this is the number that lets the CPU-built grid do the same (D187).
         let mm_per_pixel = self.camera.mm_per_pixel_at_bed(width_px, height_px);
-        let mut scene = Scene::stage_at_zoom(
+        let mut scene = Scene::stage_full(
             [0.0, 0.0],
             bed.width_mm,
             bed.depth_mm,
             stage,
             printed,
             mm_per_pixel,
+            self.plate_mesh.as_deref(),
         );
         for plate in document.plates() {
             if plate.id() == document.plate_id() {
@@ -2848,6 +2847,14 @@ mod tests {
         let (for_window, preview_for_window) = (document.clone(), preview.clone());
         let mut window =
             app.open_window(move |_, cx| ViewportView::new(cx, for_window, preview_for_window));
+        // The tests count plate vertices, so the plate has to be the plain generated one with no
+        // artwork: a machine whose bed directory holds a printer's own mesh and picture would
+        // otherwise change every count (D188). What those look like is checked on a window, not
+        // in a vertex count.
+        window.update(|view, _window, _cx| {
+            view.plate_mesh = None;
+            view.plate_texture = None;
+        });
         window.draw();
         (app, window, document, preview)
     }

@@ -187,6 +187,9 @@ D184 | The File menu learns the rest of Qt's entries, and two of them open a car
 D185 | The settings panel drags and switches sides, as Qt's does | 7523
 D186 | The fonts were already the same; the wordmark was not | 7554
 D187 | The plate is Qt's plate: unlit, the reference's triad, the printer's own artwork | 7572
+D188 | The plate is the printer's own mesh, and the canvas uses the right roles | 7606
+D189 | A shield under every overlay, so a click never reaches the plate | 7652
+D185 | amended) — The drag shield | 7670
 
 ## `docs/STATE.md`
 

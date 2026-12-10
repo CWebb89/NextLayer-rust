@@ -1675,6 +1675,32 @@ impl Render for Shell {
                     // The grip is drawn in a later layer than the viewport it straddles, or the
                     // 3D panel - which fills its column - would swallow the presses.
                     .child(gpui::deferred(self.panel_grip(cx)).priority(1))
+                    // While the grip is held the whole row takes the pointer. The grip moves
+                    // *with* the boundary it is dragging, so a quick drag slides it out from
+                    // under the pointer and the move events stop arriving - which is exactly
+                    // what "resizes but very slowly and not properly" looked like (D185).
+                    .when(self.panel_drag.is_some(), |row| {
+                        row.child(
+                            div()
+                                .id("panel-drag-shield")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .cursor_col_resize()
+                                .on_mouse_move(cx.listener(
+                                    |this, event: &MouseMoveEvent, _window, cx| {
+                                        this.drag_panel_grip(f32::from(event.position.x), cx);
+                                    },
+                                ))
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                                        this.release_panel_grip(cx);
+                                    }),
+                                ),
+                        )
+                    })
                     // The viewport takes everything else. It needs an explicit `flex_1`
                     // wrapper: its own root is `size_full()`, which against a flex row means
                     // "100% of the row", not "what is left".
@@ -1764,6 +1790,9 @@ impl Render for Shell {
                     ),
             )
             .child(self.footer(cx))
+            // Everything floating sits over a shield, so a click beside a menu closes it instead of
+            // turning the plate (D189).
+            .child(self.modal_shield(cx))
             // Qt's object settings popup is a window-level layer: centred over the window, with
             // no dim behind it (`dim: false`). Below the questions, above the workspace (D99).
             .child(self.machine_catalogue(cx))
@@ -5212,6 +5241,34 @@ mod tests {
             assert!(shell.panel_drag.is_none(), "a double-click ends the drag");
         });
     }
+    /// The camera's position, as the viewport can print it.
+    fn camera_angles(window: &gpui::TestAppWindow<Shell>) -> String {
+        window.read(|shell, cx| format!("{:?}", shell.viewport.read(cx).camera()))
+    }
+
+    #[test]
+    fn a_click_beside_an_open_menu_closes_it_instead_of_turning_the_plate() {
+        // Qt's file menu is a full-window overlay with a `MouseArea` that closes it
+        // (`main.qml:2286-2290`); without the same shield a press beside the menu reached the
+        // viewport and the plate began to orbit with the menu still up (D189).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.file_menu = true;
+            cx.notify();
+        });
+        window.draw();
+        // The camera's own numbers, as the viewport reports them: a press that reaches the
+        // 3D view moves these.
+        let before = camera_angles(&window);
+        // Somewhere over the plate, well away from the menu's own rows.
+        window.simulate_click(gpui::point(px(900.0), px(700.0)), MouseButton::Left);
+        window.draw();
+        assert!(
+            window.read(|shell, _| !shell.file_menu),
+            "the press beside the menu closed it"
+        );
+        assert_eq!(before, camera_angles(&window), "the camera did not move");
+    }
 }
 
 #[cfg(test)]
@@ -5299,6 +5356,63 @@ impl Shell {
     /// the docked edge widens the panel, the width is clamped to 320..680, and a double-click
     /// puts it back to 514. The strip is drawn over the boundary rather than between the two
     /// columns, so it costs the viewport no width (D185).
+    /// A full-window shield under every overlay, so a click meant for a menu never reaches the
+    /// plate.
+    ///
+    /// Qt gets this from the overlay itself: its `fileMenu` is an `Item` covering the window
+    /// with a `MouseArea { anchors.fill: parent; onClicked: root.fileMenuVisible = false }`
+    /// (`main.qml:2286-2290`), and every other floating panel is a child of that overlay. This
+    /// window draws its popups as separate layers, so without a shield a click beside the File
+    /// menu went through to the viewport: the plate turned and the menu stayed open (D189).
+    ///
+    /// It is *under* the overlays (they are drawn after it) and *over* the workspace, and it
+    /// closes the transient ones — the menus — while leaving a card up to be dismissed by its
+    /// own button or Escape, which is what Qt's cards do.
+    pub(super) fn modal_shield(&self, cx: &Context<Self>) -> impl IntoElement {
+        let mut shield: gpui::Stateful<gpui::Div> = div().id("modal-shield").absolute().inset_0();
+        if self.overlay_is_modal(cx) {
+            shield = shield.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                    // The press belongs to the overlay layer, not to what is under it.
+                    cx.stop_propagation();
+                    let mut closed = false;
+                    if this.file_menu {
+                        this.file_menu = false;
+                        closed = true;
+                    }
+                    if this.split_menu.take().is_some() {
+                        closed = true;
+                    }
+                    if this.page_menu {
+                        this.page_menu = false;
+                        closed = true;
+                    }
+                    if closed {
+                        cx.notify();
+                    }
+                }),
+            );
+        }
+        shield
+    }
+
+    /// Whether anything floating is up that a click must not pass through.
+    fn overlay_is_modal(&self, cx: &Context<Self>) -> bool {
+        // The preset list lives in the slice panel, so it has to be asked rather than read.
+        let preset_menu = false;
+        let _ = (preset_menu, cx);
+        self.file_menu
+            || self.split_menu.is_some()
+            || self.page_menu
+            || self.shortcuts_open
+            || self.preferences_open
+            || self.about_open
+            || self.close_guard_open
+            || self.name_prompt_open
+            || self.catalogue_open
+    }
+
     pub(super) fn panel_grip(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let on_left = self.panel_on_left;

@@ -554,15 +554,71 @@ impl Scene {
         printed: bool,
         mm_per_pixel: Option<f32>,
     ) -> Self {
+        Self::stage_full(
+            origin_mm,
+            width_mm,
+            depth_mm,
+            colors,
+            printed,
+            mm_per_pixel,
+            None,
+        )
+    }
+
+    /// The whole stage: colours, artwork, zoom, and the printer's own plate mesh if there is
+    /// one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_full(
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        colors: StageColors,
+        printed: bool,
+        mm_per_pixel: Option<f32>,
+        plate: Option<&ModelMesh>,
+    ) -> Self {
         let mut scene = Scene {
             colors,
             printed,
             mm_per_pixel,
             ..Scene::default()
         };
-        scene.push_stage_at(origin_mm, width_mm, depth_mm, printed);
+        scene.push_plate_at(origin_mm, width_mm, depth_mm, printed, plate);
         scene.push_axes_at(origin_mm, AXIS_LENGTH_MM);
         scene
+    }
+
+    /// One plate: the printer's mesh when there is one, the generated slab when there is not,
+    /// the bed picture on top, and the grid over both.
+    pub fn push_plate_at(
+        &mut self,
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        printed: bool,
+        plate: Option<&ModelMesh>,
+    ) {
+        match plate {
+            Some(mesh) => {
+                // The mesh is authored around its own origin and centred on the bed; the
+                // scene is in printer coordinates with the plate's front-left corner at
+                // `origin_mm`. Qt stands it 0.03 mm below the bed plane (`Viewport.qml:857`).
+                let model = Mat4::from_translation(Vec3::new(
+                    origin_mm[0] + width_mm * 0.5,
+                    origin_mm[1] + depth_mm * 0.5,
+                    PLATE_TOP_MM,
+                ));
+                let colour = self.colors.plate;
+                self.push_bed_mesh(mesh, model, colour);
+            }
+            None => self.push_bed_at(origin_mm, width_mm, depth_mm),
+        }
+        if printed {
+            self.push_plate_artwork(width_mm, depth_mm, origin_mm);
+        }
+        // Qt draws its grid whether or not the plate carries a printed picture
+        // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the artwork).
+        self.push_grid_at(origin_mm, width_mm, depth_mm, GRID_MM);
     }
 
     /// Adds one plate's bed (and its grid, unless the bed is a printed artwork) to a scene.
@@ -573,13 +629,7 @@ impl Scene {
         depth_mm: f32,
         printed: bool,
     ) {
-        self.push_bed_at(origin_mm, width_mm, depth_mm);
-        // Qt draws its grid whether or not the plate carries a printed picture
-        // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the artwork): the
-        // grid printed inside the bed picture sits on the same 10 mm lines, so the two land on
-        // each other rather than showing through each other (D187).
-        let _ = printed;
-        self.push_grid_at(origin_mm, width_mm, depth_mm, GRID_MM);
+        self.push_plate_at(origin_mm, width_mm, depth_mm, printed, None);
     }
 
     /// Bed outline, grid, world axes and the test cube (shown until a model loads).
@@ -1229,6 +1279,72 @@ impl Scene {
         )
     }
 
+    /// The printer's own plate, as a mesh from the profile's bed directory.
+    ///
+    /// Qt loads the profile's `bed_model` (`Viewport.qml:850-880`) and draws it unlit: a real
+    /// printed plate with its own rounded lip and thickness, not a generated slab. The file is
+    /// the printer's, so it is read at run time from the same directory as the bed picture and
+    /// never committed (D188).
+    ///
+    /// The triangles arrive in the mesh's own coordinates (the Voron plate is centred on its
+    /// own origin); `model` puts them where the plate stands.
+    pub fn push_bed_mesh(&mut self, mesh: &ModelMesh, model: Mat4, color: [f32; 3]) {
+        let normal_matrix = normal_matrix(&model);
+        for (positions, normals) in mesh
+            .positions
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(mesh.normals.as_chunks::<3>().0.iter())
+        {
+            // A degenerate triangle draws nothing and would skew the bounds.
+            let a = model.transform_point3(Vec3::from(positions[0]));
+            let b = model.transform_point3(Vec3::from(positions[1]));
+            let c = model.transform_point3(Vec3::from(positions[2]));
+            let face = (b - a).cross(c - a);
+            if face.length_squared() < 1e-9 {
+                continue;
+            }
+            let normal = (normal_matrix * Vec3::from(normals[0])).normalize_or_zero();
+            for position in [a, b, c] {
+                self.mesh.push(MeshVertex {
+                    position: position.to_array(),
+                    normal: normal.to_array(),
+                    color,
+                    uv: NO_UV,
+                });
+            }
+        }
+    }
+
+    /// The bed picture as its own quad over the plate, the way Qt draws it.
+    ///
+    /// Qt does not bake the artwork into the plate: it draws a `#Rectangle` at the bed size
+    /// above the plate mesh with `depthBias` (`Viewport.qml:925-943`), which is why a plate mesh
+    /// and a bed picture can change independently. The lift here is the same 20 µm.
+    pub fn push_plate_artwork(&mut self, width_mm: f32, depth_mm: f32, origin_mm: [f32; 2]) {
+        let [ox, oy] = origin_mm;
+        // Above the plate's top face and below the grid, which is drawn 0.02 mm up.
+        let z = PLATE_TOP_MM + 0.01;
+        let corner = |x: f32, y: f32, u: f32, v: f32| MeshVertex {
+            position: [ox + x, oy + y, z],
+            normal: [0.0, 0.0, 1.0],
+            color: [1.0, 1.0, 1.0],
+            // The picture is seen from above: `u` runs with X, `v` from the back edge, which
+            // is how a bed picture is drawn rather than how the bed is indexed.
+            uv: [u, v],
+        };
+        let (w, d) = (width_mm, depth_mm);
+        let quad = [
+            corner(0.0, 0.0, 0.0, 1.0),
+            corner(w, 0.0, 1.0, 1.0),
+            corner(w, d, 1.0, 0.0),
+            corner(0.0, 0.0, 0.0, 1.0),
+            corner(w, d, 1.0, 0.0),
+            corner(0.0, d, 0.0, 0.0),
+        ];
+        self.mesh.extend(quad);
+    }
     /// The build plate: a rounded, chamfered slab whose top face is the print surface.
     ///
     /// The Qt application's plate is a real printed plate from the printer profile — a rounded

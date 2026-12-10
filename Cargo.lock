@@ -4461,6 +4461,7 @@ dependencies = [
  "glam 0.34.3",
  "image",
  "nextlayer-core",
+ "nextlayer-hfw",
  "wgpu 29.0.4",
 ]
 

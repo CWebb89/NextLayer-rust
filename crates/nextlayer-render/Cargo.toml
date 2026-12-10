@@ -14,5 +14,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 glam.workspace = true
 # The preview's plain data (beads, widths, roles): no GPU, no GPUI.
 nextlayer-core = { path = "../nextlayer-core" }
+# Reading the printer's own plate mesh (an STL) from the bed directory (D188).
+nextlayer-hfw = { path = "../nextlayer-hfw" }
 bytemuck.workspace = true
 wgpu.workspace = true

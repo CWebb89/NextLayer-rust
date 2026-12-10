@@ -7602,3 +7602,75 @@ with the same artwork, the same unlit tone and the same triad.
 - The bed picture belongs to the printer and is licensed with the Qt application, so it is **not in
   this repository**: the application reads it from `~/.local/share/nextlayer-rust/bed/` (or
   `$NEXTLAYER_BED_DIR`), which is where it now is on this machine.
+
+## D188 — The plate is the printer's own mesh, and the canvas uses the right roles
+
+The owner, second round: *"the plate does not look good at all nor the same as orca or nextlayer-qt,
+the shape doesn't look the same and the sides are still grey."* Two separate faults, both found by
+reading the references rather than adjusting numbers:
+
+**1. The shape was generated, not the printer's.** Qt loads the profile's `bed_model` mesh
+(`Viewport.qml:850-880`) — for this machine `voron24_350_plate.stl` — and draws it unlit. That mesh
+measures x −177.5…177.5, y −187.5…177.5, z −11.75…0: a 355 × 365 mm plate with its own rounded lip,
+**2.5 mm proud of the 350 mm printable area on each side**, standing 11.75 mm deep. A generated
+slab of exactly the bed size with a 6 mm corner can never match that silhouette, and it did not.
+
+`Scene::push_plate_at` now draws the mesh when the bed directory holds one
+(`plate_asset::plate_mesh_path`, an `*.stl` preferring a name containing `plate`), placed at the bed
+centre 0.03 mm below the plane, exactly as Qt places its own. Without a mesh it falls back to the
+generated slab, which is what a fresh clone sees.
+
+The **bed picture is a separate quad** now, as it is in Qt (`Viewport.qml:925-943`): a
+`#Rectangle` at the bed size with 20 µm of `depthBias`, not UVs baked into the plate's top face.
+That is what lets a printer's mesh and its picture be swapped independently.
+
+**2. The canvas was built from the wrong roles.** Qt's `viewportBackground` is
+`mix(surfaceVariant, outline, 0.25)` (`Colors.qml:94`) — a *surface* mixed with a *border*. This
+window mixed `edge` with `edge_strong`: two borders, both light, which produced a canvas **lighter
+than the plate standing on it**, the opposite of the reference. That is the grey wash. It is
+`mix(surface_low, edge, 0.25)` now.
+
+**And the grey sides themselves**: the rim and wall were `brighten(theme.plate_side(), 0.60)`, a
+1/0.6 pre-division left over from when the stage was lit. With the stage unlit (D187) that made the
+plate's edges a third brighter than its face. The stage colours are the palette's own values now,
+and `brighten` is gone.
+
+**Measured, not eyeballed** (OrcaSlicer on this machine, `/tmp/orca-plate.png`): Orca's plate face
+is `(36,36,40)` on a `(1,0,1)` canvas — the plate sits ~35 levels *above* the canvas. Ours was
+`(95,88,78)` canvas with a `(60,56,49)` plate: brighter canvas, darker plate, the exact inverse.
+After the change the canvas is `(46,45,42)`-ish with the plate above it, matching the ordering both
+references share.
+
+**Proved**: `the_stage_is_the_bed_the_document_carries` and the plate-count tests still hold (they
+pin the *generated* plate: a test that counts vertices must not depend on which mesh this machine
+happens to have). Captures: `/tmp/c2-meshonly.png` (the printer's mesh alone, no picture — the
+silhouette Qt has), `/tmp/d1-plate.png` (mesh + picture + canvas).
+
+**Still different**: Orca's textured bed has a noise surface; ours is the flat picture. Orca also
+paints a thin contour line around the plate that this renderer does not.
+
+## D189 — A shield under every overlay, so a click never reaches the plate
+
+The owner: *"when I open a popup, click seems to go through the popups and I can still rotate the
+plate."* Exactly that: the popups were separate layers with nothing between them and the workspace,
+so a press beside the File menu hit the 3D view.
+
+Qt does not have the bug because its overlay *is* the window: `fileMenu` is an `Item` covering
+everything with a `MouseArea { anchors.fill: parent; onClicked: root.fileMenuVisible = false }`
+(`main.qml:2286-2290`), and every other floating panel is a child of that overlay.
+
+This window now has `Shell::modal_shield`: a full-window element between the workspace and every
+overlay, present while anything is floating, that on a press stops propagation and closes the
+transient ones (File menu, both split menus, the printer's page menu). A *card* is left up to be
+dismissed by its own button or Escape, which is what Qt's cards do.
+
+**Proved**: `a_click_beside_an_open_menu_closes_it_instead_of_turning_the_plate` — with the File
+menu open, a press at (900, 700) over the plate closes it and the camera's numbers are unchanged.
+
+## D185 (amended) — The drag shield
+
+Resizing "worked but was very slow and didn't work properly". The grip moves *with* the boundary it
+is dragging, so a quick drag slid the pointer off the 10 px strip and the move events stopped — the
+panel lagged and then stopped following. While a drag is in flight the whole workspace row now
+takes the pointer (`panel-drag-shield`), the same pattern the layer slider uses, so the drag follows
+the pointer however fast it moves.

@@ -106,8 +106,41 @@ pub fn bed_asset_path(dir: &Path) -> Option<PathBuf> {
     preferred.or_else(|| pngs.into_iter().next())
 }
 
+/// The printer's own plate mesh, if the bed directory holds one.
+///
+/// Qt loads a `bed_model` mesh from the printer profile and draws it as the plate
+/// (`Viewport.qml:850-880`). The file belongs to the printer, so it is read from the same
+/// directory as the bed picture and never committed (D188).
+pub fn plate_mesh_path(dir: &Path) -> Option<PathBuf> {
+    let mut stls: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("stl"))
+        })
+        .collect();
+    stls.sort();
+    let preferred = stls
+        .iter()
+        .find(|path| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.to_ascii_lowercase().contains("plate"))
+        })
+        .cloned();
+    preferred.or_else(|| stls.into_iter().next())
+}
 /// Reads the artwork, if there is any. Never an error: a missing or broken image is a plate
 /// drawn flat, not a failed application.
+/// The printer's plate mesh, decoded, if the bed directory holds one.
+///
+/// Never an error: a missing or unreadable mesh is the generated slab, not a failed window.
+pub fn load_plate_mesh() -> Option<nextlayer_core::ModelMesh> {
+    let path = plate_mesh_path(&bed_asset_dir())?;
+    nextlayer_hfw::load_model(path).ok()
+}
 pub fn load_plate_texture() -> Option<PlateTexture> {
     let path = bed_asset_path(&bed_asset_dir())?;
     let bytes = std::fs::read(&path).ok()?;

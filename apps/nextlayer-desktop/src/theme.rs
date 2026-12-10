@@ -235,8 +235,14 @@ impl Palette {
     }
 
     /// The canvas as hex, for the plate and grid ratios that are computed from it.
+    ///
+    /// Qt's `viewportBackground` is `mix(surfaceVariant, outline, 0.25)` (`Colors.qml:94`), and
+    /// the roles matter more than the numbers: `surfaceVariant` is a *surface* and `outline` a
+    /// border. Mixing two borders here gave a canvas lighter than the plate standing on it - the
+    /// opposite of the reference - which is what read as a grey wash beside Orca's near-black
+    /// canvas (D188).
     fn viewport_hex(&self) -> u32 {
-        mix(self.edge, self.edge_strong, 0.25)
+        mix(self.surface_low, self.edge, 0.25)
     }
 
     /// The plate face: the canvas stepped toward black, as `viewportPlate` is.

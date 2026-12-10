@@ -18,7 +18,7 @@ use nextlayer_core::ModelMesh;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
-pub use plate_asset::{PlateTexture, load_plate_texture};
+pub use plate_asset::{PlateTexture, load_plate_mesh, load_plate_texture};
 pub use scene::{DecalVertex, LineVertex, MeshVertex, ObjectDraw, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
