@@ -35,6 +35,10 @@ pub(super) struct DeviceState {
     pub files: Vec<FileEntry>,
     /// Why the file list is empty when that is not simply "no files".
     pub files_error: Option<String>,
+    /// Whether a job control press is in flight, so a second press cannot overtake it.
+    pub controlling: bool,
+    /// What the last press said: "paused", "resumed", "cancelled", or the printer's refusal.
+    pub control_note: Option<String>,
 }
 
 impl Default for DeviceState {
@@ -47,6 +51,8 @@ impl Default for DeviceState {
             status: None,
             files: Vec::new(),
             files_error: None,
+            controlling: false,
+            control_note: None,
         }
     }
 }
@@ -274,7 +280,95 @@ impl Shell {
                                         .w(relative(percent / 100.0)),
                                 ),
                         ),
-                );
+                )
+                // The job controls (D180): the three verbs Moonraker exposes, so a print sent from
+                // this window can be held, continued or abandoned from it. Pause and Resume are one
+                // slot each, drawn when the printer says that verb is possible, and Cancel asks
+                // twice because it throws the job away and nothing here can take that back.
+                .child({
+                    let state = status.state.to_ascii_lowercase();
+                    let printing = state == "printing";
+                    let paused = state == "paused";
+                    let controlling = self.device.controlling;
+                    let confirm = self.device_cancel_confirm;
+                    let chip = |id: &'static str, label: &str, enabled: bool, danger: bool| {
+                        div()
+                            .id(id)
+                            .h(px(Metrics::CONTROL_HEIGHT))
+                            .px(px(Metrics::CONTROL_PADDING_X))
+                            .flex()
+                            .items_center()
+                            .rounded(px(Metrics::RADIUS_SMALL))
+                            .border_1()
+                            .border_color(rgb(palette.edge_strong))
+                            .bg(rgb(if danger && confirm {
+                                palette.error
+                            } else {
+                                palette.surface_container
+                            }))
+                            .text_size(px(TypeScale::CAPTION))
+                            .text_color(rgb(if !enabled {
+                                palette.text_muted
+                            } else if danger && confirm {
+                                palette.on_primary
+                            } else {
+                                palette.text
+                            }))
+                            .when(enabled, |chip| chip.cursor_pointer())
+                            .child(label.to_owned())
+                    };
+                    let mut row = div()
+                        .id("device-controls")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(Metrics::SPACING))
+                        .child(
+                            chip(
+                                "device-cancel",
+                                if confirm { "Confirm cancel" } else { "Cancel" },
+                                !controlling,
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    if !this.device_cancel_confirm {
+                                        this.device_cancel_confirm = true;
+                                        cx.notify();
+                                        return;
+                                    }
+                                    this.device_cancel_confirm = false;
+                                    this.device_control(printer::Control::Cancel, cx);
+                                },
+                            )),
+                        );
+                    if paused {
+                        row = row.child(
+                            chip("device-resume", "Resume", !controlling, false).on_click(
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.device_control(printer::Control::Resume, cx);
+                                }),
+                            ),
+                        );
+                    }
+                    if printing {
+                        row =
+                            row.child(chip("device-pause", "Pause", !controlling, false).on_click(
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.device_control(printer::Control::Pause, cx);
+                                }),
+                            ));
+                    }
+                    if let Some(note) = self.device.control_note.clone() {
+                        row = row.child(
+                            div()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_dim))
+                                .child(note),
+                        );
+                    }
+                    row
+                });
         }
         if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
             let took = built.elapsed();
@@ -1160,6 +1254,45 @@ impl Shell {
 
     /// One refresh, on the background executor: the request may take two seconds, and a window
     /// that stops drawing for two seconds is worse than one that says `loading`.
+    /// Presses one of the job controls: pause, resume or cancel, off the window's thread.
+    ///
+    /// The same shape as `device_refresh`: the socket call runs on the background executor and the
+    /// window only takes the answer, because a printer that has stopped mid-answer must not stop
+    /// the window (D148). The sentence it leaves behind is the printer's own when the printer
+    /// refused - "Not printing" is a more useful thing to read than "failed" (D180).
+    pub fn device_control(&mut self, action: printer::Control, cx: &mut Context<Self>) {
+        let config = Config::load();
+        if !config.configured() {
+            self.device.failure = Some("no printer is configured".to_owned());
+            cx.notify();
+            return;
+        }
+        // One press at a time: a second Pause while the first is in flight would be two PAUSE
+        // calls and two sentences about one job.
+        if self.device.controlling {
+            return;
+        }
+        self.device.controlling = true;
+        self.device.control_note = None;
+        cx.notify();
+        let sent = cx.background_spawn(async move {
+            printer::Link::new(config, printer::Http).control(action)
+        });
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            let answer = sent.await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.device.controlling = false;
+                shell.device.control_note = Some(match answer {
+                    Ok(()) => action.done().to_owned(),
+                    Err(reason) => reason,
+                });
+                cx.notify();
+            });
+            // The press changed the job, so the numbers on screen are stale by definition.
+            let _ = shell.update(cx, |shell, cx| shell.device_refresh(cx));
+        })
+        .detach();
+    }
     pub fn device_refresh(&mut self, cx: &mut Context<Self>) {
         if self.device.loading {
             return;

@@ -232,6 +232,11 @@ pub struct Shell {
     /// Whether the Device screen is over the plate instead (D148), what it is showing, and the
     /// keyboard when the address field has it.
     device_open: bool,
+    /// Whether the Device screen's Cancel is one press from abandoning the job.
+    ///
+    /// Qt asks twice for anything that throws work away (a preset delete, D177), and a print job
+    /// costs more than a preset file (D180).
+    device_cancel_confirm: bool,
     device: device::DeviceState,
     device_focused: bool,
     device_focus: gpui::FocusHandle,
@@ -528,6 +533,7 @@ impl Shell {
             catalogue_open: false,
             home_open: false,
             device_open: false,
+            device_cancel_confirm: false,
             device: device::DeviceState::default(),
             device_focused: false,
             device_focus: cx.focus_handle(),
@@ -2700,7 +2706,26 @@ impl Shell {
                         format!("ok device connect {}:{}", after.host, after.api_port())
                     }
                 }
-                _ => format!("error device wants open, close, state or connect HOST, not '{word}'"),
+                // A control verb comes alone - `device pause` - so it matches before the
+                // word is split, and the same arm covers `device pause extra` harmlessly.
+                _ if crate::printer::Control::from_word(
+                    word.split_whitespace().next().unwrap_or_default(),
+                )
+                .is_some() =>
+                {
+                    // Synchronous like `device state`: the press has to have happened by the
+                    // time a script reads the answer, and a control POST is one small request
+                    // (D180).
+                    let verb = word.split_whitespace().next().unwrap_or_default();
+                    let action = crate::printer::Control::from_word(verb).expect("checked above");
+                    match crate::printer::link().control(action) {
+                        Ok(()) => format!("ok {}", action.done()),
+                        Err(reason) => format!("error {reason}"),
+                    }
+                }
+                _ => format!(
+                    "error device wants open, close, state, connect HOST, pause, resume or cancel, not '{word}'"
+                ),
             },
             Command::Printer => {
                 // One GET, on the caller's thread: the Device screen asks this every five

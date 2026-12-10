@@ -524,6 +524,52 @@ pub fn upload_body(filename: &str, gcode: &[u8], start_print: bool) -> (String, 
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
+/// What a person can do to a running job from this window.
+///
+/// Moonraker's own three verbs (`/printer/print/pause|resume|cancel`), which are what Klipper
+/// exposes and what Mainsail's own buttons press - so a press here and a press there ask the
+/// machine the same thing (D180).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    /// Hold the print where it is. Klipper's `PAUSE`, which the printer may refuse when no job is
+    /// printing.
+    Pause,
+    /// Let it carry on from where it stopped.
+    Resume,
+    /// Abandon the job. The machine keeps the part and forgets the print.
+    Cancel,
+}
+
+impl Control {
+    /// Moonraker's path for this verb.
+    pub fn path(self) -> &'static str {
+        match self {
+            Control::Pause => "/printer/print/pause",
+            Control::Resume => "/printer/print/resume",
+            Control::Cancel => "/printer/print/cancel",
+        }
+    }
+
+    /// The word the window prints when the press is accepted.
+    pub fn done(self) -> &'static str {
+        match self {
+            Control::Pause => "paused",
+            Control::Resume => "resumed",
+            Control::Cancel => "cancelled",
+        }
+    }
+
+    /// The control channel's spelling: `device pause`, `device resume`, `device cancel`.
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "pause" => Some(Control::Pause),
+            "resume" => Some(Control::Resume),
+            "cancel" => Some(Control::Cancel),
+            _ => None,
+        }
+    }
+}
+
 /// A config and a transport: the whole of this application's conversation with a printer.
 pub struct Link<T: Transport> {
     pub config: Config,
@@ -624,6 +670,40 @@ impl<T: Transport> Link<T> {
             })
             .unwrap_or_else(|| filename.to_owned());
         Ok(stored)
+    }
+
+    /// Asks the printer to pause, resume or cancel the job it is running.
+    ///
+    /// Moonraker takes these as a `POST` with a JSON body and answers `{"result": "ok"}`. A
+    /// printer that answers with an error - a job that is not printing, a cancelled job - is
+    /// reported in its own words rather than assumed to have worked.
+    pub fn control(&self, action: Control) -> Result<(), String> {
+        if !self.config.configured() {
+            return Err("no printer is configured".to_owned());
+        }
+        let url = format!(
+            "http://{}:{}{}",
+            self.config.host.trim(),
+            self.config.api_port(),
+            action.path()
+        );
+        let reply = self.transport.post(
+            &url,
+            Some(&self.config.api_key),
+            "application/json",
+            b"{}",
+            &mut |_, _| {},
+        )?;
+        let json: serde_json::Value = serde_json::from_str(&reply)
+            .map_err(|_| format!("{}: {}", action.done(), reply.trim()))?;
+        if let Some(message) = json
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(|message| message.as_str())
+        {
+            return Err(message.to_owned());
+        }
+        Ok(())
     }
 
     /// The files in the printer's gcodes root. A separate request because the status line does not
@@ -970,6 +1050,65 @@ mod tests {
             body
         });
         (address.to_string(), String::new(), handle)
+    }
+
+    #[test]
+    fn a_press_asks_the_printer_to_pause_resume_or_cancel() {
+        // Moonraker's three verbs, over a real socket: the path is what the machine reads, and
+        // the port is what a second instance gets wrong. One stub per verb, because each takes
+        // one connection (D180).
+        for (action, path) in [
+            (Control::Pause, "/printer/print/pause"),
+            (Control::Resume, "/printer/print/resume"),
+            (Control::Cancel, "/printer/print/cancel"),
+        ] {
+            let (address, server) = stub("{\"result\": \"ok\"}");
+            let host = address.rsplit_once(':').unwrap().0.to_owned();
+            let port = address.rsplit_once(':').unwrap().1.to_owned();
+            let config = Config {
+                host,
+                port,
+                ..Config::default()
+            };
+            Link::new(config, Http)
+                .control(action)
+                .unwrap_or_else(|reason| panic!("{path} was refused: {reason}"));
+            let request = server.join().expect("the stub finishes");
+            assert!(
+                request.starts_with(&format!("POST {path} ")),
+                "{path}: the request line was {:?}",
+                request.lines().next()
+            );
+            assert!(
+                request
+                    .to_lowercase()
+                    .contains("content-type: application/json"),
+                "{path}: no JSON content type"
+            );
+        }
+    }
+
+    #[test]
+    fn a_printer_that_refuses_a_press_is_believed_in_its_own_words() {
+        // Klipper answers {"error": {"message": "Not printing"}} when there is nothing to
+        // pause. That sentence is more use to a person than "failed", so it is the one kept.
+        let (address, server) = stub("{\"error\": {\"message\": \"Not printing\"}}");
+        let host = address.rsplit_once(':').unwrap().0.to_owned();
+        let port = address.rsplit_once(':').unwrap().1.to_owned();
+        let config = Config {
+            host,
+            port,
+            ..Config::default()
+        };
+        let refused = Link::new(config, Http).control(Control::Pause);
+        let _ = server.join();
+        assert_eq!(refused, Err("Not printing".to_owned()));
+
+        // And with nothing configured it does not open a socket at all.
+        assert_eq!(
+            Link::new(Config::default(), Http).control(Control::Cancel),
+            Err("no printer is configured".to_owned())
+        );
     }
 
     #[test]

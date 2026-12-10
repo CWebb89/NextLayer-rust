@@ -179,6 +179,7 @@ D176 | Layer time and Layer time (log): 9 of 13, and two corrections D175 needed
 D177 | A preset can be saved into, renamed and deleted, and only one this application wrote | 7159
 D178 | Every gear opens that scope's preset window, and the window has the categories Qt's has | 7218
 D179 | A saved file carries the plate's picture, in OrcaSlicer's own blocks | 7269
+D180 | Pause, Resume and Cancel, so a print can be run from the window that sent it | 7322
 
 ## `docs/STATE.md`
 
@@ -251,9 +252,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:61 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:99 | Application behaviour (brief stage 7)
-FEATURES:118 | What this inventory says to do next
+FEATURES:62 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:100 | Application behaviour (brief stage 7)
+FEATURES:119 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

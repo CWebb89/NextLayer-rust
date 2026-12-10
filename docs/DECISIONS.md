@@ -7318,3 +7318,56 @@ base64 characters, decode to 48x48 and 300x300 PNGs, and cover 22.4 % and 22.6 %
 **Not done**: the thumbnail is the plate's models, not the sliced toolpath, and it does not carry
 the filament's colour (this engine slices one filament and has no per-plate colour to read). Orca
 draws the toolpath in some of its sizes; matching that is a second picture, not this one.
+
+## D180 — Pause, Resume and Cancel, so a print can be run from the window that sent it
+
+The Device screen could show a printer's job and send a file to it, but could not touch the job -
+pause, resume and cancel were Mainsail's buttons, in the page beside the panel. This closes the last
+of the four items that section of STATE listed.
+
+**The verbs are Moonraker's own**, which are the ones Klipper exposes and the ones Mainsail presses:
+
+| control | request | the machine does |
+| --- | --- | --- |
+| Pause | `POST /printer/print/pause` | Klipper's `PAUSE`, where it stands |
+| Resume | `POST /printer/print/resume` | carries on from there |
+| Cancel | `POST /printer/print/cancel` | abandons the job, keeps the part |
+
+so a press here and a press in the page ask the printer the same thing. A printer that refuses -
+Klipper answers `{"error": {"message": "Not printing"}}` - is quoted in its own words, because
+"Not printing" tells a person what is wrong and "failed" does not.
+
+**What the panel does with them:**
+
+- **Pause** is drawn while the job is `printing`, **Resume** while it is `paused`, and each one only
+  then: a button whose only answer is a refusal is worse than no button (the rule D177 already
+  follows for preset deletes).
+- **Cancel** asks twice, because it throws the job away and nothing here can take that back; the
+  second press is red, which is Qt's own idiom for the same thing.
+- The press runs on the **background executor**, like the five-second refresh: a printer that stops
+  answering mid-request must not stop the window. One press at a time - a second Pause while the
+  first is in flight would be two PAUSE calls and two sentences about one job.
+- After the answer the screen **refreshes**, because a press changes the job and the numbers above it
+  are stale by definition.
+
+**The control channel gained the three verbs** - `device pause`, `device resume`, `device cancel` -
+which is how the press was proved without a pointer.
+
+**Proved three ways:**
+
+- `a_press_asks_the_printer_to_pause_resume_or_cancel`: each verb over a real socket against a stub
+  Moonraker, asserting the request line (`POST /printer/print/pause` and the other two) and the JSON
+  content type.
+- `a_printer_that_refuses_a_press_is_believed_in_its_own_words`: the stub answers Klipper's refusal
+  and the error is that sentence; with nothing configured no socket is opened at all.
+- Driven through a running window against the stub: `device pause`, `device resume`, `device cancel`
+  answered `ok paused`, `ok resumed`, `ok cancelled`, and the stub's own log holds exactly
+  `["/printer/print/pause", "/printer/print/resume", "/printer/print/cancel"]`.
+
+**And photographed**, because a button is a picture: two captures of the same screen against two
+stubs, one `printing` and one `paused` - the control row changes (`/tmp/ctrl-row-printing.png`,
+`/tmp/ctrl-row-paused.png`), so the buttons follow the printer rather than being drawn once.
+
+**Not here**: no `Emergency stop` (Klipper's `M112`, which cuts power to the heaters and is not a
+button to put beside Pause), no job queue, no start-from-the-list, and no second set of controls while
+the printer's page is on screen - Mainsail's own buttons stay the ones in the page.
