@@ -242,6 +242,12 @@ pub struct Shell {
     /// Whether the Device screen is over the plate instead (D148), what it is showing, and the
     /// keyboard when the address field has it.
     device_open: bool,
+    /// Whether the settings sidebar is docked on the left (Qt's panelOnLeft).
+    panel_on_left: bool,
+    /// Its width in pixels, dragged and remembered (Qt's panelWidth).
+    panel_width: f32,
+    /// Where the grip's drag started: the pointer's x and the width at that moment.
+    panel_drag: Option<(f32, f32)>,
     /// Whether the Device screen's Cancel is one press from abandoning the job.
     ///
     /// Qt asks twice for anything that throws work away (a preset delete, D177), and a print job
@@ -548,6 +554,9 @@ impl Shell {
             catalogue_open: false,
             home_open: false,
             device_open: false,
+            panel_on_left: crate::theme::panel_on_left(),
+            panel_width: crate::theme::panel_width(),
+            panel_drag: None,
             device_cancel_confirm: false,
             device: device::DeviceState::default(),
             device_focused: false,
@@ -1648,13 +1657,24 @@ impl Render for Shell {
             .child(self.header(cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .flex()
                     .overflow_hidden()
                     // The settings sidebar is docked and permanent, the way the Qt application
                     // has it: a person editing numbers is the normal state of a slicer, not a
-                    // mode to enter. It sits on the left, 514 px, full height under the header.
-                    .child(self.sidebar(cx))
+                    // mode to enter. Which side it docks on, and how wide it is, are the
+                    // person's: Qt's `panelOnLeft` and `panelWidth`, dragged and remembered
+                    // (D185).
+                    .when(self.panel_on_left, |row| row.child(self.sidebar(cx)))
+                    // The other side is the same row, reversed: the sidebar becomes the last
+                    // column and the viewport keeps the space between the two (D185).
+                    .when(!self.panel_on_left, |row| {
+                        row.flex_row_reverse().child(self.sidebar(cx))
+                    })
+                    // The grip is drawn in a later layer than the viewport it straddles, or the
+                    // 3D panel - which fills its column - would swallow the presses.
+                    .child(gpui::deferred(self.panel_grip(cx)).priority(1))
                     // The viewport takes everything else. It needs an explicit `flex_1`
                     // wrapper: its own root is `size_full()`, which against a flex row means
                     // "100% of the row", not "what is left".
@@ -2787,6 +2807,35 @@ impl Shell {
                 cx.notify();
                 format!("ok legend-rows {}", if expanded { "all" } else { "folded" })
             }
+            Command::Panel(word) => {
+                // The dock side and the width are a look, so both are addressable: a capture of
+                // the panel on the right cannot be produced with a pointer this harness cannot
+                // place (D185).
+                let mut parts = word.split_whitespace();
+                match parts.next().unwrap_or("") {
+                    "left" => {
+                        self.set_panel_on_left(true, cx);
+                        "ok panel left".to_owned()
+                    }
+                    "right" => {
+                        self.set_panel_on_left(false, cx);
+                        "ok panel right".to_owned()
+                    }
+                    "width" => match parts.next().map(str::parse::<f32>) {
+                        Some(Ok(width)) => {
+                            self.panel_width = width.clamp(
+                                crate::theme::PANEL_MIN_WIDTH,
+                                crate::theme::PANEL_MAX_WIDTH,
+                            );
+                            crate::theme::set_panel_width(self.panel_width);
+                            cx.notify();
+                            format!("ok panel width {:.0}", self.panel_width)
+                        }
+                        Some(Err(_)) | None => "error panel width wants a number".to_owned(),
+                    },
+                    _ => format!("error panel wants left, right or width N, not '{word}'"),
+                }
+            }
             Command::Preferences(word) => {
                 // The card is a look, so it is addressable: a capture of Preferences cannot be
                 // produced without a pointer otherwise (D184).
@@ -3395,6 +3444,24 @@ impl Shell {
     ///
     /// The look is a global, so the whole window follows without threading a theme
     /// through every panel; `refresh_windows` redraws them all.
+    /// Docks the settings sidebar on the left or the right, and remembers it.
+    ///
+    /// Qt' + chr(39) + 's `panelOnLeft` (`main.qml:23`), which its Preferences toggles and which survives a
+    /// restart. The width is not touched: a docked-on-the-right panel keeps the width it was
+    /// dragged to (D185).
+    pub fn set_panel_on_left(&mut self, left: bool, cx: &mut Context<Self>) {
+        self.panel_on_left = left;
+        crate::theme::set_panel_on_left(left);
+        self.say(
+            if left {
+                "the settings panel is docked on the left".to_owned()
+            } else {
+                "the settings panel is docked on the right".to_owned()
+            },
+            cx,
+        );
+        cx.notify();
+    }
     /// Chooses one colour scheme by name, which is what the Preferences list does.
     ///
     /// The File menu's Theme entry cycles; this sets a particular one, because a list of seven
@@ -5109,6 +5176,42 @@ mod tests {
             "Home stayed up over the model screen"
         );
     }
+    #[test]
+    fn the_grip_drags_the_panel_it_may_not_shrink_it_and_a_double_click_puts_it_back() {
+        // Qt's `panelResizeHandle` (`main.qml:1640-1680`): dragging away from the docked
+        // edge grows the panel, 320..680 is the range, and a double-click returns it to
+        // `Metrics.settingsWidth` (D185).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.panel_on_left = true;
+            shell.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            shell.press_panel_grip(100.0, 1, cx);
+            shell.drag_panel_grip(180.0, cx);
+            assert_eq!(
+                shell.panel_width,
+                crate::theme::DEFAULT_PANEL_WIDTH + 80.0,
+                "80 px to the right is 80 px wider"
+            );
+            // Past the maximum it stops at the maximum, not at the pointer.
+            shell.drag_panel_grip(2000.0, cx);
+            assert_eq!(shell.panel_width, crate::theme::PANEL_MAX_WIDTH);
+            shell.drag_panel_grip(-2000.0, cx);
+            assert_eq!(shell.panel_width, crate::theme::PANEL_MIN_WIDTH);
+            // Docked on the right, dragging *left* grows it: the sign follows the side.
+            shell.panel_on_left = false;
+            shell.press_panel_grip(500.0, 1, cx);
+            shell.drag_panel_grip(440.0, cx);
+            assert_eq!(
+                shell.panel_width,
+                crate::theme::PANEL_MIN_WIDTH + 60.0,
+                "60 px to the left is 60 px wider when the panel is on the right"
+            );
+            // And a double-click is Qt's reset.
+            shell.press_panel_grip(500.0, 2, cx);
+            assert_eq!(shell.panel_width, crate::theme::DEFAULT_PANEL_WIDTH);
+            assert!(shell.panel_drag.is_none(), "a double-click ends the drag");
+        });
+    }
 }
 
 #[cfg(test)]
@@ -5147,6 +5250,112 @@ impl Shell {
     /// 6 000 ms interval clears it (`main.qml:711`, `main.qml:1035`). The timer carries a serial
     /// so a later message is not cleared early by an earlier one's clock — Qt's single
     /// `restart()` gets the same property from having one timer.
+    /// A press on the grip: where the pointer was, and the width it started from.
+    ///
+    /// A second press within the double-click window puts the width back to Qt's
+    /// `Metrics.settingsWidth`, which is what `onDoubleClicked` does there
+    /// (`main.qml:1678`).
+    pub(super) fn press_panel_grip(&mut self, x: f32, clicks: usize, cx: &mut Context<Self>) {
+        if clicks >= 2 {
+            self.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            crate::theme::set_panel_width(self.panel_width);
+            self.panel_drag = None;
+            cx.notify();
+            return;
+        }
+        self.panel_drag = Some((x, self.panel_width));
+        cx.notify();
+    }
+
+    /// A move while the grip is held: the panel grows as the pointer moves away from its
+    /// docked edge, clamped to the range Qt clamps to.
+    pub(super) fn drag_panel_grip(&mut self, x: f32, cx: &mut Context<Self>) {
+        let Some((press_x, press_width)) = self.panel_drag else {
+            return;
+        };
+        // Dragging *away* from the docked edge grows the panel: Qt's
+        // `delta * (panelOnLeft ? 1 : -1)`.
+        let delta = x - press_x;
+        let grown = press_width + if self.panel_on_left { delta } else { -delta };
+        let clamped = grown.clamp(crate::theme::PANEL_MIN_WIDTH, crate::theme::PANEL_MAX_WIDTH);
+        if (self.panel_width - clamped).abs() > 0.01 {
+            self.panel_width = clamped;
+            cx.notify();
+        }
+    }
+
+    /// Letting the grip go: the width is remembered once, on release, rather than on
+    /// every pixel of a drag.
+    pub(super) fn release_panel_grip(&mut self, cx: &mut Context<Self>) {
+        if self.panel_drag.take().is_some() {
+            crate::theme::set_panel_width(self.panel_width);
+            cx.notify();
+        }
+    }
+    /// The grip on the docked sidebar's inner edge.
+    ///
+    /// Qt's `panelResizeHandle` (`main.qml:1640-1680`): a 10 px strip whose 2 px line is
+    /// `Colors.separator` until the pointer is on it, then `Colors.accent`; dragging away from
+    /// the docked edge widens the panel, the width is clamped to 320..680, and a double-click
+    /// puts it back to 514. The strip is drawn over the boundary rather than between the two
+    /// columns, so it costs the viewport no width (D185).
+    pub(super) fn panel_grip(&self, cx: &Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        let on_left = self.panel_on_left;
+        let width = self.panel_width;
+        let dragging = self.panel_drag.is_some();
+        // The strip straddles the boundary: half on the panel, half on the viewport.
+        let offset = (width - 5.0).max(0.0);
+        let place = move |element: gpui::Stateful<gpui::Div>| {
+            if on_left {
+                element.left(px(offset))
+            } else {
+                element.right(px(offset))
+            }
+        };
+        place(
+            div()
+                .id("panel-grip")
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(px(10.0))
+                .flex()
+                .justify_center()
+                .cursor_col_resize()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                        // A press that starts a resize is the grip's, not the viewport's: without
+                        // this the camera orbits while the panel is being widened.
+                        cx.stop_propagation();
+                        this.press_panel_grip(f32::from(event.position.x), event.click_count, cx);
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    let Some((press_x, press_width)) = this.panel_drag else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let _ = (press_x, press_width);
+                    this.drag_panel_grip(f32::from(event.position.x), cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                        this.release_panel_grip(cx);
+                    }),
+                )
+                .child(div().w(px(2.0)).h_full().bg(rgb(if dragging {
+                    palette.primary
+                } else {
+                    palette.edge
+                }))),
+        )
+    }
     /// Puts a card in the middle of the window, over everything else.
     ///
     /// Qt centres its dialogs on the window rather than on the viewport: at a narrow size a

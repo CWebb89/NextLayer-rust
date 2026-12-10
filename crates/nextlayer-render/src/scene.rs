@@ -19,7 +19,13 @@ pub const TEST_CUBE_MM: f32 = 30.0;
 
 /// Length of the world axes. Must exceed the test cube, otherwise the cube hides
 /// them and the viewport looks like it has no axes at all.
-pub const AXIS_LENGTH_MM: f32 = 60.0;
+/// Qt's origin triad (`Viewport.qml:976-980`): 24 mm long, a 5 mm cone head, a 0.45 mm shaft
+/// and a 1.5 mm head radius. Those are the reference's own numbers, and they are what makes the
+/// triad read as an axis marker rather than as three coordinate lines.
+pub const AXIS_LENGTH_MM: f32 = 24.0;
+pub const AXIS_HEAD_MM: f32 = 5.0;
+pub const AXIS_SHAFT_RADIUS_MM: f32 = 0.45;
+pub const AXIS_HEAD_RADIUS_MM: f32 = 1.5;
 
 /// The smallest overlap a bead keeps, in millimetres: a hair of vertical slack so two sections
 /// that are meant to touch cannot open a sub-micron seam through rounding. One micron is above the
@@ -181,6 +187,10 @@ pub const GRID_LIFT_MM: f32 = 0.02;
 /// How many points the plate's outline is sampled at: four straight sides and four corners of
 /// [`PLATE_CORNER_SEGMENTS`] each.
 pub const PLATE_OUTLINE_POINTS: usize = 4 + 4 * PLATE_CORNER_SEGMENTS;
+/// Vertices the origin triad adds: three axes, each a four-sided shaft (4 quads = 24 vertices)
+/// and a four-sided head (4 triangles = 12), so 36 per axis.
+pub const AXIS_VERTICES: usize = 3 * (4 * 6 + 4 * 6);
+
 /// Vertices in the plate: a top face fanned from its centre, a bevel ring and a side wall.
 pub const PLATE_VERTICES: usize = PLATE_OUTLINE_POINTS * (3 + 6 + 6);
 
@@ -406,6 +416,9 @@ pub struct Scene {
     /// image is available the plate carries UVs and the line grid is dropped, because the
     /// picture already has one; without it the plate is flat and the grid is drawn.
     printed: bool,
+    /// Millimetres per screen pixel at the plate, when the caller knows it: a grid spacing whose
+    /// cells measure fewer than a few pixels is left out, which is Qt's fade (D187).
+    mm_per_pixel: Option<f32>,
 }
 
 /// The colours of the stage under the model.
@@ -488,6 +501,7 @@ impl Default for Scene {
             decals: Vec::new(),
             colors: StageColors::DARK,
             printed: false,
+            mm_per_pixel: None,
         }
     }
 }
@@ -522,9 +536,28 @@ impl Scene {
         colors: StageColors,
         printed: bool,
     ) -> Self {
+        Self::stage_at_zoom(origin_mm, width_mm, depth_mm, colors, printed, None)
+    }
+
+    /// The same stage, with the zoom its grid fades by.
+    ///
+    /// Qt's grid is a distance field that fades a spacing out once its cells shrink below a few
+    /// pixels (`bedgrid.frag`: `smoothstep(2.0, 5.0, cell)`), so a view zoomed far out shows the
+    /// 50 mm lines and drops the 10 mm ones instead of turning the plate into a wash.
+    /// `mm_per_pixel` is the camera's scale at the plate, which is what makes that decision
+    /// reproducible on a CPU-built grid (D187).
+    pub fn stage_at_zoom(
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        colors: StageColors,
+        printed: bool,
+        mm_per_pixel: Option<f32>,
+    ) -> Self {
         let mut scene = Scene {
             colors,
             printed,
+            mm_per_pixel,
             ..Scene::default()
         };
         scene.push_stage_at(origin_mm, width_mm, depth_mm, printed);
@@ -541,9 +574,12 @@ impl Scene {
         printed: bool,
     ) {
         self.push_bed_at(origin_mm, width_mm, depth_mm);
-        if !printed {
-            self.push_grid_at(origin_mm, width_mm, depth_mm, GRID_MM);
-        }
+        // Qt draws its grid whether or not the plate carries a printed picture
+        // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the artwork): the
+        // grid printed inside the bed picture sits on the same 10 mm lines, so the two land on
+        // each other rather than showing through each other (D187).
+        let _ = printed;
+        self.push_grid_at(origin_mm, width_mm, depth_mm, GRID_MM);
     }
 
     /// Bed outline, grid, world axes and the test cube (shown until a model loads).
@@ -1119,6 +1155,17 @@ impl Scene {
         }
     }
 
+    /// Two unit vectors spanning the plane across `direction`.
+    fn perpendiculars(direction: Vec3) -> (Vec3, Vec3) {
+        let helper = if direction.z.abs() > 0.9 {
+            Vec3::X
+        } else {
+            Vec3::Z
+        };
+        let u = direction.cross(helper).normalize_or_zero();
+        let v = direction.cross(u).normalize_or_zero();
+        (u, v)
+    }
     /// Appends two triangles for a quad, with one normal for the whole face.
     fn push_quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, normal: [f32; 3], color: [f32; 3]) {
         for position in [a, b, c, a, c, d] {
@@ -1166,9 +1213,19 @@ impl Scene {
     pub fn stage_bounds(width_mm: f32, depth_mm: f32) -> (Vec3, Vec3) {
         (
             // The plate hangs below the print surface; framing that stopped at Z = 0 cut its
-            // edge off the bottom of the window.
-            Vec3::new(0.0, 0.0, PLATE_TOP_MM - PLATE_THICKNESS_MM),
-            Vec3::new(width_mm, depth_mm, AXIS_LENGTH_MM.max(TEST_CUBE_MM)),
+            // edge off the bottom of the window. The axes stand on the plate's own corner and
+            // are solid now, so their head's radius reaches past it on both ground axes —
+            // framing that stopped at the plate's edge would clip the triad (D187).
+            Vec3::new(
+                -AXIS_HEAD_RADIUS_MM,
+                -AXIS_HEAD_RADIUS_MM,
+                PLATE_TOP_MM - PLATE_THICKNESS_MM,
+            ),
+            Vec3::new(
+                width_mm + AXIS_HEAD_RADIUS_MM,
+                depth_mm + AXIS_HEAD_RADIUS_MM,
+                AXIS_LENGTH_MM.max(TEST_CUBE_MM),
+            ),
         )
     }
 
@@ -1355,11 +1412,28 @@ impl Scene {
         // A hair above the plate's face: the grid is drawn with the same depth test as the
         // plate, and two coplanar surfaces are a shimmering mess.
         let z = GRID_LIFT_MM;
+        // Qt's fade, applied where the grid is built: a spacing whose cells measure fewer than
+        // two pixels is gone, and one between two and five is on its way out. The step is the
+        // minor spacing, so a minor whose cell is too small is dropped while the major (five
+        // cells of it) may still be drawn — exactly the order the shader fades them in (D187).
+        let cell_px = self
+            .mm_per_pixel
+            .filter(|scale| scale.is_finite() && *scale > 0.0)
+            .map(|scale| step_mm / scale);
+        let minor_visible = cell_px.is_none_or(|cell| cell >= 5.0);
+        let major_visible = cell_px.is_none_or(|cell| cell >= 2.0);
+        if !major_visible {
+            return;
+        }
         let columns = (width_mm / step_mm).floor() as i32;
         let rows = (depth_mm / step_mm).floor() as i32;
         for index in 1..=columns {
             let offset = index as f32 * step_mm;
-            let color = if index % 5 == 0 {
+            let major = index % 5 == 0;
+            if !major && !minor_visible {
+                continue;
+            }
+            let color = if major {
                 self.colors.grid_major
             } else {
                 self.colors.grid
@@ -1368,7 +1442,11 @@ impl Scene {
         }
         for index in 1..=rows {
             let offset = index as f32 * step_mm;
-            let color = if index % 5 == 0 {
+            let major = index % 5 == 0;
+            if !major && !minor_visible {
+                continue;
+            }
+            let color = if major {
                 self.colors.grid_major
             } else {
                 self.colors.grid
@@ -1382,15 +1460,64 @@ impl Scene {
         self.push_axes_at([0.0, 0.0], length_mm);
     }
 
-    /// The world axes, drawn from a plate's own origin.
-    pub fn push_axes_at(&mut self, origin_mm: [f32; 2], length_mm: f32) {
-        let z = AXIS_LIFT_MM;
+    /// The world axes, drawn from a plate's own origin, as Qt draws them.
+    ///
+    /// Qt's `originAxes` (`Viewport.qml:970-1010`) is not three lines: it is a `#Cylinder` shaft
+    /// with a cone head on each, 24 mm long, head 5 mm, shaft radius 0.45 mm, head radius 1.5 mm,
+    /// coloured `#ff4d4d`, `#4dff6a` and `#4d8cff`. Three bare 60 mm lines — which is what this
+    /// drew before — read as a coordinate cross, not as the reference's tiny triad standing on the
+    /// plate's corner (D187).
+    pub fn push_axes_at(&mut self, origin_mm: [f32; 2], _length_mm: f32) {
         let [x, y] = origin_mm;
-        self.push_line([x, y, z], [x + length_mm, y, z], self.colors.axis_x);
-        self.push_line([x, y, z], [x, y + length_mm, z], self.colors.axis_y);
-        // The Z axis ends at `length_mm` above the plane, as it always has: the lift below
-        // it is only there to keep it off the plate's face.
-        self.push_line([x, y, z], [x, y, length_mm], self.colors.axis_z);
+        let origin = Vec3::new(x, y, AXIS_LIFT_MM);
+        // X and Y lie in the plate; Z stands up from it.
+        self.push_axis(origin, Vec3::X, self.colors.axis_x);
+        self.push_axis(origin, Vec3::Y, self.colors.axis_y);
+        self.push_axis(origin, Vec3::Z, self.colors.axis_z);
+    }
+
+    /// One axis: a four-sided shaft and a pyramid head, along `direction`.
+    fn push_axis(&mut self, origin: Vec3, direction: Vec3, color: [f32; 3]) {
+        let shaft_end = AXIS_LENGTH_MM - AXIS_HEAD_MM;
+        // Two vectors spanning the plane the shaft's section lies in.
+        let (u, v) = Self::perpendiculars(direction);
+        let ring = |centre: Vec3, radius: f32| {
+            [
+                centre + u * radius,
+                centre + v * radius,
+                centre - u * radius,
+                centre - v * radius,
+            ]
+        };
+        let bottom = ring(origin, AXIS_SHAFT_RADIUS_MM);
+        let top = ring(origin + direction * shaft_end, AXIS_SHAFT_RADIUS_MM);
+        for index in 0..4 {
+            let next = (index + 1) % 4;
+            let normal = (bottom[index] - origin)
+                .normalize_or_zero()
+                .lerp((bottom[next] - origin).normalize_or_zero(), 0.5)
+                .normalize_or_zero();
+            self.push_quad(
+                bottom[index],
+                bottom[next],
+                top[next],
+                top[index],
+                normal.to_array(),
+                color,
+            );
+        }
+        // The head: a pyramid from the shaft's top out to a point.
+        let base = ring(origin + direction * shaft_end, AXIS_HEAD_RADIUS_MM);
+        let tip = origin + direction * AXIS_LENGTH_MM;
+        for index in 0..4 {
+            let next = (index + 1) % 4;
+            let normal = (base[index] - tip)
+                .cross(base[next] - tip)
+                .normalize_or_zero();
+            // Wound so the outward face is the visible one from either side: the stage is
+            // drawn without culling, so the sign only decides which normal faces the light.
+            self.push_quad(base[index], base[next], tip, tip, normal.to_array(), color);
+        }
     }
 
     fn push_line(&mut self, start: [f32; 3], end: [f32; 3], color: [f32; 3]) {
@@ -1871,10 +1998,11 @@ mod tests {
     #[test]
     fn reference_scene_has_geometry_to_draw() {
         let scene = Scene::reference(220.0, 220.0);
+        let stage = Scene::stage(220.0, 220.0);
         assert_eq!(
-            scene.mesh.len(),
-            PLATE_VERTICES + 36,
-            "the plate, then the cube's 6 faces x 2 triangles"
+            scene.mesh.len() - stage.mesh.len(),
+            36,
+            "the cube's 6 faces x 2 triangles, drawn over the stage"
         );
         assert!(!scene.lines.is_empty());
         assert_eq!(scene.lines.len() % 2, 0, "lines come in pairs");
@@ -1957,10 +2085,12 @@ mod tests {
     fn a_model_replaces_the_mesh_and_keeps_the_stage() {
         let mut scene = Scene::stage(220.0, 220.0);
         let line_count = scene.lines.len();
+        // The stage is the plate and the origin triad — no model geometry at all. The triad is
+        // Qt's solid axis marker now, not three lines (D187).
         assert_eq!(
             scene.mesh.len(),
-            PLATE_VERTICES,
-            "the stage is a plate and nothing else"
+            PLATE_VERTICES + AXIS_VERTICES,
+            "the stage is the plate and the triad, and nothing else"
         );
 
         let positions = vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]];
@@ -2028,9 +2158,10 @@ mod tests {
             &Mat4::from_translation(Vec3::new(50.0, 0.0, 0.0)),
             [0.0, 1.0, 0.0],
         );
-        assert_eq!(scene.mesh.len(), PLATE_VERTICES + 6);
-        assert_eq!(scene.mesh[PLATE_VERTICES + 3].position, [50.0, 0.0, 0.0]);
-        assert_eq!(scene.mesh[PLATE_VERTICES + 3].color, [0.0, 1.0, 0.0]);
+        assert_eq!(scene.mesh.len(), PLATE_VERTICES + AXIS_VERTICES + 6);
+        let start = PLATE_VERTICES + AXIS_VERTICES;
+        assert_eq!(scene.mesh[start + 3].position, [50.0, 0.0, 0.0]);
+        assert_eq!(scene.mesh[start + 3].color, [0.0, 1.0, 0.0]);
     }
 
     #[test]
@@ -2098,13 +2229,16 @@ mod tests {
         });
         let mut gpu = Scene::stage(220.0, 220.0);
         gpu.push_object(mesh, transform, [1.0; 3]);
-        assert_eq!(cpu.mesh.len(), PLATE_VERTICES + positions.len());
+        assert_eq!(
+            cpu.mesh.len(),
+            PLATE_VERTICES + AXIS_VERTICES + positions.len()
+        );
         assert_eq!(gpu.objects.len(), 1);
 
         let draw = &gpu.objects[0];
         let normal_matrix = draw.normal_matrix();
         for (index, (position, normal)) in positions.iter().zip(&normals).enumerate() {
-            let expected = cpu.mesh[PLATE_VERTICES + index];
+            let expected = cpu.mesh[PLATE_VERTICES + AXIS_VERTICES + index];
             let drawn = draw.model.transform_point3(Vec3::from(*position));
             assert!(
                 drawn.distance(Vec3::from(expected.position)) < 1e-4,
@@ -2418,20 +2552,43 @@ mod tests {
     }
 
     #[test]
-    fn axes_stick_out_beyond_the_test_cube() {
+    fn the_axes_are_the_references_triad_and_not_three_long_lines() {
+        // Qt draws them as a 24 mm shaft with a 5 mm cone head (`Viewport.qml:976-1010`), so
+        // the test asks for the geometry that implies: a vertex at the tip of each axis and a
+        // head wider than the shaft around it (D187).
         const { assert!(AXIS_LENGTH_MM > TEST_CUBE_MM * 0.5) };
         let scene = Scene::reference(220.0, 220.0);
         for axis in 0..3 {
-            let mut end = [0.0_f32; 3];
-            end[axis] = AXIS_LENGTH_MM;
-            end[2] = if axis == 2 {
-                AXIS_LENGTH_MM
+            let mut tip = [0.0_f32; 3];
+            tip[axis] = AXIS_LENGTH_MM;
+            // The triad stands a hair above the plate, so its tips do too.
+            tip[2] = if axis == 2 {
+                AXIS_LIFT_MM + AXIS_LENGTH_MM
             } else {
                 AXIS_LIFT_MM
             };
             assert!(
-                scene.lines.iter().any(|v| v.position == end),
-                "axis {axis} does not reach {end:?}"
+                scene.mesh.iter().any(|v| v.position == tip),
+                "axis {axis} has no vertex at its tip {tip:?}"
+            );
+            // The head is wider than the shaft: a vertex further from the axis line than the
+            // shaft radius, and no further than the head radius. Only the axis' own vertices are
+            // weighed: the plate is 220 mm across and would win any such comparison.
+            let colour = match axis {
+                0 => scene.colors.axis_x,
+                1 => scene.colors.axis_y,
+                _ => scene.colors.axis_z,
+            };
+            let mut widest: f32 = 0.0;
+            for vertex in scene.mesh.iter().filter(|v| v.color == colour) {
+                let mut offset = Vec3::from(vertex.position);
+                offset[axis] = 0.0;
+                offset[2] = 0.0;
+                widest = widest.max(offset.length());
+            }
+            assert!(
+                (AXIS_HEAD_RADIUS_MM - 0.01..=AXIS_HEAD_RADIUS_MM + 0.01).contains(&widest),
+                "axis {axis} is {widest} mm wide, not a {AXIS_HEAD_RADIUS_MM} mm head"
             );
         }
     }
@@ -2481,8 +2638,8 @@ mod tests {
     fn the_placeholder_cube_stands_in_the_middle_of_the_plate() {
         let scene = Scene::reference(220.0, 220.0);
         let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-        // Past the plate: this is about where the placeholder cube sits.
-        for vertex in &scene.mesh[PLATE_VERTICES..] {
+        // Past the plate and the triad: this is about where the placeholder cube sits.
+        for vertex in &scene.mesh[PLATE_VERTICES + AXIS_VERTICES..] {
             min = min.min(Vec3::from(vertex.position));
             max = max.max(Vec3::from(vertex.position));
         }

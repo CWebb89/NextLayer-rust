@@ -15,10 +15,16 @@ impl Shell {
             .flex()
             .flex_col()
             .h_full()
-            .w(px(Metrics::SETTINGS_WIDTH))
-            .min_w(px(Metrics::SETTINGS_WIDTH))
+            // The width is the person's: Qt's `panelWidth`, dragged from 320 to 680 and
+            // remembered (D185). It cannot shrink below the grip' + chr(39) + 's clamp here either.
+            .flex_none()
+            .w(px(self.panel_width))
+            .min_w(px(self.panel_width))
+            .max_w(px(self.panel_width))
             .bg(rgb(palette.surface_low))
-            .border_r_1()
+            // The hairline is on the edge that faces the viewport, whichever side that is.
+            .when(self.panel_on_left, |column| column.border_r_1())
+            .when(!self.panel_on_left, |column| column.border_l_1())
             .border_color(rgb(palette.edge))
             .when(!self.settings_open, |column| column.hidden())
             .child(self.preset_block(cx))

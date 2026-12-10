@@ -76,24 +76,32 @@ impl Shell {
                             .w(px(crate::brand::MARK_BOX))
                             .h(px(crate::brand::MARK_BOX)),
                     )
+                    // Qt's wordmark, character for character: `Type.sizeHeading`, bold, and
+                    // 0.2 px of letter spacing (`Header.qml:67-74`). The weight is the
+                    // difference a person sees first when the two windows are put beside each
+                    // other — the family is the same on both sides (D186).
                     .child(
                         div()
                             .text_size(px(TypeScale::HEADING))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .letter_spacing(px(0.2))
                             .text_color(rgb(palette.primary))
                             .child("NextLayer"),
                     )
-                    // The Qt header carries the version as an outlined chip beside the logo.
+                    // The version chip: Qt tints it with the accent at 14 % and outlines it at
+                    // 55 %, text in the accent (`Header.qml:79-101`).
                     .child(
                         div()
-                            .px(px(8.0))
-                            .h(px(24.0))
+                            .px(px(6.0))
+                            .h(px(22.0))
                             .flex()
                             .items_center()
                             .rounded(px(Metrics::RADIUS_SMALL))
+                            .bg(rgb(crate::theme::Palette::hover_tint(&palette, 0.14)))
                             .border_1()
-                            .border_color(rgb(palette.edge_strong))
+                            .border_color(rgb(palette.primary))
                             .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_dim))
+                            .text_color(rgb(palette.primary))
                             .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
                     )
                     .child(self.file_button(palette, cx))

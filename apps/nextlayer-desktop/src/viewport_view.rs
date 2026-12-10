@@ -39,7 +39,7 @@ use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
 /// Vertex count of the build plate, from the renderer that builds it.
 #[cfg(test)]
-use nextlayer_render::scene::PLATE_VERTICES;
+use nextlayer_render::scene::{AXIS_VERTICES, PLATE_VERTICES};
 
 /// Default movement snap, in millimetres. Holding Alt during a drag turns it off.
 pub const SNAP_MM: f32 = 1.0;
@@ -81,7 +81,10 @@ fn stage_colors(cx: &App) -> StageColors {
     // 0.32 + 0.55*0.82 + 0.18 (the shader's own constants), the front/back/left/right sides
     // less. Real per-vertex "no lighting" is the proper fix and is noted in DECISIONS.
     StageColors {
-        plate: brighten(rgb_components(palette.plate()), 0.951),
+        // The stage is unlit (D187), so the palette's own tone is what is drawn: Qt steps the
+        // canvas 38 % toward black for the plate and this renderer now draws that value as it
+        // stands, instead of pre-dividing it by the lighting a face used to receive.
+        plate: rgb_components(palette.plate()),
         plate_side: brighten(palette.plate_side(), 0.60),
         bed: palette.plate_side(),
         grid,
@@ -895,7 +898,18 @@ impl ViewportView {
         // Every plate is drawn, laid out as Qt lays them out: four to a row, the active one
         // at the origin, a bed-plus-40 mm step (D80). A window with one plate is the same
         // picture it always was.
-        let mut scene = Scene::stage_at([0.0, 0.0], bed.width_mm, bed.depth_mm, stage, printed);
+        // The camera's scale at the plate, which decides how dense a grid that view can still
+        // resolve: Qt's grid fades a spacing out once its cells fall below a few pixels, and
+        // this is the number that lets the CPU-built grid do the same (D187).
+        let mm_per_pixel = self.camera.mm_per_pixel_at_bed(width_px, height_px);
+        let mut scene = Scene::stage_at_zoom(
+            [0.0, 0.0],
+            bed.width_mm,
+            bed.depth_mm,
+            stage,
+            printed,
+            mm_per_pixel,
+        );
         for plate in document.plates() {
             if plate.id() == document.plate_id() {
                 continue;
@@ -3834,8 +3848,8 @@ mod tests {
         let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
         assert_eq!(
             scene.mesh.len(),
-            PLATE_VERTICES,
-            "an empty plate draws the plate and nothing else"
+            PLATE_VERTICES + AXIS_VERTICES,
+            "an empty plate draws the plate and the origin triad, and nothing else"
         );
         assert!(scene.overlay.is_empty(), "no selection, no gizmo");
     }
@@ -4610,11 +4624,12 @@ mod tests {
         assert_eq!(
             scene.mesh.len(),
             PLATE_VERTICES
+                + AXIS_VERTICES
                 + 8 * nextlayer_render::scene::BEAD_VERTICES
                 + 8 * 2 * nextlayer_render::scene::LID_VERTICES,
             "eight beads, each its own path and so its own chain, a lid at each end"
         );
-        let colour = scene.mesh[PLATE_VERTICES].color;
+        let colour = scene.mesh[PLATE_VERTICES + AXIS_VERTICES].color;
         assert_eq!(
             colour,
             nextlayer_render::scene::role_color(nextlayer_core::ToolpathRole::OuterWall)
@@ -4648,6 +4663,7 @@ mod tests {
         assert_eq!(
             scene.mesh.len(),
             PLATE_VERTICES
+                + AXIS_VERTICES
                 + 2 * 2 * nextlayer_render::scene::BEAD_VERTICES
                 + 2 * 2 * 2 * nextlayer_render::scene::LID_VERTICES,
             "two layers of two beads, on the plate, a lid at each end of each"

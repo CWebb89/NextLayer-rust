@@ -92,7 +92,17 @@ impl ModelUniform {
     const SIZE: u64 = std::mem::size_of::<Self>() as u64;
 
     /// Where the vertices already are, in this colour: the stage's own entry.
+    ///
+    /// The stage is **unlit**, which is what Qt draws its plate, its slab and its grid with
+    /// (`PrincipledMaterial.NoLighting`). A lit plate takes a gradient across its face and a band
+    /// along its bevelled rim, so one plate reads as two tones from a low camera; unlit it is one
+    /// tone from every angle, which is what the reference measures (D187).
     fn identity(tint: [f32; 3]) -> Self {
+        Self::identity_flat(tint, true)
+    }
+
+    /// The same entry with the no-lighting flag chosen by the caller.
+    fn identity_flat(tint: [f32; 3], unlit: bool) -> Self {
         Self {
             model: Mat4::IDENTITY.to_cols_array_2d(),
             normal: [
@@ -100,7 +110,7 @@ impl ModelUniform {
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
-            tint: [tint[0], tint[1], tint[2], 0.0],
+            tint: [tint[0], tint[1], tint[2], if unlit { 1.0 } else { 0.0 }],
         }
     }
 

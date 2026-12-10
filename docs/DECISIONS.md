@@ -7519,3 +7519,86 @@ the scheme (D183). Flakiness found while doing this: the stub Moonraker left unr
 in its socket and closed on them, which a client reports as `Connection reset`/`Broken pipe`
 instead of the refusal the test was about — the stub now drains the body and waits for the client
 to hang up.
+
+## D185 — The settings panel drags and switches sides, as Qt's does
+
+The owner: *"the left setting panel in nextlayer qt is resizable by dragging the side and you can
+switch it from left to right side"*. Qt has both, and both are cheap because the panel is a column
+with a width and an anchor rather than a layout mode:
+
+| Qt | here |
+| --- | --- |
+| `panelWidth: Metrics.settingsWidth` (`main.qml:24`) | `Theme::panel_width()`, default 514, stored as `panel_width` in `ui.conf` |
+| `minPanelWidth: 320`, `maxPanelWidth: 680` (`main.qml:25-26`) | `PANEL_MIN_WIDTH` / `PANEL_MAX_WIDTH`, the same two numbers |
+| `panelResizeHandle`: a 10 px strip on the inner edge, a 2 px line, accent on hover, `SizeHorCursor` | `Shell::panel_grip`, the same anatomy |
+| drag away from the anchored edge grows it; `pressWidth + delta * (panelOnLeft ? 1 : -1)` | `drag_panel_grip`, the same sign rule |
+| `onDoubleClicked: panelWidth = Metrics.settingsWidth` | `press_panel_grip` with `click_count >= 2` |
+| `panelOnLeft: false`, remembered in `Settings` | `panel_on_left`, remembered, and Qt's own Preferences row for it |
+| `Behavior on x { NumberAnimation 180 ms }` | none: a dock side is a state, not a motion here |
+
+**Where the switch lives**: Qt's Preferences has exactly this row — "Settings panel on the left",
+with "Off docks it on the right" underneath (`PreferencesDialog.qml`) — so this application's
+Preferences card has the same row with the same two sentences. The side also docks live: the row
+is built as `sidebar, viewport` or reversed (`flex_row_reverse`), so the viewport keeps the space
+between the two columns either way.
+
+**Why a grip and not a split handle**: Qt's is invisible until the pointer is on it, and it costs
+the viewport no width because it straddles the boundary. Ours is a 10 px absolutely-placed strip
+drawn in a **later layer** than the viewport it covers — the 3D panel fills its column and would
+otherwise swallow the presses.
+
+**Proved**: `the_grip_drags_the_panel_it_may_not_shrink_it_and_a_double_click_puts_it_back` — 80 px
+right is 80 px wider on the left, the clamps hold at both ends, 60 px *left* is 60 px wider when
+docked right, and a double-click returns 514. Captures: `/tmp/p2-left.png`, `/tmp/p2-right.png`.
+
+## D186 — The fonts were already the same; the wordmark was not
+
+The owner asked whether the two applications use the same fonts. **They do**: Qt's `Type.qml` names
+`JetBrainsMono Nerd Font Mono` and so does `theme.rs:28`, and the three sizes this application uses
+(14 caption, 16 small, 22 heading) are Qt's own three. The polish gap was not the family.
+
+What was different, and is now matched:
+
+- **The wordmark is bold in Qt**, with `letterSpacing: 0.2` (`Header.qml:67-74`); this one drew it
+  in the regular weight. It is now `FontWeight::BOLD` at `letter_spacing(0.2)`.
+- **The version chip is accent-tinted**, not grey: Qt fills it with the accent at 14 % alpha, its
+  border is the accent at 55 % and its text is the accent (`Header.qml:79-101`). Ours was a grey
+  outline with muted text.
+
+**What still differs and cannot be fixed from here**: Qt rasterises text through Qt's own stack and
+this window through GPUI's (`swash`/`cosmic-text`), so identical text is hinted and gamma-corrected
+differently. That is a renderer, not a font, and swapping it is not a settings change.
+
+## D187 — The plate is Qt's plate: unlit, the reference's triad, the printer's own artwork
+
+*"The plate doesn't look the same as nextlayer-qt or orca, look very deeply how they do the print
+bed."* What Qt actually draws, read out of `Viewport.qml:850-1010` and `shaders/bedgrid.frag`:
+
+| Qt | this renderer, before | now |
+| --- | --- | --- |
+| plate and slab **unlit** (`PrincipledMaterial.NoLighting`) | lit, pre-divided by the lighting a face would receive | unlit: the stage's uniform entry carries the no-lighting flag |
+| tone `viewportPlate` = canvas stepped 38 % toward black | the same value re-brightened by 1/0.951 | the palette's value, as it stands |
+| origin triad: `#Cylinder` shaft + cone head, **24 mm**, head 5 mm, shaft r 0.45 mm, head r 1.5 mm, `#ff4d4d`/`#4dff6a`/`#4d8cff` | three bare **60 mm** lines, no heads | the reference's numbers, as four-sided prisms and pyramids |
+| grid: distance field, 10 mm minor at α .55, 50 mm major at α 1.0, one pixel wide at any zoom, fading once a cell is under 2–5 px | line geometry, always drawn | the fade implemented where the grid is built, from the camera's measured mm-per-pixel |
+| grid drawn over the bed picture too | dropped when artwork was present | drawn, as Qt draws it |
+| bed picture from the printer profile (`voron24_350_bed.png`) | looked for in `~/.local/share/nextlayer-rust/bed/` | the same, and the owner's Voron picture is now in that directory |
+
+**The measurement that decided it**: a lit plate is not one colour. Qt's own comment says so — *"a
+shaded bed is not one colour… the reference bed is one flat tone from every angle (measured on its
+own capture: 52 to 56 on the top, 52 to 53 on the rim)"* — so the stage is drawn through the
+no-lighting path that already existed for the hovered facet.
+
+**Proved**: `the_axes_are_the_references_triad_and_not_three_long_lines` (a vertex at each tip and
+a head exactly 1.5 mm wide), `stage_bounds_contain_every_vertex` (framing covers the triad), and
+the plate's vertex-count tests updated to count the triad. Captures side by side: Qt's bed and ours
+with the same artwork, the same unlit tone and the same triad.
+
+**Still different, and why**:
+
+- Qt's grid is antialiased in a shader; ours is 1-px line geometry, so a diagonal edge is harder.
+  The fade is discrete (a spacing is in or out) rather than the shader's smooth ramp.
+- Qt loads the printer's **plate mesh** (`voron24_350_plate.stl`, a bevelled solid) when the profile
+  has one; this generates a rounded, chamfered slab. The silhouettes are close, not identical.
+- The bed picture belongs to the printer and is licensed with the Qt application, so it is **not in
+  this repository**: the application reads it from `~/.local/share/nextlayer-rust/bed/` (or
+  `$NEXTLAYER_BED_DIR`), which is where it now is on this machine.

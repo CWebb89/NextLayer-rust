@@ -184,6 +184,9 @@ D181 | The rail is Qt's tool groups, and nothing else | 7375
 D182 | The legend's Time column, its Options fold, and a toast that goes away | 7404
 D183 | The product mark: the owner's artwork, one ink, the theme's colour | 7444
 D184 | The File menu learns the rest of Qt's entries, and two of them open a card | 7481
+D185 | The settings panel drags and switches sides, as Qt's does | 7523
+D186 | The fonts were already the same; the wordmark was not | 7554
+D187 | The plate is Qt's plate: unlit, the reference's triad, the printer's own artwork | 7572
 
 ## `docs/STATE.md`
 
@@ -256,9 +259,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:64 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:102 | Application behaviour (brief stage 7)
-FEATURES:121 | What this inventory says to do next
+FEATURES:66 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:104 | Application behaviour (brief stage 7)
+FEATURES:123 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

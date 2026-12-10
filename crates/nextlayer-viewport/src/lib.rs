@@ -556,6 +556,21 @@ impl Camera {
             (0.5 - ndc.y * 0.5) * height_px,
         ))
     }
+
+    /// How many millimetres one screen pixel spans at the plate.
+    ///
+    /// Measured rather than derived from the field of view: two points a known distance apart in
+    /// the bed plane are projected, and the distance between them in pixels is what a grid line
+    /// has to fit inside. `None` when the projection puts the plate behind the camera.
+    pub fn mm_per_pixel_at_bed(&self, width_px: f32, height_px: f32) -> Option<f32> {
+        let a = self.world_to_screen(Vec3::new(0.0, 0.0, 0.0), width_px, height_px)?;
+        let b = self.world_to_screen(Vec3::new(10.0, 0.0, 0.0), width_px, height_px)?;
+        let pixels = (b - a).length();
+        if pixels <= f32::EPSILON || !pixels.is_finite() {
+            return None;
+        }
+        Some(10.0 / pixels)
+    }
 }
 
 /// Unprojects an NDC point back to world space through an inverse view-projection.

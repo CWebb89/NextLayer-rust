@@ -18,6 +18,7 @@ impl Shell {
         }
         let scheme = Theme::current(cx).scheme;
         let seconds = crate::theme::status_seconds();
+        let on_left = self.panel_on_left;
         let mut sheet = div()
             .w(px(520.0))
             .max_w(relative(0.92))
@@ -117,6 +118,62 @@ impl Shell {
                         }
                         list
                     })
+                    .child(Self::group_label("Layout", &palette))
+                    // Qt's own row for this (`PreferencesDialog.qml`: "Settings panel
+                    // on the left", "Off docks it on the right"): one switch, and the panel can
+                    // also be dragged by its inner edge (D185).
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(Metrics::SPACING))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text))
+                                    .child("Settings panel on the left"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(if on_left {
+                                        "off docks it on the right"
+                                    } else {
+                                        "on docks it on the left"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("preference-panel-side")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .border_1()
+                                    .border_color(rgb(if on_left {
+                                        palette.primary
+                                    } else {
+                                        palette.edge_strong
+                                    }))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if on_left {
+                                        palette.primary
+                                    } else {
+                                        palette.text
+                                    }))
+                                    .cursor_pointer()
+                                    .child(if on_left { "On" } else { "Off" })
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, _window, cx| {
+                                            this.set_panel_on_left(!on_left, cx);
+                                        },
+                                    )),
+                            ),
+                    )
                     .child(Self::group_label("Behaviour", &palette))
                     .child(
                         div()

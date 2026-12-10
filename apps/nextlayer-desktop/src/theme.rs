@@ -49,8 +49,10 @@ impl Metrics {
     ///
     /// A narrower one cuts labels (`Default extrusion width`) that the Qt application shows
     /// in full, and the width is what makes the sidebar a real second column rather than a
-    /// squeezed one.
-    pub const SETTINGS_WIDTH: f32 = 514.0;
+    /// squeezed one. A person may drag it narrower or wider and the width is remembered; this is
+    /// the width it starts at (D185).
+    #[allow(dead_code)]
+    pub const SETTINGS_WIDTH: f32 = DEFAULT_PANEL_WIDTH;
     /// Never let the panels squeeze the viewport below this.
     pub const VIEWPORT_MIN_WIDTH: f32 = 240.0;
 }
@@ -487,6 +489,45 @@ pub fn config_display() -> String {
             .unwrap_or_else(|_| path.to_string_lossy().into_owned()),
         None => path.to_string_lossy().into_owned(),
     }
+}
+/// Qt's `minPanelWidth` / `maxPanelWidth`: how narrow and how wide the docked sidebar may be
+/// dragged (`main.qml:25-26`).
+pub const PANEL_MIN_WIDTH: f32 = 320.0;
+pub const PANEL_MAX_WIDTH: f32 = 680.0;
+
+/// The width Qt designs the panel at (`Metrics.settingsWidth`), and what a double-click
+/// on the grip returns it to.
+pub const DEFAULT_PANEL_WIDTH: f32 = 514.0;
+
+/// Whether the settings sidebar docks on the left. Qt's own default is the right
+/// (`panelOnLeft: false`); this application has always docked it on the left, so that is the
+/// default here and the switch is in Preferences, which is where Qt puts it too (D185).
+pub fn panel_on_left() -> bool {
+    config_get("panel_left")
+        .map(|value| value.trim() != "0")
+        .unwrap_or(true)
+}
+
+/// Stores that choice.
+pub fn set_panel_on_left(left: bool) {
+    config_set("panel_left", if left { "1" } else { "0" });
+}
+
+/// The docked sidebar's width, clamped to the range the grip may drag it through.
+pub fn panel_width() -> f32 {
+    config_get("panel_width")
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|width| width.is_finite())
+        .map(|width| width.clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH))
+        .unwrap_or(DEFAULT_PANEL_WIDTH)
+}
+
+/// Stores it.
+pub fn set_panel_width(width: f32) {
+    config_set(
+        "panel_width",
+        &format!("{:.0}", width.clamp(PANEL_MIN_WIDTH, PANEL_MAX_WIDTH)),
+    );
 }
 /// How long a said sentence stays in the viewport's toast, in seconds.
 ///

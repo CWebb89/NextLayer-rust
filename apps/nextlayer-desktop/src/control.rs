@@ -275,6 +275,8 @@ pub enum Command {
     /// legend-rows all|folded: whether the row list shows every line type or the five busiest.
     LegendRows(String),
     /// legend-options open|shut: the fold Qt keeps travel, wipe, the retractions and the seam in.
+    /// panel left|right, panel width N: which side the settings sidebar docks on, and how wide.
+    Panel(String),
     /// preferences [open|close]: the Preferences card the File menu opens.
     Preferences(String),
     /// about [open|close]: the About card.
@@ -440,6 +442,7 @@ impl Command {
             "arrange" => Command::Arrange,
             "duplicate" => Command::Duplicate,
             "menu" => Command::Menu(need("menu")?),
+            "panel" => Command::Panel(need("panel")?),
             "preferences" => Command::Preferences(rest.trim().to_owned()),
             "about" => Command::About(rest.trim().to_owned()),
             "rename-prompt" => Command::RenamePrompt,
@@ -739,6 +742,8 @@ impl Command {
             "legend-rows all|folded              every line type, or the five that printed",
             "legend-options open|shut            the Options fold: travel, wipe, retractions, seam",
             "theme [NAME|next]                  a colour scheme by name, or the next one",
+            "panel left|right                   which side the settings sidebar docks on",
+            "panel width N                      its width in pixels, 320-680",
             "preferences [open|close]           the Preferences card",
             "about [open|close]                 the About card",
             "printer                            the printer's state line, or why there is none",
