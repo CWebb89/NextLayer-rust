@@ -9,6 +9,11 @@ commit message; a corpus band is described as a guard and never as proof; and th
 written as variables (`$HFW_REPO`, `$APP_REPO`, `$BENCHY_STL`, `$CAPTURE_DIR`) rather than as
 home directories, because it is tracked in a public repository.
 
+> **As of 2026-12-08.** This is a work order, not a status report: its "state you inherit" section
+> describes the day it was written, and it predates the whole Device/CEF arc (D148-D173), so it says
+> nothing about the printer screen, the embedded page or the current 504-test gate. The present is
+> `docs/STATE.md`; the numbered record is `docs/DECISIONS.md`.
+
 **This file is a work order, not a status report.** It is written by the pi agent that has been
 working in these repositories, addressed to the next agent (Claude) that will review and continue the
 work. Everything the previous agent learned, could not verify, or got wrong is in here, together with
