@@ -6883,11 +6883,28 @@ with **zero** chromium processes. Opening the list and pressing its second row s
 built `http://10.0.0.22/layer//` — the slash either way is now trimmed, and the test above reads the
 address back.)
 
-**Layer is not served by that printer.** `curl` on `/ /layer/ /fluidd/ /mainsail/` returns the title
-`Mainsail` for all four: the printer runs one front end and Mainsail's router claims every path. The
-row is kept because the list is where such a choice belongs, and its address needs a real answer —
-the owner's `Layer` is a Quickshell control surface in `~/dev/layer`, which serves no page at the
-printer's address.
+**Layer is not a page, and the Qt application never had one.** The owner remembered Layer working
+in the Qt app, so the reference was read: `DeviceView.qml`'s empty-state row offers exactly two
+chips, `Mainsail` and `Fluid` (`root.normalized(host)` and `root.normalized(host + "/?_fl=fluid")`), and
+`grep -ri layer src/qt` finds only slicing vocabulary — layers, layer height, a layer-marker menu —
+never a front end. `~/dev/layer` is a **Quickshell/QML desktop application** (its README badges:
+Quickshell 0.3.1, Qt 6 QML, eight views) with no HTTP server in it, so there is no page for a printer
+to serve. The printer agrees: `/ `, `/layer/ `, `/fluidd/ `, `/mainsail/ ` and `/?_fl=fluid`
+are byte-identical (same md5) — Mainsail's router claims every path, on port 80; no other port answers.
+
+So the list is **Qt's two**, `Mainsail` and `Fluid`, and a test pins the addresses they build —
+`http://10.0.0.22/` and `http://10.0.0.22/?_fl=fluid` (the query keeps the slash in front of it, not
+after it).
+
+**The scale question, measured.** Qt's `DeviceWebView.qml` is 32 lines: a `WebEngineView` with no
+`zoomFactor`, so the reference draws the printer's page at **1.0**. Ours does too, and the number
+that proves it is the page's own: at zoom 1.0 `page eval window.innerWidth` answers **1856** in a
+1856-pixel panel (at 0.9 it answers 2062 = 1856/0.9), and Mainsail lays out at `16px`. Orca is not
+comparable and the screenshot shows why: its Device tab is **native Qt widgets** — Printers, Dashboard,
+Console, Toolhead, Temperatures — with no web page anywhere, and its nav labels measure an **11-pixel**
+cap height in a live capture, against Mainsail's 16-pixel text. Matching *that* means zooming the page
+to about 0.875 (14/16), which is a decision for the owner and not a bug: it would make this panel
+differ from both Chromium at the same width and the Qt reference.
 
 **What the empty panel actually was.** The owner's broken run had the page area blank and the
 printer's panel under it. That is what the screen draws when the page has no picture, and the page

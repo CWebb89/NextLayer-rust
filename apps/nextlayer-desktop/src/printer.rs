@@ -38,12 +38,16 @@ pub const DEFAULT_PAGE_ZOOM: f32 = 1.0;
 
 /// The front ends this panel can show, as (label, path under the printer's address).
 ///
-/// Mainsail is what the host serves at its root. Layer is the owner's own Moonraker control
-/// surface, and the address here is the one he named for it — `10.0.0.22/layer/`. A path that the
-/// printer does not serve shows the printer's fallback page, which is a wrong address, not a wrong
-/// guess about *which* applications a printer can run: the list is data, and one line above moves
-/// it.
-pub const FRONT_ENDS: [(&str, &str); 2] = [("Mainsail", "/"), ("Layer", "/layer/")];
+/// **Qt's two chips, and nothing else** (`DeviceView.qml`, the empty-state row): `Mainsail` is the
+/// host's root and `Fluid` is that root with `?_fl=fluid`, which is how the reference asks a host
+/// that serves both to show Fluidd rather than Mainsail.
+///
+/// Layer is **not** here, and the reason is worth writing down: it is the owner's Moonraker control
+/// surface in `~/dev/layer`, a Quickshell/QML *desktop application* (its README's own badges) with
+/// no HTTP server anywhere in it, so there is no page for a printer to serve and no address for
+/// this list to offer. The printer at `10.0.0.22` answers every path — `/`, `/layer/`, `/fluidd/`,
+/// `/?_fl=fluid` — with the same bytes (identical md5), because Mainsail's router claims them all.
+pub const FRONT_ENDS: [(&str, &str); 2] = [("Mainsail", "/"), ("Fluid", "/?_fl=fluid")];
 
 /// Where the printer is, and what it takes to talk to it.
 ///
@@ -116,20 +120,29 @@ impl Config {
             };
         }
         let port = self.port.trim();
-        // The chosen front end: `/` is the host's root, and anything else is a path under it.
+        // The chosen front end. A path may carry a query (`/?_fl=fluid` is Qt's Fluid chip), so
+        // the trailing slash is added to the path and never after its query.
         let path = self.page_path.trim();
-        // One slash either way: `/layer/` is stored as typed, and appending another would give
-        // `http://host/layer//`, which some front ends treat as a different route.
-        let path = path.trim_matches('/');
-        let path = if path.is_empty() {
-            String::new()
+        // One slash either way: a stored `/layer/` and an appended `/` would give
+        // `http://host/layer//`, which some front ends treat as a different route. A query is part
+        // of the path, so the slash goes before it: `/?_fl=fluid` keeps its shape.
+        let path = path.trim();
+        let path = if path.is_empty() || path == "/" {
+            "/".to_owned()
+        } else if path.starts_with('/') {
+            path.to_owned()
         } else {
             format!("/{path}")
         };
-        if port.is_empty() || port == DEFAULT_PORT {
-            format!("http://{}{path}/", self.host.trim())
+        let path = if path.contains('?') || path.ends_with('/') {
+            path
         } else {
-            format!("http://{}:{port}{path}/", self.host.trim())
+            format!("{path}/")
+        };
+        if port.is_empty() || port == DEFAULT_PORT {
+            format!("http://{}{path}", self.host.trim())
+        } else {
+            format!("http://{}:{port}{path}", self.host.trim())
         }
     }
 
@@ -635,6 +648,26 @@ mod tests {
     }
 
     #[test]
+    fn each_front_end_address_is_the_one_the_panel_opens() {
+        let mut config = Config {
+            host: "10.0.0.22".to_owned(),
+            ..Config::default()
+        };
+        // The root: one slash, no more.
+        config.page_path = "/".to_owned();
+        assert_eq!(config.page_url(), "http://10.0.0.22/");
+        // Qt's Fluid chip carries a query, and the slash must not land after it.
+        config.page_path = "/?_fl=fluid".to_owned();
+        assert_eq!(config.page_url(), "http://10.0.0.22/?_fl=fluid");
+        // A plain path keeps exactly one trailing slash.
+        config.page_path = "/layer/".to_owned();
+        assert_eq!(config.page_url(), "http://10.0.0.22/layer/");
+        // A typed port is where the front end is, as it is everywhere else here.
+        config.port = "8080".to_owned();
+        config.page_path = "/".to_owned();
+        assert_eq!(config.page_url(), "http://10.0.0.22:8080/");
+    }
+    #[test]
     fn the_config_is_written_owner_only_and_reads_back() {
         let dir = std::env::temp_dir().join(format!("nl-printer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -646,7 +679,7 @@ mod tests {
             api_key: "not-a-real-key".to_owned(),
             device_url: "http://voron.local/".to_owned(),
             page_zoom: 0.8,
-            page_path: "/layer/".to_owned(),
+            page_path: "/?_fl=fluid".to_owned(),
         };
         config.save_to(&path).expect("written");
         assert_eq!(Config::load_from(&path), config);
