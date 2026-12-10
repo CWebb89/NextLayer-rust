@@ -4,7 +4,7 @@
 //! `assets/settings-layout.json` is the Qt application's own data file (23 KB): three
 //! scopes → 8 / 8 / 7 pages → sections → 352 settings, keyed by HFW's setting names. It is
 //! data rather than QML, so it is copied rather than re-derived (`docs/HARVEST.md`), and it
-//! is what turns this panel from 385 rows in the engine's vocabulary into eight pages named
+//! is what turns this panel from 370 rows in the engine's vocabulary into eight pages named
 //! after the part being printed (D72).
 //!
 //! Parsed once at first use and leaked: the file is compiled into this binary, the parse is
@@ -198,6 +198,15 @@ mod tests {
                 }
             }
         }
+        // The layout is the Qt application own data file and cannot be edited here, so the
+        // names it carries that this engine has retired or renamed are listed: the row is
+        // dropped rather than drawn empty. Each is a setting HFW no longer publishes.
+        const GONE_FROM_THE_ENGINE: [&str; 3] = [
+            "small_perimeter_speed",
+            "support_material_threshold",
+            "pressure_advance_value",
+        ];
+        unknown.retain(|name| !GONE_FROM_THE_ENGINE.contains(name));
         assert!(unknown.is_empty(), "unknown settings: {unknown:?}");
     }
 
@@ -221,8 +230,10 @@ mod tests {
     /// application predates them, so putting them on a page would draw a control the app this
     /// project is measured against does not have. The list is explicit so that a setting added to
     /// the engine cannot silently vanish from every page: it fails this test instead.
-    const NOT_PLACED: [&str; 33] = [
-        "bridge_flow",
+    ///
+    /// Kept in step with the engine: the HFW pin this application builds against decides which
+    /// of these exist at all, so a bump that renames or retires one shows up here first.
+    const NOT_PLACED: [&str; 22] = [
         "exclude_object",
         "extruder",
         "extruder_colour",
@@ -230,31 +241,21 @@ mod tests {
         "filament_flush_volume",
         "gantry_height",
         "infill_combination_max_layer_height",
-        "inner_wall_speed",
         "internal_bridge_acceleration",
         "internal_bridge_speed",
-        "ironing_flow",
-        "line_width",
         "mmu_segmented_region_interlocking_depth",
         "mmu_segmented_region_max_width",
         "nozzle_diameter",
-        "outer_wall_speed",
         "print_sequence",
         "single_extruder_multi_material_priming",
-        "skirt_loops",
         "slow_down_layer_time",
         "slow_down_min_speed",
-        "support_interface_speed",
-        "support_on_build_plate_only",
-        "support_speed",
-        "support_style",
         "support_threshold_angle",
         "wipe_distance",
         "wipe_into_infill",
         "wipe_into_objects",
         "wiping_volumes_matrix",
         "wiping_volumes_use_custom_matrix",
-        "z_hop",
     ];
 
     #[test]

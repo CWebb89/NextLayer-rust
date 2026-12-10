@@ -221,6 +221,9 @@ pub struct Renderer {
     overlay_pipeline: wgpu::RenderPipeline,
     /// Text and symbols lying on the plate, textured from the chrome atlas (D93).
     decal_pipeline: wgpu::RenderPipeline,
+    /// The bed grid: a distance field over one quad rather than line geometry (D190).
+    grid_pipeline: wgpu::RenderPipeline,
+    grid_buffer: VertexBuffer,
     globals_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     /// Bind group 1: the plate's artwork, or a 1x1 white image when there is none.
@@ -243,6 +246,11 @@ pub struct Renderer {
     overlay_buffer: VertexBuffer,
     /// Pictures lying on the plate: the plate's name, its number and its button glyphs.
     decal_buffer: VertexBuffer,
+    /// The bed picture, drawn with the decal pipeline but sampled from the plate texture: it
+    /// is a mostly-transparent image that has to blend, not a lit surface (D190).
+    artwork_buffer: VertexBuffer,
+    /// The bed picture itself, for that pass.
+    artwork_bind_group: wgpu::BindGroup,
     /// The GPU's copy of each object's vertices, indexed by [`MeshCache`] slot.
     object_buffers: Vec<VertexBuffer>,
     /// Which slots hold which meshes, and how many uploads there have been.
@@ -493,7 +501,20 @@ impl Renderer {
                 depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
+                // Pulled toward the camera by a fixed number of depth units, the way Qt's
+                // `depthBias: -64` lifts a picture off the plate: two surfaces a few tens of
+                // microns apart cannot be separated by their own depth at 500 mm from a
+                // perspective camera, and whichever wins per pixel changes as the view turns.
+                //
+                // **Constant only** - no slope scale. A slope-scaled bias grows with how
+                // steeply a triangle is seen, so at a grazing angle a line or a quad bleeds
+                // through the surface in front of it, which reads as dark bands and specks
+                // sliding across the bed as the camera turns (D191).
+                bias: wgpu::DepthBiasState {
+                    constant: -64,
+                    slope_scale: 0.0,
+                    clamp: 0.0,
+                },
             }),
             multisample: wgpu::MultisampleState {
                 count: SAMPLE_COUNT,
@@ -635,11 +656,88 @@ impl Renderer {
             cache: None,
         });
 
+        // Built before the struct takes the layout by value.
+        let artwork_bind_group =
+            plate_bind_group(device, queue, &texture_layout, &PlateTexture::white());
+
+        // The bed grid: the same vertex layout and the same blending as a decal, but its own
+        // shader - a distance field that draws one-pixel lines at any zoom and fades a spacing
+        // out when its cells get small (D190). No texture: everything it needs is the fragment
+        // position in plate millimetres and its own derivative.
+        let grid_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nextlayer grid shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/grid.wgsl").into()),
+        });
+        let grid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nextlayer grid layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+        let grid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nextlayer grid pipeline"),
+            layout: Some(&grid_layout),
+            vertex: wgpu::VertexState {
+                module: &grid_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<DecalVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x4,
+                            offset: 12,
+                            shader_location: 1,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x2,
+                            offset: 28,
+                            shader_location: 2,
+                        },
+                    ],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &grid_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLE_COUNT,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
         let mut renderer = Self {
             mesh_pipeline,
             line_pipeline,
             overlay_pipeline,
             decal_pipeline,
+            grid_pipeline,
+            grid_buffer: VertexBuffer::empty(device, "nextlayer bed grid"),
             globals_buffer,
             bind_group,
             texture_layout,
@@ -654,6 +752,8 @@ impl Renderer {
             line_buffer: VertexBuffer::empty(device, "nextlayer line vertices"),
             overlay_buffer: VertexBuffer::empty(device, "nextlayer overlay vertices"),
             decal_buffer: VertexBuffer::empty(device, "nextlayer chrome decals"),
+            artwork_buffer: VertexBuffer::empty(device, "nextlayer bed picture"),
+            artwork_bind_group,
             object_buffers: Vec::new(),
             object_meshes: MeshCache::default(),
             object_draws: Vec::new(),
@@ -695,6 +795,8 @@ impl Renderer {
         self.line_buffer.upload(device, queue, &scene.lines);
         self.overlay_buffer.upload(device, queue, &scene.overlay);
         self.decal_buffer.upload(device, queue, &scene.decals);
+        self.artwork_buffer.upload(device, queue, &scene.artwork);
+        self.grid_buffer.upload(device, queue, &scene.grid);
 
         let wanted: Vec<Arc<ModelMesh>> = scene
             .objects
@@ -789,6 +891,14 @@ impl Renderer {
         texture: Option<&PlateTexture>,
     ) {
         self.texture_bind_group = plate_bind_group(
+            device,
+            queue,
+            &self.texture_layout,
+            texture.unwrap_or(&PlateTexture::white()),
+        );
+        // The bed picture is sampled by the artwork pass through the decal pipeline, which
+        // has a texture slot of its own (D190).
+        self.artwork_bind_group = plate_bind_group(
             device,
             queue,
             &self.texture_layout,
@@ -900,6 +1010,26 @@ impl Renderer {
                 pass.set_bind_group(2, &self.model_bind_group, &[offset]);
                 pass.set_vertex_buffer(0, vertices.buffer.slice(..));
                 pass.draw(0..vertices.len, 0..1);
+            }
+
+            // The bed picture first, then the grid over it, then the chrome: the order Qt
+            // composites them in, and the order that matters because none of the three writes
+            // depth - a later blended layer covers an earlier one (D190, D191).
+            if self.artwork_buffer.len > 0 {
+                pass.set_pipeline(&self.decal_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.artwork_bind_group, &[]);
+                pass.set_vertex_buffer(0, self.artwork_buffer.buffer.slice(..));
+                pass.draw(0..self.artwork_buffer.len, 0..1);
+            }
+
+            // The bed grid: a distance field over one quad, so a line is one pixel wide at any
+            // zoom and a spacing fades out when its cells get small (D190).
+            if self.grid_buffer.len > 0 {
+                pass.set_pipeline(&self.grid_pipeline);
+                pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_vertex_buffer(0, self.grid_buffer.buffer.slice(..));
+                pass.draw(0..self.grid_buffer.len, 0..1);
             }
 
             // The chrome: pictures lying on the plate, textured from the atlas and depth

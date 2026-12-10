@@ -15,7 +15,7 @@ past it where the Qt one is stuck.
 - **Model workspace**: a real STL/3MF/OBJ through HFW's importer, click selection, a translate
   gizmo with 1 mm snapping, body drags, numeric transform fields, undo/redo, orient, arrange.
 - **Presets** from HFW's store or the demo bundle, and the matugen palette with five schemes.
-- **Chrome**: header, docked settings sidebar from HFW's own 385-setting surface, footer.
+- **Chrome**: header, docked settings sidebar from HFW's own 370-setting surface, footer.
 
 ## Build and run
 

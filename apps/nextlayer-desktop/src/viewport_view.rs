@@ -896,17 +896,15 @@ impl ViewportView {
         // Every plate is drawn, laid out as Qt lays them out: four to a row, the active one
         // at the origin, a bed-plus-40 mm step (D80). A window with one plate is the same
         // picture it always was.
-        // The camera's scale at the plate, which decides how dense a grid that view can still
-        // resolve: Qt's grid fades a spacing out once its cells fall below a few pixels, and
-        // this is the number that lets the CPU-built grid do the same (D187).
-        let mm_per_pixel = self.camera.mm_per_pixel_at_bed(width_px, height_px);
+        // The grid's fade is the shader's business now: it measures millimetres per pixel with
+        // `fwidth` at every fragment, so no zoom has to be passed down (D190).
+        let _ = (width_px, height_px);
         let mut scene = Scene::stage_full(
             [0.0, 0.0],
             bed.width_mm,
             bed.depth_mm,
             stage,
             printed,
-            mm_per_pixel,
             self.plate_mesh.as_deref(),
         );
         for plate in document.plates() {

@@ -9,7 +9,7 @@ license.workspace = true
 
 [dependencies]
 glam.workspace = true
-# The settings surface is a generated JSON document; a hand-rolled reader of 383 nested
+# The settings surface is a generated JSON document; a hand-rolled reader of 370 nested
 # objects would be the machine-specific fragile code this crate exists to avoid.
 serde_json.workspace = true
 # A project that holds several plates is a zip of HFW's own single-plate projects; the
@@ -31,8 +31,8 @@ nextlayer-core = { path = "../nextlayer-core" }
 # - hfw-engine: settings, layer planning types, print order
 # - hfw-config: preset bundles, PrinterConfig, the settings surface
 # - hfw-gcode:  the G-code writer and its independent verifier
-hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "28e967f551f506a09a838028c6613291b1873862", package = "hfw-mesh" }
-hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "28e967f551f506a09a838028c6613291b1873862", package = "hfw-plate" }
-hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "28e967f551f506a09a838028c6613291b1873862", package = "hfw-engine" }
-hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "28e967f551f506a09a838028c6613291b1873862", package = "hfw-config" }
-hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "28e967f551f506a09a838028c6613291b1873862", package = "hfw-gcode" }
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-mesh" }
+hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-plate" }
+hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-engine" }
+hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-config" }
+hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-gcode" }

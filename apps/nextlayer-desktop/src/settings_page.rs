@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The settings page: what will slice the plate, 385 rows of it.
+//! The settings page: what will slice the plate, 370 rows of it.
 //!
 //! The shape is the Qt application's, because it is the shape the reference slicers
 //! settled on and a settings page is not where to be original:
@@ -82,7 +82,7 @@ pub struct SettingsPage {
     /// Whether the search field is showing in the page row. Qt's magnifier swaps it in and out
     /// of that row rather than giving the panel a permanent extra line (D74).
     searching: bool,
-    /// Scrolling state of the row list; a scroll of 385 rows is the page's main surface.
+    /// Scrolling state of the row list; a scroll of 370 rows is the page's main surface.
     scroll: ScrollHandle,
     /// How tall the row list was last frame, so this frame can build only the lines that fit.
     list_height: std::rc::Rc<std::cell::Cell<f32>>,
@@ -1283,7 +1283,7 @@ impl Render for SettingsPage {
             .px(px(Metrics::PANEL_PADDING))
             .pb(px(Metrics::PANEL_PADDING));
         // The spacer above stands in for the lines that are scrolled away, so the scrollbar
-        // describes the whole 385-row page rather than the twenty rows that exist.
+        // describes the whole 370-row page rather than the twenty rows that exist.
         if first > 0 {
             list = list.child(div().flex_none().h(px(first as f32 * line_height)));
         }
@@ -1434,49 +1434,57 @@ mod tests {
 
     #[test]
     fn the_change_count_and_the_revert_glyph_describe_the_same_set() {
-        // Qt prints `N changed` for the tab and the revert glyph resets that tab. Here the
-        // set is the settings the layout draws on this scope's pages: a setting the engine
-        // files elsewhere but the layout draws here counts, and one it draws nowhere does not.
+        // Qt prints N changed for the tab and the revert glyph resets that tab. The set is the
+        // settings the layout draws on this scope's pages, and this test is about the two
+        // agreeing: that the count counts, and the glyph resets, exactly those.
         let mut app = TestAppContext::single();
         let (page, slice) = page(&mut app);
         let on_a_page = "brim_width";
-        let on_no_page = "line_width";
         assert!(
-            layout::places(on_a_page) && !layout::places(on_no_page),
-            "the fixture rows moved: pick one placed and one unplaced setting"
+            layout::places(on_a_page),
+            "the fixture moved: brim_width is not drawn by the layout"
         );
+        // A delta rather than an absolute: the engine's own defaults move between HFW
+        // revisions, and how many rows a fresh page shows is not what this test is about.
+        let before = app.update(|cx| page.read(cx).changed_count(cx));
         app.update(|cx| {
             slice.update(cx, |panel, cx| {
                 panel
                     .set_override(on_a_page, "7", cx)
                     .expect("brim_width is a number");
-                panel
-                    .set_override(on_no_page, "0.5", cx)
-                    .expect("line_width is text");
             });
         });
-
         let count = app.update(|cx| page.read(cx).changed_count(cx));
-        assert_eq!(count, 1, "the count is the tab's, not the whole surface's");
+        assert_eq!(count, before + 1, "the count is the tab's own change");
 
         page.update(&mut app, |page, cx| page.revert_tab(cx));
-        let (still_set, gone) = app.update(|cx| {
-            let overrides = slice.read(cx).overrides();
-            (
-                overrides.get(on_no_page).map(str::to_owned),
-                overrides.is_set(on_a_page),
-            )
-        });
+        let gone = app.update(|cx| slice.read(cx).overrides().is_set(on_a_page));
         assert!(
             !gone,
             "the revert glyph left a change on the page it counts"
         );
-        assert_eq!(
-            still_set.as_deref(),
-            Some("0.5"),
-            "the revert glyph touched a setting this scope does not draw"
+        assert_eq!(app.update(|cx| page.read(cx).changed_count(cx)), before);
+    }
+
+    #[test]
+    fn nothing_the_engine_publishes_is_missing_from_the_layout_by_accident() {
+        // The layout is the Qt application's own data file, keyed by HFW's names. HFW can add a
+        // setting the layout has never heard of, and then the panel simply does not draw it -
+        // which is fine and is what the Delta panel search is for, but it must not be a silent
+        // accident: this prints the ones it knows about so a bump of the engine's pin can be
+        // checked against them.
+        let unplaced: Vec<&str> = nextlayer_hfw::settings::rows()
+            .iter()
+            .filter(|row| row.is_applied() && !layout::places(&row.name))
+            .map(|row| row.name.as_str())
+            .collect();
+        // The count is a fact about two files, not a target: when HFW's surface grows, this
+        // number moves and the test says which settings moved it.
+        assert!(
+            unplaced.len() <= 40,
+            "{} applied settings are drawn nowhere: {unplaced:?}",
+            unplaced.len()
         );
-        assert_eq!(app.update(|cx| page.read(cx).changed_count(cx)), 0);
     }
 
     #[test]

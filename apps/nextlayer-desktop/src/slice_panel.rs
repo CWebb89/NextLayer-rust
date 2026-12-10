@@ -739,7 +739,7 @@ impl SlicePanel {
     /// changes on top, and nothing else.
     ///
     /// A row nobody has set is left out on purpose. It resolves to the engine's default
-    /// either way, and writing 385 defaults into somebody's preset file would freeze today's
+    /// either way, and writing 370 defaults into somebody's preset file would freeze today's
     /// defaults into a profile that is meant to inherit them.
     pub fn scope_values(&self, kind: PresetKind) -> BTreeMap<String, String> {
         let location = kind.location();

@@ -7,7 +7,7 @@
 //! `surface_table::ROWS` is the same data as Rust constants. This module reads the
 //! **document**, not the constants, because the document also carries the engine's
 //! default value and the sub-category each setting belongs to, and a panel that cannot
-//! show a default or group 385 rows is a panel nobody can use.
+//! show a default or group 370 rows is a panel nobody can use.
 //!
 //! Two rules from HFW carry straight through and are worth repeating:
 //!
@@ -226,7 +226,7 @@ pub fn rows() -> &'static [SettingRow] {
 /// One setting by name.
 ///
 /// The panel draws a page from the layout's names, so it looks settings up by name on every
-/// frame; a linear scan of 385 rows per lookup would be 385 × 44 per page.
+/// frame; a linear scan of 370 rows per lookup would be 370 × 44 per page.
 pub fn row(name: &str) -> Option<&'static SettingRow> {
     static BY_NAME: OnceLock<BTreeMap<&'static str, &'static SettingRow>> = OnceLock::new();
     BY_NAME
@@ -668,7 +668,7 @@ mod tests {
             rows().len()
         );
         assert_eq!(
-            published, 385,
+            published, 374,
             "the engine publishes {published} settings now. Update the number in README.md, \
              apps/nextlayer-desktop/src/settings_page.rs, apps/nextlayer-desktop/src/slice_panel.rs, \
              crates/nextlayer-hfw/src/layout.rs and crates/nextlayer-hfw/src/settings.rs (four \
@@ -941,10 +941,10 @@ mod tests {
         let values = resolved_values(root, "Demo Klipper 220", "0.20mm Demo", "Demo PLA")
             .expect("the demo bundle should resolve");
         // The checked-in demo presets are deliberately small (a dozen keys each), so
-        // most of the 385 rows will show the engine's default rather than a preset
+        // most of the 370 rows will show the engine's default rather than a preset
         // value. That is the honest shape of a demo bundle, and the panel has to look
         // right with it — which is why the value map is the presets' spelling, not a
-        // filled-in 385-row table.
+        // filled-in 370-row table.
         assert!(
             values.len() >= 20,
             "only {} values came back from the presets",

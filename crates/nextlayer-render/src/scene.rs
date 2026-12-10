@@ -184,6 +184,16 @@ pub const PLATE_TOP_MM: f32 = -0.03;
 /// How far the grid floats above the plate's face.
 pub const GRID_LIFT_MM: f32 = 0.02;
 
+/// How far the plate's rim line floats above its top face, in millimetres.
+///
+/// Coplanar geometry flickers: the depth test resolves two primitives at the same depth by
+/// whichever the rasteriser wrote last, and that changes as the camera moves (D191).
+pub const RIM_LIFT_MM: f32 = 0.02;
+
+/// How high the bed picture rides: 30 um above the plate mesh top face and 20 um below the
+/// grid, so no two of the three surfaces z-fight at a grazing angle (D190).
+pub const PLATE_ARTWORK_LIFT_MM: f32 = 0.0;
+
 /// How many points the plate's outline is sampled at: four straight sides and four corners of
 /// [`PLATE_CORNER_SEGMENTS`] each.
 pub const PLATE_OUTLINE_POINTS: usize = 4 + 4 * PLATE_CORNER_SEGMENTS;
@@ -406,19 +416,25 @@ pub struct Scene {
     pub objects: Vec<ObjectDraw>,
     /// Pictures lying on the plate — its name, its number, the glyphs on its buttons (D93).
     pub decals: Vec<DecalVertex>,
+    /// The bed picture, in the same vertex form as the chrome but sampled from the plate
+    /// texture and drawn before it: a printer bed picture is mostly transparent, so it blends
+    /// rather than covers (D190).
+    pub artwork: Vec<DecalVertex>,
+    /// The bed grid, as one quad the grid shader fills with a distance field: 10 mm lines
+    /// with every fifth heavier, one pixel wide at any zoom, faded once its cells are small
+    /// (D190).
+    pub grid: Vec<DecalVertex>,
     /// The colours the stage (bed, grid, axes) is drawn with. Taken from the interface
     /// palette, so the canvas belongs to the same scheme as the panels beside it.
     colors: StageColors,
     /// Whether the plate's top face is drawn from an artwork image instead of one flat tone.
+    /// Whether the plate carries a bed picture: it decides whether the artwork quad is drawn.
     ///
-    /// The Qt application loads the printer profile's own bed picture — a PEI surface with a
-    /// grid, the manufacturer's logo and a plate label already printed into it. When such an
-    /// image is available the plate carries UVs and the line grid is dropped, because the
-    /// picture already has one; without it the plate is flat and the grid is drawn.
+    /// The picture is its own blended quad now, not UVs on the plate's face (D190). A printer's
+    /// bed picture is mostly transparent - the Voron one is 99.1 % - so sampling it from the plate
+    /// made every transparent pixel black and the whole plate read as unlit charcoal.
+    #[allow(dead_code)]
     printed: bool,
-    /// Millimetres per screen pixel at the plate, when the caller knows it: a grid spacing whose
-    /// cells measure fewer than a few pixels is left out, which is Qt's fade (D187).
-    mm_per_pixel: Option<f32>,
 }
 
 /// The colours of the stage under the model.
@@ -499,9 +515,10 @@ impl Default for Scene {
             overlay: Vec::new(),
             objects: Vec::new(),
             decals: Vec::new(),
+            artwork: Vec::new(),
+            grid: Vec::new(),
             colors: StageColors::DARK,
             printed: false,
-            mm_per_pixel: None,
         }
     }
 }
@@ -536,51 +553,21 @@ impl Scene {
         colors: StageColors,
         printed: bool,
     ) -> Self {
-        Self::stage_at_zoom(origin_mm, width_mm, depth_mm, colors, printed, None)
+        Self::stage_full(origin_mm, width_mm, depth_mm, colors, printed, None)
     }
 
-    /// The same stage, with the zoom its grid fades by.
-    ///
-    /// Qt's grid is a distance field that fades a spacing out once its cells shrink below a few
-    /// pixels (`bedgrid.frag`: `smoothstep(2.0, 5.0, cell)`), so a view zoomed far out shows the
-    /// 50 mm lines and drops the 10 mm ones instead of turning the plate into a wash.
-    /// `mm_per_pixel` is the camera's scale at the plate, which is what makes that decision
-    /// reproducible on a CPU-built grid (D187).
-    pub fn stage_at_zoom(
-        origin_mm: [f32; 2],
-        width_mm: f32,
-        depth_mm: f32,
-        colors: StageColors,
-        printed: bool,
-        mm_per_pixel: Option<f32>,
-    ) -> Self {
-        Self::stage_full(
-            origin_mm,
-            width_mm,
-            depth_mm,
-            colors,
-            printed,
-            mm_per_pixel,
-            None,
-        )
-    }
-
-    /// The whole stage: colours, artwork, zoom, and the printer's own plate mesh if there is
-    /// one.
-    #[allow(clippy::too_many_arguments)]
+    /// The whole stage: colours, artwork, and the printer's own plate mesh if there is one.
     pub fn stage_full(
         origin_mm: [f32; 2],
         width_mm: f32,
         depth_mm: f32,
         colors: StageColors,
         printed: bool,
-        mm_per_pixel: Option<f32>,
         plate: Option<&ModelMesh>,
     ) -> Self {
         let mut scene = Scene {
             colors,
             printed,
-            mm_per_pixel,
             ..Scene::default()
         };
         scene.push_plate_at(origin_mm, width_mm, depth_mm, printed, plate);
@@ -1317,33 +1304,34 @@ impl Scene {
         }
     }
 
-    /// The bed picture as its own quad over the plate, the way Qt draws it.
+    /// The bed picture, as a blended quad over the plate, the way Qt draws it.
     ///
-    /// Qt does not bake the artwork into the plate: it draws a `#Rectangle` at the bed size
-    /// above the plate mesh with `depthBias` (`Viewport.qml:925-943`), which is why a plate mesh
-    /// and a bed picture can change independently. The lift here is the same 20 µm.
+    /// Qt draws the artwork as a rect over the plate mesh with `depthBias` and alpha blending
+    /// (`Viewport.qml:925-943`). This is the same thing through the decal pass, which already
+    /// knows how to composite a picture: **blended**, because the bed pictures a printer ships
+    /// are mostly transparent - the Voron one is 99.1 % - and an opaque draw of it painted the
+    /// whole plate black (D190).
     pub fn push_plate_artwork(&mut self, width_mm: f32, depth_mm: f32, origin_mm: [f32; 2]) {
         let [ox, oy] = origin_mm;
-        // Above the plate's top face and below the grid, which is drawn 0.02 mm up.
         let z = PLATE_TOP_MM + 0.01;
-        let corner = |x: f32, y: f32, u: f32, v: f32| MeshVertex {
-            position: [ox + x, oy + y, z],
-            normal: [0.0, 0.0, 1.0],
-            color: [1.0, 1.0, 1.0],
-            // The picture is seen from above: `u` runs with X, `v` from the back edge, which
-            // is how a bed picture is drawn rather than how the bed is indexed.
-            uv: [u, v],
-        };
         let (w, d) = (width_mm, depth_mm);
-        let quad = [
-            corner(0.0, 0.0, 0.0, 1.0),
-            corner(w, 0.0, 1.0, 1.0),
-            corner(w, d, 1.0, 0.0),
-            corner(0.0, 0.0, 0.0, 1.0),
-            corner(w, d, 1.0, 0.0),
-            corner(0.0, d, 0.0, 0.0),
+        // `u` runs with X and `v` from the back edge, which is how a bed picture is drawn
+        // rather than how the bed is indexed. White leaves the picture as it was painted.
+        let corners = [
+            ([ox, oy, z], [0.0, 1.0]),
+            ([ox + w, oy, z], [1.0, 1.0]),
+            ([ox + w, oy + d, z], [1.0, 0.0]),
+            ([ox, oy, z], [0.0, 1.0]),
+            ([ox + w, oy + d, z], [1.0, 0.0]),
+            ([ox, oy + d, z], [0.0, 0.0]),
         ];
-        self.mesh.extend(quad);
+        for (position, uv) in corners {
+            self.artwork.push(DecalVertex {
+                position,
+                color: [1.0, 1.0, 1.0, 1.0],
+                uv,
+            });
+        }
     }
     /// The build plate: a rounded, chamfered slab whose top face is the print surface.
     ///
@@ -1448,14 +1436,10 @@ impl Scene {
                     position: position.to_array(),
                     normal: [0.0, 0.0, 1.0],
                     color: self.colors.plate,
-                    // The artwork is a bed image seen from above: `u` runs left to right
-                    // with X, and `v` runs top to bottom from the plate's back edge, which
-                    // is how a bed picture is drawn rather than how the bed is indexed.
-                    uv: if self.printed {
-                        [position.x / width_mm, 1.0 - position.y / depth_mm]
-                    } else {
-                        NO_UV
-                    },
+                    // No UV: the bed picture is its own blended quad now (D190). Sampling it
+                    // here made the plate itself black, because a printer's picture is mostly
+                    // transparent and an opaque draw of it paints the transparent parts.
+                    uv: NO_UV,
                 });
             }
         }
@@ -1492,10 +1476,16 @@ impl Scene {
         }
 
         // The rim, drawn as a line so the edge stays crisp against the canvas.
+        //
+        // It sits 20 um above the plate's top face, not on it: a line exactly on a surface is two
+        // primitives at the same depth, and the depth test resolves that per pixel and per frame -
+        // which is the band of flickering specks the owner saw running round the bed whenever the
+        // camera moved (D191).
+        let rim = top + RIM_LIFT_MM;
         for index in 0..corners {
             let a = outer[index];
             let b = outer[(index + 1) % corners];
-            self.push_line(a.to_array(), b.to_array(), self.colors.bed);
+            self.push_line([a.x, a.y, rim], [b.x, b.y, rim], self.colors.bed);
         }
     }
 
@@ -1525,52 +1515,30 @@ impl Scene {
         if !step_mm.is_finite() || step_mm <= 0.0 {
             return;
         }
-        // A hair above the plate's face: the grid is drawn with the same depth test as the
-        // plate, and two coplanar surfaces are a shimmering mess.
+        // One quad, and the shader does the rest. The fade the reference applies to a spacing
+        // whose cells get too small lives in the shader now, measured from `fwidth` at every
+        // fragment, so it is right at the far edge of a grazing plate and not only at the
+        // origin (D190).
         let z = GRID_LIFT_MM;
-        // Qt's fade, applied where the grid is built: a spacing whose cells measure fewer than
-        // two pixels is gone, and one between two and five is on its way out. The step is the
-        // minor spacing, so a minor whose cell is too small is dropped while the major (five
-        // cells of it) may still be drawn — exactly the order the shader fades them in (D187).
-        let cell_px = self
-            .mm_per_pixel
-            .filter(|scale| scale.is_finite() && *scale > 0.0)
-            .map(|scale| step_mm / scale);
-        let minor_visible = cell_px.is_none_or(|cell| cell >= 5.0);
-        let major_visible = cell_px.is_none_or(|cell| cell >= 2.0);
-        if !major_visible {
-            return;
-        }
-        let columns = (width_mm / step_mm).floor() as i32;
-        let rows = (depth_mm / step_mm).floor() as i32;
-        for index in 1..=columns {
-            let offset = index as f32 * step_mm;
-            let major = index % 5 == 0;
-            if !major && !minor_visible {
-                continue;
-            }
-            let color = if major {
-                self.colors.grid_major
-            } else {
-                self.colors.grid
-            };
-            self.push_line([offset, 0.0, z], [offset, depth_mm, z], color);
-        }
-        for index in 1..=rows {
-            let offset = index as f32 * step_mm;
-            let major = index % 5 == 0;
-            if !major && !minor_visible {
-                continue;
-            }
-            let color = if major {
-                self.colors.grid_major
-            } else {
-                self.colors.grid
-            };
-            self.push_line([0.0, offset, z], [width_mm, offset, z], color);
+        let colour = self.colors.grid;
+        let corners = [
+            ([0.0, 0.0, z], [0.0, 0.0]),
+            ([width_mm, 0.0, z], [width_mm, 0.0]),
+            ([width_mm, depth_mm, z], [width_mm, depth_mm]),
+            ([0.0, 0.0, z], [0.0, 0.0]),
+            ([width_mm, depth_mm, z], [width_mm, depth_mm]),
+            ([0.0, depth_mm, z], [0.0, depth_mm]),
+        ];
+        for (position, uv) in corners {
+            self.grid.push(DecalVertex {
+                position,
+                // The shader applies its own coverage; the alpha here is the one the
+                // reference gives a major line.
+                color: [colour[0], colour[1], colour[2], 1.0],
+                uv,
+            });
         }
     }
-
     /// X, Y and Z axes from the plate's origin corner, lifted clear of the bed.
     pub fn push_axes(&mut self, length_mm: f32) {
         self.push_axes_at([0.0, 0.0], length_mm);
@@ -2158,15 +2126,25 @@ mod tests {
     }
 
     #[test]
-    fn the_grid_stays_on_the_plate_and_skips_the_axes() {
+    fn the_grid_is_one_quad_over_the_plate_and_the_shader_draws_its_lines() {
+        // The grid stopped being geometry on D190: a 1-pixel line grid over a 350 mm plate
+        // turns into floating moire bands the moment the camera moves, so it is a distance
+        // field over one quad now - the reference shader approach. What a test can still check
+        // is that the quad lies in the plate plane, covers the whole plate, and carries plate
+        // millimetres in its uv so the field is anchored on the origin.
         let mut scene = Scene::default();
         scene.push_grid(200.0, 200.0, 10.0);
-        for vertex in &scene.lines {
-            let [x, y, z] = vertex.position;
-            assert_eq!(
-                z, GRID_LIFT_MM,
-                "the grid floats just above the plate's face"
+        assert!(
+            scene.lines.is_empty(),
+            "the grid is not line geometry any more"
+        );
+        assert_eq!(scene.grid.len(), 6, "one quad, two triangles");
+        for vertex in &scene.grid {
+            assert!(
+                (vertex.position[2] - GRID_LIFT_MM).abs() < 1e-6,
+                "the grid floats just above the plate face"
             );
+            let [x, y] = [vertex.position[0], vertex.position[1]];
             assert!(
                 (0.0..=200.0 + 1e-4).contains(&x),
                 "grid left the plate at {x}"
@@ -2175,20 +2153,15 @@ mod tests {
                 (0.0..=200.0 + 1e-4).contains(&y),
                 "grid left the plate at {y}"
             );
+            // Millimetres, not 0..1: the field is drawn from plate coordinates.
+            assert_eq!(vertex.uv, [x, y], "the grid shader reads plate millimetres");
         }
-        // The axes run along x = 0 and y = 0, so no grid *line* may lie on them
-        // (its endpoints may touch them, which is how the grid covers the plate).
-        for line in scene.lines.chunks(2) {
-            let (a, b) = (line[0].position, line[1].position);
-            let along_y = a[0].abs() < 1e-4 && b[0].abs() < 1e-4;
-            let along_x = a[1].abs() < 1e-4 && b[1].abs() < 1e-4;
-            assert!(!along_x && !along_y, "grid line on an axis: {a:?}..{b:?}");
-        }
-        // 200 mm plate, 10 mm step: 20 lines per direction, two directions, two
-        // vertices per line.
-        assert_eq!(scene.lines.len(), 2 * 20 * 2);
+        // The corners really are the corners.
+        let max_x = scene.grid.iter().map(|v| v.uv[0]).fold(f32::MIN, f32::max);
+        let min_x = scene.grid.iter().map(|v| v.uv[0]).fold(f32::MAX, f32::min);
+        assert_eq!(max_x, 200.0);
+        assert_eq!(min_x, 0.0);
     }
-
     #[test]
     fn a_zero_step_grid_draws_nothing_instead_of_looping_forever() {
         let mut scene = Scene::default();
@@ -2735,7 +2708,9 @@ mod tests {
         // The rim is the plate's own outline, sampled: four sides and four corners.
         assert_eq!(scene.lines.len(), PLATE_OUTLINE_POINTS * 2, "a closed rim");
         for vertex in &scene.lines {
-            assert_eq!(vertex.position[2], PLATE_TOP_MM);
+            // Just above the plate's top face, not on it: a rim line exactly on the surface
+            // flickers against it as the camera moves (D191).
+            assert_eq!(vertex.position[2], PLATE_TOP_MM + RIM_LIFT_MM);
             let [x, y, _] = vertex.position;
             assert!((0.0..=220.0).contains(&x), "x left the plate: {x}");
             assert!((0.0..=220.0).contains(&y), "y left the plate: {y}");

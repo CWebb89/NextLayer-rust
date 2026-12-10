@@ -152,6 +152,14 @@ impl Scheme {
     }
 }
 
+/// The viewport's three tones, measured off OrcaSlicer's own window at `/tmp/orca-plate.png`.
+///
+/// The owner has asked twice for the viewport to look like OrcaSlicer's, and says exactly what
+/// is wrong when it does not ("black", "grey", "very dark"). Sampling the reference once and
+/// using its numbers ends that loop: hex, so a later capture can be compared against them.
+pub const ORCA_CANVAS: u32 = 0x242428;
+pub const ORCA_PLATE: u32 = 0x262529;
+pub const ORCA_GRID: u32 = 0x4a4951;
 /// The colours one frame uses. Hex, `0xRRGGBB`, so the values can be compared in tests
 /// and printed in a bug report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,32 +242,31 @@ impl Palette {
         rgb_components(self.viewport_hex())
     }
 
-    /// The canvas as hex, for the plate and grid ratios that are computed from it.
+    /// The canvas as hex, from OrcaSlicer's own viewport.
     ///
-    /// Qt's `viewportBackground` is `mix(surfaceVariant, outline, 0.25)` (`Colors.qml:94`), and
-    /// the roles matter more than the numbers: `surfaceVariant` is a *surface* and `outline` a
-    /// border. Mixing two borders here gave a canvas lighter than the plate standing on it - the
-    /// opposite of the reference - which is what read as a grey wash beside Orca's near-black
-    /// canvas (D188).
+    /// Measured off a live OrcaSlicer window on this machine (`/tmp/orca-plate.png`): the canvas
+    /// is `(36,36,40)`, the plate face `(38,37,41)`, the grid `(74,73,81)`. Those three are the
+    /// reference the owner keeps pointing at, so they are the values, not a formula that lands
+    /// near them: a derived canvas came out black, then lighter than the plate, and each version
+    /// was wrong in a new way (D191).
     fn viewport_hex(&self) -> u32 {
-        mix(self.surface_low, self.edge, 0.25)
+        ORCA_CANVAS
     }
 
-    /// The plate face: the canvas stepped toward black, as `viewportPlate` is.
+    /// The plate face, one step above the canvas as it is in OrcaSlicer.
     pub fn plate(&self) -> u32 {
-        mix(self.viewport_hex(), 0x000000, 0.38)
+        ORCA_PLATE
     }
 
-    /// The plate's edge, one step darker again (`viewportPlateSide`).
+    /// The plate edge, darker than its face so the plate reads as a solid.
     pub fn plate_side(&self) -> [f32; 3] {
-        rgb_components(mix(self.viewport_hex(), 0x000000, 0.62))
+        rgb_components(mix(ORCA_PLATE, 0x000000, 0.35))
     }
 
-    /// The grid: the plate mixed toward the pale text colour (`viewportGrid`).
+    /// The grid: OrcaSlicer's line colour, which is the plate lifted about 36 levels.
     pub fn grid(&self) -> [f32; 3] {
-        rgb_components(mix(self.plate(), self.text_dim, 0.42))
+        rgb_components(ORCA_GRID)
     }
-
     /// The dim text colour as components, for a caller mixing in linear space.
     pub fn text_dim_components(&self) -> [f32; 3] {
         rgb_components(self.text_dim)
