@@ -720,17 +720,52 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge))
             .py(px(4.0));
-        for (label, path) in crate::printer::front_ends(&config) {
-            let active = chosen == path.trim_matches('/');
-            let hint = if config.configured() {
-                let host = config.host.trim().to_owned();
-                format!("{host}{path}")
-            } else {
-                "no printer configured".to_owned()
+        for front in crate::printer::front_ends(&config) {
+            // One row shape for both kinds: label left, where it goes on the right. A page is
+            // enabled when there is a printer; a program when the program is on this machine,
+            // because a row that cannot do anything says so instead of looking live (D173).
+            let (label, id, hint, enabled) = match &front {
+                crate::printer::FrontEnd::Page { label, path } => {
+                    let active = chosen == path.trim_matches('/');
+                    let hint = if config.configured() {
+                        format!("{}{path}", config.host.trim())
+                    } else {
+                        "no printer configured".to_owned()
+                    };
+                    let label = if active {
+                        format!("\u{2713} {label}")
+                    } else {
+                        format!("   {label}")
+                    };
+                    (
+                        label,
+                        format!("page-front-{}", path.trim_matches('/')),
+                        hint,
+                        config.configured(),
+                    )
+                }
+                crate::printer::FrontEnd::App {
+                    label,
+                    command,
+                    installed,
+                } => {
+                    let hint = if *installed {
+                        format!("opens the app ({command})")
+                    } else {
+                        format!("not installed: {command}")
+                    };
+                    (
+                        format!("   {label}"),
+                        format!("page-front-app-{label}"),
+                        hint,
+                        *installed,
+                    )
+                }
             };
+            let front = front.clone();
             list = list.child(
                 div()
-                    .id(format!("page-front-{}", path.trim_matches('/')))
+                    .id(id)
                     .h(px(Metrics::ROW_HEIGHT))
                     .px(px(Metrics::CONTROL_PADDING_X))
                     .flex()
@@ -738,18 +773,15 @@ impl Shell {
                     .items_center()
                     .gap(px(Metrics::SPACING))
                     .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if config.configured() {
+                    .text_color(rgb(if enabled {
                         palette.text
                     } else {
                         palette.text_muted
                     }))
-                    .when(config.configured(), |row| {
+                    .when(enabled, |row| {
                         row.cursor_pointer()
                             .hover(|style| style.bg(rgb(palette.surface_container)))
                     })
-                    // The tick on the one being shown, and the same width of space on the other,
-                    // so the names stay in one column.
-                    .child(div().flex_none().child(if active { "✓" } else { " " }))
                     .child(div().flex_none().child(label))
                     .child(
                         div()
@@ -762,10 +794,19 @@ impl Shell {
                             .text_color(rgb(palette.text_muted))
                             .child(hint),
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.page_menu = false;
-                        this.show_front_end(&path, cx);
-                    })),
+                    .when(enabled, |row| {
+                        row.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.page_menu = false;
+                            match &front {
+                                crate::printer::FrontEnd::Page { path, .. } => {
+                                    this.show_front_end(path, cx)
+                                }
+                                crate::printer::FrontEnd::App { command, .. } => {
+                                    this.launch_program(command, cx)
+                                }
+                            }
+                        }))
+                    }),
             );
         }
         popup = popup.child(gpui::deferred(
@@ -777,6 +818,58 @@ impl Shell {
         popup
     }
 
+    /// Start a program the list names — Layer today — in its own window.
+    ///
+    /// Layer is a Quickshell/QML desktop application, not a page, so this is what "show Layer" can
+    /// honestly mean here: the same printer, the same Moonraker, its own window (D173). The process
+    /// is detached and its output dropped, because a program that writes to a terminal nobody is
+    /// watching would block on a full pipe.
+    ///
+    /// A launcher that is already running exits at once — Layer's `launch.sh` passes `quickshell -n`,
+    /// which means "no duplicate" — so the child is watched for a moment: a child that has already
+    /// gone is reported as running, not as opened.
+    pub(super) fn launch_program(&mut self, command: &str, cx: &mut Context<Self>) {
+        if !crate::printer::command_on_path(command) {
+            self.notice = Some(format!("{command} is not installed"));
+            cx.notify();
+            return;
+        }
+        let spawned = std::process::Command::new(command)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match spawned {
+            Ok(mut child) => {
+                let command = command.to_owned();
+                self.notice = Some(format!("opening {command}"));
+                cx.spawn(async move |shell: gpui::WeakEntity<Self>, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(700))
+                        .await;
+                    let exited = child.try_wait().ok().flatten();
+                    let Some(status) = exited else {
+                        // Still running: it opened, and there is nothing more to say.
+                        return;
+                    };
+                    let message = if status.success() {
+                        format!("{command} is already running")
+                    } else {
+                        format!("{command} exited: {status}")
+                    };
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.notice = Some(message);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.notice = Some(format!("{command} could not start: {error}"));
+            }
+        }
+        cx.notify();
+    }
     /// Show one of the printer's front ends in the Device tab, and remember the choice.
     ///
     /// The page is navigated, not reopened: reopening would throw away the engine's session and
@@ -794,8 +887,13 @@ impl Shell {
         let _ = config.save();
         let label = crate::printer::front_ends(&config)
             .into_iter()
-            .find(|(_, candidate)| candidate == path)
-            .map(|(label, _)| label)
+            .find_map(|front| match front {
+                crate::printer::FrontEnd::Page {
+                    label,
+                    path: candidate,
+                } if candidate == path => Some(label),
+                _ => None,
+            })
             .unwrap_or("the printer's page");
         match self.page.as_mut() {
             Some(page) => page.navigate(url.as_str()),

@@ -36,23 +36,65 @@ const PAUSED: &str = "paused";
 /// zooming out on purpose, and that value is a decision, so it is this constant and not a guess.
 pub const DEFAULT_PAGE_ZOOM: f32 = 1.0;
 
-/// Where the owner's other front end lives, until he names its real address.
+/// The program that draws the owner's own control surface, unless he names another.
 ///
-/// He is certain Layer worked inside the Qt application, and it can have: that tab is a browser, so
-/// any address shows. This is the address this panel tries for it, stored in the config as
-/// `page_layer_path` so it needs no rebuild when the real one turns up.
-pub const LAYER_DEFAULT_PATH: &str = "/layer/";
+/// Layer is `~/dev/layer`: **a Quickshell/QML desktop application**, not a page. Its README says
+/// so, its `launch.sh` is `quickshell -n -p "$REPO"`, and there is no HTTP server anywhere in it —
+/// the only `.js` in the tree parses QML logic in unit tests. The printer tracks no Layer web UI
+/// either: Moonraker's update manager lists `mainsail` as the one `web` component. So Layer cannot
+/// be a row that loads a page the way Mainsail is; what it can be is a row that starts it (D173).
+pub const LAYER_COMMAND: &str = "layer";
 
-/// The front ends this panel offers, as (label, path under the printer's address).
+/// One front end this panel can show.
 ///
-/// `Mainsail` is the host's root. `Layer` is the owner's own control surface, at whatever path he
-/// has stored for it — `/layer/` until he says otherwise. Fluid is deliberately absent: the owner
-/// has never used it, and a row nobody wants is a row in the way (D172).
-pub fn front_ends(config: &Config) -> Vec<(&'static str, String)> {
+/// Two kinds, because there genuinely are two: a **page** something serves (Mainsail at the
+/// printer's root) and a **program** on this machine that talks to the same printer (Layer). Folding
+/// them into one row would be the lie — a row that looks like a page and starts a process (D173).
+#[derive(Clone, Debug)]
+pub enum FrontEnd {
+    /// Something a host serves: the path is appended to the printer's address.
+    Page { label: &'static str, path: String },
+    /// A program on this machine, started in a window of its own.
+    App {
+        label: &'static str,
+        command: String,
+        installed: bool,
+    },
+}
+
+/// The front ends this panel offers: Mainsail, and the owner's Layer.
+///
+/// Fluid is deliberately absent — the owner has never used it, and a row nobody wants is a row in
+/// the way (D172). Mainsail is the printer's own page; Layer is a program, and its row says so.
+pub fn front_ends(config: &Config) -> Vec<FrontEnd> {
+    let command = config.layer_command();
     vec![
-        ("Mainsail", "/".to_owned()),
-        ("Layer", config.page_layer_path()),
+        FrontEnd::Page {
+            label: "Mainsail",
+            path: "/".to_owned(),
+        },
+        FrontEnd::App {
+            label: "Layer",
+            installed: command_on_path(&command),
+            command,
+        },
     ]
+}
+
+/// Whether a command is one this machine can run. A row that starts a program says when it cannot,
+/// instead of appearing to work (D173).
+pub fn command_on_path(command: &str) -> bool {
+    let command = command.trim();
+    if command.is_empty() {
+        return false;
+    }
+    // A path is a path: it is runnable when the file is there.
+    if command.contains('/') {
+        return std::path::Path::new(command).is_file();
+    }
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).any(|dir| dir.join(command).is_file()))
+        .unwrap_or(false)
 }
 
 /// Where the printer is, and what it takes to talk to it.
@@ -80,8 +122,8 @@ pub struct Config {
     /// Which of the printer's own front ends the Device tab shows, as a path under its address:
     /// `/` for Mainsail, `/layer/` for Layer. Chosen from the `Printer's page` list (D171).
     pub page_path: String,
-    /// Where Layer is served, when it is: `/layer/` unless the owner says otherwise (D172).
-    pub page_layer_path: String,
+    /// The program that draws Layer: `layer` on PATH unless the owner names a path (D173).
+    pub layer_command: String,
 }
 
 impl Config {
@@ -99,11 +141,11 @@ impl Config {
         }
     }
 
-    /// Layer's path with a floor: an empty stored value means the default, never "no address".
-    pub fn page_layer_path(&self) -> String {
-        let stored = self.page_layer_path.trim();
+    /// Layer's command with a floor: an empty stored value means `layer` on PATH.
+    pub fn layer_command(&self) -> String {
+        let stored = self.layer_command.trim();
         if stored.is_empty() {
-            LAYER_DEFAULT_PATH.to_owned()
+            LAYER_COMMAND.to_owned()
         } else {
             stored.to_owned()
         }
@@ -718,7 +760,7 @@ mod tests {
             device_url: "http://voron.local/".to_owned(),
             page_zoom: 0.8,
             page_path: "/?_fl=fluid".to_owned(),
-            page_layer_path: "/layer/".to_owned(),
+            layer_command: "layer".to_owned(),
         };
         config.save_to(&path).expect("written");
         assert_eq!(Config::load_from(&path), config);

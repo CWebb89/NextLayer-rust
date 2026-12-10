@@ -219,9 +219,13 @@ e. **The printer's own page inside this window — in progress, and it is what t
    **median of 53 ms** (worst 98) where it used to take 700-1000 (ten commands over the control
    socket, window in front). `Printer's page ▾` is **one control** — label and arrow in one box, one hit
    area — that lists `Mainsail` and `Layer` and navigates the page in the tab (D172): no Chromium
-   window exists at all, and the choice is kept as `page_path` in `printer.json`. Layer's address
-   is data (`page_layer_path`, default `/layer/`): the printer answers that path with Mainsail, and
-   nothing else on it answers at all. There is **no status row** above the page (D172): the page says
+   window exists at all, and the choice is kept as `page_path` in `printer.json`. The second row
+   is **Layer**, which is not a page and cannot be one (D173): it is a Quickshell/QML desktop
+   application with no HTTP server, Quickshell cannot render offscreen, and the printer's own update
+   manager lists `mainsail` as its single web component. So that row is an **App** row: it starts
+   Layer (`layer_command` in `printer.json`, `layer` on PATH by default), is disabled with
+   `not installed` when the command is absent, and says so when the launcher exits because Layer is
+   already running. There is **no status row** above the page (D172): the page says
    its own state, and the row cost 31 pixels of page. The page's scale is the reference's:
    `window.innerWidth` answers **1856** in a 1856-pixel panel at zoom 1.0, which is what Qt's
    `WebEngineView` (no `zoomFactor`) and Chromium at that width both do. Orca's device tab is native

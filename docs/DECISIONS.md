@@ -6979,3 +6979,47 @@ about a second per present; it is recorded as open rather than solved.
 ydotool absolute space (it reported "clicked 1839,97 (screen)" for a window-relative 1830,84); raw
 `ydotool mousemove --absolute` is not, and lands elsewhere. A press that "does nothing" was the tool,
 not the button — again.
+## D173 — Layer cannot be a page, and what "show Layer" can honestly mean
+
+The owner asked how Layer could be put into the Device tab the way Mainsail is, believing it once
+worked inside the Qt application. It was investigated all the way down, and the answer is that Layer
+is **not a page**: it is a desktop application, and nothing on the printer serves it.
+
+**Layer is a Quickshell/QML application.** `~/dev/layer/README.md`'s own badges are "Quickshell 0.3.1,
+Qt 6 QML, 8 views"; `launch.sh` is one line, `exec quickshell -n -p "$REPO"`; `install.sh` writes
+per-user config and nothing else. There is no HTTP server anywhere in the tree — the only `.js` files
+are unit tests of QML parsing (`test-parse.js`, `settings-logic.js`).
+
+**Quickshell cannot be rendered offscreen.** `quickshell --help` offers `-p`, `-c`, `-n`, `-d`,
+logging and a QML debugger; there is no screenshot, no offscreen surface, no pixel export. CEF can be
+embedded in this window because it hands over a buffer of pixels (D155–D169); Quickshell hands over a
+Wayland layer surface, which this application has already measured it cannot host (D153).
+
+**The printer serves exactly one front end.** Moonraker's own update manager
+(`/machine/update/status`) lists `mainsail` with `configured_type: web` and `klipper`, and no Layer.
+Every path on port 80 returns byte-identical Mainsail (`/`, `/layer/`, `/fluidd/`, `/mainsail/`,
+`/?_fl=fluid`), and no other port answers. So `10.0.0.22/layer/` cannot be Layer today.
+
+**The Qt reference has nothing Layer-specific.** `DeviceWebView.qml` is a `WebEngineView` fed by
+`DeviceView.connect(text)`; `grep -ri layer src/qt` finds only slicing vocabulary. What the owner
+remembered was a **served** page loaded from an address — or Layer running as its own desktop shell
+alongside. Nothing in the reference embeds a QML application.
+
+**So the list has two kinds of row, and says which is which.**
+
+    pub enum FrontEnd {
+        Page { label: &'static str, path: String },
+        App  { label: &'static str, command: String, installed: bool },
+    }
+
+`Mainsail` is a **Page** (navigates the tab). `Layer` is an **App**: the row starts it, and
+`command_on_path` decides whether it can — a row whose program is missing is disabled and says
+`not installed: <command>` rather than looking live. The command is config (`layer_command`, `layer`
+on PATH by default; this machine uses `/home/cwebb/dev/layer/launch.sh`), because a machine path may
+not be written into a public repository. Pressing it while Layer already runs says so: the launcher
+passes `quickshell -n`, so the child exits at once, and the child is watched for 700 ms — a child that
+has gone is reported as already running rather than as opened.
+
+**What would make Layer a row like Mainsail:** something serving it — a web build on the printer, or
+any host — and then it is a **Page** row with that path. The address field already shows any address
+whole (D171), so no code is needed for it; only an address that exists.
