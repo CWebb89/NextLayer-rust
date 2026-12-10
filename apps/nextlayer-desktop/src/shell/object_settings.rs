@@ -79,7 +79,7 @@ impl Shell {
     /// the dialog's header is the object's name, so there is no dialog to open without one.
     pub fn open_object_settings(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.document.read(cx).selection() else {
-            self.notice = Some("select an object first".to_string());
+            self.say("select an object first".to_string(), cx);
             cx.notify();
             return;
         };
@@ -228,7 +228,7 @@ impl Shell {
             changed
         });
         if !changed {
-            self.notice = Some("the plate is locked".to_string());
+            self.say("the plate is locked".to_string(), cx);
         }
         cx.notify();
     }

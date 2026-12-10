@@ -226,6 +226,8 @@ pub enum Command {
     LegendView(String),
     /// legend-rows all|folded: whether the row list shows every line type or the five busiest.
     LegendRows(String),
+    /// legend-options open|shut: the fold Qt keeps travel, wipe, the retractions and the seam in.
+    LegendOptions(String),
     /// The layer range the preview draws: `layers 20-40`, or `layers all`.
     Layers(String),
     /// Cycles the layer slider's chip: `RANGE`, `ALL`, `1 LAYER`.
@@ -560,6 +562,7 @@ impl Command {
             "legend" => Command::Legend(rest.trim().to_owned()),
             "legend-view" => Command::LegendView(need("legend-view")?),
             "legend-rows" => Command::LegendRows(need("legend-rows")?),
+            "legend-options" => Command::LegendOptions(need("legend-options")?),
             "home" => Command::Home,
             "kinds" => Command::Kinds,
             "printer" => {
@@ -669,13 +672,14 @@ impl Command {
             concat!(
                 "hover NAME|none           the fill and the hint on a control: a plate button ",
                 "by its icon (add, delete, lock…), `name`, view-iso…view-projection, ",
-                "rail-move…rail-preview",
+                "rail-move…rail-face",
             ),
             "place-on-bed              put every object on the plate",
             "roles                     every line type, and whether it is drawn",
             "legend ROLE               show or hide one line type in the preview legend",
             "legend-view feature|height|width   what the legend colours beads by",
             "legend-rows all|folded              every line type, or the five that printed",
+            "legend-options open|shut            the Options fold: travel, wipe, retractions, seam",
             "printer                            the printer's state line, or why there is none",
             "printer set HOST[:PORT]             store the printer's address and key it there",
             "device [open|close]                 the Device screen",

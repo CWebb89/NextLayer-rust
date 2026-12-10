@@ -74,6 +74,9 @@ impl Shell {
     /// row that opens the rest, at the reference's own row height (D147).
     pub(super) const LEGEND_FOLDED_ROWS: usize = 5;
     pub(super) const LEGEND_FOLDED_HEIGHT: f32 = 168.0;
+    /// Qt's own time column, 66 px (`PreviewLegend.qml:320`): the same width here, so the
+    /// heading and every row under it agree about where the numbers end.
+    pub(super) const TIME_WIDTH: f32 = 66.0;
 
     /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
     pub(super) fn legend_length(mm: f64) -> String {
@@ -347,6 +350,17 @@ impl Shell {
                         palette.text_muted,
                         true,
                     )))
+                    // Qt's columns are Time, then %, then Usage (PreviewLegend.qml:320-390),
+                    // and the time column is 66 px there. Same three here, same order, same
+                    // widths: a legend a person compares against the reference column by column
+                    // is the whole point of the card (D182).
+                    .child(
+                        div()
+                            .w(px(Self::TIME_WIDTH))
+                            .whitespace_nowrap()
+                            .text_align(gpui::TextAlign::Right)
+                            .child(caption("Time".to_string(), palette.text_muted, true)),
+                    )
                     .child(
                         div()
                             .w(px(44.0))
@@ -454,6 +468,17 @@ impl Shell {
                                     }))
                                     .child(label),
                             )
+                            // The time this line type takes, from the plan's own speeds: the
+                            // number Qt prints between the name and the share.
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(Self::TIME_WIDTH))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_dim))
+                                    .child(Self::clock(entry.seconds)),
+                            )
                             .child(
                                 div()
                                     .flex_none()
@@ -486,10 +511,43 @@ impl Shell {
                             ),
                     );
             }
-            // The writer's own moves belong to the same list: Orca's legend — which this
-            // table is copied from — has travel, wipe, the retractions and the seam as rows
-            // under Feature type, not in a group of their own (D147, corrected).
-            for (kind, count, _) in option_rows.iter().copied().filter(|_| !folded) {
+            // The writer's own moves are Qt's `Options` fold: a header row with a chevron,
+            // and the travel / wipe / retraction / seam rows under it when it is opened
+            // (`PreviewLegend.qml`, the `optionsOpen` column). D147 put them inline; the owner
+            // asked for the reference's shape, so the fold is back (D182).
+            if !option_rows.is_empty() {
+                let open = self.legend_options_open;
+                list = list.child(
+                    div()
+                        .id("legend-options-toggle")
+                        .h(px(Metrics::ROW_HEIGHT))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.legend_options_open = !this.legend_options_open;
+                            cx.notify();
+                        }))
+                        .child(div().flex_1().child(caption(
+                            "Options".to_string(),
+                            palette.text_dim,
+                            true,
+                        )))
+                        .child(caption(
+                            if open { "▾" } else { "▸" }.to_string(),
+                            palette.text_dim,
+                            false,
+                        )),
+                );
+            }
+            for (kind, count, _) in option_rows
+                .iter()
+                .copied()
+                .filter(|_| self.legend_options_open)
+            {
                 let visible = preview.kind_visible(kind);
                 let colour = nextlayer_render::scene::kind_color(kind);
                 let rgb_colour = ((colour[0] * 255.0) as u32) << 16
@@ -533,6 +591,19 @@ impl Shell {
                                         palette.text_muted
                                     }))
                                     .child(kind.label().to_string()),
+                            )
+                            // A kind has no time and no share in this table — Qt prints the same
+                            // two dashes for the same reason (its options carry a time only when
+                            // the engine measured one) — but the cells are drawn so the columns
+                            // stay under their headings.
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(Self::TIME_WIDTH))
+                                    .whitespace_nowrap()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("—".to_string()),
                             )
                             .child(
                                 div()

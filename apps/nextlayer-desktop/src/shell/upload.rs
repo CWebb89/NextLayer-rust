@@ -66,12 +66,12 @@ impl Shell {
             return;
         }
         if self.upload.is_some() {
-            self.notice = Some("a file is already on its way to the printer".to_owned());
+            self.say("a file is already on its way to the printer".to_owned(), cx);
             cx.notify();
             return;
         }
         let Some(result) = self.slice.read(cx).result() else {
-            self.notice = Some("nothing to send: slice the plate first".to_owned());
+            self.say("nothing to send: slice the plate first".to_owned(), cx);
             cx.notify();
             return;
         };
@@ -116,14 +116,17 @@ impl Shell {
                     return;
                 };
                 let outcome = job.finished.lock().ok().and_then(|slot| slot.clone());
-                shell.notice = Some(match outcome {
-                    Some(Ok(stored)) if job.start_print => {
-                        format!("sent {stored} — the printer is starting it")
-                    }
-                    Some(Ok(stored)) => format!("sent {stored} to the printer"),
-                    Some(Err(reason)) => format!("the printer did not take the file: {reason}"),
-                    None => "the upload ended without an answer".to_owned(),
-                });
+                shell.say(
+                    match outcome {
+                        Some(Ok(stored)) if job.start_print => {
+                            format!("sent {stored} — the printer is starting it")
+                        }
+                        Some(Ok(stored)) => format!("sent {stored} to the printer"),
+                        Some(Err(reason)) => format!("the printer did not take the file: {reason}"),
+                        None => "the upload ended without an answer".to_owned(),
+                    },
+                    cx,
+                );
                 cx.notify();
             });
         })

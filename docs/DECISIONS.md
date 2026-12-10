@@ -7371,3 +7371,72 @@ stubs, one `printing` and one `paused` - the control row changes (`/tmp/ctrl-row
 **Not here**: no `Emergency stop` (Klipper's `M112`, which cuts power to the heaters and is not a
 button to put beside Pause), no job queue, no start-from-the-list, and no second set of controls while
 the printer's page is on screen - Mainsail's own buttons stay the ones in the page.
+
+## D181 — The rail is Qt's tool groups, and nothing else
+
+The owner looked at the viewport and saw **two trash cans**: one in the rail down the left of the
+view, one in the object drawer's footer row beside it. He was right, and the count was worse than
+two — drop, duplicate, delete, centre, arrange, auto-orient and fit were each drawn in two or three
+places at once, because each was added where it was convenient rather than where Qt puts it.
+
+**Qt's rail is its tool table and only its tool table** (`main.qml:399-427`, grouped at
+`main.qml:432-458`): move, rotate, scale, face | cut, measure | text, fuzzy | support, seam,
+colour | layers, calibrate — fourteen entries, thirteen of them `ready`. Everything else the owner
+was seeing twice lives somewhere else in the reference, and this application already has each of
+those places:
+
+| control | Qt's home | ours |
+| --- | --- | --- |
+| drop, duplicate, delete, centre | object drawer footer row (`ObjectListPanel.qml:110-141`) | the same row, already drawn |
+| arrange, auto-orient | the strip's action buttons (`ViewportToolbar.qml:207-222`, `main.qml:225-227`) | the same buttons, already drawn |
+| fit | camera card (`Viewport.qml:1440-1449`) | `view-fit`, already drawn |
+| preview | the header's mode tabs | the header, already there |
+| bed (drop every object) | the drawer's `Drop`, per selection | the drawer |
+
+So the rail now draws **four buttons** — the four transforms this application has built — and the
+duplicates are gone. The ids the rail no longer owns left `WINDOW_TIPS` and the tooltip test with
+them; `hover rail-move…rail-face` is what the control channel documents now.
+
+**What this is not**: a roadmap of the nine missing tools. Qt's `cut`, `measure`, `text`, `support`,
+`seam`, `colour`, `fuzzy`, `layers` and `calibrate` are not drawn as dead buttons — the rule from
+D100 stands — they are listed as missing in `STATE.md` with what each needs from the engine.
+
+## D182 — The legend's Time column, its Options fold, and a toast that goes away
+
+Three differences from the reference's preview, all shown by putting the two frames side by side
+(`QT_QPA_PLATFORM=eglfs build/src/next-layer-qt/next-layer-qt … --preview … --smoke --shot`
+against `tools/nl-cockpit shot`):
+
+1. **The legend was missing Qt's Time column.** The reference prints `Line type | Time | % | Usage`
+   with the time column 66 px wide (`PreviewLegend.qml:320-390`); this legend printed three columns
+   because the engine carried no per-move time. **D179 changed that** — every planned move now
+   carries the speed the writer emits — so the column is `length ÷ speed`, summed per line type.
+   Copied from the plan, never recomputed from a feed-rate guess: the legend and the file's `F`
+   words cannot disagree.
+2. **The Options rows were inline.** D147 put travel, wipe, the retractions and the seam straight
+   into the list under Feature type; the reference keeps them behind an `Options` header with a
+   chevron, shut to begin with (`PreviewLegend.qml`, `optionsOpen: false`). The fold is back, and
+   `legend-options open|shut` drives it so a look can be reproduced.
+3. **The bottom-left sentence never went away.** Qt's toast is `setStatus(text)` plus a
+   `Timer { interval: 6000 }` that clears it (`main.qml:711`, `main.qml:1035`). Ours was written
+   straight into `notice` by fifty call sites and cleared by none, so "opened 3DBenchy.stl" sat in
+   the corner for the life of the window — the thing the owner said "does not need to be there".
+   The writes now go through `Shell::say(text, cx)`, which starts a six-second timer carrying a
+   **serial**: an older message's clock finds a different serial and leaves the newer message
+   alone, which is what Qt's single restarted timer gets for free.
+
+**Proved:**
+
+- `a_line_types_time_is_the_plans_own_speeds_and_sums_to_the_toolpaths_time` — twelve 10 mm beads
+  at 50 mm/s are 2.4 s in the row and 2.4 s in the layer table; the two views of one file agree.
+- `the_legends_options_fold_is_a_fold_and_not_a_list_that_is_always_out` — shut at start, open and
+  shut by the command.
+- `a_sentence_in_the_toast_is_replaced_and_its_old_clock_cannot_clear_the_new_one` — the serial
+  moves, so the first clock cannot clear the second message.
+- Captures: `/tmp/l2-rail.png` (four tools, no trash), `/tmp/l2-legend-big.png` (Time column
+  filled), `/tmp/l2-opts-big.png` (the fold open), `/tmp/l2-bl.png` (the corner, empty twenty
+  seconds after loading — the same corner that used to hold "opened 3DBenchy.stl").
+
+**Still different from the reference**, and listed rather than hidden: the legend's view picker is a
+text row rather than Qt's `ComboBox` field, and the eleven view types that need printing values the
+plan does not carry are still HR-5.

@@ -650,9 +650,10 @@ impl Shell {
                                     eprintln!("shell trace: printer's page pressed");
                                 }
                                 if !Config::load().configured() {
-                                    this.notice = Some(
+                                    this.say(
                                         "no printer is configured — type its address first"
                                             .to_owned(),
+                                        cx,
                                     );
                                     cx.notify();
                                     return;
@@ -1143,7 +1144,7 @@ impl Shell {
         let mut config = Config::load();
         config.page_zoom = zoom;
         let _ = config.save();
-        self.notice = Some(format!("page zoom {:.0} %", zoom * 100.0));
+        self.say(format!("page zoom {:.0} %", zoom * 100.0), cx);
         cx.notify();
     }
     /// Ask the page to load its address again — Qt's "Try again" in the page-failure panel, which
@@ -1356,7 +1357,7 @@ impl Shell {
         // The first frame arrives a moment later; the screen shows the native panel until then,
         // which is honest (a blank rectangle would look broken).
         if let Some(failure) = page.failure() {
-            self.notice = Some(failure);
+            self.say(failure, cx);
         }
         // Nothing to draw yet: the first frame lands on the ticker's next turn.
         let _ = page.poll();

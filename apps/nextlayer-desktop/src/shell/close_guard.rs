@@ -109,13 +109,13 @@ impl Shell {
             .update(cx, |slice, cx| slice.save_project_path(&path, cx))
         {
             Ok(written) => {
-                self.notice = Some(format!("saved {}", written.display()));
+                self.say(format!("saved {}", written.display()), cx);
                 self.discard_and_close(cx);
                 true
             }
             Err(reason) => {
                 // A save that failed must not close the window on work it did not write.
-                self.notice = Some(format!("could not save: {reason}"));
+                self.say(format!("could not save: {reason}"), cx);
                 self.close_guard_open = false;
                 self.close_when_saved = false;
                 self.shortcuts_release_focus = true;

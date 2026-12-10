@@ -253,11 +253,14 @@ impl Shell {
                             changed
                         });
                         if changed {
-                            this.notice = Some(if locked {
-                                "plate unlocked".to_string()
-                            } else {
-                                "plate locked: it is read-only now".to_string()
-                            });
+                            this.say(
+                                if locked {
+                                    "plate unlocked".to_string()
+                                } else {
+                                    "plate locked: it is read-only now".to_string()
+                                },
+                                cx,
+                            );
                         }
                         cx.notify();
                     }))
@@ -439,11 +442,14 @@ impl Shell {
                             }
                             dropped
                         });
-                        this.notice = Some(if dropped {
-                            "dropped onto the bed".to_string()
-                        } else {
-                            "nothing selected to drop".to_string()
-                        });
+                        this.say(
+                            if dropped {
+                                "dropped onto the bed".to_string()
+                            } else {
+                                "nothing selected to drop".to_string()
+                            },
+                            cx,
+                        );
                         cx.notify();
                     }))
                     .child(bar_button(
@@ -465,11 +471,14 @@ impl Shell {
                             }
                             moved
                         });
-                        this.notice = Some(if moved > 0 {
-                            format!("arranged {moved} objects")
-                        } else {
-                            "nothing to arrange".to_string()
-                        });
+                        this.say(
+                            if moved > 0 {
+                                format!("arranged {moved} objects")
+                            } else {
+                                "nothing to arrange".to_string()
+                            },
+                            cx,
+                        );
                         cx.notify();
                     }))
                     .child(bar_button(
@@ -491,11 +500,14 @@ impl Shell {
                             }
                             oriented
                         });
-                        this.notice = Some(if oriented {
-                            "auto-oriented the selection".to_string()
-                        } else {
-                            "nothing to orient: select an object first".to_string()
-                        });
+                        this.say(
+                            if oriented {
+                                "auto-oriented the selection".to_string()
+                            } else {
+                                "nothing to orient: select an object first".to_string()
+                            },
+                            cx,
+                        );
                         cx.notify();
                     }))
                     .child(bar_button(
@@ -645,10 +657,11 @@ impl Shell {
                 if removed {
                     let now = self.document.read(cx).plate_id();
                     self.select_plate(now, cx);
-                    self.notice = Some("deleted the plate".to_string());
+                    self.say("deleted the plate".to_string(), cx);
                 } else {
-                    self.notice = Some(
+                    self.say(
                         "cannot delete: the plate is locked or it is the last one".to_string(),
+                        cx,
                     );
                 }
             }
@@ -664,11 +677,14 @@ impl Shell {
                     }
                     oriented
                 });
-                self.notice = Some(if oriented {
-                    "auto-oriented the plate".to_string()
-                } else {
-                    "nothing to orient: select an object first".to_string()
-                });
+                self.say(
+                    if oriented {
+                        "auto-oriented the plate".to_string()
+                    } else {
+                        "nothing to orient: select an object first".to_string()
+                    },
+                    cx,
+                );
             }
             PlateAction::Arrange => {
                 let moved = self.document.update(cx, |document, cx| {
@@ -678,11 +694,14 @@ impl Shell {
                     }
                     moved
                 });
-                self.notice = Some(if moved > 0 {
-                    format!("arranged {moved} objects")
-                } else {
-                    "nothing to arrange".to_string()
-                });
+                self.say(
+                    if moved > 0 {
+                        format!("arranged {moved} objects")
+                    } else {
+                        "nothing to arrange".to_string()
+                    },
+                    cx,
+                );
             }
             PlateAction::Lock => {
                 let locked = self.document.read(cx).plate_locked(plate);
@@ -694,11 +713,14 @@ impl Shell {
                     changed
                 });
                 if changed {
-                    self.notice = Some(if locked {
-                        "plate unlocked".to_string()
-                    } else {
-                        "plate locked: it is read-only now".to_string()
-                    });
+                    self.say(
+                        if locked {
+                            "plate unlocked".to_string()
+                        } else {
+                            "plate locked: it is read-only now".to_string()
+                        },
+                        cx,
+                    );
                 }
             }
             PlateAction::Menu => {
@@ -771,10 +793,13 @@ impl Shell {
             id
         });
         self.select_plate(id, cx);
-        self.notice = Some(format!(
-            "added plate {}",
-            self.document.read(cx).active_plate_index() + 1
-        ));
+        self.say(
+            format!(
+                "added plate {}",
+                self.document.read(cx).active_plate_index() + 1
+            ),
+            cx,
+        );
         cx.notify();
         id
     }

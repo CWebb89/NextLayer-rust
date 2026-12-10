@@ -180,6 +180,8 @@ D177 | A preset can be saved into, renamed and deleted, and only one this applic
 D178 | Every gear opens that scope's preset window, and the window has the categories Qt's has | 7218
 D179 | A saved file carries the plate's picture, in OrcaSlicer's own blocks | 7269
 D180 | Pause, Resume and Cancel, so a print can be run from the window that sent it | 7322
+D181 | The rail is Qt's tool groups, and nothing else | 7375
+D182 | The legend's Time column, its Options fold, and a toast that goes away | 7404
 
 ## `docs/STATE.md`
 
@@ -187,10 +189,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:70 | What works, and what proves it
 STATE:106 | What is broken, or differs and is not yet closed
-STATE:164 | The Device screen: landed, and what it cost to get right
-STATE:291 | Then, in order (biggest visible difference per hour)
-STATE:307 | Rules for the next session
-STATE:318 | Where the history went
+STATE:166 | The Device screen: landed, and what it cost to get right
+STATE:293 | Then, in order (biggest visible difference per hour)
+STATE:309 | Rules for the next session
+STATE:320 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
@@ -252,9 +254,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:62 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:100 | Application behaviour (brief stage 7)
-FEATURES:119 | What this inventory says to do next
+FEATURES:63 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:101 | Application behaviour (brief stage 7)
+FEATURES:120 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

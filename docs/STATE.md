@@ -138,11 +138,13 @@ transparent background, the plate's teal, 22.6 % coverage against the reference'
 this application leaves the page empty, with no message saying why. **Job control landed** (D180):
 Pause while the job prints, Resume while it is paused, Cancel behind a second press - Moonraker's
 own three verbs, proved against a stub Moonraker and photographed in both states.
-5. **The tool rail draws 4 of Qt's 13** (move, rotate, scale, face), with drop-to-bed, auto-orient,
-   arrange, duplicate, delete, frame and preview beside them. Missing: cut, measure, text, fuzzy,
-   the three paint brushes, layer-height painting, calibrate. Measure needs only rays, which exist;
-   the rest need HFW surfaces (volume/triangle paint, text prisms) that are inventoried in
-   `docs/HARVEST.md`.
+5. **The tool rail draws 4 of Qt's 13** (move, rotate, scale, face) and now draws **only** those:
+   the extra buttons it used to carry (drop, duplicate, delete, centre, arrange, auto-orient, fit,
+   preview) were second copies of controls the strip, the object drawer's footer row and the
+   camera card already draw, which is why the owner saw two trash cans (D181). Missing: cut,
+   measure, text, fuzzy, the three paint brushes, layer-height painting, calibrate. Measure needs
+   only rays, which exist; the rest need HFW surfaces (volume/triangle paint, text prisms) that
+   are inventoried in `docs/HARVEST.md`.
 6. **The preset lifecycle is complete for one preset at a time.** Save-as writes a new file,
    Save rewrites the preset in force, Rename moves it, Delete removes it behind a second
    press - all four only for a preset this application wrote, with all three refusals proved

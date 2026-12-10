@@ -466,11 +466,14 @@ impl Shell {
             }
             moved
         });
-        self.notice = Some(if moved {
-            "centred the selection".to_string()
-        } else {
-            "nothing to centre".to_string()
-        });
+        self.say(
+            if moved {
+                "centred the selection".to_string()
+            } else {
+                "nothing to centre".to_string()
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -480,11 +483,14 @@ impl Shell {
         let moved = self
             .viewport
             .update(cx, |viewport, cx| viewport.place_on_bed(cx));
-        self.notice = Some(if moved {
-            "put the objects back on the plate".to_string()
-        } else {
-            "every object already sits on the plate".to_string()
-        });
+        self.say(
+            if moved {
+                "put the objects back on the plate".to_string()
+            } else {
+                "every object already sits on the plate".to_string()
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -492,11 +498,14 @@ impl Shell {
         let copied = self
             .viewport
             .update(cx, |viewport, cx| viewport.duplicate_selection(cx));
-        self.notice = Some(if copied {
-            "duplicated the selection".to_string()
-        } else {
-            "nothing is selected to duplicate".to_string()
-        });
+        self.say(
+            if copied {
+                "duplicated the selection".to_string()
+            } else {
+                "nothing is selected to duplicate".to_string()
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -504,11 +513,14 @@ impl Shell {
         let deleted = self
             .viewport
             .update(cx, |viewport, cx| viewport.delete_selection(cx));
-        self.notice = Some(if deleted {
-            "deleted the selection".to_string()
-        } else {
-            "nothing is selected to delete".to_string()
-        });
+        self.say(
+            if deleted {
+                "deleted the selection".to_string()
+            } else {
+                "nothing is selected to delete".to_string()
+            },
+            cx,
+        );
         cx.notify();
     }
 

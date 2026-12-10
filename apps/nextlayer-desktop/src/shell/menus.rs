@@ -460,11 +460,9 @@ impl Shell {
                             match copied {
                                 Some(id) => {
                                     this.select_plate(id, cx);
-                                    this.notice = Some("duplicated the plate".to_string());
+                                    this.say("duplicated the plate".to_string(), cx);
                                 }
-                                None => {
-                                    this.notice = Some("could not duplicate the plate".to_string())
-                                }
+                                None => this.say("could not duplicate the plate".to_string(), cx),
                             }
                         }
                         "plate-lock" => {
@@ -483,11 +481,14 @@ impl Shell {
                                 changed
                             });
                             if changed {
-                                this.notice = Some(if locked {
-                                    "plate unlocked".to_string()
-                                } else {
-                                    "plate locked: it is read-only now".to_string()
-                                });
+                                this.say(
+                                    if locked {
+                                        "plate unlocked".to_string()
+                                    } else {
+                                        "plate locked: it is read-only now".to_string()
+                                    },
+                                    cx,
+                                );
                             }
                         }
                         "plate-clear" => {
@@ -504,10 +505,13 @@ impl Shell {
                                     preview.clear();
                                     cx.notify();
                                 });
-                                this.notice = Some(format!(
-                                    "cleared the plate: {cleared} object{}",
-                                    if cleared == 1 { "" } else { "s" }
-                                ));
+                                this.say(
+                                    format!(
+                                        "cleared the plate: {cleared} object{}",
+                                        if cleared == 1 { "" } else { "s" }
+                                    ),
+                                    cx,
+                                );
                             } else {
                                 this.notice =
                                     Some("nothing to clear, or the plate is locked".to_string());
@@ -525,11 +529,12 @@ impl Shell {
                             if removed {
                                 let now = this.document.read(cx).plate_id();
                                 this.select_plate(now, cx);
-                                this.notice = Some("deleted the plate".to_string());
+                                this.say("deleted the plate".to_string(), cx);
                             } else {
-                                this.notice = Some(
+                                this.say(
                                     "cannot delete: the plate is locked or it is the last one"
                                         .to_string(),
+                                    cx,
                                 );
                             }
                         }
@@ -830,7 +835,7 @@ impl Shell {
     /// gone is reported as running, not as opened.
     pub(super) fn launch_program(&mut self, command: &str, cx: &mut Context<Self>) {
         if !crate::printer::command_on_path(command) {
-            self.notice = Some(format!("{command} is not installed"));
+            self.say(format!("{command} is not installed"), cx);
             cx.notify();
             return;
         }
@@ -842,7 +847,7 @@ impl Shell {
         match spawned {
             Ok(mut child) => {
                 let command = command.to_owned();
-                self.notice = Some(format!("opening {command}"));
+                self.say(format!("opening {command}"), cx);
                 cx.spawn(async move |shell: gpui::WeakEntity<Self>, cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(700))
@@ -858,14 +863,14 @@ impl Shell {
                         format!("{command} exited: {status}")
                     };
                     let _ = shell.update(cx, |shell, cx| {
-                        shell.notice = Some(message);
+                        shell.say(message, cx);
                         cx.notify();
                     });
                 })
                 .detach();
             }
             Err(error) => {
-                self.notice = Some(format!("{command} could not start: {error}"));
+                self.say(format!("{command} could not start: {error}"), cx);
             }
         }
         cx.notify();
@@ -878,7 +883,10 @@ impl Shell {
     pub(super) fn show_front_end(&mut self, path: &str, cx: &mut Context<Self>) {
         let mut config = crate::printer::Config::load();
         if !config.configured() {
-            self.notice = Some("no printer is configured — type its address first".to_owned());
+            self.say(
+                "no printer is configured — type its address first".to_owned(),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -899,7 +907,7 @@ impl Shell {
             Some(page) => page.navigate(url.as_str()),
             None => self.start_page(cx),
         }
-        self.notice = Some(format!("{label}: {url}"));
+        self.say(format!("{label}: {url}"), cx);
         cx.notify();
     }
 }

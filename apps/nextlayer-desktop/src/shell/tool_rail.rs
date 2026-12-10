@@ -22,20 +22,15 @@ impl Shell {
     /// every button says what it did in the toast below it.
     pub(super) fn tool_rail(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        let has_objects = !self.document.read(cx).objects().is_empty();
-        let has_preview = self.preview.read(cx).toolpath().is_some();
-        let showing = self.preview.read(cx).show();
-        // Qt's own hint for each control, with the shortcut read out of the key table rather than
-        // copied from Qt's string (D95). `Fit plate` and the toolpath toggle are Qt's camera-card
-        // and Space hints, on the rail's buttons for the same two actions.
-        let fit_hint = keymap::hint("Fit plate", Action::Frame);
-        let preview_hint = keymap::hint("Show or hide the toolpath", Action::Preview);
+        // Four buttons, and the hints are Qt's own strings for the same four (main.qml:399-406).
+        // The rail carries nothing else: what used to be here was a second copy of controls the
+        // strip, the drawer and the camera card already draw, and two trash cans in one viewport
+        // is what that looked like (D181).
 
         let button = |id: &'static str, name: &'static str, hint: &str, active: bool| {
             icons::rail_button(id, name, hint, active, &palette, &self.tooltip, window, cx)
                 .into_any_element()
         };
-        let divider = || div().h(px(1.0)).mx(px(9.0)).bg(rgb(palette.edge));
 
         div()
             .absolute()
@@ -83,152 +78,13 @@ impl Shell {
                 }
                 group
             })
-            .child(divider())
-            .child(
-                div()
-                    .id("rail-bed")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        let moved = this
-                            .viewport
-                            .update(cx, |viewport, cx| viewport.place_on_bed(cx));
-                        this.notice = Some(if moved {
-                            "put every object back on the plate".to_string()
-                        } else {
-                            "every object already sits on the plate".to_string()
-                        });
-                        cx.notify();
-                    }))
-                    .child(button(
-                        "rail-bed",
-                        "vertical_align_bottom",
-                        "Drop the object onto the bed",
-                        false,
-                    )),
-            )
-            .when(has_objects, |rail| {
-                // Qt's rail: `autorenew`, "Auto-orient the selection: lowest, least-supported
-                // pose" (`Ctrl+R`). The search is nextlayer-core's `orient` module; a part
-                // already in its best pose is left alone, so a press never adds an undo step
-                // that appears to do nothing.
-                rail.child(
-                    div()
-                        .id("rail-orient")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            let oriented = this.document.update(cx, |document, cx| {
-                                let changed = document.auto_orient_selected();
-                                cx.notify();
-                                changed
-                            });
-                            this.notice = Some(if oriented {
-                                "auto-oriented the selection".to_string()
-                            } else {
-                                "nothing to orient".to_string()
-                            });
-                            cx.notify();
-                        }))
-                        .child(button(
-                            "rail-orient",
-                            "autorenew",
-                            "Auto-orient the selection: lowest, least-supported pose",
-                            false,
-                        )),
-                )
-            })
-            .when(has_objects, |rail| {
-                // Qt's rail tool is the same idea: lay the plate out so nothing overlaps.
-                rail.child(
-                    div()
-                        .id("rail-arrange")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            let moved = this.document.update(cx, |document, cx| {
-                                let moved = document.arrange_all();
-                                cx.notify();
-                                moved
-                            });
-                            this.notice = Some(if moved == 0 {
-                                "one object: nothing to arrange".to_string()
-                            } else {
-                                format!("arranged {moved} objects")
-                            });
-                            cx.notify();
-                        }))
-                        .child(button(
-                            "rail-arrange",
-                            "grid_view",
-                            "Arrange the plate with the engine's own packer",
-                            false,
-                        )),
-                )
-            })
-            .child(
-                div()
-                    .id("rail-copy")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        let copied = this
-                            .viewport
-                            .update(cx, |viewport, cx| viewport.duplicate_selection(cx));
-                        this.notice = Some(if copied {
-                            "duplicated the selection".to_string()
-                        } else {
-                            "nothing is selected to duplicate".to_string()
-                        });
-                        cx.notify();
-                    }))
-                    .child(button(
-                        "rail-copy",
-                        "content_copy",
-                        "Duplicate the selected object",
-                        false,
-                    )),
-            )
-            .child(
-                div()
-                    .id("rail-delete")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        let deleted = this
-                            .viewport
-                            .update(cx, |viewport, cx| viewport.delete_selection(cx));
-                        this.notice = Some(if deleted {
-                            "deleted the selection".to_string()
-                        } else {
-                            "nothing is selected to delete".to_string()
-                        });
-                        cx.notify();
-                    }))
-                    .child(button(
-                        "rail-delete",
-                        "delete",
-                        "Delete the selected object",
-                        false,
-                    )),
-            )
-            .when(has_objects, |rail| rail.child(divider()))
-            .when(has_objects, |rail| {
-                rail.child(
-                    div()
-                        .id("rail-fit")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.viewport.update(cx, |viewport, cx| {
-                                viewport.frame_all(cx);
-                            });
-                            this.notice = Some("framed the plate".to_string());
-                            cx.notify();
-                        }))
-                        .child(button("rail-fit", "center_focus_strong", &fit_hint, false)),
-                )
-            })
-            .when(has_preview, |rail| {
-                rail.child(divider()).child(
-                    div()
-                        .id("rail-preview")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.viewport.update(cx, |viewport, cx| {
-                                viewport.toggle_preview(cx);
-                            });
-                            cx.notify();
-                        }))
-                        .child(button("rail-preview", "layers", &preview_hint, showing)),
-                )
-            })
+        // Nothing else lives here. Qt's rail is its tool groups and only those,
+        // (main.qml:399-427, 432-458): the four transforms this application has built.
+        // Everything the rail used to carry as well had a Qt home of its own, and drawing
+        // it twice is what put two trash cans beside each other (D181): drop, duplicate
+        // and delete are the object drawer's footer row (main.qml:1585), centre is
+        // there too, arrange and auto-orient are the strip's action buttons
+        // (ViewportToolbar.qml:207-222), fit is the camera card (Viewport.qml:1440-1449)
+        // and Preview is a place the header already takes you (D55).
     }
 }

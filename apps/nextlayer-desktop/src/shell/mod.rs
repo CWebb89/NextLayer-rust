@@ -57,7 +57,7 @@ use plate_toolbar::plate_list_rows;
 
 /// The window's own controls that carry a hint, by the element id they are drawn with: the camera
 /// card (D94) and the tool rail. The plate's furniture is the viewport's and is named by its icon.
-const WINDOW_TIPS: [&str; 16] = [
+const WINDOW_TIPS: [&str; 12] = [
     "view-iso",
     "view-top",
     "view-front",
@@ -66,14 +66,11 @@ const WINDOW_TIPS: [&str; 16] = [
     "view-reset",
     "view-fit",
     "view-projection",
+    // Qt's four transform tools, the whole of the rail (D181).
     "rail-move",
-    "rail-bed",
-    "rail-orient",
-    "rail-arrange",
-    "rail-copy",
-    "rail-delete",
-    "rail-fit",
-    "rail-preview",
+    "rail-rotate",
+    "rail-scale",
+    "rail-face",
 ];
 
 /// Which of the layer slider's two handles a press is moving.
@@ -195,7 +192,12 @@ pub struct Shell {
     tool: Tool,
     preview: Entity<ToolpathState>,
     /// The last thing a dialog had to say: an open failure, or where a file came from.
+    ///
+    /// Written through `say`, which is what clears it again: Qt's toast lives for six seconds
+    /// and then goes (`main.qml:1035`), and a sentence with no reason to stay is not a status.
     notice: Option<String>,
+    /// How many messages have been said, so an old message's timer cannot clear a new one.
+    notice_serial: u64,
     /// `--save-gcode` / `--save-project`, applied on the first frame.
     pending_saves: (Option<PathBuf>, Option<PathBuf>),
     /// The panel asks to edit the settings behind a preset row; this keeps that alive.
@@ -225,6 +227,9 @@ pub struct Shell {
     /// legend spends 21 rows over the model; a card that size is a panel, so it starts folded and
     /// opens on the row that says how many are hidden (D147).
     legend_rows_expanded: bool,
+    /// Whether the legend's `Options` fold is open: Qt keeps travel, wipe, the retractions and
+    /// the seam behind it rather than in the list, and starts it shut (D182).
+    legend_options_open: bool,
     /// Whether the machine catalogue is up (D143).
     catalogue_open: bool,
     /// Whether the Home screen is over the plate (D144), and the files it lists.
@@ -380,7 +385,7 @@ impl Shell {
                 shell.plate_action(*id, *action, cx);
             }
             ViewportEvent::LaidOnFace(outcome) => {
-                shell.notice = Some(
+                shell.say(
                     match outcome {
                         nextlayer_core::document::LaidOnFace::Placed => "laid that face on the bed",
                         nextlayer_core::document::LaidOnFace::AlreadyFlat => {
@@ -391,6 +396,7 @@ impl Shell {
                         }
                     }
                     .to_string(),
+                    cx,
                 );
                 cx.notify();
             }
@@ -403,7 +409,7 @@ impl Shell {
             let scope = match event {
                 PanelEvent::EditScope(scope) => scope.clone(),
                 PanelEvent::Sliced(message) => {
-                    shell.notice = Some(message.clone());
+                    shell.say(message.clone(), cx);
                     cx.notify();
                     return;
                 }
@@ -443,11 +449,14 @@ impl Shell {
                         }
                         renamed
                     });
-                    shell.notice = Some(if renamed {
-                        format!("plate renamed to {name}")
-                    } else {
-                        "that plate is not there any more".to_string()
-                    });
+                    shell.say(
+                        if renamed {
+                            format!("plate renamed to {name}")
+                        } else {
+                            "that plate is not there any more".to_string()
+                        },
+                        cx,
+                    );
                 }
                 NamePromptEvent::Cancelled => {}
             }
@@ -459,7 +468,7 @@ impl Shell {
                 match event {
                     PresetCardEvent::Saved(path) => {
                         shell.preset_card_open = false;
-                        shell.notice = Some(format!("saved {}", path.display()));
+                        shell.say(format!("saved {}", path.display()), cx);
                     }
                     PresetCardEvent::Closed => shell.preset_card_open = false,
                 }
@@ -530,6 +539,7 @@ impl Shell {
             legend_collapsed: false,
             legend_view_open: false,
             legend_rows_expanded: false,
+            legend_options_open: false,
             catalogue_open: false,
             home_open: false,
             device_open: false,
@@ -598,6 +608,7 @@ impl Shell {
             tool: Tool::None,
             preview,
             notice: None,
+            notice_serial: 0,
             pending_saves: (None, None),
             pending_overrides: Vec::new(),
             pending_slice: slice_on_start,
@@ -790,7 +801,7 @@ impl Shell {
                     // A launch argument that silently does nothing is the worst kind of
                     // quiet: say it in the status line as well as the terminal.
                     eprintln!("nextlayer: --set {name}={value}: {reason}");
-                    self.notice = Some(format!("--set {name}={value}: {reason}"));
+                    self.say(format!("--set {name}={value}: {reason}"), cx);
                 }
             }
         }
@@ -830,10 +841,10 @@ impl Shell {
                     }
                     Ok(Ok(None)) => {}
                     Ok(Err(error)) => {
-                        shell.notice = Some(format!("the file dialog is not available: {error}"));
+                        shell.say(format!("the file dialog is not available: {error}"), cx);
                     }
                     Err(_) => {
-                        shell.notice = Some("the file dialog closed unexpectedly".to_string());
+                        shell.say("the file dialog closed unexpectedly".to_string(), cx);
                     }
                 }
                 cx.notify();
@@ -956,11 +967,11 @@ impl Shell {
                 self.recents.record(&path);
                 let _ = self.recents.save();
                 self.note_opened(&path, cx);
-                self.notice = Some(message);
+                self.say(message, cx);
                 Ok(())
             }
             Err(message) => {
-                self.notice = Some(message.clone());
+                self.say(message.clone(), cx);
                 Err(message)
             }
         }
@@ -2747,6 +2758,20 @@ impl Shell {
                 cx.notify();
                 format!("ok legend-rows {}", if expanded { "all" } else { "folded" })
             }
+            Command::LegendOptions(word) => {
+                // The Options fold changes how tall the card is, which is a look, so it is
+                // addressable by name for the same reason the row fold is (D108, D182).
+                let open = match word.trim().to_lowercase().as_str() {
+                    "open" | "on" | "shown" | "all" => true,
+                    "shut" | "closed" | "off" | "folded" => false,
+                    other => {
+                        return format!("error legend-options wants open or shut, not '{other}'");
+                    }
+                };
+                self.legend_options_open = open;
+                cx.notify();
+                format!("ok legend-options {}", if open { "open" } else { "shut" })
+            }
             Command::LegendView(name) => {
                 let Some(view) = LegendValue::from_id(&name) else {
                     return format!(
@@ -3210,14 +3235,17 @@ impl Shell {
             viewport.set_move_tool(move_on, cx);
             viewport.set_face_tool(face_on, cx);
         });
-        self.notice = Some(match tool {
-            Tool::None => "tool off".to_string(),
-            Tool::Move => "move tool: drag an axis handle, or drag the model".to_string(),
-            Tool::Rotate => "rotate tool: type the angles, in degrees".to_string(),
-            Tool::Scale => "scale tool: type the uniform factor".to_string(),
-            // Qt's own status line while the tool is armed (main.qml:959).
-            Tool::Face => "click a face to lay it on the bed".to_string(),
-        });
+        self.say(
+            match tool {
+                Tool::None => "tool off".to_string(),
+                Tool::Move => "move tool: drag an axis handle, or drag the model".to_string(),
+                Tool::Rotate => "rotate tool: type the angles, in degrees".to_string(),
+                Tool::Scale => "scale tool: type the uniform factor".to_string(),
+                // Qt's own status line while the tool is armed (main.qml:959).
+                Tool::Face => "click a face to lay it on the bed".to_string(),
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -3284,7 +3312,7 @@ impl Shell {
                     .update(cx, |card, cx| card.focus(window, cx));
             }
             None => {
-                self.notice = Some(format!("'{location}' is not a preset scope"));
+                self.say(format!("'{location}' is not a preset scope"), cx);
                 cx.notify();
             }
         }
@@ -3713,7 +3741,7 @@ mod tests {
         });
 
         window.update(|shell, _window, cx| {
-            shell.notice = Some("added plate 2".to_string());
+            shell.say("added plate 2".to_string(), cx);
             cx.notify();
         });
         window.draw();
@@ -4492,10 +4520,10 @@ mod tests {
             );
             assert_eq!(shell.tooltip.hovered().as_deref(), Some("view-top"));
             assert_eq!(
-                shell.execute(Command::Hover("rail-delete".to_owned()), cx),
-                "ok hovering rail-delete"
+                shell.execute(Command::Hover("rail-rotate".to_owned()), cx),
+                "ok hovering rail-rotate"
             );
-            assert_eq!(shell.tooltip.hovered().as_deref(), Some("rail-delete"));
+            assert_eq!(shell.tooltip.hovered().as_deref(), Some("rail-rotate"));
             assert_eq!(
                 shell.execute(Command::Hover("none".to_owned()), cx),
                 "ok hovering nothing"
@@ -4757,6 +4785,43 @@ mod tests {
     }
 
     #[test]
+    fn a_sentence_in_the_toast_is_replaced_and_its_old_clock_cannot_clear_the_new_one() {
+        // Qt's toast is one property and one restarted timer (`main.qml:711`, `main.qml:1035`).
+        // The serial is what makes the second half of that true here: the first message's clock
+        // finds a different serial and leaves the second message alone (D182).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.say("first", cx);
+            assert_eq!(shell.notice.as_deref(), Some("first"));
+            let first = shell.notice_serial;
+            shell.say("second", cx);
+            assert_eq!(shell.notice.as_deref(), Some("second"));
+            assert_eq!(
+                shell.notice_serial,
+                first + 1,
+                "a new message is a new serial"
+            );
+        });
+    }
+
+    #[test]
+    fn the_legends_options_fold_is_a_fold_and_not_a_list_that_is_always_out() {
+        // Qt hides travel, wipe, the retractions and the seam behind `Options` and starts it
+        // shut (`PreviewLegend.qml`, `optionsOpen: false`); the fold is addressable so a look
+        // can be reproduced (D182).
+        let (_app, mut window) = open_shell();
+        assert!(!window.read(|shell, _| shell.legend_options_open));
+        let opened = window.update(|shell, _window, cx| {
+            shell.execute(Command::LegendOptions("open".to_owned()), cx)
+        });
+        assert_eq!(opened, "ok legend-options open");
+        assert!(window.read(|shell, _| shell.legend_options_open));
+        window.update(|shell, _window, cx| {
+            shell.execute(Command::LegendOptions("shut".to_owned()), cx)
+        });
+        assert!(!window.read(|shell, _| shell.legend_options_open));
+    }
+    #[test]
     fn opening_something_broken_reports_it_and_keeps_the_plate() {
         let (_app, mut window) = open_shell();
         let error = window
@@ -4996,5 +5061,32 @@ mod perf_probe {
                 start.elapsed().as_secs_f64() * 1000.0 / 20.0
             );
         }
+    }
+}
+
+impl Shell {
+    /// Says one sentence in the viewport's toast, and takes it away six seconds later.
+    ///
+    /// This is Qt's pair: `setStatus(text)` stores the sentence and restarts `statusTimer`, whose
+    /// 6 000 ms interval clears it (`main.qml:711`, `main.qml:1035`). The timer carries a serial
+    /// so a later message is not cleared early by an earlier one's clock — Qt's single
+    /// `restart()` gets the same property from having one timer.
+    pub(super) fn say(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.notice = Some(text.into());
+        self.notice_serial = self.notice_serial.wrapping_add(1);
+        let serial = self.notice_serial;
+        cx.spawn(async move |shell: gpui::WeakEntity<Shell>, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(6))
+                .await;
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.notice_serial == serial && shell.notice.is_some() {
+                    shell.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 }

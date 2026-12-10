@@ -86,6 +86,10 @@ pub struct RoleStats {
     pub volume_mm3: f64,
     /// How many beads.
     pub moves: usize,
+    /// The time this line type takes, in seconds: the beads' own length over the speed the
+    /// plan gave each one, summed. Copied from the plan rather than recomputed from a feed
+    /// rate guess, so the legend and the F word in the file cannot disagree (D179, D182).
+    pub seconds: f64,
     pub visible: bool,
 }
 
@@ -457,6 +461,7 @@ impl ToolpathState {
                 length_mm: 0.0,
                 volume_mm3: 0.0,
                 moves: 0,
+                seconds: 0.0,
                 visible: self.visible_roles[role.index()],
             })
             .collect();
@@ -478,6 +483,13 @@ impl ToolpathState {
             entry.length_mm += length;
             entry.volume_mm3 += length * width * height;
             entry.moves += 1;
+            // The bead's own speed, when the plan carries one. A plan without speeds (the
+            // engine's Job converter) leaves the time at zero rather than inventing a feed
+            // rate: a zero column is honest, a plausible wrong one is not.
+            let speed = f64::from(bead.speed_mm_s);
+            if speed > 0.0 {
+                entry.seconds += length / speed;
+            }
         }
         stats
     }
@@ -533,6 +545,64 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_line_types_time_is_the_plans_own_speeds_and_sums_to_the_toolpaths_time() {
+        // The legend's Time column (Qt's, 66 px wide) is only worth printing if the number
+        // comes from the same place the file's F words do: each bead's length over the speed
+        // the plan gave it. Ten 10 mm beads at 50 mm/s is 2 s, not a guess (D182).
+        let mut moves = Vec::new();
+        let mut table = Vec::new();
+        for index in 0..3u32 {
+            let z = index as f32 * 0.2 + 0.2;
+            let first_move = moves.len() as u32;
+            for _ in 0..4 {
+                moves.push(ToolpathMove {
+                    start: Vec3::new(0.0, 0.0, z),
+                    end: Vec3::new(10.0, 0.0, z),
+                    width_start_mm: 0.45,
+                    width_end_mm: 0.45,
+                    role: ToolpathRole::OuterWall,
+                    layer: index,
+                    path: 0,
+                    kind: MoveKind::Extrude,
+                    // 10 mm at 50 mm/s is 0.2 s, four times a layer.
+                    speed_mm_s: 50.0,
+                    flow_mm3_s: 1.0,
+                    fan_percent: 0.0,
+                    temperature_c: 0.0,
+                });
+            }
+            table.push(ToolpathLayer {
+                print_z: z,
+                bottom_z: index as f32 * 0.2,
+                first_move,
+                move_count: 4,
+                seconds: 0.8,
+            });
+        }
+        let toolpath = Toolpath {
+            layers: table,
+            moves,
+        };
+        let mut preview = ToolpathState::default();
+        preview.set(toolpath);
+        let stats = preview.role_stats();
+        let wall = stats
+            .iter()
+            .find(|entry| entry.role == ToolpathRole::OuterWall)
+            .expect("the outer wall has a row");
+        assert!(
+            (wall.seconds - 2.4).abs() < 1e-4,
+            "12 beads of 0.2 s is 2.4 s, not {} s",
+            wall.seconds
+        );
+        // And the row times are the toolpath's own layer times: the same file, two views.
+        let total: f64 = stats.iter().map(|entry| entry.seconds).sum();
+        assert!(
+            (total - 2.4).abs() < 1e-4,
+            "every line type together is the whole print: {total}"
+        );
+    }
     #[test]
     fn every_range_view_prints_its_own_unit_and_precision() {
         // The legend row text is what a person reads: a speed with one decimal and mm/s, a fan
