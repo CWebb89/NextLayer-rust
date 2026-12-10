@@ -403,10 +403,25 @@ impl Shell {
                     return;
                 }
             };
-            shell
-                .settings
-                .update(cx, |page, cx| page.show_location(&scope, cx));
-            shell.settings_open = true;
+            // The gear opens that scope's preset window - Qt's openPresetEditor(scope)
+            // from all three rows of its preset bar (SettingsPanel.qml:371, 410, 459). It
+            // used to re-point the docked page instead, and the docked page is process-only
+            // (SettingsPage forces Print), so the Process gear changed nothing at all
+            // while the other two at least switched the column (D178).
+            match PresetKind::from_location(&scope) {
+                Some(kind) => {
+                    shell
+                        .settings
+                        .update(cx, |page, cx| page.show_location(&scope, cx));
+                    shell.open_preset_editor(kind, cx);
+                }
+                None => {
+                    shell
+                        .settings
+                        .update(cx, |page, cx| page.show_location(&scope, cx));
+                    shell.settings_open = true;
+                }
+            }
             cx.notify();
         });
         // Saving a preset is a card over the viewport; the window is what knows where it goes
@@ -4541,6 +4556,49 @@ mod tests {
             );
             assert!(refused.starts_with("error "), "{refused}");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_preset_gear_opens_that_scope_s_preset_window() {
+        // The reported defect: the Process gear did nothing, because the gear re-pointed the
+        // docked page and the docked page is process-only, so its own scope was a no-op. Qt
+        // opens the same window from all three rows (SettingsPanel.qml:371 printer, :410
+        // process, :459 filament), so all three get the same answer here (D178).
+        let dir = crate::slice_panel::scratch_store("shell-gear");
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        for (scope, label) in [
+            ("Printer", "printer"),
+            ("Print", "process"),
+            ("Filament", "filament"),
+        ] {
+            window.update(|shell, _window, cx| {
+                shell.slice.update(cx, |slice, cx| {
+                    cx.emit(crate::slice_panel::PanelEvent::EditScope(scope.to_owned()));
+                    let _ = slice;
+                });
+                cx.notify();
+            });
+            window.draw();
+            window.update(|shell, _window, cx| {
+                assert!(
+                    shell.preset_editor_open(),
+                    "the {label} gear opened no preset window"
+                );
+                let page = shell.preset_editor.as_ref().expect("a page").clone();
+                assert_eq!(
+                    page.read(cx).location(),
+                    scope,
+                    "the {label} gear opened the wrong scope"
+                );
+                shell.close_preset_editor(cx);
+            });
+            window.draw();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -7214,3 +7214,54 @@ difference is the gate and not the theme.
 **Not done, and listed rather than hidden**: Qt's `Share…`, `Import…` and `Compare…` are not here,
 and neither is the per-printer creation Qt's `Add printer` does. They are the next three rows of the
 same dialog, not a different feature.
+
+## D178 — Every gear opens that scope's preset window, and the window has the categories Qt's has
+
+**The defect the owner reported**: the Process row's gear did nothing, while the Printer and Filament
+ones visibly did something. The cause was one line of routing. A gear emitted
+`PanelEvent::EditScope("Print"|"Printer"|"Filament")`, the shell answered it by re-pointing the
+**docked** settings page, and `SettingsPage::show_location` forces `Print` whenever the page is not
+in compact mode — the docked page is process-only by design. So the Process gear asked the docked
+page to show what it was already showing: for the other two scopes the column switched (visible, if
+not what the reference does) and for Process there was no change at all.
+
+**What the reference does**, read rather than guessed:
+
+- `SettingsPanel.qml` carries three preset rows and three gears, and each one calls
+  `openPresetEditor(...)` — `:371` printer, `:410` process, `:459` filament. The Process row's gear
+  is not special, and the docked panel itself stays process-only (the file says so at the top: *"a
+  filament and a machine are edited in their own window, because they are their own presets"*).
+- `PresetEditorDialog.qml` is one window for all three scopes, chosen by `root.tab`. Its body is a
+  category strip (`presetPages`, `:697`), a search box (`searchBox`, `:719`) and a `SettingsTree`
+  (`:751`) — the scope's own categories, not a fourth copy of the sidebar.
+- NextLayer Qt is a fork of the OrcaSlicer framework, and that is where the shape comes from: each
+  slicer tab (Printer, Filament, Process) owns a preset combo box and a gear that opens the settings
+  dialog for that tab's configuration bundle. The vendored tree here has Orca's widget GUI trimmed
+  (`src/slic3r/GUI` carries dialogs but no `Tab.cpp`), so the citation for the geometry is Qt's own
+  QML, which mirrors it — stated rather than pretended.
+
+**What changed, in two parts:**
+
+1. `PanelEvent::EditScope` now resolves the scope to a `PresetKind` and calls
+   `open_preset_editor(kind)`: the dialog, for all three. A scope that is not a preset kind still
+   falls back to the old behaviour (show the location), because `Engine` rows are not a preset.
+2. The dialog now draws the **category row** — `top_row`, which was previously skipped in compact
+   mode. That is Qt's `presetPages` + `searchBox`: the scope's categories, the change count, the
+   revert glyph and the search field, over the scope's rows. Without it, 219 process settings were
+   one undifferentiated scroll, which is exactly what the dialog exists to avoid.
+
+**Proved by** `every_preset_gear_opens_that_scope_s_preset_window`: for each of the three scopes it
+emits the gear event, draws, and asserts both that a preset window is open and that it is showing
+**that** scope's location — the Process case is the one that used to fail.
+
+**And photographed, twice:**
+
+- opening the preset window changes a 900 x 680 px rectangle of the frame for **each** of the three
+  scopes (`(758, 217) - (1658, 897)`), which is the card's own size, so all three really draw one;
+- adding the category row changes the dialog's inside from `(23, 70)` down within the card, pushing
+  the rows down by the strip's height — `/tmp/process-dialog.png` against the capture before it.
+
+**Still differing from Qt's window, listed rather than hidden**: the name field is replaced by Rename
+(D177) rather than always present; `Share…`, `Import…`, `Compare…` and `Add printer` are not built;
+the per-tool filament row for a multi-tool machine is not drawn (this engine slices with one
+filament); the resize grip is not there.

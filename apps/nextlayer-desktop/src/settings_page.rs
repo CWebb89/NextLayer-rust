@@ -1359,7 +1359,11 @@ impl Render for SettingsPage {
             // searching, with the change count and the revert glyph at its right end. There is
             // no permanent search line above it and no strip at the bottom of the panel: Qt
             // has neither, and the count it prints is the one the glyph resets (D74).
-            .when(!self.compact, |page| page.child(self.top_row(cx, palette)))
+            // The category row is drawn in the preset window too, which is where Qt
+            // puts it: its dialog has presetPages (the scope's categories) and a search
+            // box above a SettingsTree (PresetEditorDialog.qml:697-761). Leaving it out
+            // of the dialog made 219 process settings one undifferentiated scroll.
+            .child(self.top_row(cx, palette))
             .child(div().h(px(Metrics::SPACING)).flex_none())
             .child(list)
     }

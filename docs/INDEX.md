@@ -177,6 +177,7 @@ D174 | The preview carries the file's own printing values, and a test ties them 
 D175 | Four more view types: speed, fan, temperature and flow are bands now | 7064
 D176 | Layer time and Layer time (log): 9 of 13, and two corrections D175 needed | 7111
 D177 | A preset can be saved into, renamed and deleted, and only one this application wrote | 7159
+D178 | Every gear opens that scope's preset window, and the window has the categories Qt's has | 7218
 
 ## `docs/STATE.md`
 
@@ -184,10 +185,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:70 | What works, and what proves it
 STATE:106 | What is broken, or differs and is not yet closed
-STATE:152 | The Device screen: landed, and what it cost to get right
-STATE:279 | Then, in order (biggest visible difference per hour)
-STATE:295 | Rules for the next session
-STATE:306 | Where the history went
+STATE:159 | The Device screen: landed, and what it cost to get right
+STATE:286 | Then, in order (biggest visible difference per hour)
+STATE:302 | Rules for the next session
+STATE:313 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
@@ -249,9 +250,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:59 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:97 | Application behaviour (brief stage 7)
-FEATURES:116 | What this inventory says to do next
+FEATURES:60 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:98 | Application behaviour (brief stage 7)
+FEATURES:117 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

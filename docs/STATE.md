@@ -149,6 +149,13 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
 9. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
 
+10. **The preset window is Qt's window in shape, not yet in full.** All three gears open it
+    for their own scope (before D178 only Printer and Filament changed anything) and it now
+    carries the scope's category strip and search, which is what Qt's `presetPages`
+    and `SettingsTree` do. Still missing from it: an always-visible name field (Rename covers
+    it), `Share...`, `Import...`, `Compare...`, `Add printer`, the per-tool filament row and the
+    resize grip.
+
 ## The Device screen: landed, and what it cost to get right
 
 **Why it was chosen.** It was the largest untouched surface, the only feature whose result leaves
