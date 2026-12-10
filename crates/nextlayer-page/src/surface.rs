@@ -705,7 +705,7 @@ impl PageSurface {
         if let Some(browser) = self.browser()
             && let Some(host) = browser.host()
         {
-            host.was_resized();
+            timed("was_resized", || host.was_resized());
         }
     }
 

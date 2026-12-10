@@ -98,6 +98,23 @@ impl Page {
         }
     }
 
+    /// A new frame as raw RGBA pixels, if the engine painted one since the last call.
+    ///
+    /// The Device screen uploads these into one GPU texture of its own rather than wrapping them in a
+    /// `RenderImage` per frame: a new image means a new atlas entry, and packing 6.7 MB into the atlas
+    /// twenty times a second cost the window a second per frame (D169).
+    pub fn poll_pixels(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        match self {
+            Page::Bridge(_) => None,
+            #[cfg(feature = "cef")]
+            Page::Chromium(chromium) => {
+                let frame = chromium.surface.as_mut()?.take_frame()?;
+                let (width, height) = frame.size;
+                Some((width, height, frame.into_rgba()))
+            }
+        }
+    }
+
     /// A new frame, if the engine painted one since the last call.
     pub fn poll(&mut self) -> Option<Arc<RenderImage>> {
         match self {

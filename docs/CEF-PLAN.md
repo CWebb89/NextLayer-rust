@@ -379,13 +379,35 @@ frame, so every frame packs and uploads 6.7 MB again. The fix is one `wgpu::Text
 screen, written per frame, drawn with `gpui::surface` (`SurfaceSource::Texture`) — the path GPUI-CE
 provides for exactly this.
 
+## Step 13: the page stops going through the atlas — landed 2026-12-10 (D169)
+
+The Device screen owns one `wgpu::Texture`, writes each frame into it and draws it with
+`gpui::surface(SurfaceSource::Texture)`. Two more fixes came out of the same hunt: the page was
+resized on every wobble of the panel measurement (430 and 475 px alternating), setting off the relayout
+that produced the next measurement — a size now has to hold still 200 ms and differ by 8 px; and the
+ticker no longer parses `printer.json` every tick.
+
+Measured with `fixtures/pages/animated.html` (repaints every animation frame), window in front,
+`state` over the control socket:
+
+| | before | after |
+| --- | --- | --- |
+| idle page | 700-1000 ms | **1 ms** |
+| 60 fps page | 700-1000 ms | **88-100 ms** |
+
+**Measurement trap, recorded:** every reading above 700 ms was taken with the window on workspace 10
+while the desktop showed workspace 1 — an invisible window, where GPUI stalls on presentation. Timings
+of this screen must say whether the window was in front.
+
+Still open: 88-100 ms per command during a 60 fps page is a few frames of lag; the remaining cost is
+uploading and compositing 6.7 MB at animation rate. Not a freeze.
+
 ## Next concrete step
 
-1. **The page image must not go through the atlas** (D169): one persistent texture, written per frame,
-   drawn with `gpui::surface`. Accept: a command costs under 60 ms with Mainsail painting, and the
-   window keeps repainting while it is being clicked.
-2. **The scale against Orca's and Qt's device tab** (D167): our page is at browser density; one capture
+1. **The scale against Orca's and Qt's device tab** (D167): our page is at browser density; one capture
    or one sentence turns "theirs looks smaller" into a number for `DEFAULT_PAGE_ZOOM`.
+2. **A 60 fps page still costs ~90 ms a command** (D169): the next lever is not uploading when the
+   painter has not caught up — one upload in flight, at most one queued.
 3. **`Printer's page`** — a decision, not a bug.
 4. **A press inside an open list at zoom != 1** (D167).
 5. **The GPUI Wayland question** (D159) and **accelerated OSR** (D160), both parked on upstream.

@@ -120,6 +120,9 @@ fn is_failure(line: &str) -> bool {
 impl Shell {
     /// The screen itself: the whole area under the header, over the plate, as Home is.
     pub(super) fn device_screen(&self, cx: &Context<Self>) -> impl IntoElement {
+        // How long the screen takes to *build*: if this is short and the window still stutters, the
+        // cost is in GPUI's paint/composite, not in our tree (D169).
+        let built = std::time::Instant::now();
         let palette = Theme::current(cx).palette;
         if !self.device_open {
             return div().into_any_element();
@@ -258,6 +261,12 @@ impl Shell {
                                 ),
                         ),
                 );
+        }
+        if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
+            let took = built.elapsed();
+            if took > std::time::Duration::from_millis(15) {
+                eprintln!("page trace: device_screen built in {took:?}");
+            }
         }
         let configured = config.configured();
         if !configured {
@@ -526,9 +535,13 @@ impl Shell {
                     }),
             )
             // 3. The page, or the panel while there is no page to show (D152).
-            .when_some(page_frame.clone(), |screen, frame| {
+            // The page is drawn from this screen's own texture (D169); a `RenderImage` is only the
+            // fallback for the first frames, before that texture exists.
+            .when(self.page.is_some(), |screen| {
                 let report = self.page_bounds.clone();
                 let scale_report = self.page_scale.clone();
+                let gpu_report = self.page_gpu.clone();
+                let texture = self.page_texture.clone();
                 screen.child(
                     div()
                         .id("device-page-image")
@@ -591,14 +604,65 @@ impl Shell {
                         }))
                         .child(
                             gpui::canvas(
-                                // The window's own scale comes with the bounds: the page must be
-                                // laid out in device pixels per CSS pixel, and this is the only place
-                                // the window is in hand (D165).
+                                // The window is in hand here, and it is the only place that is true:
+                                // its scale decides how the page is laid out (D165), and its GPU
+                                // device is what the page's texture is written to (D169).
                                 move |bounds, window, _cx| {
                                     report.set(Some(bounds));
                                     scale_report.set(window.scale_factor());
+                                    if gpu_report.borrow().is_none()
+                                        && let Some(context) =
+                                            gpui_ce_wgpu::WgpuContextHandle::from_window(window)
+                                    {
+                                        *gpu_report.borrow_mut() = Some((
+                                            context.device().clone(),
+                                            context.queue().clone(),
+                                        ));
+                                    }
                                 },
-                                |_bounds, _prepared, _window, _cx| {},
+                                move |bounds, _prepared, window, _cx| {
+                                    // A switch for exactly one question: what does drawing the
+                                    // page from a texture cost per frame? (D169)
+                                    if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
+                                        static COUNT: std::sync::atomic::AtomicU64 =
+                                            std::sync::atomic::AtomicU64::new(0);
+                                        static LAST: std::sync::Mutex<Option<std::time::Instant>> =
+                                            std::sync::Mutex::new(None);
+                                        let frame = COUNT
+                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                        let now = std::time::Instant::now();
+                                        let mut last =
+                                            LAST.lock().unwrap_or_else(|p| p.into_inner());
+                                        if last.is_none_or(|when| {
+                                            now.duration_since(when)
+                                                > std::time::Duration::from_secs(1)
+                                        }) {
+                                            *last = Some(now);
+                                            eprintln!("page trace: {frame} page paints so far");
+                                        }
+                                    }
+                                    if std::env::var_os("NEXTLAYER_PAGE_NO_TEXTURE").is_some() {
+                                        return;
+                                    }
+                                    let Some(held) = texture.borrow().clone() else {
+                                        return;
+                                    };
+                                    let size = gpui::size(
+                                        gpui::DevicePixels(held.size.0 as i32),
+                                        gpui::DevicePixels(held.size.1 as i32),
+                                    );
+                                    // GPUI-CE downcasts the erased texture to `wgpu::Texture` for
+                                    // this element, so that is what goes in the box.
+                                    let erased: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                                        std::sync::Arc::new(held.texture.clone());
+                                    window.paint_surface(
+                                        bounds,
+                                        gpui::SurfaceSource::Texture {
+                                            texture: erased,
+                                            size,
+                                        },
+                                    );
+                                },
                             )
                             .absolute()
                             .size_full(),
@@ -616,7 +680,8 @@ impl Shell {
                                 }),
                             ))
                         })
-                        .when(page_error.is_none(), |screen| {
+                        // The fallback picture, for the frames before the texture exists.
+                        .when_some(page_frame.clone(), |screen, frame| {
                             screen.child(
                                 gpui::img(gpui::ImageSource::Render(frame))
                                     .object_fit(gpui::ObjectFit::Fill)
@@ -815,6 +880,89 @@ fn display_address(address: &str) -> String {
         .or_else(|| trimmed.strip_prefix("https://"))
         .unwrap_or(trimmed);
     without_scheme.trim_end_matches('/').to_owned()
+}
+/// Write one page frame into the screen's own texture.
+///
+/// Returns false when there is no GPU handle yet (the first frames, before the page area has been
+/// painted once) — the caller then falls back to drawing the frame as an image, which is right for
+/// a frame or two and wrong for a stream (D169).
+fn upload_page_frame(
+    texture: &std::rc::Rc<std::cell::RefCell<Option<PageTexture>>>,
+    gpu: &std::rc::Rc<std::cell::RefCell<Option<PageGpu>>>,
+    (width, height): (u32, u32),
+    pixels: &[u8],
+) -> bool {
+    use gpui_ce_wgpu::wgpu;
+    let Some((device, queue)) = gpu.borrow().clone() else {
+        return false;
+    };
+    let needs_texture = texture
+        .borrow()
+        .as_ref()
+        .is_none_or(|held| held.size != (width, height));
+    if needs_texture {
+        let created = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("printer page"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // The same space GPUI's own image atlas samples: plain rgba, no second sRGB
+            // conversion on the way to the screen.
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        *texture.borrow_mut() = Some(PageTexture {
+            texture: created,
+            size: (width, height),
+        });
+    }
+    if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
+        // Once a second at most: what is being uploaded, and to which texture.
+        static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        let now = std::time::Instant::now();
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.is_none_or(|when| now.duration_since(when) > std::time::Duration::from_secs(1)) {
+            *last = Some(now);
+            let first = &pixels[..4.min(pixels.len())];
+            eprintln!(
+                "page trace: upload {width}x{height}, first pixel {first:?}, texture {}",
+                needs_texture
+            );
+        }
+    }
+    if let Some(held) = texture.borrow().as_ref() {
+        let started = std::time::Instant::now();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &held.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let took = started.elapsed();
+        if took > std::time::Duration::from_millis(10) {
+            eprintln!("page trace: write_texture {width}x{height} took {took:?}");
+        }
+    }
+    true
 }
 impl Shell {
     /// Zoom the page by a step and remember it: the gesture a browser has, and the number the owner
@@ -1069,22 +1217,27 @@ impl Shell {
                             let laid_out = page.size();
                             let wants =
                                 laid_out.0.abs_diff(width) > 8 || laid_out.1.abs_diff(height) > 8;
+                            // The size the page is laid out at, with **hysteresis**: the panel
+                            // measures 430 one tick and 475 the next while a page animates, and
+                            // resizing the engine for every wobble set off a relayout that
+                            // produced the next measurement — a loop that cost the window its paint
+                            // (measured: one frame a second, D169). So a size must hold still for
+                            // 200 ms, and differ from the page by more than 8 px, to be applied.
+                            const SETTLE: std::time::Duration =
+                                std::time::Duration::from_millis(200);
+                            const WOBBLE: u32 = 8;
+                            let wanted = (width, height);
                             if wants && width > 100 && height > 100 {
-                                // Ask once, then a few times a second apart: the helper applies
-                                // the size on the loop pass its command handler pumps, and a
-                                // helper still laying the page out drops the first one.
-                                let (asked, tries) = match shell.page_resize {
-                                    Some((w, h, tries)) if (w, h) == (width, height) => {
-                                        (Some((w, h)), tries)
-                                    }
-                                    _ => (None, 0),
-                                };
-                                if asked.is_none() {
+                                if shell.page_resize.map(|(w, h, _)| (w, h)) != Some(wanted) {
                                     shell.page_resize = Some((width, height, 0));
+                                    shell.page_resize_since = std::time::Instant::now();
+                                }
+                                let current = page.size();
+                                let differs = current.0.abs_diff(width) > WOBBLE
+                                    || current.1.abs_diff(height) > WOBBLE;
+                                if differs && shell.page_resize_since.elapsed() >= SETTLE {
                                     page.resize(width, height);
-                                } else if tries < 6 {
-                                    shell.page_resize = Some((width, height, tries + 1));
-                                    page.resize(width, height);
+                                    shell.page_resize_since = std::time::Instant::now();
                                 }
                             } else {
                                 shell.page_resize = None;
@@ -1111,8 +1264,19 @@ impl Shell {
                         if (page.scale() - scale).abs() > f32::EPSILON {
                             page.set_scale(scale);
                         }
-                        if let Some(frame) = page.poll() {
-                            shell.page_frame = Some(frame);
+                        // One upload into the screen's own texture per frame. The image path stays as
+                        // the fallback for the first frames, before the page area has been painted
+                        // once and the GPU handle exists (D169).
+                        // One upload into the screen's own texture per frame. If there is no GPU
+                        // handle yet (the very first frames, before the page area has been painted
+                        // once) the picture stays as it was rather than flickering (D169).
+                        if let Some((width, height, pixels)) = page.poll_pixels() {
+                            upload_page_frame(
+                                &shell.page_texture,
+                                &shell.page_gpu,
+                                (width, height),
+                                &pixels,
+                            );
                             cx.notify();
                         }
                         // The page's own state, every tick: the loading word, the sentence for a

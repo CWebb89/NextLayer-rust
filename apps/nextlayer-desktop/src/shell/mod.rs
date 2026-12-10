@@ -89,6 +89,24 @@ enum SliderHandle {
 /// draws it: the picture, and where it sits in the page's own pixel coordinates (D161).
 type PagePopup = (std::sync::Arc<gpui::RenderImage>, ((i32, i32), (u32, u32)));
 
+/// The window's GPU device and queue, taken from GPUI once the window exists.
+///
+/// Needed because the page is uploaded into a texture of this screen's own rather than handed to
+/// GPUI as an image: see [`PageTexture`] and D169.
+type PageGpu = (gpui_ce_wgpu::wgpu::Device, gpui_ce_wgpu::wgpu::Queue);
+
+/// The page's pixels, as one texture the screen owns.
+///
+/// A browser page is a video, not a picture: writing it into a texture of its own costs one upload,
+/// where handing GPUI a new `RenderImage` for every frame made it pack and upload the whole 6.7 MB
+/// again into its atlas — measured at ~600 ms per frame, which is a window that appears frozen
+/// (D169).
+#[derive(Clone)]
+struct PageTexture {
+    texture: gpui_ce_wgpu::wgpu::Texture,
+    size: (u32, u32),
+}
+
 /// The page's zoom as a usable factor: a stored zero or a nonsense value is 1.0.
 fn page_zoom_now(zoom: &f32) -> f32 {
     if zoom.is_finite() && *zoom > 0.0 {
@@ -224,6 +242,10 @@ pub struct Shell {
     page_frame: Option<std::sync::Arc<gpui::RenderImage>>,
     /// The page's popup: its picture, and where it sits in page pixels (D161).
     page_popup: Option<PagePopup>,
+    /// The page's pixels in a texture this screen owns, written once per frame (D169).
+    page_texture: std::rc::Rc<std::cell::RefCell<Option<PageTexture>>>,
+    /// GPUI's device and queue, taken the first time the page area is painted.
+    page_gpu: std::rc::Rc<std::cell::RefCell<Option<PageGpu>>>,
     /// The page's own load state, as the engine reports it: Qt's "loading" word is the first of
     /// these, and the other two are the sentences it puts on screen instead of a silent picture
     /// (D162).
@@ -247,6 +269,9 @@ pub struct Shell {
     /// once is a page that has one; asking again every tick is asking the helper to re-lay-out
     /// a browser ten times a second.
     page_resize: Option<(u32, u32, u8)>,
+    /// When the panel size last *changed*: a size has to hold still before the page is laid out
+    /// for it, or a wobbling measurement keeps the engine relaying out (D169).
+    page_resize_since: std::time::Instant,
     /// The rect an embedded page was last placed at, so a drag that does not move it costs no
     /// commands (D153).
     page_placed: Option<(i32, i32, u32, u32)>,
@@ -479,6 +504,8 @@ impl Shell {
             page: None,
             page_frame: None,
             page_popup: None,
+            page_texture: std::rc::Rc::new(std::cell::RefCell::new(None)),
+            page_gpu: std::rc::Rc::new(std::cell::RefCell::new(None)),
             page_loading: false,
             page_error: None,
             page_stopped: None,
@@ -492,6 +519,7 @@ impl Shell {
             page_focused: false,
             page_ticking: false,
             page_resize: None,
+            page_resize_since: std::time::Instant::now(),
             page_placed: None,
             window_x11: None,
             recents,

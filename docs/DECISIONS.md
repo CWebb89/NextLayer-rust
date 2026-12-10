@@ -6769,13 +6769,30 @@ for more than 250 ms (`shell trace: the window's thread was held for ...`), and 
 logs any command that takes more than 120 ms on the window's thread. The numbers above are what
 those two lines produced.
 
-**Not fixed, and named as the next piece of work:** the page image goes through GPUI-CE's *atlas*
-(`AtlasKey::Image(RenderImageParams { image_id, frame_index })`), and this application hands it a
-new `RenderImage` — a new id — for every frame, so every frame packs and uploads 6.7 MB again.
-The frames of `D155`-`D167` all used this path; what changed is only how often it runs (`the page
-paints 25 times a second when the window is visible`). The fix is to stop going through the atlas:
-one `wgpu::Texture` owned by the screen, written per frame, drawn with `gpui::surface`
-(`SurfaceSource::Texture`), which GPUI-CE supports for exactly this case.
+**The fix, and what it measures now.** The page no longer goes through GPUI-CE's atlas: the Device
+screen owns one `wgpu::Texture`, writes each frame into it with `queue.write_texture` and draws it with
+`gpui::surface(SurfaceSource::Texture)`. Two more things came out of the hunt: the page was being
+*resized* on every wobble of the panel measurement (430 and 475 px alternating), which set off a CEF
+relayout that produced the next measurement — a loop; a size now has to hold still for 200 ms and
+differ by more than 8 px. And the per-tick `printer.json` read is gone (see above).
+
+Measured with a page that repaints every animation frame (`fixtures/pages/animated.html`, 60 fps),
+window **in front**, `state` through the control socket:
+
+| | before | after |
+| --- | --- | --- |
+| idle page | 700-1000 ms | **1 ms** |
+| 60 fps page | 700-1000 ms | **88-100 ms** |
+
+**A measurement trap worth recording.** Every timing above 700 ms was taken with the window on a
+workspace that was not visible: `tools/nl-cockpit start` puts it on workspace 10 and leaves the desktop
+on 1, so GPUI was presenting to a window nobody could see and each frame stalled there. The same run
+on a visible window is the 88-100 ms above. Any future measurement of this screen has to say whether
+the window was in front.
+
+Still open: 88-100 ms per command while a 60 fps page animates is three or four frames of lag behind
+the paint, where an idle page answers in 1 ms. It is no longer a freeze, and the remaining cost is the
+per-frame upload and composite of a 6.7 MB image at animation rate.
 
 **Also seen, and not a bug in this application:** a launch with another window on the same
 workspace opens half-tiled at 948 px, and the Device tab is then squeezed; and a launch with

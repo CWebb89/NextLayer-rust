@@ -169,6 +169,7 @@ D166 | The page has a zoom, and the scale was never the problem | 6633
 D167 | The wheel was backwards, a notch was 300 px, and the page's scale was measured, not guessed | 6672
 D168 | The pin moves to HFW `3a39f07`, where fill rows are joined and the seam has one anchor | 6715
 D169 | It froze": the Device tab repaints the window once a second | 6744
+D170 | The pin moves to HFW `c3cd035`, where the shell band is sub-bead and the rate cap ramps | 6802
 
 ## `docs/STATE.md`
 

@@ -1,0 +1,31 @@
+<!doctype html>
+<!--
+  A page that repaints as hard as a printer dashboard does, without a printer: a canvas animation
+  plus a text counter. Used to measure what one page frame costs the window (D169).
+-->
+<html><head><meta charset="utf-8"><title>animated fixture</title></head>
+<body style="margin:0;background:#121212;color:#eee;font:16px sans-serif">
+<canvas id="wheel" width="600" height="400"
+        style="position:fixed;left:20px;top:60px"></canvas>
+<div id="count" style="position:fixed;left:20px;top:20px;font-size:20px">frames 0</div>
+<script>
+  const canvas = document.getElementById('wheel');
+  const context = canvas.getContext('2d');
+  const label = document.getElementById('count');
+  let frames = 0;
+  function draw() {
+    frames += 1;
+    context.fillStyle = '#121212';
+    context.fillRect(0, 0, 600, 400);
+    const angle = frames / 30;
+    context.strokeStyle = '#5cc8ff';
+    context.lineWidth = 6;
+    context.beginPath();
+    context.arc(300, 200, 150, angle, angle + 2);
+    context.stroke();
+    label.textContent = 'frames ' + frames;
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+</script>
+</body></html>
