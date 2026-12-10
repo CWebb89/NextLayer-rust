@@ -40,6 +40,16 @@ struct Globals {
     view: [[f32; 4]; 4],
     /// Where the eye is. `w` is padding.
     eye: [f32; 4],
+    /// Millimetres of plate one screen pixel spans at the orbit target, and three floats of
+    /// padding.
+    ///
+    /// The grid's line width is this, not `fwidth` of the interpolated position: `fwidth` is
+    /// resolved per 2x2 quad and per triangle, so on a fan it steps at every triangle seam and
+    /// the lines change width as the camera turns - which reads as the grid crawling and
+    /// shimmering over the bed. Both references pass one number per frame instead
+    /// (`bedgrid.frag`'s `pixelSize`), and a number that only changes when the camera does is
+    /// flicker-free by construction (D192).
+    mm_per_pixel: [f32; 4],
 }
 
 /// One frame's camera, as the renderer needs it.
@@ -55,6 +65,8 @@ pub struct Frame {
     pub view: Mat4,
     pub eye: glam::Vec3,
     pub clear: [f32; 3],
+    /// Millimetres of plate per screen pixel at the orbit target: the grid's line width.
+    pub mm_per_pixel: f32,
 }
 
 /// White, which is what an object's own vertices are uploaded as.
@@ -289,6 +301,7 @@ impl Renderer {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             view: Mat4::IDENTITY.to_cols_array_2d(),
             eye: [0.0, 0.0, 0.0, 0.0],
+            mm_per_pixel: [0.1, 0.0, 0.0, 0.0],
         };
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("nextlayer globals"),
@@ -928,6 +941,7 @@ impl Renderer {
             view: view_matrix,
             eye,
             clear,
+            mm_per_pixel,
         } = frame;
         let width = size[0].max(1);
         let height = size[1].max(1);
@@ -937,6 +951,7 @@ impl Renderer {
             view_proj: view_projection.to_cols_array_2d(),
             view: view_matrix.to_cols_array_2d(),
             eye: [eye.x, eye.y, eye.z, 0.0],
+            mm_per_pixel: [mm_per_pixel.max(1.0e-4), 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.globals_buffer, 0, bytemuck::bytes_of(&globals));
 
@@ -1341,11 +1356,12 @@ mod tests {
 
     #[test]
     fn globals_match_the_wgsl_uniform_layout() {
-        // Three mat4x4<f32> — 64 + 64 for the projection and the view, then a vec4 for the eye:
-        // every one of them 16-byte aligned, so the struct is 144. `mesh.wgsl` declares all three;
-        // the line and decal shaders declare only the projection, which is a smaller struct over
-        // the same buffer and therefore legal (D136).
-        assert_eq!(std::mem::size_of::<Globals>(), 144);
+        // Two mat4x4<f32> — 64 + 64 for the projection and the view — then two vec4s, the eye and
+        // the grid's millimetres-per-pixel: every one 16-byte aligned, so the struct is 160.
+        // `grid.wgsl` declares all four; `mesh.wgsl` declares the three above it, and the line
+        // and decal shaders declare only the projection, which is a smaller struct over the same
+        // buffer and therefore legal (D136, D192).
+        assert_eq!(std::mem::size_of::<Globals>(), 160);
     }
 
     #[test]

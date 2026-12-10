@@ -1567,6 +1567,9 @@ impl ViewportView {
                 view: self.camera.view_matrix(),
                 eye: self.camera.eye(),
                 clear,
+                mm_per_pixel: self
+                    .camera
+                    .mm_per_pixel(width as f32 / height as f32, height as f32),
             },
         );
 

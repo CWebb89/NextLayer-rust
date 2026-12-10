@@ -152,14 +152,21 @@ impl Scheme {
     }
 }
 
-/// The viewport's three tones, measured off OrcaSlicer's own window at `/tmp/orca-plate.png`.
+/// The viewport's three tones, measured off a live OrcaSlicer window.
 ///
-/// The owner has asked twice for the viewport to look like OrcaSlicer's, and says exactly what
-/// is wrong when it does not ("black", "grey", "very dark"). Sampling the reference once and
+/// The owner has asked repeatedly for the viewport to look like OrcaSlicer's, and says exactly
+/// what is wrong when it does not ("black", "grey", "very dark"). Sampling the reference and
 /// using its numbers ends that loop: hex, so a later capture can be compared against them.
-pub const ORCA_CANVAS: u32 = 0x242428;
-pub const ORCA_PLATE: u32 = 0x262529;
-pub const ORCA_GRID: u32 = 0x4a4951;
+///
+/// Measured with `pi-shot app orca` on this machine, 2026-12-10, on a fresh OrcaSlicer window:
+/// the canvas is `(84,84,90)`, the bed's face `(53,53,59)`, the grid `(64,64,72)`. Note the
+/// relationship - Orca's bed is *darker* than its canvas, which is the opposite of a plate
+/// lifted above a near-black stage, and is why the first attempt at this read as a grey slab on
+/// a black hole. An earlier capture of the same application measured `(36,36,40)` behind it;
+/// that was a different state of Orca (its preview canvas), not a second reference.
+pub const ORCA_CANVAS: u32 = 0x54545a;
+pub const ORCA_PLATE: u32 = 0x35353b;
+pub const ORCA_GRID: u32 = 0x404048;
 /// The colours one frame uses. Hex, `0xRRGGBB`, so the values can be compared in tests
 /// and printed in a bug report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,11 +251,11 @@ impl Palette {
 
     /// The canvas as hex, from OrcaSlicer's own viewport.
     ///
-    /// Measured off a live OrcaSlicer window on this machine (`/tmp/orca-plate.png`): the canvas
-    /// is `(36,36,40)`, the plate face `(38,37,41)`, the grid `(74,73,81)`. Those three are the
-    /// reference the owner keeps pointing at, so they are the values, not a formula that lands
-    /// near them: a derived canvas came out black, then lighter than the plate, and each version
-    /// was wrong in a new way (D191).
+    /// Measured off a live OrcaSlicer window on this machine: the canvas is `(84,84,90)`, the bed's
+    /// face `(53,53,59)`, the grid `(64,64,72)`. Those three are the reference the owner keeps
+    /// pointing at, so they are the values, not a formula that lands near them: a derived canvas
+    /// came out black, then lighter than the plate, and each version was wrong in a new way
+    /// (D191, D192).
     fn viewport_hex(&self) -> u32 {
         ORCA_CANVAS
     }

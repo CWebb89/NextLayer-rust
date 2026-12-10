@@ -387,6 +387,19 @@ impl Camera {
         self.distance
     }
 
+    /// How many millimetres one screen pixel spans at the target's depth.
+    ///
+    /// This is the width of a one-pixel line drawn on the bed, and the only number the grid
+    /// shader needs from the camera: a perspective view makes the same line wider in
+    /// millimetres at the near edge of the plate than at the far one, but a single figure
+    /// measured at the orbit target is what both references pass, and it changes smoothly with
+    /// the camera where a per-fragment derivative does not (D192).
+    pub fn mm_per_pixel(&self, aspect: f32, viewport_height_px: f32) -> f32 {
+        let half_height = self.distance * (self.vertical_fov(aspect) * 0.5).tan();
+        let height = viewport_height_px.max(1.0);
+        (2.0 * half_height / height).max(1.0e-4)
+    }
+
     /// World-space direction the camera looks along (unit length).
     pub fn forward(&self) -> Vec3 {
         (self.target - self.eye()).normalize()

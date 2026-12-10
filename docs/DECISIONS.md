@@ -7714,3 +7714,34 @@ in the air past a rounded corner and none stop short of the edge.
 
 **Measured**: two frames 0.15 degrees apart, per-pixel temporal standard deviation on a flat plate
 patch: mean 0.75, max 7.7 levels. Before, the black quad's z-fight speckled the whole plate.
+
+## D192 — The viewport is OrcaSlicer's colour, and the grid's width is one number per frame
+
+Two faults, both found by looking at a live OrcaSlicer window through a capture the agent can
+take itself (`pi-shot`, and the `shot` tool built on it).
+
+**The three tones were measured from the wrong state.** The constants held `(36,36,40)` for the
+canvas, `(38,37,41)` for the plate, `(74,73,81)` for the grid - a capture of Orca showing its
+*preview* canvas, not its plate canvas. A fresh OrcaSlicer window measures **canvas
+`(84,84,90)`, bed `(53,53,59)`, grid `(64,64,72)`**. The relationship matters as much as the
+values: Orca's bed is *darker* than its canvas. A plate lighter than its background is what made
+this viewport read as a slab on a hole, three attempts running.
+
+**The grid's line width came from `fwidth`.** A derivative is resolved per 2x2 fragment quad and
+per triangle; the grid is a fan of triangles over the plate, so the width stepped at every seam
+and changed as the camera turned. That is the crawling, shimmering grid - measured as up to 7.7
+levels of frame-to-frame change on a flat patch. Both references pass one number per frame
+(`bedgrid.frag`'s `pixelSize`), so this does too: `Frame::mm_per_pixel`, from the camera's own
+distance and field of view. Measured after: **0.26 mean, 3.6 max** over six frames 0.15 degrees
+apart, with the canvas at 0.00.
+
+**Note for the next session**: `Frame` gained a field, so `Globals` in `lib.rs` and in
+`grid.wgsl` is now 160 bytes and the layout test says so. A shader that disagrees with the Rust
+struct does not fail loudly here - the surface simply stops being drawn, with no error in the
+log - so change the two together and photograph the window.
+
+## D193 — The cockpit can shut the settings page
+
+`settings` opened the page and nothing closed it. A session that opened it then photographed a
+flat page and read it as a rendering fault, three rounds running. `settings-close` shuts the page
+and answers `ok plate shown`.

@@ -117,6 +117,12 @@ pub enum Command {
     Tool(String),
     /// Show the settings page, optionally on one location.
     Settings(Option<String>),
+    /// Shut the settings page and go back to the plate.
+    ///
+    /// Without this a session that opened the page could not photograph the viewport again:
+    /// a capture of the plate read as a flat grey page, and three rounds of colour work were
+    /// measured against a page that was not there (D193).
+    SettingsClose,
     /// Auto-orients the selection, as the rail's `autorenew` button does.
     Orient,
     /// Lays the plate out so no two objects overlap.
@@ -437,6 +443,7 @@ impl Command {
             } else {
                 Some(rest.to_owned())
             }),
+            "settings-close" => Command::SettingsClose,
             "search" => Command::Search(need("search")?),
             "orient" => Command::Orient,
             "arrange" => Command::Arrange,
@@ -712,6 +719,7 @@ impl Command {
             "save PATH                 write the G-code there",
             "save-project PATH         write the plate there",
             "settings [LOCATION]       show the settings page",
+            "settings-close            shut it and go back to the plate",
             "search TEXT               type into the settings page's search box",
             "orient                    auto-orient the selection: its lowest pose",
             "rotate X Y Z              turn the selection, in degrees",

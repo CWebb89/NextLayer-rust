@@ -192,6 +192,8 @@ D189 | A shield under every overlay, so a click never reaches the plate | 7652
 D185 | amended) — The drag shield | 7670
 D190 | The bed picture blends, and the grid is a shader field | 7678
 D191 | Nothing on the bed is coplanar, and the bias is constant | 7697
+D192 | The viewport is OrcaSlicer's colour, and the grid's width is one number per frame | 7718
+D193 | The cockpit can shut the settings page | 7743
 
 ## `docs/STATE.md`
 
