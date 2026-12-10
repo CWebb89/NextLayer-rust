@@ -138,6 +138,17 @@ transparent background, the plate's teal, 22.6 % coverage against the reference'
 this application leaves the page empty, with no message saying why. **Job control landed** (D180):
 Pause while the job prints, Resume while it is paused, Cancel behind a second press - Moonraker's
 own three verbs, proved against a stub Moonraker and photographed in both states.
+### What calibration needs, measured rather than guessed
+
+Qt's `Calibration.cpp` is 1 038 lines and eight tests: temperature, pressure advance, flow
+ratio, max flowrate, retraction, first-layer squish, VFA and input shaping. HFW already carries
+the channel a calibration print needs - `toolpath::InLayerPolyline` (a stroke the model does not
+describe, with its own width, height, speed and a verbatim G-code `prefix`) and `Marker`
+(`MarkerKind::Custom` writes G-code at a Z, which is exactly `M104 S225` before a band) - so a
+**temperature tower** is buildable today with no engine work: procedural tower, one marker per
+band, one label stroke per band. The other seven tests need **per-band process overrides** (a
+region printed at a different `extrusion_multiplier`, flow or retraction) that HFW does not have:
+that is an HR, not a workaround, and it is what makes the tower the right first slice.
 5. **The tool rail draws 4 of Qt's 13** (move, rotate, scale, face) and now draws **only** those:
    the extra buttons it used to carry (drop, duplicate, delete, centre, arrange, auto-orient, fit,
    preview) were second copies of controls the strip, the object drawer's footer row and the
