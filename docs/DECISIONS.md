@@ -7108,3 +7108,50 @@ need post-limit numbers — the plan records what the file *asks* for, not what 
 after acceleration — so they are **HR-6**; `Layer time` and `Layer time (log)` have their number
 (`ToolpathLayer::seconds`) but not yet their two colour scales; `Tool` and `Filament` are 0 for every
 move in a single-extruder engine.
+## D176 — Layer time and Layer time (log): 9 of 13, and two corrections D175 needed
+
+`ToolpathLayer::seconds` has been in the plan since D174, so the last two views the engine can answer
+needed no new number — only a scale. Both are rows now, in Qt's order:
+
+    feature, height, width, speed, fan, temperature, flow, time, time-log
+
+**A layer time is the layer's number, not the bead's.** Every move in one layer shares the layer's
+seconds, which is why a slow bottom layer is one band and a fast top layer another; the view reads
+`ToolpathLayer::seconds` through the bead's `layer`, and a bead on a layer the plan does not have has
+no value rather than a made-up zero.
+
+**Two things D175 got wrong, corrected here.** D175 is not rewritten (a decision that changes gets a
+new entry), so this is the entry that supersedes those two lines:
+
+- **Precision.** D175 trimmed band values to fit the number (`100 %`, `210 °C`, `30.0 mm/s`). The
+  reference does not trim: `GcodeView::Impl::rangeLegend` builds every row as
+  `arg(value, 0, 'f', 2)`, so Qt prints `100.00 %` and `210.00 °C`. `LegendValue::decimals` now returns
+  2 for every view. Mirroring the reference wins over my preference for fewer digits — that is the
+  project's rule, and I had broken it in a small way for a reason the rule does not admit.
+- **Travels keep their own colour.** `FdmViewer::vertex_color` paints a travel, wipe, retract or seam
+  with the move-kind colour in **every** range view *except* `Speed`, where a move's own feedrate is
+  the number being shown. `BandScale::color_of` did not know this, so a shown travel took the band's
+  colour in Height, Width, Fan, Temperature, Flow and both time views. It is `kind_color(bead.kind)`
+  now in those six, and still the band colour in Speed.
+
+**The log view is a real second scale, not a relabelling.** libvgcode's `ColorRange::color_at` takes
+`ln(value / min) / ln(max / min)` and its `values()` steps geometrically:
+`exp(ln(min) + i * ln(max / min) / (n - 1))`. Both are implemented as such, with the reference's own
+degenerate case — a minimum of zero has no logarithm, and the value sits at the foot of the ramp
+rather than dividing by zero. On a Benchy whose layers run from a slow first layer to a fast last,
+the linear view stacks every layer in the lower third of the ramp and the log view uses all eleven
+colours; the two captures' viewports measure as 463 against 461 distinct colours with different sets,
+so it is visibly a different picture and not the same one under a new name.
+
+**Proved by**: `the_two_layer_time_views_read_the_layers_own_seconds` (core: same number, `is_log`
+only for the log view, no value for a layer that does not exist),
+`the_layer_time_log_view_spreads_the_layers_over_the_whole_ramp` (render: 50 s of a 10-250 s range
+sits at 40/240 linearly and 0.5 logarithmically, the eleven rows multiply by one constant ratio, and a
+zero minimum stays at the foot), `a_travel_keeps_its_own_colour_in_every_range_view_but_speed` (the
+reference's guard, six views plus Speed), and the app test whose row strings are now `30.00 mm/s`,
+`0.00 %`, `210.00 °C`, `3.50 mm³/s`, `4.00 s`.
+
+**What is left of Qt's thirteen** is three entries: `Actual speed` and `Actual flow` (**HR-6** — the
+plan holds what the file asks for, not what the machine reaches after acceleration), and
+`Tool`/`Filament`, which are 0 for every move in a single-extruder engine. Every view type this
+engine can answer is now offered.

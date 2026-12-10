@@ -381,12 +381,18 @@ pub enum LegendValue {
     Temperature,
     /// The volumetric flow of an extruding move, cubic millimetres per second (HR-5).
     Flow,
+    /// The layer's own printing time, in seconds (D174's `ToolpathLayer::seconds`).
+    LayerTime,
+    /// The same number on a logarithmic scale, which is what makes a 200 s bottom layer and a
+    /// 12 s top layer both readable on one eleven-colour ramp (libvgcode's
+    /// `ColorRangeType::Logarithmic`).
+    LayerTimeLog,
 }
 
 impl LegendValue {
     /// Every entry this engine can offer, in Qt's own order: `Feature type`, `Height`,
     /// `Line width` are the first, second and third of its thirteen.
-    pub const ALL: [LegendValue; 7] = [
+    pub const ALL: [LegendValue; 9] = [
         LegendValue::Feature,
         LegendValue::Height,
         LegendValue::LineWidth,
@@ -394,6 +400,8 @@ impl LegendValue {
         LegendValue::FanSpeed,
         LegendValue::Temperature,
         LegendValue::Flow,
+        LegendValue::LayerTime,
+        LegendValue::LayerTimeLog,
     ];
 
     /// What the legend's header prints, Qt's own words.
@@ -406,6 +414,8 @@ impl LegendValue {
             LegendValue::FanSpeed => "Fan speed",
             LegendValue::Temperature => "Temperature",
             LegendValue::Flow => "Flow",
+            LegendValue::LayerTime => "Layer time",
+            LegendValue::LayerTimeLog => "Layer time (log)",
         }
     }
 
@@ -418,18 +428,22 @@ impl LegendValue {
             LegendValue::FanSpeed => "%",
             LegendValue::Temperature => "°C",
             LegendValue::Flow => "mm³/s",
+            LegendValue::LayerTime | LegendValue::LayerTimeLog => "s",
         }
     }
 
-    /// How many decimals a band value is printed with: a flow has cents, a speed one, and a fan
-    /// duty or a temperature none — `100.00 %` and `210.00 °C` read as measurements to four
-    /// significant figures that the machine never had.
+    /// How many decimals a band value is printed with.
+    ///
+    /// Two, for every view, because that is what the reference prints: `GcodeView::Impl::
+    /// rangeLegend` builds each row with `arg(value, 0, 'f', 2)`, so Qt shows `100.00 %` and
+    /// `210.00 °C` and this must too (D176 corrects D175, which trimmed them).
     pub fn decimals(self) -> usize {
-        match self {
-            LegendValue::Height | LegendValue::LineWidth | LegendValue::Flow => 2,
-            LegendValue::Speed => 1,
-            LegendValue::FanSpeed | LegendValue::Temperature | LegendValue::Feature => 0,
-        }
+        2
+    }
+
+    /// True for the one view whose scale is logarithmic.
+    pub fn is_log(self) -> bool {
+        self == LegendValue::LayerTimeLog
     }
     /// The control channel's spelling, and the inverse of [`Self::label`].
     pub fn from_id(id: &str) -> Option<Self> {
@@ -441,6 +455,8 @@ impl LegendValue {
             "fan" | "fan-speed" => Some(LegendValue::FanSpeed),
             "temperature" | "temp" => Some(LegendValue::Temperature),
             "flow" => Some(LegendValue::Flow),
+            "time" | "layer-time" => Some(LegendValue::LayerTime),
+            "time-log" | "layer-time-log" => Some(LegendValue::LayerTimeLog),
             _ => None,
         }
     }
@@ -455,6 +471,8 @@ impl LegendValue {
             LegendValue::FanSpeed => "fan",
             LegendValue::Temperature => "temperature",
             LegendValue::Flow => "flow",
+            LegendValue::LayerTime => "time",
+            LegendValue::LayerTimeLog => "time-log",
         }
     }
 
@@ -481,6 +499,11 @@ impl Toolpath {
             LegendValue::FanSpeed => Some(bead.fan_percent),
             LegendValue::Temperature => Some(bead.temperature_c),
             LegendValue::Flow => Some(bead.flow_mm3_s),
+            // A layer' + chr(39) + 's time is the layer' + chr(39) + 's number, not the bead' + chr(39) + 's: every move in one layer
+            // shares it, which is why the whole ring of a slow bottom layer is one colour.
+            LegendValue::LayerTime | LegendValue::LayerTimeLog => {
+                self.layer(bead.layer).map(|layer| layer.seconds)
+            }
         }
     }
 }
@@ -558,7 +581,9 @@ mod tests {
                 "speed",
                 "fan",
                 "temperature",
-                "flow"
+                "flow",
+                "time",
+                "time-log"
             ]
         );
         for view in LegendValue::ALL {
@@ -584,11 +609,13 @@ mod tests {
             Some("Speed")
         );
         assert_eq!(LegendValue::from_id("nonsense"), None);
-        assert_eq!(LegendValue::FanSpeed.decimals(), 0);
-        assert_eq!(LegendValue::Speed.decimals(), 1);
-        assert_eq!(LegendValue::Flow.decimals(), 2);
+        // Two decimals for every view, which is what the reference prints (D176).
+        assert_eq!(LegendValue::FanSpeed.decimals(), 2);
+        assert_eq!(LegendValue::Speed.decimals(), 2);
+        assert_eq!(LegendValue::LayerTime.decimals(), 2);
         assert_eq!(LegendValue::Temperature.unit(), "°C");
     }
+
     #[test]
     fn roles_keep_hfws_order_and_have_readable_labels() {
         assert_eq!(ToolpathRole::Skirt.index(), 0);

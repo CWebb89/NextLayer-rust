@@ -88,13 +88,13 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   legend beside the print rather than a panel over it. The card holds the wheel; the camera
   behind it does not zoom while the pointer is on it.
 - **Preview view types.** `Feature type`, `Height`, `Line width` (D141), then `Speed`, `Fan speed`,
-  `Temperature`, `Flow` (D175) — **7 of Qt's 13**, in Qt's order, each a band palette over the
-  writer's own numbers (D174: `ToolpathMove` carries the speed, flow, fan duty and nozzle
-  temperature the file writes, and a test reads the G-code's `F`/`M106`/`M104` words back to prove
-  it). A row prints its unit and a precision that fits it — `30.0 mm/s`, `100 %`, `210 °C`,
-  `7.25 mm³/s`. What is left: `Actual speed` and `Actual flow` (post-limit numbers the plan does not
-  compute — **HR-6**), `Layer time` and `Layer time (log)` (the number is there, the two colour
-  scales are not), and `Tool`/`Filament` (0 for every move in a single-extruder engine).
+  `Temperature`, `Flow` (D175), then `Layer time` and `Layer time (log)` (D176) - **9 of Qt's 13**,
+  in Qt's order, which is every view type this engine can answer. The numbers are the writer's own
+  (D174); the log view is libvgcode's logarithmic scale and not a relabelling, and a row prints two
+  decimals and its unit exactly as the reference does (`30.00 mm/s`, `210.00 °C`, `4.00 s`). What is
+  left is `Actual speed` and `Actual flow` (**HR-6**: the plan holds what the file asks for, not what
+  the machine reaches after acceleration) and `Tool`/`Filament`, which are 0 for every move in a
+  single-extruder engine.
 - **Settings.** 383 of HFW's settings in Qt's 8/8/7 pages, `− value unit +` cells, per-row revert,
   overrides that reach the G-code.
 - **Files.** Project save/open (HFW 3MF, manifest v3, plate beds, print setup), G-code export, the

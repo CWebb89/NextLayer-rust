@@ -574,17 +574,24 @@ mod tests {
         };
         assert_eq!(
             rows(&mut preview, LegendValue::Speed),
-            ["30.0 mm/s", "120.0 mm/s"]
+            ["30.00 mm/s", "120.00 mm/s"]
         );
-        assert_eq!(rows(&mut preview, LegendValue::FanSpeed), ["0 %", "100 %"]);
+        assert_eq!(
+            rows(&mut preview, LegendValue::FanSpeed),
+            ["0.00 %", "100.00 %"]
+        );
         assert_eq!(
             rows(&mut preview, LegendValue::Temperature),
-            ["210 °C", "215 °C"]
+            ["210.00 °C", "215.00 °C"]
         );
         assert_eq!(
             rows(&mut preview, LegendValue::Flow),
             ["3.50 mm³/s", "7.25 mm³/s"]
         );
+        // Layer time is the layer's number, so one layer is one row in seconds.
+        assert_eq!(rows(&mut preview, LegendValue::LayerTime), ["4.00 s"]);
+        // And its log twin the same single row, since there is one value to place.
+        assert_eq!(rows(&mut preview, LegendValue::LayerTimeLog), ["4.00 s"]);
         // The per-role view lists line types instead, and has no band rows.
         assert!(rows(&mut preview, LegendValue::Feature).is_empty());
     }

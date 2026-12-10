@@ -1579,9 +1579,24 @@ pub struct BandScale {
 }
 
 impl BandScale {
-    /// Where a value sits in the range, `0..=1`. A flat range is drawn at the ramp's foot rather
+    /// Where a value sits in the range, `0..=1`. A flat range is drawn at the ramp foot rather
     /// than divided by zero.
+    ///
+    /// The log view logs both ends first, exactly as libvgcode's `ColorRange::color_at` does, so a
+    /// print whose top layer takes 12 s and whose first takes 240 s spreads its layers across the
+    /// whole ramp instead of stacking them at the bottom of it.
     pub fn position(&self, value: f32) -> f32 {
+        if self.kind.is_log() {
+            // libvgcode's ColorRange::color_at: ln(value / min) / ln(max / min). A zero or
+            // negative minimum has no logarithm, and the reference leaves such a value at the
+            // foot of the ramp; so does this.
+            if self.min <= 1e-6 || self.max <= self.min {
+                return 0.0;
+            }
+            let low = self.min.ln();
+            let high = self.max.ln();
+            return ((value.max(self.min).ln() - low) / (high - low)).clamp(0.0, 1.0);
+        }
         let span = self.max - self.min;
         if span <= 1e-6 {
             0.0
@@ -1592,6 +1607,12 @@ impl BandScale {
 
     /// The colour one bead is drawn in, or the reference's role colour for a feature view.
     pub fn color_of(&self, toolpath: &Toolpath, bead: &ToolpathMove) -> [f32; 3] {
+        // The reference draws a travel, a wipe, a retract and a seam in the move-kind colour in
+        // every range view except Speed, where a move's own feedrate is the number being shown
+        // (FdmViewer::vertex_color: the is_wipe() guard and the Speed arm).
+        if bead.kind != MoveKind::Extrude && self.kind != LegendValue::Speed {
+            return kind_color(bead.kind);
+        }
         match toolpath.legend_value(self.kind, bead) {
             Some(value) => band_color(self.position(value)),
             None => role_color(bead.role),
@@ -1608,6 +1629,16 @@ impl BandScale {
         let values = match distinct_values(toolpath, self.kind) {
             0 | 1 => vec![self.min],
             2 => vec![self.min, self.max],
+            _ if self.kind.is_log() && self.min > 1e-6 => {
+                // Even steps in the log: libvgcode's
+                // exp(ln(min) + i * ln(max / min) / (n - 1)). A zero minimum has no log, and the
+                // linear spread below is what the reference does there too.
+                let low = self.min.ln();
+                let step = (self.max.ln() - low) / (BAND_PALETTE.len() as f32 - 1.0);
+                (0..BAND_PALETTE.len())
+                    .map(|index| (low + index as f32 * step).exp())
+                    .collect()
+            }
             _ => {
                 let step = (self.max - self.min) / (BAND_PALETTE.len() as f32 - 1.0);
                 (0..BAND_PALETTE.len())
@@ -1660,6 +1691,117 @@ mod tests {
     /// application. Nothing else in the crate pins the numbers — the other colour tests use
     /// `role_color` as their own oracle, so they prove the plumbing and not the palette. A single
     /// wrong row here is a bead the owner sees in the wrong colour.
+    #[test]
+    fn the_layer_time_log_view_spreads_the_layers_over_the_whole_ramp() {
+        // libvgcode's two layer-time views are the same number on two scales. On 10 s and 250 s:
+        // the geometric middle of the range (50 s) sits at a sixth of the ramp linearly and at
+        // half of it logarithmically, which is the whole reason Qt offers the second view.
+        let linear = BandScale {
+            min: 10.0,
+            max: 250.0,
+            kind: LegendValue::LayerTime,
+        };
+        let log = BandScale {
+            min: 10.0,
+            max: 250.0,
+            kind: LegendValue::LayerTimeLog,
+        };
+        let middle = (10.0f32 * 250.0).sqrt();
+        assert!((middle - 50.0).abs() < 1e-3, "the test's own arithmetic");
+        assert!((linear.position(middle) - (40.0 / 240.0)).abs() < 1e-4);
+        assert!((log.position(middle) - 0.5).abs() < 1e-4);
+        assert_eq!(linear.position(10.0), 0.0);
+        assert_eq!(log.position(250.0), 1.0);
+        // A range that cannot be logged - a layer with no time - is drawn at the foot, not NaN.
+        let zero = BandScale {
+            min: 0.0,
+            max: 250.0,
+            kind: LegendValue::LayerTimeLog,
+        };
+        assert_eq!(zero.position(10.0), 0.0);
+
+        // Three layers, three times: the rows are evenly spaced in the linear view and geometric
+        // in the log one, which is exp(ln(min) + i * ln(max / min) / (n - 1)).
+        let mut moves = Vec::new();
+        let mut layers = Vec::new();
+        for (index, seconds) in [10.0f32, 50.0, 250.0].iter().enumerate() {
+            let first_move = moves.len() as u32;
+            let mut bead = straight(
+                Vec3::new(0.0, index as f32, 0.2),
+                Vec3::new(1.0, index as f32, 0.2),
+            );
+            bead.layer = index as u32;
+            bead.kind = MoveKind::Extrude;
+            moves.push(bead);
+            layers.push(ToolpathLayer {
+                print_z: 0.2 * index as f32,
+                bottom_z: 0.0,
+                first_move,
+                move_count: 1,
+                seconds: *seconds,
+            });
+        }
+        let toolpath = Toolpath { moves, layers };
+        let seconds: Vec<f32> = log
+            .legend_rows(&toolpath)
+            .into_iter()
+            .map(|(value, _)| value)
+            .collect();
+        assert_eq!(seconds.len(), BAND_PALETTE.len());
+        assert!((seconds[0] - 10.0).abs() < 1e-3);
+        assert!((seconds[BAND_PALETTE.len() - 1] - 250.0).abs() < 1e-2);
+        // Each step multiplies by the same ratio: log even on a linear axis.
+        let ratio = seconds[1] / seconds[0];
+        for pair in seconds.windows(2) {
+            assert!(
+                ((pair[1] / pair[0]) - ratio).abs() < 1e-3,
+                "steps are not geometric: {pair:?}"
+            );
+        }
+        // The linear view's own rows are the arithmetic spread of the same range.
+        let linear_rows = linear.legend_rows(&toolpath);
+        assert!((linear_rows[0].0 - 10.0).abs() < 1e-3);
+        assert!((linear_rows[1].0 - 34.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_travel_keeps_its_own_colour_in_every_range_view_but_speed() {
+        // FdmViewer::vertex_color: Height, Width, Fan speed, Temperature, Flow and both layer-time
+        // views paint a travel, wipe or retract with the move-kind colour; Speed paints it by its
+        // feedrate, because the feedrate is the number that view is showing.
+        let mut bead = straight(Vec3::new(0.0, 0.0, 0.2), Vec3::new(1.0, 0.0, 0.2));
+        bead.kind = MoveKind::Travel;
+        bead.speed_mm_s = 200.0;
+        let toolpath = toolpath_of(vec![bead]);
+
+        let speed = BandScale {
+            min: 30.0,
+            max: 200.0,
+            kind: LegendValue::Speed,
+        };
+        assert_eq!(speed.color_of(&toolpath, &bead), band_color(1.0));
+        for kind in [
+            LegendValue::Height,
+            LegendValue::LineWidth,
+            LegendValue::FanSpeed,
+            LegendValue::Temperature,
+            LegendValue::Flow,
+            LegendValue::LayerTime,
+            LegendValue::LayerTimeLog,
+        ] {
+            let bands = BandScale {
+                min: 0.0,
+                max: 100.0,
+                kind,
+            };
+            assert_eq!(
+                bands.color_of(&toolpath, &bead),
+                kind_color(MoveKind::Travel),
+                "{kind:?} painted a travel as a band"
+            );
+        }
+    }
+
     #[test]
     fn a_speed_view_makes_bands_out_of_the_writers_numbers() {
         // Two speeds, two bands: the legend rule is libvgcode's (one value, one row; two values,

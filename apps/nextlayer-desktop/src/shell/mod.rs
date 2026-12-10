@@ -2669,7 +2669,7 @@ impl Shell {
             Command::LegendView(name) => {
                 let Some(view) = LegendValue::from_id(&name) else {
                     return format!(
-                        "error unknown view '{name}' (feature, height, width, speed, fan, temperature, flow)"
+                        "error unknown view '{name}' (feature, height, width, speed, fan, temperature, flow, time, time-log)"
                     );
                 };
                 self.preview.update(cx, |preview, cx| {

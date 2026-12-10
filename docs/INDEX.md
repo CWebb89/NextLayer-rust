@@ -175,6 +175,7 @@ D172 | One button, two front ends, no status row, and a window nobody is looking
 D173 | Layer cannot be a page, and what "show Layer" can honestly mean | 6986
 D174 | The preview carries the file's own printing values, and a test ties them to the file | 7030
 D175 | Four more view types: speed, fan, temperature and flow are bands now | 7064
+D176 | Layer time and Layer time (log): 9 of 13, and two corrections D175 needed | 7111
 
 ## `docs/STATE.md`
 
