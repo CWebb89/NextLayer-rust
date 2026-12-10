@@ -153,6 +153,11 @@ impl Shell {
         let files_error = device.files_error.clone();
         // The frame the page last painted, if the helper has produced one.
         let page_frame = self.page_frame.clone();
+        // The page has a picture when either path has produced one: the texture it is normally
+        // drawn from, or the image kept for the frames before that texture existed (D169). The
+        // printer's own panel is drawn only when there is neither — otherwise Mainsail and the
+        // panel are both on screen, the panel takes half the height and swallows the presses.
+        let has_page_picture = page_frame.is_some() || self.page_texture.borrow().is_some();
         // A list the page opened over itself — a `<select>`'s options, a date picker. CEF paints it
         // as a second surface at its own size, so it is drawn as a rectangle over the page (D161).
         let page_popup = self.page_popup.clone().filter(|_| self.page.is_some());
@@ -558,6 +563,9 @@ impl Shell {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                                if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
+                                    eprintln!("page trace: press at {:?}", event.position);
+                                }
                                 this.page_focused = true;
                                 window.focus(&this.page_focus, cx);
                                 this.page_click(event.position, cx);
@@ -722,7 +730,7 @@ impl Shell {
                         }),
                 )
             })
-            .when(page_frame.is_none(), |screen| {
+            .when(!has_page_picture, |screen| {
                 let report = self.page_bounds.clone();
                 // A page that never painted because its load failed: the same rectangle, the same
                 // panel, rather than the printer's state in its place.
@@ -1346,6 +1354,14 @@ impl Shell {
             / zoom;
         let y = (f32::from(position.y) - f32::from(bounds.origin.y)) * (laid_out.1 as f32 / height)
             / zoom;
+        if std::env::var_os("NEXTLAYER_PAGE_TRACE").is_some() {
+            eprintln!(
+                "page trace: click at ({}, {}) -> page ({x}, {y}) of {laid_out:?}, bounds {:?}",
+                f32::from(position.x),
+                f32::from(position.y),
+                bounds
+            );
+        }
         if x < 0.0 || y < 0.0 || x > laid_out.0 as f32 || y > laid_out.1 as f32 {
             return;
         }

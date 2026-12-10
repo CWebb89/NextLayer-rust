@@ -6809,6 +6809,20 @@ Two more things were settled in the same session, both by measurement rather tha
 Still open: 53 ms median during an 11.5 fps page is three frames of lag, where an idle page answers in
 1 ms; the remaining cost is uploading and compositing a 6.7 MB image at animation rate.
 
+**A regression in the same change, and what it looked like.** The screen whose page is drawn from a
+texture stopped setting `page_frame`, and the printer's own panel was still drawn on the condition
+`"no page frame"` — so a page showed the page *and* the panel: the page was squeezed to 493 of the 907
+pixel height, and the panel, drawn over it, took the presses. In the owner's words: "the device tab is
+now showing 2 different things" and "I still cant click on anything in Mainsail". One condition now
+decides it — a picture exists when either path has produced one — and the page is back to 1856x907 with
+a **real mouse press** moving Mainsail from `/` to `/console` (`tools/nl-cockpit click`, which drives
+ydotool; the press path itself was verified exact against `fixtures/pages/press.html`).
+
+A note on measuring that, because it fooled me twice: `page eval` returns its answer through the
+page's own hash, so reading the hash *before* asking again shows the previous answer. Pressing, then
+reading without re-evaluating, reports the coordinates of the *last* press and looks like a press that
+did nothing.
+
 **Also seen, and not a bug in this application:** a launch with another window on the same
 workspace opens half-tiled at 948 px, and the Device tab is then squeezed; and a launch with
 `CEF_PATH` unset builds without the CEF feature and runs the WebKit bridge instead (the fish
