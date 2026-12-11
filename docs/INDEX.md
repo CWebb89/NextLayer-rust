@@ -198,6 +198,7 @@ D194 | The bed's pictures were nearer than the depth buffer can see, and sampled
 D195 | The buttons are Qt's `Button.qml`, and the settings panel was never meant to close | 7784
 D196 | Popups move and resize, and the bed is a sheet rather than a swatch | 7810
 D197 | The ruler: two clicks, a distance, and a correction about pointer input | 7842
+D198 | Cut: a Z plane, HFW's clipper, and one undo step | 7870
 
 ## `docs/STATE.md`
 
@@ -205,10 +206,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:70 | What works, and what proves it
 STATE:106 | What is broken, or differs and is not yet closed
-STATE:177 | The Device screen: landed, and what it cost to get right
-STATE:304 | Then, in order (biggest visible difference per hour)
-STATE:320 | Rules for the next session
-STATE:331 | Where the history went
+STATE:176 | The Device screen: landed, and what it cost to get right
+STATE:303 | Then, in order (biggest visible difference per hour)
+STATE:319 | Rules for the next session
+STATE:330 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

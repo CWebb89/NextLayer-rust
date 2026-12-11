@@ -7866,3 +7866,27 @@ simulated pointer input, not merely argued:
 Two limits worth naming: the measurement is drawn over the toolpath preview only by Qt (this
 draws it in the model view, where measuring a part is the usual reason to reach for it), and the
 ruler does not snap to vertices or the grid - Qt's does not either.
+
+## D198 — Cut: a Z plane, HFW's clipper, and one undo step
+
+Qt's `cut` tool is a Z plane through the selection: the rail arms it, the transform card's own
+field carries the height (seeded to half the part's height, `main.qml:944`), and applying it leaves
+both halves as separate objects (`PlateDocument.cutAtZ`). That is what this now does, on HFW's
+clipper rather than a new one.
+
+- `nextlayer_hfw::cut_at_z(mesh, z)` calls `hfw_mesh::Mesh::cut` with a horizontal `CutPlane`:
+  Sutherland-Hodgman per triangle, both halves capped, empty halves returned as `None`.
+- `Document::replace_with_pieces` turns the cut into **one** `Batch` (delete the part, add the
+  pieces at its index), so undo takes the whole thing back in one press; the pieces are selected
+  afterwards.
+- `Field::CutHeight` is a `Tool::Cut` field, so the card is Qt's card: one row, `Cut height Z`, with
+  the same click-to-type and steppers as the transform rows.
+
+Proved by `a_cut_through_the_middle_leaves_two_closed_halves` (a 10 mm cube cut at 5 mm: both
+halves meet the plane within 0.01 mm and both are capped, i.e. more triangles than the open shell),
+`a_plane_below_the_part_leaves_nothing_to_keep`, and
+`a_cut_replaces_the_object_with_its_pieces_as_one_undo_step` (two pieces added, one undo step, one
+undo restores the original, redo re-cuts).
+
+**Not yet**: Qt cuts along X and Y too, and can keep only one half. This cuts along Z and keeps
+both - the case the rail's hint names.

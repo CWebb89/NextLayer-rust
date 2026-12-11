@@ -3447,6 +3447,8 @@ impl Shell {
                 Tool::Measure => {
                     "measure: click two points, on the model or on the bed".to_string()
                 }
+                // Qt's hint for the tool (main.qml:407).
+                Tool::Cut => "cut the object at a Z plane".to_string(),
             },
             cx,
         );
@@ -4619,8 +4621,16 @@ mod tests {
             assert!(shell.viewport.read(cx).face_tool(), "the picker is armed");
             assert!(shell.panel.read(cx).fields().is_empty(), "no card for it");
 
+            // Cut arms like the transforms, and its card carries the one field it needs (D198).
+            assert_eq!(shell.execute(Command::Tool("cut".to_owned()), cx), "ok cut");
+            assert_eq!(shell.panel.read(cx).tool(), Tool::Cut);
+            assert_eq!(
+                shell.panel.read(cx).fields(),
+                &[crate::transform_panel::Field::CutHeight]
+            );
+
             // A name that is not a tool is refused by name rather than silently ignored.
-            let answer = shell.execute(Command::Tool("cut".to_owned()), cx);
+            let answer = shell.execute(Command::Tool("nonsense".to_owned()), cx);
             assert!(answer.starts_with("tool takes"), "{answer}");
         });
     }

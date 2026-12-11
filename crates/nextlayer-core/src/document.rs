@@ -1593,6 +1593,62 @@ impl Document {
     /// `facet` is a triangle index in the object's own mesh, which is what a click through the ray
     /// picker yields. A facet with no normal, or an id that is not on this plate, moves nothing and
     /// records no undo step.
+    /// Replaces one object with the pieces a cut left, as **one** undo step.
+    ///
+    /// A cut is a delete and two adds as far as undo is concerned, so it is a `Batch`: one press
+    /// takes the whole cut back. The pieces inherit the original's placement, and all of them are
+    /// selected afterwards - what the user is looking at is the result, not the part it came from.
+    ///
+    /// Returns how many pieces were added. Zero means nothing changed.
+    pub fn replace_with_pieces(&mut self, id: ObjectId, pieces: Vec<(String, ModelMesh)>) -> usize {
+        if pieces.is_empty() || self.active_locked() {
+            return 0;
+        }
+        let plate = self.plate_id();
+        let Some((index, object)) = self
+            .active_plate()
+            .objects
+            .iter()
+            .enumerate()
+            .find(|(_, object)| object.id == id)
+            .map(|(index, object)| (index, object.clone()))
+        else {
+            return 0;
+        };
+        let placement = object.placement;
+        let mut commands = vec![Command::Delete {
+            plate,
+            object,
+            index,
+        }];
+        // The pieces take the deleted object's place, so a plate that had one part in the
+        // middle of its list still has its parts in the middle of its list.
+        let mut added = Vec::new();
+        for (offset, (name, mesh)) in pieces.into_iter().enumerate() {
+            let piece = Object {
+                id: ObjectId(self.next_id),
+                name,
+                visible: true,
+                settings: ObjectSettings::default(),
+                mesh: std::sync::Arc::new(mesh),
+                placement,
+            };
+            self.next_id += 1;
+            added.push(piece.id);
+            commands.push(Command::Add {
+                plate,
+                object: piece,
+                index: index + offset,
+            });
+        }
+        let count = added.len();
+        if self.apply_all(commands, "cut") == 0 {
+            return 0;
+        }
+        self.plate_mut().selection = added;
+        count
+    }
+
     pub fn lay_on_face(&mut self, id: ObjectId, facet: usize) -> LaidOnFace {
         let Some(object) = self.object(id) else {
             return LaidOnFace::NoFace;
@@ -2879,6 +2935,55 @@ mod tests {
         assert_eq!(plate_one.objects().len(), 1);
         assert_eq!(plate_one.objects()[0].id, first);
         let _ = two;
+    }
+
+    #[test]
+    fn a_cut_replaces_the_object_with_its_pieces_as_one_undo_step() {
+        let mut document = Document::new();
+        let cube = cube_mesh(20.0);
+        let id = document.add("cube.stl", cube.clone());
+        document.select(Some(id));
+        let before = document.undo_depth();
+
+        let pieces = vec![
+            ("cube.stl · lower".to_owned(), cube.clone()),
+            ("cube.stl · upper".to_owned(), cube.clone()),
+        ];
+        let made = document.replace_with_pieces(id, pieces);
+        assert_eq!(made, 2, "the cut added two pieces");
+        assert_eq!(
+            document.undo_depth(),
+            before + 1,
+            "the cut is one undo step"
+        );
+        assert_eq!(
+            document.objects().len(),
+            2,
+            "the original is gone and two are in its place"
+        );
+        assert!(
+            !document.objects().iter().any(|object| object.id == id),
+            "the cut part is still there"
+        );
+        assert_eq!(
+            document.active_plate().selections().len(),
+            2,
+            "the pieces are selected afterwards"
+        );
+
+        // One undo brings the original back and takes both pieces away.
+        assert!(document.undo());
+        assert_eq!(document.objects().len(), 1);
+        assert!(
+            document.object(id).is_some(),
+            "undo did not bring the part back"
+        );
+        assert!(document.redo());
+        assert_eq!(
+            document.objects().len(),
+            2,
+            "redo did not put the pieces back"
+        );
     }
 
     #[test]

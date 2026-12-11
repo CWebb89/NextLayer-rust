@@ -55,6 +55,8 @@ pub enum Tool {
     Face,
     /// Qt's ruler: two clicks, and the distance between them (D197).
     Measure,
+    /// A Z plane through the selection, and both halves kept (D198).
+    Cut,
 }
 
 impl Tool {
@@ -67,6 +69,7 @@ impl Tool {
             Tool::Scale => "scale",
             Tool::Face => "face",
             Tool::Measure => "measure",
+            Tool::Cut => "cut",
         }
     }
 
@@ -79,6 +82,7 @@ impl Tool {
             Tool::Scale => "Scale",
             Tool::Face => "Lay on face",
             Tool::Measure => "Measure",
+            Tool::Cut => "Cut",
         }
     }
 
@@ -91,6 +95,7 @@ impl Tool {
             "scale" => Some(Tool::Scale),
             "face" => Some(Tool::Face),
             "measure" | "ruler" => Some(Tool::Measure),
+            "cut" => Some(Tool::Cut),
             _ => None,
         }
     }
@@ -110,6 +115,8 @@ impl Tool {
             Tool::Face => &[],
             // The measurement is its own readout, not a card of fields.
             Tool::Measure => &[],
+            // Qt puts the cut height in the same card as the transforms (`main.qml:944`).
+            Tool::Cut => &[Field::CutHeight],
         }
     }
 
@@ -127,6 +134,7 @@ impl Tool {
             Tool::Scale => "Uniform factor",
             Tool::Face => "",
             Tool::Measure => "",
+            Tool::Cut => "Cut height Z",
         }
     }
 
@@ -147,11 +155,14 @@ pub enum Field {
     Position(Axis),
     Rotation(Axis),
     Scale(Axis),
+    /// The Z a cut runs at. Not part of a placement: it is a value the panel holds, seeded from
+    /// the part' + chr(39) + 's own height when the tool is armed, as Qt' + chr(39) + 's `seedTransformPanel` does.
+    CutHeight,
 }
 
 impl Field {
     /// Every field, in panel order.
-    pub const ALL: [Field; 9] = [
+    pub const ALL: [Field; 10] = [
         Field::Position(Axis::X),
         Field::Position(Axis::Y),
         Field::Position(Axis::Z),
@@ -161,12 +172,14 @@ impl Field {
         Field::Scale(Axis::X),
         Field::Scale(Axis::Y),
         Field::Scale(Axis::Z),
+        Field::CutHeight,
     ];
 
     /// The axis this field edits.
     pub fn axis(self) -> Axis {
         match self {
             Field::Position(axis) | Field::Rotation(axis) | Field::Scale(axis) => axis,
+            Field::CutHeight => Axis::Z,
         }
     }
 
@@ -176,6 +189,8 @@ impl Field {
             Field::Position(_) => 1.0,
             Field::Rotation(_) => 15.0,
             Field::Scale(_) => 0.05,
+            // A millimetre a click: the cut is placed by eye first and typed to finish.
+            Field::CutHeight => 1.0,
         }
     }
 
@@ -185,6 +200,8 @@ impl Field {
             Field::Position(_) => self.axis().of(placement.translation_mm),
             Field::Rotation(_) => self.axis().of(placement.rotation_deg),
             Field::Scale(_) => self.axis().of(placement.scale),
+            // Not in the placement: the panel holds it. See `TransformPanel::cut_height`.
+            Field::CutHeight => 0.0,
         }
     }
 
@@ -200,6 +217,9 @@ impl Field {
             Field::Scale(_) => {
                 placement.scale = self.axis().set(placement.scale, value);
             }
+            // A cut changes the mesh, not the placement: `apply` handles it before this is
+            // reached, and a placement is returned untouched so a caller cannot make one up.
+            Field::CutHeight => {}
         }
         placement
     }
@@ -213,6 +233,7 @@ impl Field {
             Field::Position(_) => format!("{value:.1}"),
             Field::Rotation(_) => format!("{value:.1}"),
             Field::Scale(_) => format!("{value:.2}"),
+            Field::CutHeight => format!("{value:.1}"),
         }
     }
 }
@@ -228,6 +249,9 @@ pub struct TransformPanel {
     _document_subscription: Subscription,
     focus_handle: FocusHandle,
     editing: Option<Editing>,
+    /// The Z the cut runs at. Seeded to half the part's height when the tool is armed, which is
+    /// where Qt starts it (`main.qml:944`).
+    cut_height: f32,
     /// Which tool's card this is. `None` means the card is not drawn.
     tool: Tool,
     /// Last rejected input, so the user sees why nothing changed.
@@ -246,6 +270,7 @@ impl TransformPanel {
             focus_handle: cx.focus_handle(),
             editing: None,
             tool: Tool::None,
+            cut_height: 1.0,
             error: None,
             notice: None,
         }
@@ -263,6 +288,19 @@ impl TransformPanel {
         self.editing = None;
         self.error = None;
         self.notice = None;
+        if tool == Tool::Cut {
+            // Qt seeds the field to half the part' + chr(39) + 's height when the tool is armed
+            // (`main.qml:944`), so the first press has something sensible in it.
+            if let Some(height) = self
+                .document
+                .read(cx)
+                .selected()
+                .map(|object| object.world_bounds())
+                .map(|(min, max)| max.z - min.z)
+            {
+                self.cut_height = (height * 0.5).max(0.1);
+            }
+        }
         cx.notify();
     }
 
@@ -341,6 +379,53 @@ impl TransformPanel {
         }
     }
 
+    /// Cuts the selection at `z` and replaces it with the pieces that come back.
+    ///
+    /// The cut itself is HFW's (`nextlayer_hfw::cut_at_z`): each triangle is clipped against the
+    /// plane and both halves are capped, so a closed part comes back as two closed parts. A plane
+    /// that leaves one piece says so instead of quietly deleting the part (D198).
+    fn cut_selected(
+        &mut self,
+        id: nextlayer_core::ObjectId,
+        z: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((name, mesh)) = self
+            .document
+            .read(cx)
+            .object(id)
+            .map(|object| (object.name.clone(), object.mesh.clone()))
+        else {
+            return false;
+        };
+        let (below, above) = match nextlayer_hfw::cut_at_z(&mesh, z) {
+            Ok(pieces) => pieces,
+            Err(error) => {
+                self.error = Some(format!("{error}"));
+                return false;
+            }
+        };
+        let mut pieces = Vec::new();
+        if let Some(below) = below {
+            pieces.push((format!("{name} · lower"), below));
+        }
+        if let Some(above) = above {
+            pieces.push((format!("{name} · upper"), above));
+        }
+        if pieces.len() < 2 {
+            self.error = Some("nothing to cut there".to_string());
+            return false;
+        }
+        let made = self.document.update(cx, |document, cx| {
+            let made = document.replace_with_pieces(id, pieces);
+            if made > 0 {
+                cx.notify();
+            }
+            made
+        });
+        made > 1
+    }
+
     /// Writes one field into the selected object's placement. Returns whether the
     /// document changed.
     fn apply(&mut self, field: Field, value: f32, cx: &mut Context<Self>) -> bool {
@@ -355,6 +440,16 @@ impl TransformPanel {
         else {
             return false;
         };
+        // The cut is not a placement: it changes the mesh, so it is handled before the rest.
+        if field == Field::CutHeight {
+            self.cut_height = value;
+            let ok = self.cut_selected(id, value, cx);
+            if !ok && self.error.is_none() {
+                self.error = Some("nothing to cut there".to_string());
+            }
+            return ok;
+        }
+
         // The scale card is one number for three axes: Qt's `scaleSelected` is
         // `setScale(vec3(f, f, f))`, so a uniform factor is uniform whatever the object's scale
         // was. Every other field writes its own axis.
@@ -448,6 +543,8 @@ impl TransformPanel {
             .filter(|editing| editing.field == field);
         let display = match editing {
             Some(editing) => format!("{}▏", editing.buffer.text()),
+            // The cut height lives in the card, not in the placement.
+            None if field == Field::CutHeight => field.format(self.cut_height),
             None => self
                 .selected_placement(cx)
                 .map(|placement| field.format(field.value(&placement)))
@@ -535,7 +632,7 @@ impl TransformPanel {
             Tool::Rotate => &["", "", ""],
             Tool::Move => &["x", "y"],
             Tool::Scale => &[""],
-            Tool::Face | Tool::Measure | Tool::None => &[],
+            Tool::Face | Tool::Measure | Tool::Cut | Tool::None => &[],
         };
         let mut row = div().flex().flex_row().items_center().gap(px(4.0));
         for (field, unit) in self.tool.fields().iter().zip(units.iter()) {
@@ -757,7 +854,7 @@ impl Render for TransformPanel {
                     Tool::Move => "Click a value to type. Drag the gizmo to move.",
                     Tool::Rotate => "Click a value to type its angle in degrees.",
                     Tool::Scale => "Click the factor to type. 1 is unchanged.",
-                    Tool::Face | Tool::Measure | Tool::None => "",
+                    Tool::Face | Tool::Measure | Tool::Cut | Tool::None => "",
                 }),
         )
     }
@@ -1017,7 +1114,14 @@ mod tests {
         assert_eq!(Tool::from_id("face"), Some(Tool::Face));
         assert!(Tool::Face.fields().is_empty());
         assert!(!Tool::Face.has_fields());
-        assert_eq!(Tool::from_id("cut"), None, "not built, so not accepted");
+        // Cut is built (D198): one field, the Z the plane sits at.
+        assert_eq!(Tool::from_id("cut"), Some(Tool::Cut));
+        assert_eq!(Tool::Cut.fields(), &[Field::CutHeight]);
+        assert_eq!(
+            Tool::from_id("nonsense"),
+            None,
+            "an unknown tool is still refused"
+        );
     }
 
     #[test]

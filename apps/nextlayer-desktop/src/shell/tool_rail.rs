@@ -5,13 +5,15 @@ use super::*;
 
 /// Qt's three transform tools, verbatim from `main.qml:399-404`. A `&'static` table rather than
 /// three copies beside the loop, so the rail's list and the card's `Tool` cannot drift apart.
-const TRANSFORM_HINTS: [&str; 5] = [
+const TRANSFORM_HINTS: [&str; 6] = [
     "Move — drag the model on the bed, or centre it at X/Y",
     "Rotate about X/Y/Z in degrees",
     "Scale uniformly",
     // Qt's own hint for the fourth tool of the group (`main.qml:405`).
     "Lay on face — click a face to put it flat on the bed",
     "Measure — click two points, on the model or on the bed",
+    // Qt's own hint for the tool (`main.qml:407`).
+    "Cut the object at a Z plane",
 ];
 
 impl Shell {
@@ -66,7 +68,9 @@ impl Shell {
                     ),
                     // Qt's icon for the tool is `layers` (`main.qml:405`).
                     ("rail-face", "layers", TRANSFORM_HINTS[3], Tool::Face),
-                    // Qt's second group is `cut, measure`; the ruler is the half this application
+                    // Qt' + chr(39) + 's second group is `cut, measure` (`main.qml:407-410`), and both are
+                    // here: the cut takes a Z plane, the ruler two clicks.
+                    ("rail-cut", "content_cut", TRANSFORM_HINTS[5], Tool::Cut),
                     // can drive, and Qt's own icon for it is `straighten` (`main.qml:407-410`).
                     (
                         "rail-measure",

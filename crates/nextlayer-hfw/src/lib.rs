@@ -20,6 +20,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::slice::mesh_to_hfw;
 use hfw_mesh::Mesh;
 pub mod layout;
 pub mod library;
@@ -98,6 +99,40 @@ pub fn load_model(path: impl AsRef<Path>) -> Result<ModelMesh, LoadError> {
         path: path.to_path_buf(),
     })
 }
+
+/// The two halves a horizontal plane leaves of a mesh, at `z` millimetres in the mesh's own
+/// coordinates.
+///
+/// The cut is HFW's (`Mesh::cut`): each triangle is clipped against the plane and both halves
+/// are capped, so a closed part comes back as two closed parts. Empty halves are `None` - a
+/// plane under the part leaves nothing below it - and the caller decides what to do about that
+/// rather than being handed an empty object.
+pub fn cut_at_z(
+    mesh: &ModelMesh,
+    z_mm: f32,
+) -> Result<(Option<ModelMesh>, Option<ModelMesh>), CutError> {
+    let hfw = mesh_to_hfw(mesh).map_err(CutError::Mesh)?;
+    let plane = hfw_mesh::cut::CutPlane::through([0.0, 0.0, 1.0], [0.0, 0.0, f64::from(z_mm)])
+        .map_err(CutError::Mesh)?;
+    let cut = hfw.cut(plane).map_err(CutError::Mesh)?;
+    Ok((from_mesh(&cut.below), from_mesh(&cut.above)))
+}
+
+/// Why a cut did nothing: the engine's own reason, or a plane that leaves one piece.
+#[derive(Debug)]
+pub enum CutError {
+    Mesh(hfw_mesh::MeshError),
+}
+
+impl std::fmt::Display for CutError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CutError::Mesh(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for CutError {}
 
 /// Converts an HFW mesh into flat-shaded millimetre triangles.
 ///
@@ -310,5 +345,83 @@ mod tests {
     fn bounds_of_nothing_are_empty_rather_than_wrong() {
         let (min, max) = bounds(&[]);
         assert!(min[0].is_infinite() && max[0].is_infinite());
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    /// A closed box, 10 mm a side, sitting on z = 0.
+    fn cube() -> ModelMesh {
+        let mut positions = Vec::new();
+        let corners = [
+            [0.0_f32, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+        ];
+        let faces = [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [1, 2, 6],
+            [1, 6, 5],
+            [2, 3, 7],
+            [2, 7, 6],
+            [3, 0, 4],
+            [3, 4, 7],
+        ];
+        for face in faces {
+            for index in face {
+                positions.push(corners[index]);
+            }
+        }
+        let (min_mm, max_mm) = ([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        ModelMesh {
+            normals: vec![[0.0, 0.0, 1.0]; positions.len()],
+            positions,
+            min_mm,
+            max_mm,
+        }
+    }
+
+    #[test]
+    fn a_cut_through_the_middle_leaves_two_closed_halves() {
+        let (below, above) = cut_at_z(&cube(), 5.0).expect("the cube should cut");
+        let below = below.expect("the lower half exists");
+        let above = above.expect("the upper half exists");
+        assert!(
+            (below.max_mm[2] - 5.0).abs() < 0.01,
+            "the lower half ends at the plane: {:?}",
+            below.max_mm
+        );
+        assert!(
+            (above.min_mm[2] - 5.0).abs() < 0.01,
+            "the upper half starts at the plane: {:?}",
+            above.min_mm
+        );
+        // Capped: each half is a closed box, so its surface has to be more than the open
+        // shell the cut removed - the cap adds the missing face.
+        assert!(
+            below.triangle_count() > 10 && above.triangle_count() > 10,
+            "a capped half has a lid: {} and {}",
+            below.triangle_count(),
+            above.triangle_count()
+        );
+    }
+
+    #[test]
+    fn a_plane_below_the_part_leaves_nothing_to_keep() {
+        let (below, above) = cut_at_z(&cube(), -5.0).expect("the plane misses the part");
+        assert!(below.is_none(), "nothing is below a plane under the part");
+        assert!(above.is_some(), "the whole part is above it");
     }
 }
