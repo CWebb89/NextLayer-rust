@@ -53,6 +53,8 @@ pub enum Tool {
     Scale,
     /// Lay one of the object's own facets on the bed: armed, then clicked (D138).
     Face,
+    /// Qt's ruler: two clicks, and the distance between them (D197).
+    Measure,
 }
 
 impl Tool {
@@ -64,6 +66,7 @@ impl Tool {
             Tool::Rotate => "rotate",
             Tool::Scale => "scale",
             Tool::Face => "face",
+            Tool::Measure => "measure",
         }
     }
 
@@ -75,6 +78,7 @@ impl Tool {
             Tool::Rotate => "Rotate",
             Tool::Scale => "Scale",
             Tool::Face => "Lay on face",
+            Tool::Measure => "Measure",
         }
     }
 
@@ -86,6 +90,7 @@ impl Tool {
             "rotate" => Some(Tool::Rotate),
             "scale" => Some(Tool::Scale),
             "face" => Some(Tool::Face),
+            "measure" | "ruler" => Some(Tool::Measure),
             _ => None,
         }
     }
@@ -103,6 +108,8 @@ impl Tool {
             Tool::Scale => &[Field::Scale(Axis::X)],
             // The facet is the argument, and it arrives as a click: Qt shows no fields for it.
             Tool::Face => &[],
+            // The measurement is its own readout, not a card of fields.
+            Tool::Measure => &[],
         }
     }
 
@@ -119,6 +126,7 @@ impl Tool {
             Tool::Rotate => "X / Y / Z degrees",
             Tool::Scale => "Uniform factor",
             Tool::Face => "",
+            Tool::Measure => "",
         }
     }
 
@@ -527,7 +535,7 @@ impl TransformPanel {
             Tool::Rotate => &["", "", ""],
             Tool::Move => &["x", "y"],
             Tool::Scale => &[""],
-            Tool::Face | Tool::None => &[],
+            Tool::Face | Tool::Measure | Tool::None => &[],
         };
         let mut row = div().flex().flex_row().items_center().gap(px(4.0));
         for (field, unit) in self.tool.fields().iter().zip(units.iter()) {
@@ -749,7 +757,7 @@ impl Render for TransformPanel {
                     Tool::Move => "Click a value to type. Drag the gizmo to move.",
                     Tool::Rotate => "Click a value to type its angle in degrees.",
                     Tool::Scale => "Click the factor to type. 1 is unchanged.",
-                    Tool::Face | Tool::None => "",
+                    Tool::Face | Tool::Measure | Tool::None => "",
                 }),
         )
     }

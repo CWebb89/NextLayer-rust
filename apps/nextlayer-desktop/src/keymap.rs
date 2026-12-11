@@ -77,6 +77,8 @@ pub enum Action {
     Escape,
     /// Arm the lay-on-face tool: Qt's `L` (`main.qml:288`).
     LayFace,
+    /// Arm the ruler: Qt's `U` (`main.qml` shortcut table).
+    Measure,
 }
 
 /// One row of the table.
@@ -209,6 +211,11 @@ pub const SHORTCUTS: &[Shortcut] = &[
         keys: "l",
         label: "Lay on face",
         action: Some(Action::LayFace),
+    },
+    Shortcut {
+        keys: "u",
+        label: "Measure",
+        action: Some(Action::Measure),
     },
     // --- editing
     Shortcut {
@@ -385,7 +392,7 @@ pub fn groups() -> Vec<(&'static str, Vec<&'static Shortcut>)> {
             Some(Action::NewPlate) => "Plate",
             Some(Action::Shortcuts) => "Help",
             Some(Action::ObjectList | Action::ObjectSettings) => "View",
-            Some(Action::LayFace) => "Tools",
+            Some(Action::LayFace | Action::Measure) => "Tools",
             Some(Action::Frame | Action::ResetCamera | Action::Projection | Action::Preview) => {
                 "View"
             }
@@ -509,6 +516,7 @@ mod tests {
             Action::ObjectList,
             Action::ObjectSettings,
             Action::LayFace,
+            Action::Measure,
             Action::Quit,
         ];
         let viewport = [

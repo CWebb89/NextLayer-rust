@@ -938,6 +938,7 @@ impl Shell {
             Action::ObjectSettings => self.open_object_settings(cx),
             // Qt's `L`: arm the tool that takes its argument from the next click (`main.qml:288`).
             Action::LayFace => self.arm_tool(Tool::Face, cx),
+            Action::Measure => self.arm_tool(Tool::Measure, cx),
             // Quitting is closing, so it asks the same question (`Command::Quit` too): a
             // script that quits a dirty window gets the card, not a silent loss (D96).
             Action::Quit => {
@@ -1741,6 +1742,7 @@ impl Render for Shell {
                             // the viewport's bottom-left corner by design (D98).
                             .child(self.object_card(cx))
                             .child(self.status_toast(cx))
+                            .child(self.measure_card(cx))
                             .when(self.preview.read(cx).show(), |area| {
                                 area.child(self.preview_layer_slider(cx))
                                     .child(self.preview_moves_slider(cx))
@@ -3426,11 +3428,13 @@ impl Shell {
         }
         self.tool = tool;
         self.panel.update(cx, |panel, cx| panel.set_tool(tool, cx));
+        let measure_on = tool == Tool::Measure;
         let move_on = tool == Tool::Move;
         let face_on = tool == Tool::Face;
         self.viewport.update(cx, |viewport, cx| {
             viewport.set_move_tool(move_on, cx);
             viewport.set_face_tool(face_on, cx);
+            viewport.set_measure_tool(measure_on, cx);
         });
         self.say(
             match tool {
@@ -3440,6 +3444,9 @@ impl Shell {
                 Tool::Scale => "scale tool: type the uniform factor".to_string(),
                 // Qt's own status line while the tool is armed (main.qml:959).
                 Tool::Face => "click a face to lay it on the bed".to_string(),
+                Tool::Measure => {
+                    "measure: click two points, on the model or on the bed".to_string()
+                }
             },
             cx,
         );
@@ -3875,6 +3882,50 @@ mod tests {
             });
         }
         Toolpath { layers, moves }
+    }
+
+    #[test]
+    fn a_menu_can_be_dragged_off_its_button() {
+        // The owner' + String.fromCharCode(39) + 's rule: a popup can be moved and resized. The ruler's own
+        // test proves the picking; this proves the drag the menus share (D196, D197).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.execute(crate::control::Command::Menu("file".to_owned()), cx);
+        });
+        window.draw();
+        window.draw();
+        let anchor = window
+            .read(|shell, _| shell.file_anchor.get())
+            .expect("the File button reports its bounds by the second frame");
+
+        // A press inside the menu, not on a row: the menu's own surface starts the drag.
+        let inside = gpui::point(anchor.left() + px(10.0), anchor.bottom() + px(40.0));
+        window.simulate_mouse_down(inside, MouseButton::Left);
+        assert!(
+            window.read(|shell, _| shell.floating.dragging()),
+            "the press did not start a popup drag"
+        );
+        window.draw();
+
+        let moved = gpui::point(inside.x + px(40.0), inside.y + px(25.0));
+        window.simulate_event(MouseMoveEvent {
+            position: moved,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        let offset =
+            window.read(|shell, _| shell.floating.offset(crate::floating::PopupId::FileMenu));
+        assert!(
+            (offset.0 - 40.0).abs() < 1.0 && (offset.1 - 25.0).abs() < 1.0,
+            "the menu moved by {offset:?}"
+        );
+
+        // Releasing ends the drag; the menu stays where it was put.
+        window.simulate_mouse_up(moved, MouseButton::Left);
+        assert!(!window.read(|shell, _| shell.floating.dragging()));
+        let still =
+            window.read(|shell, _| shell.floating.offset(crate::floating::PopupId::FileMenu));
+        assert!((still.0 - 40.0).abs() < 1.0, "the release moved the menu");
     }
 
     #[test]
@@ -5561,5 +5612,76 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+}
+
+impl Shell {
+    /// Qt's measure readout: a card at the viewport's bottom-left while the ruler is armed
+    /// (`Viewport.qml:1304-1356`). Three lines - the distance, the three components, and the
+    /// angle off vertical - and a sentence before the second point lands.
+    pub(super) fn measure_card(&self, cx: &Context<Self>) -> gpui::AnyElement {
+        if self.tool != Tool::Measure {
+            return div().into_any_element();
+        }
+        let palette = Theme::current(cx).palette;
+        let points = self.viewport.read(cx).measure_points();
+        let mut card = div()
+            .absolute()
+            .left(px(12.0))
+            .bottom(px(Metrics::FOOTER_HEIGHT + Metrics::SPACING * 2.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .px(px(Metrics::SPACING * 2.0))
+            .py(px(Metrics::SPACING))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.primary))
+            .font_family(FONT_FAMILY);
+        let (headline, components, angle) = match (points[0], points[1]) {
+            (Some(a), Some(b)) => {
+                let delta = b - a;
+                let distance = delta.length();
+                let from_vertical = if distance > 1.0e-6 {
+                    (delta.z / distance).clamp(-1.0, 1.0).acos().to_degrees()
+                } else {
+                    0.0
+                };
+                (
+                    format!("distance {distance:.2} mm"),
+                    format!("dx {:.2}  dy {:.2}  dz {:.2} mm", delta.x, delta.y, delta.z),
+                    format!("angle from vertical {from_vertical:.1}°"),
+                )
+            }
+            (Some(_), None) => (
+                "measure: click the second point".to_owned(),
+                String::new(),
+                String::new(),
+            ),
+            _ => (
+                "measure: click two points, on the model or on the bed".to_owned(),
+                String::new(),
+                String::new(),
+            ),
+        };
+        card = card.child(
+            div()
+                .text_size(px(TypeScale::CAPTION))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(palette.text))
+                .child(headline),
+        );
+        for line in [components, angle] {
+            if !line.is_empty() {
+                card = card.child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_dim))
+                        .child(line),
+                );
+            }
+        }
+        card.into_any_element()
     }
 }

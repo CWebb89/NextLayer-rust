@@ -538,6 +538,11 @@ pub struct ViewportView {
     /// Whether the lay-on-face tool is armed: the next press on the model chooses a facet and
     /// puts it on the bed (D138).
     face_tool: bool,
+    /// The measure tool is armed: a press takes a point on the model, or on the bed under it.
+    measure_tool: bool,
+    /// The two points of the measurement, in printer millimetres. One point means "click the
+    /// second"; a third press starts again, as Qt' + chr(39) + 's does (`Viewport.qml:121-128`).
+    measure_points: [Option<glam::Vec3>; 2],
     /// The face under the pointer while `face_tool` is armed: the object and the facet a press
     /// would lay down (D138). A fact about the pointer, not about the plate.
     hover_facet: Option<(ObjectId, usize)>,
@@ -659,6 +664,8 @@ impl ViewportView {
             camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
             move_tool: false,
             face_tool: false,
+            measure_tool: false,
+            measure_points: [None, None],
             hover_facet: None,
             hover_patch: None,
             press_consumed: false,
@@ -1059,6 +1066,18 @@ impl ViewportView {
                 );
             }
         }
+        // The measurement, drawn over whatever is there: Qt draws a thin cylinder between the
+        // two points and a small sphere on each (`Viewport.qml:1028-1062`). A line and two
+        // crosses are the same picture at this size and cost no geometry (D197).
+        if let Some(a) = self.measure_points[0] {
+            let accent = [1.0, 0.72, 0.25];
+            push_measure_point(&mut scene, a, accent);
+            if let Some(b) = self.measure_points[1] {
+                push_measure_point(&mut scene, b, accent);
+                scene.push_overlay_line(a.to_array(), b.to_array(), accent);
+            }
+        }
+
         for object in document.visible_objects() {
             let placement = self.preview_placement(object.id, &object.placement);
             let color = if off_bed.contains(&object.id) {
@@ -1741,6 +1760,14 @@ impl ViewportView {
             return;
         };
 
+        // The measure tool takes the press: a point on the model, or on the bed under it. It
+        // neither selects nor drags (D197).
+        if self.measure_tool {
+            self.press_consumed = true;
+            self.measure_press(ray, cx);
+            return;
+        }
+
         // Qt's lay-on-face tool: the press *is* the gesture, and it neither selects nor drags
         // (`Viewport.qml:1539-1546`). A press on empty plate falls through to the camera, as the
         // reference's does.
@@ -2073,13 +2100,16 @@ impl ViewportView {
         };
         match action {
             // The shell's: it owns the tools, and it has already answered them.
-            Action::LayFace => false,
+            Action::LayFace | Action::Measure => false,
             Action::Escape => {
                 // Escape is two gestures in one key: a drag in progress is the more specific
                 // thing to cancel, so it goes first.
                 if self.cancel_drag(cx) {
                     return true;
                 }
+                // Escape also drops a measurement once the ruler is put away, as Qt's
+                // `clearMeasure` does.
+                self.measure_points = [None, None];
                 let had_selection = self.document.read(cx).selection().is_some();
                 if had_selection {
                     self.document.update(cx, |document, cx| {
@@ -2162,6 +2192,84 @@ impl ViewportView {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn face_tool(&self) -> bool {
         self.face_tool
+    }
+
+    /// The two points of a measurement, if any: what the readout card prints.
+    pub fn measure_points(&self) -> [Option<glam::Vec3>; 2] {
+        self.measure_points
+    }
+
+    /// Arms or puts away the measure tool. Putting it away forgets the points, as Qt's
+    /// `clearMeasure` does when the tool is dropped.
+    pub fn set_measure_tool(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.measure_tool == on {
+            return;
+        }
+        self.measure_tool = on;
+        self.measure_points = [None, None];
+        cx.notify();
+    }
+
+    /// A press while measuring: a point on the model, or on the bed beneath it.
+    ///
+    /// A click that misses every mesh lands on z = 0 inside the plate - measuring across the
+    /// plate is how a person checks whether something fits, and Qt does the same
+    /// (`Viewport.qml:136-149`). Off the plate is not a measurement, so it does nothing.
+    fn measure_press(&mut self, ray: Ray, cx: &mut Context<Self>) {
+        let bed = self.document.read(cx).bed();
+        let mut point = None;
+        if let Some(distance) = self.distance_to_meshes(ray, cx) {
+            point = Some(ray.origin + ray.direction * distance);
+        }
+        let point = match point {
+            Some(point) => point,
+            None => {
+                // Where the ray crosses the bed plane, if it does and if that is on the plate.
+                let height = ray.direction.z;
+                if height.abs() < 1.0e-6 {
+                    return;
+                };
+                let t = -ray.origin.z / height;
+                if t <= 0.0 {
+                    return;
+                }
+                let on_bed = ray.origin + ray.direction * t;
+                if on_bed.x < 0.0
+                    || on_bed.y < 0.0
+                    || on_bed.x > bed.width_mm
+                    || on_bed.y > bed.depth_mm
+                {
+                    return;
+                }
+                on_bed
+            }
+        };
+        if self.measure_points.iter().all(Option::is_some) {
+            self.measure_points = [None, None];
+        }
+        if self.measure_points[0].is_none() {
+            self.measure_points[0] = Some(point);
+        } else {
+            self.measure_points[1] = Some(point);
+        }
+        cx.notify();
+    }
+
+    /// How far along `ray` the nearest visible object is, if it is hit at all.
+    fn distance_to_meshes(&self, ray: Ray, cx: &App) -> Option<f32> {
+        let document = self.document.read(cx);
+        let mut nearest: Option<f32> = None;
+        for object in document.visible_objects() {
+            let transform = object.transform();
+            let Some(hit) = raycast_transformed(ray, &object.mesh.positions, &transform, f32::MAX)
+            else {
+                continue;
+            };
+            if nearest.is_none_or(|distance| hit.distance < distance) {
+                nearest = Some(hit.distance);
+            }
+        }
+        nearest
     }
 
     /// Arms or puts away the lay-on-face tool (D138).
@@ -2736,6 +2844,18 @@ fn placement_on_bed(mesh: &nextlayer_core::ModelMesh, bed: nextlayer_core::Bed) 
         bed.centre().y - centre.y,
         -min.z,
     ))
+}
+
+/// A small cross at a measured point, so it is visible against a plate or a part.
+fn push_measure_point(scene: &mut Scene, point: glam::Vec3, colour: [f32; 3]) {
+    const ARM_MM: f32 = 1.2;
+    for axis in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z] {
+        scene.push_overlay_line(
+            (point - axis * ARM_MM).to_array(),
+            (point + axis * ARM_MM).to_array(),
+            colour,
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4285,6 +4405,76 @@ mod tests {
             modifiers: Modifiers::default(),
         });
         window.simulate_mouse_up(to, MouseButton::Left);
+    }
+
+    #[test]
+    fn two_clicks_measure_the_gap_between_them() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, _document, _preview) = open_viewport();
+        load(&mut window, &path).expect("plate should load");
+        window.draw();
+        window.update(|view, _window, cx| view.set_measure_tool(true, cx));
+        window.draw();
+
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        // Two points on the plate 50 mm apart on X, which is a distance a person could check
+        // against the bed's own grid.
+        for target in [
+            glam::Vec3::new(120.0, 120.0, 0.0),
+            glam::Vec3::new(170.0, 120.0, 0.0),
+        ] {
+            let pixel = window
+                .read(|view, _| view.camera().world_to_screen(target, width, height))
+                .expect("point should be on screen");
+            let at = point(px(pixel.x), px(pixel.y));
+            window.simulate_mouse_down(at, MouseButton::Left);
+            window.simulate_mouse_up(at, MouseButton::Left);
+        }
+        window.draw();
+
+        let points = window.read(|view, _| view.measure_points());
+        let (Some(a), Some(b)) = (points[0], points[1]) else {
+            panic!("two clicks did not make a measurement: {points:?}");
+        };
+        assert!(
+            (a - glam::Vec3::new(120.0, 120.0, 0.0)).length() < 0.5,
+            "the first point landed at {a:?}"
+        );
+        assert!(
+            (b - glam::Vec3::new(170.0, 120.0, 0.0)).length() < 0.5,
+            "the second point landed at {b:?}"
+        );
+        assert!(
+            ((b - a).length() - 50.0).abs() < 0.5,
+            "the gap measured {}",
+            (b - a).length()
+        );
+
+        // The ruler draws the segment and a cross on each end: one line plus two crosses.
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            scene.overlay.len() >= 14,
+            "the measurement drew {} overlay vertices",
+            scene.overlay.len()
+        );
+
+        // A third click starts over rather than making a triangle of three points.
+        let pixel = window
+            .read(|view, _| {
+                view.camera()
+                    .world_to_screen(glam::Vec3::new(150.0, 150.0, 0.0), width, height)
+            })
+            .expect("point should be on screen");
+        let at = point(px(pixel.x), px(pixel.y));
+        window.simulate_mouse_down(at, MouseButton::Left);
+        window.simulate_mouse_up(at, MouseButton::Left);
+        let points = window.read(|view, _| view.measure_points());
+        assert!(
+            points[0].is_some() && points[1].is_none(),
+            "a third click restarted: {points:?}"
+        );
     }
 
     #[test]

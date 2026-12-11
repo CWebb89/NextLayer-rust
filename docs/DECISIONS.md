@@ -7838,3 +7838,31 @@ Measured on the plate, before and after: local standard deviation in a 40 px pat
 
 `ModelUniform` grew 128 -> 144 bytes, which the layout test pins; a dynamic offset is padded to
 the device's alignment, so the stride is unchanged.
+
+## D197 — The ruler: two clicks, a distance, and a correction about pointer input
+
+Qt's measure tool (`U`, rail group `cut, measure`) is now this application's: arm it, click two
+points on the model or on the bed, and the readout card at the viewport's bottom-left prints
+`distance N.NN mm`, `dx dy dz` and the angle off vertical (`Viewport.qml:1304-1356`). A press
+takes a point on a visible object, or the bed plane `z = 0` inside the plate - measuring across
+the plate is how a person checks whether something fits (`Viewport.qml:136-149`). A third press
+starts over, and Escape clears the points.
+
+The measurement is drawn as a line between the points with a small cross on each. Qt draws a thin
+cylinder and two spheres; at the size these are seen, a line and a cross are the same picture and
+cost no geometry.
+
+**A correction to D196.** It said the pointer could not be tested. That was true of the *running*
+application, not of the test harness: `TestAppWindow::simulate_mouse_down/move/up` exist and the
+shell's slider tests already use them. Both of this turn's features are therefore proven with
+simulated pointer input, not merely argued:
+
+- `two_clicks_measure_the_gap_between_them` - two clicks 50 mm apart on the bed measure 50.0 mm,
+  the points land within half a millimetre of where they were aimed, the overlay carries the
+  segment and both crosses, and a third click restarts;
+- `a_menu_can_be_dragged_off_its_button` - a press inside the open File menu starts a popup drag,
+  moving 40 x 25 logical pixels moves the menu by exactly that, and the release leaves it there.
+
+Two limits worth naming: the measurement is drawn over the toolpath preview only by Qt (this
+draws it in the model view, where measuring a part is the usual reason to reach for it), and the
+ruler does not snap to vertices or the grid - Qt's does not either.

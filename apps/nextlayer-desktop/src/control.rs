@@ -433,6 +433,8 @@ impl Command {
                 }
             }
             "tool" => Command::Tool(need("tool")?),
+            // The ruler's own name, so `cmd measure` arms it without knowing the tool table.
+            "measure" => Command::Tool("measure".to_owned()),
             "settings" => Command::Settings(if rest.is_empty() {
                 None
             } else {
@@ -692,6 +694,7 @@ impl Command {
             "select all                select every object, as Ctrl+A does",
             "placement X Y Z           move the selection",
             "tool move|none            arm or disarm the move tool",
+            "measure                   arm or disarm the ruler (Qt's U)",
             "presets machine|process|filament   the names the library offers",
             "preset machine|process|filament NAME   choose one",
             "preset-save machine|process|filament NAME   save these settings as a new preset",

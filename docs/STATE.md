@@ -50,7 +50,7 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-10: `tools/nl-build gate` → **fmt ok, clippy ok, 504 passed, 17 skipped**.
+Last run, 2026-12-10: `tools/nl-build gate` → **fmt ok, clippy ok, 542 passed, 17 skipped**.
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
@@ -149,13 +149,13 @@ describe, with its own width, height, speed and a verbatim G-code `prefix`) and 
 band, one label stroke per band. The other seven tests need **per-band process overrides** (a
 region printed at a different `extrusion_multiplier`, flow or retraction) that HFW does not have:
 that is an HR, not a workaround, and it is what makes the tower the right first slice.
-5. **The tool rail draws 4 of Qt's 13** (move, rotate, scale, face) and now draws **only** those:
+5. **The tool rail draws 5 of Qt's 13** (move, rotate, scale, face, measure) and now draws **only** those:
    the extra buttons it used to carry (drop, duplicate, delete, centre, arrange, auto-orient, fit,
    preview) were second copies of controls the strip, the object drawer's footer row and the
    camera card already draw, which is why the owner saw two trash cans (D181). Missing: cut,
-   measure, text, fuzzy, the three paint brushes, layer-height painting, calibrate. Measure needs
-   only rays, which exist; the rest need HFW surfaces (volume/triangle paint, text prisms) that
-   are inventoried in `docs/HARVEST.md`.
+   text, fuzzy, the three paint brushes, layer-height painting, calibrate. Measure landed with
+   the ruler's own readout card and two simulated-pointer tests (D197); the rest need HFW
+   surfaces (volume/triangle paint, text prisms) that are inventoried in `docs/HARVEST.md`.
 6. **The preset lifecycle is complete for one preset at a time.** Save-as writes a new file,
    Save rewrites the preset in force, Rename moves it, Delete removes it behind a second
    press - all four only for a preset this application wrote, with all three refusals proved
@@ -307,7 +307,7 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
    editor window, then rename/delete/compare. The library is read-only today: a tweak made in the
    settings page lives only in the project, which is the gap a person hits on their first real
    print setup.
-8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: measure (rays only), then
+8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: cut, then
    cut, then text, then the paint brushes and layer-height painting.
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
 
