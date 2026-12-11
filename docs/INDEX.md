@@ -199,6 +199,7 @@ D195 | The buttons are Qt's `Button.qml`, and the settings panel was never meant
 D196 | Popups move and resize, and the bed is a sheet rather than a swatch | 7810
 D197 | The ruler: two clicks, a distance, and a correction about pointer input | 7842
 D198 | Cut: a Z plane, HFW's clipper, and one undo step | 7870
+D199 | Fuzzy skin is a door, and cards sit beside the rail | 7894
 
 ## `docs/STATE.md`
 

@@ -7890,3 +7890,22 @@ undo restores the original, redo re-cuts).
 
 **Not yet**: Qt cuts along X and Y too, and can keep only one half. This cuts along Z and keeps
 both - the case the rail's hint names.
+
+## D199 — Fuzzy skin is a door, and cards sit beside the rail
+
+**Fuzzy skin.** Qt's `fuzzy` rail tool draws nothing of its own: it opens the settings panel on
+`Process › Walls & Perimeters` and says so in the status line (`main.qml:1017-1022`). The row is
+HFW's already (`fuzzy_skin`, `fuzzy_skin_thickness`, `fuzzy_skin_point_dist` in `hfw-config`), so
+this finds the row by name and opens the page **it** reports - not a page number copied from Qt,
+which would drift the moment the surface changed - and answers with the location and category.
+
+Rail group three (`text, fuzzy`) therefore carries one button that opens something instead of
+arming something, and it is not in the armed-tool table. Proved by
+`the_fuzzy_tool_opens_the_page_the_row_lives_on`, which reads the expected location out of the
+surface rather than asserting a literal.
+
+**Cards beside the rail.** The transform card and the measure card were both placed at 12 px from
+the viewport's left edge, which is where the tool rail starts: the card covered the very buttons
+it belongs to. The rail is 40 px of button inside 4 px of padding, so it reaches 60; every card
+that hangs off it now starts at `CARD_BESIDE_RAIL` (68), and the object drawer - which was at 64
+and therefore overlapped the rail's own edge by 4 px - uses the same constant.

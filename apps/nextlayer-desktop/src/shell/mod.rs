@@ -356,6 +356,15 @@ pub struct Shell {
     pending_slice: bool,
 }
 
+/// The left edge of a card that hangs beside the tool rail, in the viewport' + chr(39) + 's own
+/// coordinates.
+///
+/// The rail is 40 px of button inside 4 px of padding at 12 from the edge, so it reaches 60; a
+/// card at 12 - which is where the transform card and the measure card were - is drawn *on* the
+/// rail, covering the button it belongs to. Qt puts its rail inside the viewport and its cards
+/// beside it (`Viewport.qml`, the tool column and the transform panel), so this does too (D199).
+const CARD_BESIDE_RAIL: f32 = 12.0 + 40.0 + 8.0 + 8.0;
+
 impl Shell {
     /// This window's X11 id, when it has one (D153).
     pub fn set_window_x11(&mut self, id: Option<u32>) {
@@ -1818,7 +1827,7 @@ impl Render for Shell {
                                 area.child(
                                     div()
                                         .absolute()
-                                        .left(px(12.0))
+                                        .left(px(CARD_BESIDE_RAIL))
                                         .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
                                         .child(self.panel.clone()),
                                 )
@@ -2239,6 +2248,10 @@ impl Shell {
                     return format!("error unknown scheme '{word}' ({})", names.join(", "));
                 }
                 format!("theme {}", Theme::current(cx).scheme.label())
+            }
+            Command::Fuzzy => {
+                self.open_fuzzy_skin(cx);
+                "ok fuzzy".to_owned()
             }
             Command::Settings(location) => {
                 self.settings_open = true;
@@ -3884,6 +3897,25 @@ mod tests {
             });
         }
         Toolpath { layers, moves }
+    }
+
+    #[test]
+    fn the_fuzzy_tool_opens_the_page_the_row_lives_on() {
+        // Qt: `settingsPanel.showSubtab("process", "101")` and a status line saying where it
+        // is (main.qml:1017-1022). The row is HFW's, so the page is derived from it rather than
+        // hard-coded, and a build that lost the setting says so instead of opening nothing.
+        let (_app, mut window) = open_shell();
+        let row = nextlayer_hfw::settings::row("fuzzy_skin").expect("fuzzy_skin is a setting");
+        let expected = row.location.clone();
+        window.update(|shell, _window, cx| {
+            assert_eq!(shell.execute(Command::Fuzzy, cx), "ok fuzzy");
+            assert!(shell.settings_open, "the settings page opens");
+            assert_eq!(
+                shell.settings.read(cx).location(),
+                expected,
+                "the page the row lives on"
+            );
+        });
     }
 
     #[test]
@@ -5637,7 +5669,7 @@ impl Shell {
         let points = self.viewport.read(cx).measure_points();
         let mut card = div()
             .absolute()
-            .left(px(12.0))
+            .left(px(CARD_BESIDE_RAIL))
             .bottom(px(Metrics::FOOTER_HEIGHT + Metrics::SPACING * 2.0))
             .flex()
             .flex_col()

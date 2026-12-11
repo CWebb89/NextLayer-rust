@@ -115,6 +115,8 @@ pub enum Command {
     },
     /// Arm a tool: `move`, or `none`.
     Tool(String),
+    /// Qt's fuzzy rail tool: open the settings page at fuzzy skin.
+    Fuzzy,
     /// Show the settings page, optionally on one location.
     Settings(Option<String>),
 
@@ -435,6 +437,7 @@ impl Command {
             "tool" => Command::Tool(need("tool")?),
             // The ruler's own name, so `cmd measure` arms it without knowing the tool table.
             "measure" => Command::Tool("measure".to_owned()),
+            "fuzzy" => Command::Fuzzy,
             "settings" => Command::Settings(if rest.is_empty() {
                 None
             } else {

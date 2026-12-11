@@ -143,7 +143,8 @@ impl Shell {
         let mut drawer = div()
             .id("object-drawer")
             .absolute()
-            .left(px(12.0 + Metrics::ROW_HEIGHT + 12.0))
+            // Beside the rail, not over it: the same edge every rail-side card uses (D199).
+            .left(px(super::CARD_BESIDE_RAIL))
             .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
             .bottom(px(Metrics::FOOTER_HEIGHT + Metrics::SPACING))
             .w(px(386.0))

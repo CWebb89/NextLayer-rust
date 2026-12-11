@@ -17,6 +17,32 @@ const TRANSFORM_HINTS: [&str; 6] = [
 ];
 
 impl Shell {
+    /// Qt's `fuzzy` rail tool: not a card of its own, a door into the setting.
+    ///
+    /// Qt opens the settings panel on `Process › Walls & Perimeters` and says so in the status
+    /// line (`main.qml:1017-1022`). The row is HFW's (`fuzzy_skin`, with its thickness and its
+    /// point distance beside it), so this finds the row, opens the page it lives on, and says
+    /// which page that is - rather than drawing a second copy of a setting the panel already
+    /// has (D199).
+    pub(super) fn open_fuzzy_skin(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = nextlayer_hfw::settings::row("fuzzy_skin") else {
+            self.say(
+                "fuzzy skin is not in this engine's settings".to_string(),
+                cx,
+            );
+            return;
+        };
+        let (location, category) = (row.location.clone(), row.category.clone());
+        self.settings_open = true;
+        self.settings
+            .update(cx, |page, cx| page.show_location(&location, cx));
+        let said = format!("fuzzy skin lives in {location} › {category}");
+        self.say(said, cx);
+        cx.notify();
+    }
+}
+
+impl Shell {
     /// The tools, as a column down the left edge of the viewport.
     ///
     /// The Qt application keeps fourteen tools here and none of them in the strip; this
@@ -91,6 +117,22 @@ impl Shell {
                 }
                 group
             })
+            // Qt' + chr(39) + 's third group is `text, fuzzy`; fuzzy is a door into the settings page
+            // rather than a tool with a card, so it is not in the armed-tool table (D199).
+            .child(div().w_full().h(px(1.0)).bg(rgb(palette.edge)))
+            .child(
+                div()
+                    .id("rail-fuzzy")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.open_fuzzy_skin(cx);
+                    }))
+                    .child(button(
+                        "rail-fuzzy",
+                        "grain",
+                        "Fuzzy skin — its settings live in the settings page",
+                        false,
+                    )),
+            )
         // Nothing else lives here. Qt's rail is its tool groups and only those,
         // (main.qml:399-427, 432-458): the four transforms this application has built.
         // Everything the rail used to carry as well had a Qt home of its own, and drawing
