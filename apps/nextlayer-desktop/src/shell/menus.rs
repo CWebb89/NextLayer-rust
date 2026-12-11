@@ -2,6 +2,13 @@
 //! The popups that belong to the window: `File`, the split menus, the preset list.
 
 use super::*;
+use crate::floating::PopupId;
+
+/// What a popup starts at when its grip is first pulled: a popup' + chr(39) + 's own natural size is not
+/// known to the grip, so the drag begins from a menu-sized box and grows from there.
+const MIN_POPUP_SIZE: (f32, f32) = (260.0, 160.0);
+/// Node ids for the popup surfaces and their grips: distinct per popup, as GPUI requires.
+const POPUP_IDS: [usize; 2] = [0x9000, 0x9100];
 
 /// The menus over the viewport, and the list under the plate selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,15 +293,57 @@ impl Shell {
         }
         popup = popup.child(gpui::deferred(
             gpui::anchored()
-                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .position(gpui::point(
+                    anchor.left() + px(self.floating.offset(PopupId::FileMenu).0),
+                    anchor.bottom() + px(4.0) + px(self.floating.offset(PopupId::FileMenu).1),
+                ))
                 .snap_to_window()
-                .child(list),
+                .child(self.floating_popup(list, PopupId::FileMenu, palette, cx)),
         ));
         popup
     }
 }
 
 impl Shell {
+    /// Gives a popup its drag and its resize grip, and remembers where it was left.
+    ///
+    /// The owner's rule: any popup can be moved and resized. Pressing anywhere on it starts a
+    /// drag - a press that then moves is a drag, and a press that does not is a click, so the rows
+    /// keep working (D196). The corner grip resizes from whatever size the popup has.
+    pub(super) fn floating_popup(
+        &self,
+        list: gpui::Div,
+        id: PopupId,
+        palette: crate::theme::Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let mut popup = list
+            .id(POPUP_IDS[0] + id as usize)
+            .relative()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                    this.floating.grab_move(id, event.position);
+                    cx.notify();
+                }),
+            );
+        if let Some((width, height)) = self.floating.size(id) {
+            popup = popup.w(px(width)).h(px(height));
+        }
+        popup.child(
+            crate::floating::resize_grip(palette)
+                .id(POPUP_IDS[1] + id as usize)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                        let size = this.floating.size(id).unwrap_or(MIN_POPUP_SIZE);
+                        this.floating.grab_resize(id, event.position, size);
+                        cx.notify();
+                    }),
+                ),
+        )
+    }
+
     /// The cell a menu's chevron reports its bounds into.
     pub(super) fn menu_anchor(
         &self,
@@ -575,9 +624,12 @@ impl Shell {
         }
         popup = popup.child(gpui::deferred(
             gpui::anchored()
-                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .position(gpui::point(
+                    anchor.left() + px(self.floating.offset(PopupId::SplitMenu).0),
+                    anchor.bottom() + px(4.0) + px(self.floating.offset(PopupId::SplitMenu).1),
+                ))
                 .snap_to_window()
-                .child(list),
+                .child(self.floating_popup(list, PopupId::SplitMenu, palette, cx)),
         ));
         popup
     }
@@ -713,9 +765,12 @@ impl Shell {
         }
         popup = popup.child(gpui::deferred(
             gpui::anchored()
-                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .position(gpui::point(
+                    anchor.left() + px(self.floating.offset(PopupId::PlateMenu).0),
+                    anchor.bottom() + px(4.0) + px(self.floating.offset(PopupId::PlateMenu).1),
+                ))
                 .snap_to_window()
-                .child(list),
+                .child(self.floating_popup(list, PopupId::PlateMenu, palette, cx)),
         ));
         popup
     }
@@ -838,9 +893,12 @@ impl Shell {
         }
         popup = popup.child(gpui::deferred(
             gpui::anchored()
-                .position(gpui::point(anchor.left(), anchor.bottom() + px(4.0)))
+                .position(gpui::point(
+                    anchor.left() + px(self.floating.offset(PopupId::PageMenu).0),
+                    anchor.bottom() + px(4.0) + px(self.floating.offset(PopupId::PageMenu).1),
+                ))
                 .snap_to_window()
-                .child(list),
+                .child(self.floating_popup(list, PopupId::PageMenu, palette, cx)),
         ));
         popup
     }

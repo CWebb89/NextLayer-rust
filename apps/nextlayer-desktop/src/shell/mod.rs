@@ -125,6 +125,8 @@ pub struct Shell {
     /// application's is; this exists so `preview` on the control channel can hide it for a
     /// full-width screenshot.
     settings_open: bool,
+    /// Where each popup has been dragged and how far it has been resized (D196).
+    pub(super) floating: crate::floating::Floating,
     /// Whether the `File` menu is open, and where the button that opens it sits.
     file_menu: bool,
     /// Whether the shortcuts window is open (`?`), which is drawn from the one key table
@@ -538,6 +540,7 @@ impl Shell {
             _name_prompt_events: name_prompt_events,
             _viewport_events: viewport_events,
             settings_open: true,
+            floating: crate::floating::Floating::default(),
             file_menu: false,
             file_anchor: Default::default(),
             split_menu: None,
@@ -717,6 +720,18 @@ impl Shell {
         self.split_menu = None;
         self.legend_view_open = false;
         self.preset_card_open = false;
+        // A menu that was dragged off its control opens under that control again next time
+        // rather than where it was abandoned (D196).
+        for id in [
+            crate::floating::PopupId::FileMenu,
+            crate::floating::PopupId::SplitMenu,
+            crate::floating::PopupId::PlateMenu,
+            crate::floating::PopupId::PageMenu,
+            crate::floating::PopupId::PresetCard,
+            crate::floating::PopupId::ObjectSettings,
+        ] {
+            self.floating.reset(id);
+        }
         cx.notify();
     }
 
@@ -1768,11 +1783,30 @@ impl Render for Shell {
                                 // Top-right, so it never covers the move card and never
                                 // grows the workspace: a card over the viewport, not a
                                 // fourth column.
+                                // Qt fixes the card to the corner; the owner' + chr(39) + 's rule is that a popup can
+                                // be dragged and resized, so the corner is where it starts (D196).
+                                let offset =
+                                    self.floating.offset(crate::floating::PopupId::PresetCard);
                                 area.child(
                                     div()
+                                        .id("preset-card-frame")
                                         .absolute()
-                                        .right(px(12.0))
-                                        .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
+                                        .right(px(12.0 - offset.0))
+                                        .top(px(Metrics::ROW_HEIGHT
+                                            + Metrics::SPACING * 3.0
+                                            + offset.1))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(
+                                                |this, event: &MouseDownEvent, _window, cx| {
+                                                    this.floating.grab_move(
+                                                        crate::floating::PopupId::PresetCard,
+                                                        event.position,
+                                                    );
+                                                    cx.notify();
+                                                },
+                                            ),
+                                        )
                                         .child(self.preset_card.clone()),
                                 )
                             })
@@ -1793,6 +1827,30 @@ impl Render for Shell {
             // Everything floating sits over a shield, so a click beside a menu closes it instead of
             // turning the plate (D189).
             .child(self.modal_shield(cx))
+            // While a popup is being dragged or resized its pointer events are taken by a
+            // shield over the whole window: a menu is a small target and a drag that leaves it
+            // must keep working (D196).
+            .when(self.floating.dragging(), |root| {
+                root.child(
+                    div()
+                        .id("popup-drag-shield")
+                        .absolute()
+                        .inset_0()
+                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                            if this.floating.pointer_moved(event.position) {
+                                cx.notify();
+                            }
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                                if this.floating.release() {
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                )
+            })
             // Qt's object settings popup is a window-level layer: centred over the window, with
             // no dim behind it (`dim: false`). Below the questions, above the workspace (D99).
             .child(self.machine_catalogue(cx))

@@ -43,6 +43,8 @@ struct Model {
     // Multiplies the vertex colour. `w` is the no-lighting flag: 1.0 leaves the object flat
     // in its own colour, which is what the hovered face wants (Qt's `NoLighting`, D138).
     tint: vec4<f32>,
+    // x: how much of the bed' + chr(39) + 's grain this surface takes (1 for the plate, 0 for a part).
+    surface: vec4<f32>,
 };
 
 @group(2) @binding(0) var<uniform> object: Model;
@@ -96,6 +98,20 @@ fn light(
     return ambient + diffuse * lambert + specular * highlight;
 }
 
+// One value of a 0.4 mm bed cell: a hash of the cell' + chr(39) + 's index, which is stable as the camera
+// turns (a screen-space dither would crawl, which is exactly what D194 was about).
+fn bed_cell(p: vec2<f32>) -> f32 {
+    let h = dot(p, vec2<f32>(127.1, 311.7));
+    return fract(sin(h) * 43758.5453);
+}
+
+// A textured print bed: fine grain at two scales, in plate millimetres.
+fn bed_grain(p: vec2<f32>) -> f32 {
+    let fine = bed_cell(floor(p / 0.42));
+    let coarse = bed_cell(floor(p / 1.7) + vec2<f32>(17.0, 3.0));
+    return (fine - 0.5) * 0.75 + (coarse - 0.5) * 0.25;
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Into the space the lights live in, which is the camera's.
@@ -112,6 +128,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     if (input.uv.x >= 0.0) {
         albedo = textureSample(plate_artwork, plate_sampler, input.uv).rgb;
     }
+    // The bed is a sheet, not a swatch: a grain of about a seventh either side, measured in
+    // plate millimetres so it stays put as the camera turns (D196).
+    albedo = albedo * (1.0 + object.surface.x * bed_grain(input.world.xy) * 0.30);
 
     // A flat highlight: the face under the pointer is its own colour, not a lit surface, so
     // it reads the same from every angle instead of going dark where the part does.

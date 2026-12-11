@@ -7806,3 +7806,35 @@ left side of the window: shutting it removes the panel, and every capture that u
 took a screenshot of a window the owner does not have. The command is withdrawn and the panel is
 back on launch; the lesson is in the memory file - a capture of a window with no panel is a
 capture of a window that has been told to hide it.
+
+## D196 — Popups move and resize, and the bed is a sheet rather than a swatch
+
+**Popups.** Qt anchors a menu under the control that opened it and centres its cards; there they
+stay. The owner's rule is that any popup can be moved and resized, so that is what happens now:
+a press anywhere on a popup starts a drag, and a grip in its bottom-right corner resizes it. A
+press that does not move is still a click, so the rows keep working.
+
+`floating.rs` holds one offset and one optional size per popup plus the drag in flight; the shell
+keeps one of them. While a drag is running a shield over the window takes the moves, because a
+menu is a small target and a drag that leaves it has to keep working. Sizes clamp to 180 x 96 ..
+900 x 820, and closing every popup puts each one back where it opened rather than where it was
+abandoned.
+
+The geometry is testable, which is what the three `floating` tests do: a drag moves by the
+pointer's delta, a resize clamps at both ends, and a released drag ignores the pointer.
+**What cannot be tested here is the pointer itself** - nothing on this machine can inject one -
+so the handlers are wired and the state machine is proved, and the first person to drag a menu
+is the owner.
+
+**The bed surface.** OrcaSlicer tiles a picture of its PEI sheet over the plate
+(`resources/images/bed_pei.png`, 80 x 80, mean (187,166,131), sigma 32) - the grain is what makes
+a bed read as a surface. This draws the same idea as a field: a hash of the plate-millimetre cell
+at two scales (0.42 mm and 1.7 mm), taken from world coordinates so it stays put as the camera
+turns, and applied to the stage's own entry through a new `surface` flag on `ModelUniform`.
+No picture of somebody else's bed goes into this repository.
+
+Measured on the plate, before and after: local standard deviation in a 40 px patch went from
+**2.4-2.6 levels to 4.6-12.2**, against Orca's own picture whose grain is 17 % of its mean.
+
+`ModelUniform` grew 128 -> 144 bytes, which the layout test pins; a dynamic offset is padded to
+the device's alignment, so the stride is unchanged.

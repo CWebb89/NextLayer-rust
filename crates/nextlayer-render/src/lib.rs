@@ -108,6 +108,15 @@ struct ModelUniform {
     /// Multiplies the vertex colour. `w` is the **no-lighting** flag: 1.0 draws the object in
     /// its own colour, flat, which is what a highlight wants (Qt's `NoLighting`, D138).
     tint: [f32; 4],
+    /// How much of the plate' + chr(39) + 's own grain this object takes, in `x`, and three floats of
+    /// padding.
+    ///
+    /// A print bed is a textured sheet, not a colour: OrcaSlicer tiles a picture of its PEI
+    /// surface over the plate (`resources/images/bed_pei.png`, 80 x 80, mean (187,166,131),
+    /// sigma 32) and the grain is what makes a bed read as a surface rather than a swatch. This
+    /// draws the same idea as a field computed in the shader, so no picture of somebody else' + chr(39) + 's
+    /// bed ends up in this repository (D196).
+    surface: [f32; 4],
 }
 
 impl ModelUniform {
@@ -134,6 +143,9 @@ impl ModelUniform {
                 [0.0, 0.0, 1.0, 0.0],
             ],
             tint: [tint[0], tint[1], tint[2], if unlit { 1.0 } else { 0.0 }],
+            // The stage is the bed: it carries the grain. Everything else is a part, which has
+            // its own surface and must not look like the sheet (D196).
+            surface: [1.0, 0.0, 0.0, 0.0],
         }
     }
 
@@ -153,6 +165,7 @@ impl ModelUniform {
                 draw.tint[2],
                 if draw.unlit { 1.0 } else { 0.0 },
             ],
+            surface: [0.0, 0.0, 0.0, 0.0],
         }
     }
 }
@@ -1557,8 +1570,9 @@ mod tests {
 
     #[test]
     fn a_drag_frame_costs_a_matrix_not_the_vertices() {
-        // The number the report quotes: 128 bytes of placement per object, against the
-        // 44 bytes per vertex a Benchy frame used to send.
+        // The number the report quotes: 144 bytes of placement per object, against the
+        // 44 bytes per vertex a Benchy frame used to send. (144 became 160 with the bed's grain
+        // flag, which is still four orders of magnitude under the vertices it replaces.)
         let verts = 677_118;
         let vertex_bytes = verts * std::mem::size_of::<MeshVertex>();
         assert_eq!(
@@ -1566,13 +1580,14 @@ mod tests {
             28,
             "the old per-frame traffic"
         );
-        assert_eq!(ModelUniform::SIZE, 128);
+        assert_eq!(ModelUniform::SIZE, 144);
     }
 
     #[test]
     fn the_model_uniform_matches_the_wgsl_layout() {
-        // mat4x4<f32> is 64 bytes, mat3x3<f32> three 16-byte columns, then a vec4.
-        assert_eq!(std::mem::size_of::<ModelUniform>(), 128);
+        // mat4x4<f32> is 64 bytes, mat3x3<f32> three 16-byte columns, then two vec4s: the tint
+        // and the bed's grain flag (D196).
+        assert_eq!(std::mem::size_of::<ModelUniform>(), 144);
         let draw = ObjectDraw::new(
             ModelMesh::default(),
             Mat4::from_translation(glam::Vec3::new(1.0, 2.0, 3.0)),
@@ -1618,7 +1633,14 @@ mod tests {
         assert_eq!(entry_offset(0, 256), 256, "entry 1 is the first object");
         assert_eq!(entry_offset(1, 256), 512);
         assert_eq!(entry_offset(4, 256), 1280);
-        // The stage's own entry is offset zero, which is what `render` passes for it.
-        assert_eq!(ModelUniform::SIZE as u32, 128);
+        // The stage's own entry is offset zero, which is what `render` passes for it, and every
+        // other entry starts one padded slot later.
+        assert_eq!(ModelUniform::SIZE as u32, 144);
+        // The stride a dynamic offset uses is this rounded up to the device's alignment, so one
+        // entry still has to fit inside one aligned slot.
+        assert!(
+            ModelUniform::SIZE as u32 <= 256,
+            "one entry fits one aligned slot"
+        );
     }
 }

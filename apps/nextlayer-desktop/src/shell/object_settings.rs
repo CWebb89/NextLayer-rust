@@ -16,6 +16,7 @@
 //! (no volume concept), the collapse-to-chip, and the drag-to-move header.
 
 use super::*;
+use crate::floating::PopupId;
 use crate::text_field::{TextField, Typed};
 use gpui::AnyElement;
 use nextlayer_core::ObjectSettings;
@@ -374,13 +375,29 @@ impl Shell {
         let viewport = window.viewport_size();
         let left = ((f32::from(viewport.width) - DIALOG_WIDTH) / 2.0).max(Metrics::SPACING * 2.0);
         let top = ((f32::from(viewport.height) - DIALOG_HEIGHT) / 2.0).max(Metrics::SPACING * 2.0);
+        // Qt centres it; the owner' + chr(39) + 's rule is that a popup can be moved and resized once it is
+        // open, so the centre is where it starts and the grip in its corner is where it grows
+        // (D196).
+        let offset = self.floating.offset(PopupId::ObjectSettings);
+        let (dialog_width, dialog_height) = self
+            .floating
+            .size(PopupId::ObjectSettings)
+            .unwrap_or((DIALOG_WIDTH, DIALOG_HEIGHT));
         let mut panel = div()
             .id("object-settings-dialog")
             .absolute()
-            .left(px(left))
-            .top(px(top))
-            .w(px(DIALOG_WIDTH))
-            .h(px(DIALOG_HEIGHT))
+            .left(px(left + offset.0))
+            .top(px(top + offset.1))
+            .w(px(dialog_width))
+            .h(px(dialog_height))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
+                    this.floating
+                        .grab_move(PopupId::ObjectSettings, event.position);
+                    cx.notify();
+                }),
+            )
             .flex()
             .flex_col()
             .overflow_hidden()
@@ -539,6 +556,24 @@ impl Shell {
             }
             ObjectSettingsTab::LayerHeight => panel.child(self.object_layer_heights(&recipe, cx)),
         };
+
+        // A grip in the corner, so the dialog can be made wide enough for its longest row.
+        panel = panel.child(
+            crate::floating::resize_grip(palette)
+                .id(0x9200)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
+                        let size = this
+                            .floating
+                            .size(PopupId::ObjectSettings)
+                            .unwrap_or((DIALOG_WIDTH, DIALOG_HEIGHT));
+                        this.floating
+                            .grab_resize(PopupId::ObjectSettings, event.position, size);
+                        cx.notify();
+                    }),
+                ),
+        );
 
         // Keys while a field is open arrive at the shell; the dialog only has to show the caret.
         panel.into_any_element()
