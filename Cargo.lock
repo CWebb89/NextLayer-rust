@@ -3294,6 +3294,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "hfw-font"
+version = "0.8.0"
+source = "git+https://github.com/CWebb89/HFW?rev=15c79970e1dd4a6af9db7b45080788770e578974#15c79970e1dd4a6af9db7b45080788770e578974"
+
+[[package]]
 name = "hfw-gcode"
 version = "0.8.0"
 source = "git+https://github.com/CWebb89/HFW?rev=15c79970e1dd4a6af9db7b45080788770e578974#15c79970e1dd4a6af9db7b45080788770e578974"
@@ -3364,6 +3369,17 @@ dependencies = [
  "hfw-infill",
  "hfw-kernel",
  "hfw-walls",
+]
+
+[[package]]
+name = "hfw-text"
+version = "0.8.0"
+source = "git+https://github.com/CWebb89/HFW?rev=15c79970e1dd4a6af9db7b45080788770e578974#15c79970e1dd4a6af9db7b45080788770e578974"
+dependencies = [
+ "hfw-font",
+ "hfw-geometry",
+ "hfw-kernel",
+ "hfw-mesh",
 ]
 
 [[package]]
@@ -4434,12 +4450,15 @@ dependencies = [
 name = "nextlayer-hfw"
 version = "0.1.0"
 dependencies = [
+ "fontdb",
  "glam 0.34.3",
  "hfw-config",
  "hfw-engine",
+ "hfw-font",
  "hfw-gcode",
  "hfw-mesh",
  "hfw-plate",
+ "hfw-text",
  "nextlayer-core",
  "serde",
  "serde_json",

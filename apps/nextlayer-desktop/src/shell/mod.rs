@@ -24,6 +24,7 @@ mod preferences;
 mod preview_chrome;
 mod shortcuts;
 mod sidebar;
+mod text_dialog;
 mod tool_rail;
 mod upload;
 
@@ -49,6 +50,7 @@ use crate::preset_card::{PresetCard, PresetCardEvent};
 use crate::preview::{LayerMode, ToolpathState};
 use crate::settings_page::SettingsPage;
 use crate::slice_panel::{PanelEvent, PresetKind, SlicePanel};
+use crate::text_dialog::TextDialog;
 use crate::transform_panel::{Tool, TransformPanel};
 use crate::viewport_view::{PlateAction, ViewportEvent, ViewportView};
 use upload::UploadJob;
@@ -180,6 +182,14 @@ pub struct Shell {
     /// `Window`, so opening it anywhere else sets this and the next frame focuses it.
     name_prompt_needs_focus: bool,
     _name_prompt_events: Subscription,
+    /// Qt's `textDialog`, as state; `shell/text_dialog.rs` draws it. The rail's `text`
+    /// tool and nothing else opens it (D200).
+    text_dialog: TextDialog,
+    text_dialog_open: bool,
+    /// The dialog takes the keyboard the frame after it opens, for the same reason the
+    /// rename prompt does: only `render` has a `Window`.
+    text_dialog_needs_focus: bool,
+    text_dialog_focus: gpui::FocusHandle,
     /// Which split button's menu is open, if any: the chevron beside `Slice plate` or
     /// `Export G-code`. Qt keeps the same two menus in the window overlay, because a menu at
     /// the top of the strip has to be drawn over everything rather than cropped by it.
@@ -547,6 +557,10 @@ impl Shell {
             name_prompt_open: false,
             name_prompt_needs_focus: false,
             _name_prompt_events: name_prompt_events,
+            text_dialog: TextDialog::new(),
+            text_dialog_open: false,
+            text_dialog_needs_focus: false,
+            text_dialog_focus: cx.focus_handle(),
             _viewport_events: viewport_events,
             settings_open: true,
             floating: crate::floating::Floating::default(),
@@ -909,7 +923,10 @@ impl Shell {
     ) -> bool {
         // A text field owns the keyboard: `?` is a character before it is a shortcut. The
         // modifier keys are not affected — Ctrl+S in a name prompt still saves.
-        let typing = self.name_prompt_open || self.preset_card_open || self.device_focused;
+        let typing = self.name_prompt_open
+            || self.text_dialog_open
+            || self.preset_card_open
+            || self.device_focused;
         let Some(action) = keymap::action_for(&event.keystroke) else {
             return false;
         };
@@ -1642,6 +1659,10 @@ impl Render for Shell {
             self.name_prompt
                 .update(cx, |prompt, cx| prompt.focus(window, cx));
         }
+        if self.text_dialog_open && self.text_dialog_needs_focus {
+            self.text_dialog_needs_focus = false;
+            window.focus(&self.text_dialog_focus, cx);
+        }
         if self.shortcuts_open && self.shortcuts_needs_focus {
             // The window takes the keyboard so Escape closes it rather than reaching the
             // viewport, where it would clear the selection.
@@ -1869,6 +1890,7 @@ impl Render for Shell {
             .child(self.device_screen(cx))
             .child(self.object_settings_dialog(window, cx))
             .child(self.name_prompt_modal(cx))
+            .child(self.text_dialog_modal(window, cx))
             .child(self.preset_popup(cx))
             .child(self.file_popup(cx))
             .child(self.page_popup(cx))
@@ -2248,6 +2270,34 @@ impl Shell {
                     return format!("error unknown scheme '{word}' ({})", names.join(", "));
                 }
                 format!("theme {}", Theme::current(cx).scheme.label())
+            }
+            Command::Text => {
+                self.open_text_dialog(cx);
+                "ok text".to_owned()
+            }
+            Command::TextAdd(spec) => {
+                // `SIZE THICKNESS TEXT...`: two numbers, then the line itself, so a script does
+                // not have to quote the words it wants on the plate.
+                let mut parts = spec.splitn(3, char::is_whitespace);
+                let parsed = (|| {
+                    let height = parts.next()?.trim().parse::<f32>().ok()?;
+                    let thickness = parts.next()?.trim().parse::<f32>().ok()?;
+                    let text = parts.next()?.trim().to_owned();
+                    (!text.is_empty()).then_some((height, thickness, text))
+                })();
+                let Some((height_mm, thickness_mm, text)) = parsed else {
+                    return "text-add wants SIZE THICKNESS TEXT".to_owned();
+                };
+                match nextlayer_hfw::text::text_object(&text, height_mm, thickness_mm, "") {
+                    Ok((mesh, width, font)) => {
+                        let added = self.add_text_object(text.clone(), mesh, cx);
+                        match added {
+                            Some(_) => format!("ok text {width:.1}mm {}", font.family),
+                            None => "the plate is locked".to_owned(),
+                        }
+                    }
+                    Err(error) => format!("text: {error}"),
+                }
             }
             Command::Fuzzy => {
                 self.open_fuzzy_skin(cx);
@@ -3351,7 +3401,7 @@ impl Shell {
         let slice = self.slice.read(cx);
         let bed = document.bed();
         format!(
-            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nlegend-view {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}\ncamera {}",
+            "theme {}\nmachine {}\nprocess {}\nfilament {}\nprofile {}\nplates {}\nplate {}\nactive {}\nobjects {}\nhidden {}\nselection {}\nbed {:.0}x{:.0}\nsettings {}\nlocation {}\ntool {}\ncard {}\nslice {}\noverrides {}\npreview {}\nlegend-view {}\nmodified {}\nclose-guard {}\nobjects-panel {}\nobject-settings {}\nobject-overrides {}\nlayer-bands {}\ntext-dialog {}\ncamera {}",
             Theme::current(cx).scheme.label(),
             slice.machine_name(),
             slice.process_name(),
@@ -3411,6 +3461,11 @@ impl Shell {
                 .selected()
                 .map(|object| object.settings.layer_heights.len())
                 .unwrap_or(0),
+            if self.text_dialog_open {
+                "open"
+            } else {
+                "shut"
+            },
             {
                 let camera = self.viewport.read(cx).camera();
                 format!(
@@ -3897,6 +3952,81 @@ mod tests {
             });
         }
         Toolpath { layers, moves }
+    }
+
+    #[test]
+    fn the_text_command_opens_the_dialog_and_adds_a_line_as_one_object() {
+        // Qt: the rail's `text` tool opens `textDialog` (`main.qml:1023-1026`) and the dialog's
+        // add puts a `text` object on the plate (`PlateDocument.cpp:548-566`). Nothing on this
+        // machine can type into it, so the same two steps are named on the channel (D200).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert_eq!(shell.execute(Command::Text, cx), "ok text");
+            assert!(shell.text_dialog_open, "the dialog is up");
+            assert!(shell.text_dialog_needs_focus, "and asks for the keyboard");
+
+            let said = shell.execute(Command::TextAdd("6 1.0 NL".to_owned()), cx);
+            assert!(said.starts_with("ok text"), "{said}");
+            let document = shell.document.read(cx);
+            let object = document
+                .objects()
+                .iter()
+                .find(|object| object.name.starts_with("text"))
+                .expect("the line is on the plate");
+            assert_eq!(object.name, "text: NL", "named and labelled as Qt does");
+            let (low, high) = object.world_bounds();
+            // 6 mm text with the machine's first font: a solid, standing on the bed, and inside
+            // the plate's usable area because the placement centres it there.
+            assert!((low.z).abs() < 0.001, "it stands on the bed: z = {}", low.z);
+            assert!(
+                high.z - low.z > 0.05,
+                "an extruded line has thickness: {} mm",
+                high.z - low.z
+            );
+            let bed = document.bed();
+            assert!(
+                low.x >= -0.001 && high.x <= bed.width_mm + 0.001,
+                "inside the bed in X"
+            );
+            assert!(
+                low.y >= -0.001 && high.y <= bed.depth_mm + 0.001,
+                "inside the bed in Y"
+            );
+            assert_eq!(
+                document.selection(),
+                Some(object.id),
+                "the new line is selected"
+            );
+        });
+    }
+
+    #[test]
+    fn a_second_line_lands_beside_the_first_rather_than_on_top_of_it() {
+        // Qt's `placeNext` (PlateDocument.cpp:1810-1832): an occupied plate puts the new object
+        // to the right of everything, and starts a new row when that would leave the bed.
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.execute(Command::TextAdd("6 1.0 FIRST".to_owned()), cx);
+            shell.execute(Command::TextAdd("6 1.0 SECOND".to_owned()), cx);
+            let document = shell.document.read(cx);
+            let lines: Vec<_> = document
+                .objects()
+                .iter()
+                .filter(|object| object.name.starts_with("text"))
+                .map(|object| object.world_bounds())
+                .collect();
+            assert_eq!(lines.len(), 2, "two lines on the plate");
+            assert!(
+                lines[1].0.x >= lines[0].1.x,
+                "the second starts at or after the right edge of the first: {} then {}",
+                lines[0].1.x,
+                lines[1].0.x
+            );
+            assert!(
+                lines[0].0.y < lines[0].1.y,
+                "the first line has height on the plate, so the test is measuring something"
+            );
+        });
     }
 
     #[test]
@@ -5562,6 +5692,30 @@ impl Shell {
             || self.close_guard_open
             || self.name_prompt_open
             || self.catalogue_open
+    }
+
+    /// Opens Qt's text dialog, and gives it the keyboard on the next frame.
+    pub(super) fn open_text_dialog(&mut self, cx: &mut Context<Self>) {
+        self.text_dialog_open = true;
+        self.text_dialog_needs_focus = true;
+        self.text_dialog.open();
+        cx.notify();
+    }
+
+    /// Builds a line of text into the plate as one object, and returns what was said about it.
+    fn add_text_object(
+        &mut self,
+        label: String,
+        mesh: nextlayer_core::ModelMesh,
+        cx: &mut Context<Self>,
+    ) -> Option<nextlayer_core::ObjectId> {
+        // Qt names the object `text` and labels it with the line itself, cut to 24 characters
+        // (`PlateDocument.cpp:562-563`); the drawer shows the name, so the label is what a
+        // person reads there.
+        let _ = &label;
+        self.viewport.update(cx, |viewport, cx| {
+            viewport.add_generated_object(format!("text: {label}"), mesh, cx)
+        })
     }
 
     pub(super) fn panel_grip(&self, cx: &Context<Self>) -> impl IntoElement {

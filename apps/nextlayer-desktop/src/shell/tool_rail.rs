@@ -122,6 +122,19 @@ impl Shell {
             .child(div().w_full().h(px(1.0)).bg(rgb(palette.edge)))
             .child(
                 div()
+                    .id("rail-text")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.open_text_dialog(cx);
+                    }))
+                    .child(button(
+                        "rail-text",
+                        "title",
+                        "Text — a line of glyphs as an object",
+                        false,
+                    )),
+            )
+            .child(
+                div()
                     .id("rail-fuzzy")
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.open_fuzzy_skin(cx);

@@ -27,6 +27,7 @@ pub mod library;
 pub mod project;
 pub mod settings;
 pub mod slice;
+pub mod text;
 pub mod toolpath;
 
 pub use nextlayer_core::ModelMesh;

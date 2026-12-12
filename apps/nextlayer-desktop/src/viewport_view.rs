@@ -2513,6 +2513,63 @@ impl ViewportView {
         moved > 0
     }
 
+    /// Adds a mesh the application built itself - text today - as one object on the plate.
+    ///
+    /// Qt' + chr(39) + 's `placeNext` decides where it goes (`PlateDocument.cpp:1810-1832`): on an empty
+    /// plate the object is centred, on a plate with something on it the new object stands to the
+    /// right of everything, and when that would reach past the bed' + chr(39) + 's edge it starts a new row
+    /// instead. The gap is Qt' + chr(39) + 's `ObjectGap`.
+    pub fn add_generated_object(
+        &mut self,
+        name: String,
+        mesh: nextlayer_core::ModelMesh,
+        cx: &mut Context<Self>,
+    ) -> Option<nextlayer_core::ObjectId> {
+        const GAP_MM: f32 = 5.0;
+        let bed = self.document.read(cx).bed();
+        let bounds = self.document.read(cx).objects().iter().fold(
+            None::<(glam::Vec3, glam::Vec3)>,
+            |bounds, object| {
+                let (min, max) = object.world_bounds();
+                Some(match bounds {
+                    None => (min, max),
+                    Some((low, high)) => (low.min(min), high.max(max)),
+                })
+            },
+        );
+        let (min, max) = (glam::Vec3::from(mesh.min_mm), glam::Vec3::from(mesh.max_mm));
+        let half = (max - min) * 0.5;
+        let centre = (min + max) * 0.5;
+        let (bed_low, bed_high) = bed.usable();
+        let anchor = match bounds {
+            // An empty plate: the middle of it, standing on it.
+            None => glam::Vec3::new(bed.centre().x, bed.centre().y, 0.0),
+            Some((low, high)) => {
+                let beside = high.x + GAP_MM + half.x;
+                if beside + half.x <= bed_high.x {
+                    glam::Vec3::new(beside, (low.y + high.y) * 0.5, 0.0)
+                } else {
+                    glam::Vec3::new(bed_low.x + half.x, high.y + GAP_MM + half.y, 0.0)
+                }
+            }
+        };
+        let placement = Placement::translated(glam::Vec3::new(
+            anchor.x - centre.x,
+            anchor.y - centre.y,
+            -min.z,
+        ));
+        let id = self.document.update(cx, |document, cx| {
+            let id = document.add_placed(name, mesh, placement);
+            document.select(Some(id));
+            cx.notify();
+            id
+        });
+        self.scene_dirty = true;
+        // A locked plate refuses the object and answers with the empty id; it is the same
+        // refusal Qt's `refuseOnLockedPlate` makes, and the caller says so.
+        self.document.read(cx).object(id).map(|_| id)
+    }
+
     /// Whether the camera is in orthographic projection, for the corner buttons.
     pub fn projection_mode(&self) -> Projection {
         self.camera.projection_mode()

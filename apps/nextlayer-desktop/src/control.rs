@@ -117,6 +117,10 @@ pub enum Command {
     Tool(String),
     /// Qt's fuzzy rail tool: open the settings page at fuzzy skin.
     Fuzzy,
+    /// Qt's `text` rail tool: open the text dialog.
+    Text,
+    /// `SIZE THICKNESS TEXT...`: add a line now, with this machine's first font.
+    TextAdd(String),
     /// Show the settings page, optionally on one location.
     Settings(Option<String>),
 
@@ -438,6 +442,16 @@ impl Command {
             // The ruler's own name, so `cmd measure` arms it without knowing the tool table.
             "measure" => Command::Tool("measure".to_owned()),
             "fuzzy" => Command::Fuzzy,
+            // `text` opens Qt's text dialog; `text-add SIZE THICKNESS TEXT...`
+            // adds a line with this machine's first font, which is what a capture needs.
+            "text" => {
+                if rest.is_empty() {
+                    Command::Text
+                } else {
+                    Command::TextAdd(rest.to_owned())
+                }
+            }
+            "text-add" => Command::TextAdd(need("text-add")?),
             "settings" => Command::Settings(if rest.is_empty() {
                 None
             } else {

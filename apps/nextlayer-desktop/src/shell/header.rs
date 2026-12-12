@@ -27,6 +27,8 @@ impl Shell {
     }
 }
 
+impl Shell {}
+
 impl Shell {
     pub(super) fn header(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);

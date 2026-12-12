@@ -32,6 +32,7 @@ mod recents;
 mod settings_page;
 mod shell;
 mod slice_panel;
+mod text_dialog;
 mod text_field;
 mod theme;
 mod tooltip;
