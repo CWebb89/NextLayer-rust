@@ -31,15 +31,15 @@ nextlayer-core = { path = "../nextlayer-core" }
 # - hfw-engine: settings, layer planning types, print order
 # - hfw-config: preset bundles, PrinterConfig, the settings surface
 # - hfw-gcode:  the G-code writer and its independent verifier
-hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-mesh" }
-hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-plate" }
-hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-engine" }
-hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-config" }
-hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-gcode" }
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-mesh" }
+hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-plate" }
+hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-engine" }
+hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-config" }
+hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-gcode" }
 # - hfw-font:   a TrueType/OpenType face, read as glyph outlines in millimetres
 # - hfw-text:   those outlines capped and extruded into a prism the slicer can take
-hfw-font = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-font" }
-hfw-text = { git = "https://github.com/CWebb89/HFW", rev = "15c79970e1dd4a6af9db7b45080788770e578974", package = "hfw-text" }
+hfw-font = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-font" }
+hfw-text = { git = "https://github.com/CWebb89/HFW", rev = "b0c0fd2", package = "hfw-text" }
 # Which fonts this machine has, and where their files are. fontconfig answers that here for
 # the same reason it does in Qt's `textFonts()`: the engine's own enumeration is a no-op off
 # Windows (D200).

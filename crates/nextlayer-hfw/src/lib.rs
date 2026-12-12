@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use crate::slice::mesh_to_hfw;
 use hfw_mesh::Mesh;
+pub mod import;
 pub mod layout;
 pub mod library;
 pub mod project;
