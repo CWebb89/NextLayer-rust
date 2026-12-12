@@ -152,11 +152,13 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
 5. **The tool rail draws 6 of Qt's 13** (move, rotate, scale, face, measure, cut) and now draws **only** those:
    the extra buttons it used to carry (drop, duplicate, delete, centre, arrange, auto-orient, fit,
    preview) were second copies of controls the strip, the object drawer's footer row and the
-   camera card already draw, which is why the owner saw two trash cans (D181). Missing: the three paint brushes, layer-height painting, calibrate. Measure landed with
-   the ruler's own readout card and two simulated-pointer tests (D197); the rest need HFW
-   surfaces (volume/triangle paint, text prisms) that are inventoried in `docs/HARVEST.md`.
-6. **The preset lifecycle is complete for one preset at a time.** Save-as writes a new file,
-   Save rewrites the preset in force, Rename moves it, Delete removes it behind a second
+   camera card already draw, which is why the owner saw two trash cans (D181). Missing: the three
+   paint brushes, layer-height painting, calibrate. Measure landed with the ruler's own readout
+   card and two simulated-pointer tests (D197); cut landed on HFW's own clipper (D198);
+   fuzzy skin is a door into the settings page (D199); text is an object built from
+   `hfw-font` + `hfw-text`, added by a dialog placed by coordinates rather than centred (D200).
+   The paint brushes and layer-height painting are what is left, and both need HFW surfaces
+   (per-triangle paint, per-layer bands) inventoried in `docs/HARVEST.md`.
    press - all four only for a preset this application wrote, with all three refusals proved
    by test and the gate measured in the dialog's own pixels (D177). What is missing from
    Qt's dialog is the other three rows: Share..., Import..., Compare..., and the per-printer
@@ -306,8 +308,8 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
    editor window, then rename/delete/compare. The library is read-only today: a tweak made in the
    settings page lives only in the project, which is the gap a person hits on their first real
    print setup.
-8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: cut, then
-   cut, then text, then the paint brushes and layer-height painting.
+8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
+   brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
 
 **Closed from this list:** *the remaining view types* (it was item 7 here). D175 and D176 took the

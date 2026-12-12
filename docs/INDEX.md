@@ -208,10 +208,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:70 | What works, and what proves it
 STATE:106 | What is broken, or differs and is not yet closed
-STATE:176 | The Device screen: landed, and what it cost to get right
-STATE:303 | Then, in order (biggest visible difference per hour)
-STATE:319 | Rules for the next session
-STATE:330 | Where the history went
+STATE:178 | The Device screen: landed, and what it cost to get right
+STATE:305 | Then, in order (biggest visible difference per hour)
+STATE:321 | Rules for the next session
+STATE:332 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
