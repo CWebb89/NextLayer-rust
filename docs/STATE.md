@@ -50,8 +50,9 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-10: `tools/nl-build gate` → **fmt ok, clippy ok, 555 passed, 17 skipped**.
-The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
+Last run, 2026-12-14: `tools/nl-build gate` → **fmt ok, clippy ok, 556 passed, 22 skipped**; five
+loopback printer tests skipped (local IPv4 TCP blocked, D203). The CEF code is behind
+`--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
 recorded run passed everything, and it is re-run before any engine claim, never quoted from here.
@@ -74,11 +75,11 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
 - **Model workspace.** STL/3MF/OBJ import through HFW, click selection, move gizmo with snapping,
   body drag, numeric transform cards, undo/redo, the object drawer with visibility and rename,
   per-object settings and layer heights, multi-plate, arrange, orient, bed-boundary warnings.
-- **Slicing** the Benchy: **240 layers, 3.69 m, 9.75 g, ~105 000 beads, 10 roles** on the
+- **Slicing** the Benchy: **240 layers, 3.91 m, 10.34 g, 110 533 moves, 12 roles** on the
   `Voron 2.4 350 · 0.20 mm` / `2.4 ABS` presets, read from the window's own legend and footer
-  after `cmd slice` + `cmd "wait 900"` on HFW `e488ff5` (2026-12-09; 3.77 m and 9.98 g on
-  `4e6534e` before the skin-anchor fix). Background slicing with progress, cancel and
-  a stale-by-revision guard; `--slice --save-gcode` writes a file HFW's own verifier accepts.
+  after `cmd slice` + `cmd "wait 900"` on HFW `cab7f1f` (2026-12-14; 3.69 m and 9.75 g on
+  `e488ff5` before the width model and zero skin overlap). Background slicing with progress, cancel
+  and a stale-by-revision guard; `--slice --save-gcode` writes a file HFW's own verifier accepts.
 - **Preview.** Beads drawn as the reference draws them — a diamond section one layer tall with
   normals radial from its centre line, every bead however short, lights carried into view space
   without inheriting the bed's grain or unlit material (D132, D133, D135, D136, D202).

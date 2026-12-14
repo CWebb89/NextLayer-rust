@@ -202,17 +202,18 @@ D198 | Cut: a Z plane, HFW's clipper, and one undo step | 7870
 D199 | Fuzzy skin is a door, and cards sit beside the rail | 7894
 D200 | Text as an object: HFW' + chr(39) + 's font, prism and mesh, and the dialog that had to stop being an entity | 7913
 D202 | Filament shares a draw with the bed, not the bed's material | 7958
+D203 | The pin moves to HFW `cab7f1f`, where walls share their overlap and solid skin laps | 7982
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
-STATE:70 | What works, and what proves it
-STATE:107 | What is broken, or differs and is not yet closed
-STATE:179 | The Device screen: landed, and what it cost to get right
-STATE:306 | Then, in order (biggest visible difference per hour)
-STATE:322 | Rules for the next session
-STATE:333 | Where the history went
+STATE:71 | What works, and what proves it
+STATE:108 | What is broken, or differs and is not yet closed
+STATE:180 | The Device screen: landed, and what it cost to get right
+STATE:307 | Then, in order (biggest visible difference per hour)
+STATE:323 | Rules for the next session
+STATE:334 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

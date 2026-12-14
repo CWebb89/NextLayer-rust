@@ -7978,3 +7978,36 @@ remain visible. No bead was moved, widened or hidden to smooth the image.
 `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`, `tools/nl-cockpit cmd slice`,
 then `tools/nl-cockpit cmd preview`, `tools/nl-cockpit frame` and `tools/nl-cockpit zoom -2.5`.
 Inspect the chimney and both sides of the cabin, then the plate alongside them.
+
+## D203 — The pin moves to HFW `cab7f1f`, where walls share their overlap and solid skin laps
+
+**What changed under the app.** The pin moves `28e967f -> cab7f1f` (through `b0c0fd2`, which had no
+entry of its own) and **no application source changes**: five `rev =` lines and `Cargo.lock`.
+
+- The width model (`~/dev/HFW/docs/WIDTH-MODEL.md`): opposing beads share the groove overlap
+  `D = layer_height * (1 - pi/4)` with `w = (T + D) / 2` and `s = (T - D) / 2`, and a bead narrower
+  than `w_min` is dropped instead of emitted; inner straight pairs are sized by their full span and
+  no longer gain a middle bead. `taper_wall` moves towards the model's volume.
+- Zero solid-skin overlap is the default: solid rows get the same groove overlap as walls
+  (`InfillParams::solid_spacing`, `section_area`), which fixes the gaps on the Benchy's deck.
+- The small-island cutoff moves 64.75 -> 66.14, the text wall count 12 -> 20, and the torus crossing
+  bar is re-based. HFW `c4a8065` keeps pressure advance when `--preset` repeats.
+- HFW's parity panel (`python3 scripts/oracle.py ... --markdown`, 2026-12-14): median **1.5 %** from
+  OrcaSlicer on the eleven two-reference rows; Benchy 10 540.3 mm3 against OrcaSlicer 9 913.7
+  (+6.3 %, between OrcaSlicer and PrusaSlicer 10 547.2); deposit against the model -0.08 to
+  +0.56 % on the five fixtures.
+
+**What the app sees.** No API moves. Measured in the window against `~/downloads/3DBenchy.stl`
+with the `Voron 2.4 350` / `voron 2.4` (0.20 mm) / `2.4 ABS` presets
+(`tools/nl-cockpit cmd slice` + `cmd "wait 900"`): **240 layers, 3.91 m, 10.34 g, 110 533 moves,
+12 roles**, top 48.00 mm, prepare 12 407 ms. On `e488ff5` the same presets read 240 layers, 3.69 m,
+9.75 g, ~105 000 beads, 10 roles. The preview was photographed (`preview`, `frame`):
+beads are lit without the bed's grain (D202), the layer rings read round, and the plate keeps its
+grain. Captures: `/tmp/pin-benchy-020.png` and a close-up at `/tmp/pin-benchy-close.png`.
+
+**Gate.** The pin commit's full sweep read **560 passed, 17 skipped** (fmt and clippy clean). On
+2026-12-14 the re-run read fmt ok, clippy ok and **556 passed, 22 skipped** with the five loopback
+printer tests skipped: IPv4 loopback connections time out on this machine (a listener on
+`127.0.0.1:0` is never reached, while `::1` connects), so only the socket stub tests could not run.
+
+**Reverses** by moving the five `rev =` lines back to `28e967f` and `cargo update -p hfw-engine`.
