@@ -156,7 +156,7 @@ pub enum Field {
     Rotation(Axis),
     Scale(Axis),
     /// The Z a cut runs at. Not part of a placement: it is a value the panel holds, seeded from
-    /// the part' + chr(39) + 's own height when the tool is armed, as Qt' + chr(39) + 's `seedTransformPanel` does.
+    /// the part's own height when the tool is armed, as Qt's `seedTransformPanel` does.
     CutHeight,
 }
 
@@ -289,7 +289,7 @@ impl TransformPanel {
         self.error = None;
         self.notice = None;
         if tool == Tool::Cut {
-            // Qt seeds the field to half the part' + chr(39) + 's height when the tool is armed
+            // Qt seeds the field to half the part's height when the tool is armed
             // (`main.qml:944`), so the first press has something sensible in it.
             if let Some(height) = self
                 .document

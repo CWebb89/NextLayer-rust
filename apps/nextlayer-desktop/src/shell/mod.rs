@@ -366,7 +366,7 @@ pub struct Shell {
     pending_slice: bool,
 }
 
-/// The left edge of a card that hangs beside the tool rail, in the viewport' + chr(39) + 's own
+/// The left edge of a card that hangs beside the tool rail, in the viewport's own
 /// coordinates.
 ///
 /// The rail is 40 px of button inside 4 px of padding at 12 from the edge, so it reaches 60; a
@@ -1815,7 +1815,7 @@ impl Render for Shell {
                                 // Top-right, so it never covers the move card and never
                                 // grows the workspace: a card over the viewport, not a
                                 // fourth column.
-                                // Qt fixes the card to the corner; the owner' + chr(39) + 's rule is that a popup can
+                                // Qt fixes the card to the corner; the owner's rule is that a popup can
                                 // be dragged and resized, so the corner is where it starts (D196).
                                 let offset =
                                     self.floating.offset(crate::floating::PopupId::PresetCard);
@@ -3610,7 +3610,7 @@ impl Shell {
     /// through every panel; `refresh_windows` redraws them all.
     /// Docks the settings sidebar on the left or the right, and remembers it.
     ///
-    /// Qt' + chr(39) + 's `panelOnLeft` (`main.qml:23`), which its Preferences toggles and which survives a
+    /// Qt's `panelOnLeft` (`main.qml:23`), which its Preferences toggles and which survives a
     /// restart. The width is not touched: a docked-on-the-right panel keeps the width it was
     /// dragged to (D185).
     pub fn set_panel_on_left(&mut self, left: bool, cx: &mut Context<Self>) {
@@ -4050,7 +4050,7 @@ mod tests {
 
     #[test]
     fn a_menu_can_be_dragged_off_its_button() {
-        // The owner' + String.fromCharCode(39) + 's rule: a popup can be moved and resized. The ruler's own
+        // The owner's rule: a popup can be moved and resized. The ruler's own
         // test proves the picking; this proves the drag the menus share (D196, D197).
         let (_app, mut window) = open_shell();
         window.update(|shell, _window, cx| {

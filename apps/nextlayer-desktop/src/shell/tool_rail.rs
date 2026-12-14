@@ -94,7 +94,7 @@ impl Shell {
                     ),
                     // Qt's icon for the tool is `layers` (`main.qml:405`).
                     ("rail-face", "layers", TRANSFORM_HINTS[3], Tool::Face),
-                    // Qt' + chr(39) + 's second group is `cut, measure` (`main.qml:407-410`), and both are
+                    // Qt's second group is `cut, measure` (`main.qml:407-410`), and both are
                     // here: the cut takes a Z plane, the ruler two clicks.
                     ("rail-cut", "content_cut", TRANSFORM_HINTS[5], Tool::Cut),
                     // can drive, and Qt's own icon for it is `straighten` (`main.qml:407-410`).
@@ -117,7 +117,7 @@ impl Shell {
                 }
                 group
             })
-            // Qt' + chr(39) + 's third group is `text, fuzzy`; fuzzy is a door into the settings page
+            // Qt's third group is `text, fuzzy`; fuzzy is a door into the settings page
             // rather than a tool with a card, so it is not in the armed-tool table (D199).
             .child(div().w_full().h(px(1.0)).bg(rgb(palette.edge)))
             .child(

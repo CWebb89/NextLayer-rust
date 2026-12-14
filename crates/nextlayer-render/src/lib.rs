@@ -108,13 +108,13 @@ struct ModelUniform {
     /// Multiplies the vertex colour. `w` is the **no-lighting** flag: 1.0 draws the object in
     /// its own colour, flat, which is what a highlight wants (Qt's `NoLighting`, D138).
     tint: [f32; 4],
-    /// How much of the plate' + chr(39) + 's own grain this object takes, in `x`, and three floats of
+    /// How much of the plate's own grain this object takes, in `x`, and three floats of
     /// padding.
     ///
     /// A print bed is a textured sheet, not a colour: OrcaSlicer tiles a picture of its PEI
     /// surface over the plate (`resources/images/bed_pei.png`, 80 x 80, mean (187,166,131),
     /// sigma 32) and the grain is what makes a bed read as a surface rather than a swatch. This
-    /// draws the same idea as a field computed in the shader, so no picture of somebody else' + chr(39) + 's
+    /// draws the same idea as a field computed in the shader, so no picture of somebody else's
     /// bed ends up in this repository (D196).
     surface: [f32; 4],
 }

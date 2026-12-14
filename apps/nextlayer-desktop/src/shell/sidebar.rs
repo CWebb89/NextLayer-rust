@@ -51,7 +51,7 @@ impl Shell {
             .flex_col()
             .h_full()
             // The width is the person's: Qt's `panelWidth`, dragged from 320 to 680 and
-            // remembered (D185). It cannot shrink below the grip' + chr(39) + 's clamp here either.
+            // remembered (D185). It cannot shrink below the grip's clamp here either.
             .flex_none()
             .w(px(self.panel_width))
             .min_w(px(self.panel_width))

@@ -499,7 +499,7 @@ impl Toolpath {
             LegendValue::FanSpeed => Some(bead.fan_percent),
             LegendValue::Temperature => Some(bead.temperature_c),
             LegendValue::Flow => Some(bead.flow_mm3_s),
-            // A layer' + chr(39) + 's time is the layer' + chr(39) + 's number, not the bead' + chr(39) + 's: every move in one layer
+            // A layer's time is the layer's number, not the bead's: every move in one layer
             // shares it, which is why the whole ring of a slow bottom layer is one colour.
             LegendValue::LayerTime | LegendValue::LayerTimeLog => {
                 self.layer(bead.layer).map(|layer| layer.seconds)

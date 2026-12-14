@@ -129,7 +129,7 @@ impl Shell {
             .border_1()
             .border_color(rgb(palette.edge_strong))
             // The card owns the keyboard while it is up: Escape cancels, Enter adds, Tab walks
-            // the four fields (Qt' + chr(39) + 's `focus: true` on the popup).
+            // the four fields (Qt's `focus: true` on the popup).
             .track_focus(&self.text_dialog_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 if this.text_dialog_key(event) {

@@ -7910,14 +7910,14 @@ it belongs to. The rail is 40 px of button inside 4 px of padding, so it reaches
 that hangs off it now starts at `CARD_BESIDE_RAIL` (68), and the object drawer - which was at 64
 and therefore overlapped the rail's own edge by 4 px - uses the same constant.
 
-## D200 — Text as an object: HFW' + chr(39) + 's font, prism and mesh, and the dialog that had to stop being an entity
+## D200 — Text as an object: HFW's font, prism and mesh, and the dialog that had to stop being an entity
 
-**Text.** Qt' + chr(39) + 's `text` rail tool opens `TextObjectDialog`, and its `add` puts a `text` object on the
+**Text.** Qt's `text` rail tool opens `TextObjectDialog`, and its `add` puts a `text` object on the
 plate (`main.qml:1023-1026`, `PlateDocument.cpp:548-566`). Every piece of that already exists in HFW:
-`hfw-font` reads a TrueType/OpenType face' + chr(39) + 's glyph outlines in millimetres, `hfw-text`' + chr(39) + 's
+`hfw-font` reads a TrueType/OpenType face's glyph outlines in millimetres, `hfw-text`'s
 `text_prism` caps each ring at the bottom and the top and walls it between, and `hfw-mesh` hands back the
 indexed `Mesh` the rest of this application converts with `from_mesh`. `crates/nextlayer-hfw/src/text.rs` is
-the adapter: `fonts()` (fontdb, i.e. fontconfig, which is what Qt' + chr(39) + 's `textFonts()` reads too),
+the adapter: `fonts()` (fontdb, i.e. fontconfig, which is what Qt's `textFonts()` reads too),
 `text_mesh(text, size, thickness, font)` and `text_object(text, size, thickness, family)`.
 
 Proved by `a_line_of_text_comes_back_as_a_closed_solid_of_the_height_asked_for`: a 10 mm line at 1.2 mm
@@ -7927,8 +7927,8 @@ three refusals, and records what was measured rather than assumed: a character n
 empty prism (`EmptyMesh`), not as a `FontError`.
 
 **The dialog is not an entity.** The first version was a `TextObject` entity held by the shell, the way
-`NamePrompt` and `PresetCard` are. It never painted: measured, the modal' + chr(39) + 's dim and the card were both
-absent, while a plain coloured `div()` in the same slot painted, and an entity' + chr(39) + 's *minimal* render
+`NamePrompt` and `PresetCard` are. It never painted: measured, the modal's dim and the card were both
+absent, while a plain coloured `div()` in the same slot painted, and an entity's *minimal* render
 (one sized box) also stayed invisible. The cause of that first disappearance is not the entity at all: the
 card was centred with `items_center`/`justify_center` inside the dim, and an absolutely positioned layer with
 no size gives that container nothing to centre in - the card was laid out at zero size, which is why neither
@@ -7937,8 +7937,8 @@ the card nor its background appeared.
 Two things follow, and both are now the rule for a window-level card:
 
 1. **Place it by its own coordinates.** `text_dialog_modal(window, cx)` reads `window.viewport_size()` and
-   sets `left`/`top`/`w`/`h` in pixels, exactly as `object_settings.rs` does for Qt' + chr(39) + 's object
-   settings dialog. A capture with the card' + chr(39) + 's background forced to magenta showed the quad at
+   sets `left`/`top`/`w`/`h` in pixels, exactly as `object_settings.rs` does for Qt's object
+   settings dialog. A capture with the card's background forced to magenta showed the quad at
    (724, 220)-(1180, 836): 480 x 620, centred, drawn.
 2. **Keep the state out of the entity.** `text_dialog::TextDialog` is plain data (the four fields, the chosen
    font, the filter) with the decisions in one place (`request()`), and `shell/text_dialog.rs` draws it and
@@ -7947,13 +7947,13 @@ Two things follow, and both are now the rule for a window-level card:
 
 **Not yet, and recorded as such:** the font list shows the first six of the filtered list without a scroller
 (a scroller inside the card needs a bounded parent that this renderer is happy with; the dialog therefore
-draws a fixed window onto the list rather than scrolling it). Qt' + chr(39) + 's list scrolls; this one shows
+draws a fixed window onto the list rather than scrolling it). Qt's list scrolls; this one shows
 the filter as the way to narrow it. The engine-side font enumeration and the mesh are unaffected by that.
 
 **Proved on the plate**, from the channel: `text` opens the dialog (`text-dialog open` in `state`),
 `text-add 6 1.0 NL` answers `ok text 9.6mm Adwaita Mono` and leaves `selection text: NL` with two objects on
-the plate - the line stands on the bed (`low.z` 0) inside the bed' + chr(39) + 's usable area, and a second line lands
-beside the first rather than on top of it (Qt' + chr(39) + 's `placeNext`).
+the plate - the line stands on the bed (`low.z` 0) inside the bed's usable area, and a second line lands
+beside the first rather than on top of it (Qt's `placeNext`).
 
 ## D202 — Filament shares a draw with the bed, not the bed's material
 

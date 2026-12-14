@@ -95,7 +95,7 @@ fn light(
     return ambient + diffuse * lambert + specular * highlight;
 }
 
-// One value of a 0.4 mm bed cell: a hash of the cell' + chr(39) + 's index, which is stable as the camera
+// One value of a 0.4 mm bed cell: a hash of the cell's index, which is stable as the camera
 // turns (a screen-space dither would crawl, which is exactly what D194 was about).
 fn bed_cell(p: vec2<f32>) -> f32 {
     let h = dot(p, vec2<f32>(127.1, 311.7));

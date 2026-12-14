@@ -4,7 +4,7 @@
 use super::*;
 use crate::floating::PopupId;
 
-/// What a popup starts at when its grip is first pulled: a popup' + chr(39) + 's own natural size is not
+/// What a popup starts at when its grip is first pulled: a popup's own natural size is not
 /// known to the grip, so the drag begins from a menu-sized box and grows from there.
 const MIN_POPUP_SIZE: (f32, f32) = (260.0, 160.0);
 /// Node ids for the popup surfaces and their grips: distinct per popup, as GPUI requires.

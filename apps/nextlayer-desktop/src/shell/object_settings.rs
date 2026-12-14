@@ -375,7 +375,7 @@ impl Shell {
         let viewport = window.viewport_size();
         let left = ((f32::from(viewport.width) - DIALOG_WIDTH) / 2.0).max(Metrics::SPACING * 2.0);
         let top = ((f32::from(viewport.height) - DIALOG_HEIGHT) / 2.0).max(Metrics::SPACING * 2.0);
-        // Qt centres it; the owner' + chr(39) + 's rule is that a popup can be moved and resized once it is
+        // Qt centres it; the owner's rule is that a popup can be moved and resized once it is
         // open, so the centre is where it starts and the grip in its corner is where it grows
         // (D196).
         let offset = self.floating.offset(PopupId::ObjectSettings);

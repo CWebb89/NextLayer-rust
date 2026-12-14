@@ -541,7 +541,7 @@ pub struct ViewportView {
     /// The measure tool is armed: a press takes a point on the model, or on the bed under it.
     measure_tool: bool,
     /// The two points of the measurement, in printer millimetres. One point means "click the
-    /// second"; a third press starts again, as Qt' + chr(39) + 's does (`Viewport.qml:121-128`).
+    /// second"; a third press starts again, as Qt's does (`Viewport.qml:121-128`).
     measure_points: [Option<glam::Vec3>; 2],
     /// The face under the pointer while `face_tool` is armed: the object and the facet a press
     /// would lay down (D138). A fact about the pointer, not about the plate.
@@ -2515,10 +2515,10 @@ impl ViewportView {
 
     /// Adds a mesh the application built itself - text today - as one object on the plate.
     ///
-    /// Qt' + chr(39) + 's `placeNext` decides where it goes (`PlateDocument.cpp:1810-1832`): on an empty
+    /// Qt's `placeNext` decides where it goes (`PlateDocument.cpp:1810-1832`): on an empty
     /// plate the object is centred, on a plate with something on it the new object stands to the
-    /// right of everything, and when that would reach past the bed' + chr(39) + 's edge it starts a new row
-    /// instead. The gap is Qt' + chr(39) + 's `ObjectGap`.
+    /// right of everything, and when that would reach past the bed's edge it starts a new row
+    /// instead. The gap is Qt's `ObjectGap`.
     pub fn add_generated_object(
         &mut self,
         name: String,
