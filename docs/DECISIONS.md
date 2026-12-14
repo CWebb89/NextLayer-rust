@@ -8079,3 +8079,31 @@ exchange in scratch stores. With `tools/nl-cockpit start --features gpui/default
 the photographed row changed from Share/Import to Confirm import/Cancel and the report
 named the unknown setting without counting the preset type as a dropped key. The native
 file chooser and the live Qt comparison were not exercised.
+
+## D206 — Compare saved presets and review pending edits separately
+
+**Changed.** Compare… opens the scope editor's counterpart to Qt's `PresetDiffDialog.qml`.
+Both searchable selectors stay within the editor's scope. Changing either selector
+reads a saved preset without selecting it for slicing. The list compares the union of
+the keys written in the YAML files, not the composed plate profile. It shows “not set”
+for a missing value and “identical” only after a successful comparison.
+
+The sidebar and editor's “N changed” open the same dialog on that page's edits. The
+count, list and Reset all use the same layout pages; an individual reset goes through
+the page's existing revert action. The settings cell now shows the override ahead of
+the saved value, so it agrees with the review. Escape closes the picker first, then
+the dialog.
+
+**Differences.** HFW's fallback bundle API resolves a single named preset, so a vendor
+bundle can include inherited keys. The ordinary YAML store compares explicit keys only.
+The comparison has a resize grip; the surrounding editor still lacks its own. No live
+Qt comparison or physical pointer check was made.
+
+**Checked.** `cargo test -p nextlayer-desktop preset_diff::` exercises simulated picker
+clicks, search, Escape, saved values independent of edits, and scope-preserving resets.
+`cargo test -p nextlayer-hfw saved_bundle_values` checks the fallback. With
+`tools/nl-cockpit start --features gpui/default`, `cmd preset-editor process`,
+`cmd "set layer_height=0.24"`, `cmd "set brim_width=7"` and `cmd preset-changes`, the
+captures showed the edited layer height in the cell and both changes under Surface and
+Adhesion. Reopening the editor and running `cmd preset-compare` showed the saved values
+in separate columns, including a key missing on the right.

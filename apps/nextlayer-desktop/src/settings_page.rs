@@ -113,6 +113,9 @@ fn zero_offset() -> gpui::Point<gpui::Pixels> {
     gpui::point(px(0.0), px(0.0))
 }
 
+pub struct ShowChanges;
+impl gpui::EventEmitter<ShowChanges> for SettingsPage {}
+
 impl SettingsPage {
     pub fn new(cx: &mut Context<Self>, slice: Entity<SlicePanel>) -> Self {
         // A profile change is a change to every row's value, so the page redraws.
@@ -356,7 +359,7 @@ impl SettingsPage {
     }
 
     /// The settings on this scope's pages that differ from their preset, in page order.
-    fn changed_in_tab(&self, cx: &App) -> Vec<&'static str> {
+    pub(crate) fn changed_in_tab(&self, cx: &App) -> Vec<&'static str> {
         let slice = self.slice.read(cx);
         layout::pages(self.tab())
             .iter()
@@ -655,11 +658,14 @@ impl SettingsPage {
                 // The count is Qt's `"N changed"`: the same set the revert glyph puts back.
                 tail.child(
                     div()
+                        .id("settings-changes")
                         .pr(px(4.0))
                         .text_size(px(TypeScale::CAPTION))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(rgb(palette.primary))
-                        .child(format!("{changed} changed")),
+                        .cursor_pointer()
+                        .child(format!("{changed} changed"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowChanges))),
                 )
             })
             .child(
@@ -807,13 +813,13 @@ impl SettingsPage {
                 Some(edit) => format!("{}▏", edit.field.text()),
                 None => {
                     let slice = self.slice.read(cx);
-                    match slice.preset_value(&row.name) {
-                        Some(value) => value.to_owned(),
-                        None => match slice.overrides().get(&row.name) {
-                            Some(value) => value.to_owned(),
-                            None => default_text(&row.default),
-                        },
-                    }
+                    // Show the same value as the right side of Changed settings.
+                    slice
+                        .overrides()
+                        .get(&row.name)
+                        .or_else(|| slice.preset_value(&row.name))
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| default_text(&row.default))
                 }
             };
             // Qt's tone for a value: the accent once it differs from the preset, otherwise
@@ -968,7 +974,7 @@ impl SettingsPage {
 /// single default — the type's own name (`FloatOrPercentage`). Printing a type name in a
 /// value field is noise a person will try to edit, so it is left out and the field shows
 /// nothing until somebody types a value.
-fn default_text(default: &str) -> String {
+pub(crate) fn default_text(default: &str) -> String {
     let text = default.trim();
     if text.is_empty() {
         return String::new();

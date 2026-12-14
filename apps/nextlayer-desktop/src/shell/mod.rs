@@ -21,6 +21,7 @@ mod object_drawer;
 mod object_settings;
 mod plate_toolbar;
 mod preferences;
+mod preset_diff;
 mod preset_files;
 mod preview_chrome;
 mod shortcuts;
@@ -234,6 +235,7 @@ pub struct Shell {
     /// shell, because the dialog is redrawn from it and nothing else holds the press.
     preset_delete_confirm: bool,
     preset_file: Option<preset_files::FileState>,
+    preset_diff: Option<preset_diff::Dialog>,
     _preset_card_events: Subscription,
     /// Keeps the viewport's plate-badge presses subscribed.
     _viewport_events: Subscription,
@@ -437,6 +439,7 @@ impl Shell {
         });
         let slice = cx.new(|cx| SlicePanel::open(library, cx, document.clone(), preview.clone()));
         let settings = cx.new(|cx| SettingsPage::new(cx, slice.clone()));
+        Self::watch_changes(&settings, cx);
         // A gear on a preset row asks for that scope's settings; a panel cannot open a page,
         // so it says so and the window does it.
         let panel_events = cx.subscribe(&slice, |shell, _slice, event, cx| {
@@ -555,6 +558,7 @@ impl Shell {
             preset_editor: None,
             preset_delete_confirm: false,
             preset_file: None,
+            preset_diff: None,
             _preset_card_events: preset_card_events,
             name_prompt,
             name_prompt_open: false,
@@ -1862,6 +1866,7 @@ impl Render for Shell {
             // Everything floating sits over a shield, so a click beside a menu closes it instead of
             // turning the plate (D189).
             .child(self.modal_shield(cx))
+            .child(self.preset_diff_dialog(window, cx))
             // While a popup is being dragged or resized its pointer events are taken by a
             // shield over the whole window: a menu is a small target and a drag that leaves it
             // must keep working (D196).
@@ -2146,6 +2151,16 @@ impl Shell {
                 }
                 None => "error preset-editor wants machine, process or filament".to_owned(),
             },
+            Command::PresetCompare => self.compare_presets(cx),
+            Command::PresetChanges => {
+                let page = self
+                    .preset_editor
+                    .as_ref()
+                    .unwrap_or(&self.settings)
+                    .clone();
+                self.show_changes(page, cx);
+                "ok changed settings".to_owned()
+            }
             Command::PresetImport(path) => self.review_preset_file(Path::new(&path), cx),
             Command::PresetEditorClose => {
                 self.close_preset_editor(cx);
@@ -3545,6 +3560,7 @@ impl Shell {
         // A confirm is about the preset that was on screen when it was pressed.
         self.preset_delete_confirm = false;
         self.preset_file = None;
+        self.preset_diff = None;
         match self.preset_editor.clone() {
             Some(page) => page.update(cx, |page, cx| page.as_compact(&location, cx)),
             None => {
@@ -3554,6 +3570,7 @@ impl Shell {
                     page.as_compact(&location, cx);
                     page
                 });
+                Self::watch_changes(&page, cx);
                 self.preset_editor = Some(page);
             }
         }
@@ -3563,6 +3580,7 @@ impl Shell {
     /// Closes the preset dialog.
     pub fn close_preset_editor(&mut self, cx: &mut Context<Self>) {
         self.preset_file = None;
+        self.preset_diff = None;
         if self.preset_editor.take().is_some() {
             cx.notify();
         }

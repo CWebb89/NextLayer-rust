@@ -27,7 +27,7 @@ fn write_shared(path: PathBuf, yaml: &str) -> Result<String, String> {
 }
 
 impl Shell {
-    fn editor_kind(&self, cx: &App) -> Option<PresetKind> {
+    pub(super) fn editor_kind(&self, cx: &App) -> Option<PresetKind> {
         PresetKind::from_location(self.preset_editor.as_ref()?.read(cx).location())
     }
 
@@ -209,6 +209,13 @@ impl Shell {
             button("preset-dialog-import", "Import…")
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, window, cx| this.pick_import(window, cx))),
+        )
+        .child(
+            button("preset-dialog-compare", "Compare…")
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.compare_presets(cx);
+                })),
         )
     }
 

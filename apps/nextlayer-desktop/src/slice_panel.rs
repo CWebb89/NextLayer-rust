@@ -911,6 +911,17 @@ impl SlicePanel {
             .map(|dir| dir.display().to_string())
     }
 
+    pub fn saved_values(
+        &self,
+        kind: PresetKind,
+        name: &str,
+    ) -> Result<BTreeMap<String, String>, String> {
+        self.library
+            .as_ref()
+            .map_err(Clone::clone)?
+            .preset_values(kind.library_kind(), name)
+    }
+
     pub fn shared_preset(&self, kind: PresetKind) -> Result<String, String> {
         self.library
             .as_ref()

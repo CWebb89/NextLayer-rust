@@ -286,20 +286,33 @@ impl PresetLibrary {
         self.names(crate::library::Kind::Filament)
     }
 
+    /// Values from one saved preset, never the plate's composed profile or live edits.
+    /// The YAML store records explicit keys. HFW exposes bundle entries by resolution
+    /// of a single name (which can include inherited entries in a vendor bundle).
+    pub fn preset_values(
+        &self,
+        kind: crate::library::Kind,
+        name: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        match &self.backend {
+            Backend::Store(store) => store
+                .find(kind, name)
+                .map(crate::library::preset_pairs)
+                .ok_or_else(|| format!("Unknown {} preset: {name}", kind.store_word())),
+            Backend::Bundle(bundle) => bundle
+                .resolve(bundle_kind(kind), name)
+                .map(|resolved| resolved.preset().entries().iter().cloned().collect())
+                .map_err(|err| err.to_string()),
+        }
+    }
+
     fn names(&self, kind: crate::library::Kind) -> Vec<String> {
         match &self.backend {
-            Backend::Bundle(bundle) => {
-                let bundle_kind = match kind {
-                    crate::library::Kind::Machine => Kind::Machine,
-                    crate::library::Kind::Process => Kind::Process,
-                    crate::library::Kind::Filament => Kind::Filament,
-                };
-                bundle
-                    .names(bundle_kind)
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect()
-            }
+            Backend::Bundle(bundle) => bundle
+                .names(bundle_kind(kind))
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             Backend::Store(store) => store.names(kind),
         }
     }
@@ -377,6 +390,14 @@ impl PresetLibrary {
                 &crate::settings::Overrides::new(),
             ),
         }
+    }
+}
+
+fn bundle_kind(kind: crate::library::Kind) -> Kind {
+    match kind {
+        crate::library::Kind::Machine => Kind::Machine,
+        crate::library::Kind::Process => Kind::Process,
+        crate::library::Kind::Filament => Kind::Filament,
     }
 }
 
@@ -1418,6 +1439,16 @@ mod tests {
             message.contains("bed") || message.contains("outline"),
             "unexpected error: {message}"
         );
+    }
+
+    #[test]
+    fn saved_bundle_values_are_scoped_to_one_name_and_kind() {
+        use crate::library::Kind;
+        let library = PresetLibrary::discover(fixtures().join("bundle")).unwrap();
+        let values = library.preset_values(Kind::Process, DEMO_PROCESS).unwrap();
+        assert_eq!(values["layer_height"], "0.2");
+        assert!(!values.contains_key("nozzle_diameter"));
+        assert!(library.preset_values(Kind::Machine, DEMO_PROCESS).is_err());
     }
 
     #[test]

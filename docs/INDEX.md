@@ -206,6 +206,7 @@ D202 | Filament shares a draw with the bed, not the bed's material | 7981
 D203 | The pin moves to HFW `cab7f1f`, where walls share their overlap and solid skin laps | 8005
 D204 | Save as opens for a shipped preset, and Rename still does nothing for one | 8038
 D205 | Share and review a local preset file in the scope editor | 8062
+D206 | Compare saved presets and review pending edits separately | 8083
 
 ## `docs/STATE.md`
 
@@ -213,8 +214,8 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:76 | What works, and what proves it
 STATE:113 | What is broken, or differs and is not yet closed
-STATE:185 | The Device screen: landed, and what it cost to get right
-STATE:312 | Then, in order (biggest visible difference per hour)
+STATE:186 | The Device screen: landed, and what it cost to get right
+STATE:313 | Then, in order (biggest visible difference per hour)
 STATE:330 | Rules for the next session
 STATE:341 | Where the history went
 
@@ -278,9 +279,9 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 ## `docs/FEATURES.md`
 
 FEATURES:35 | Foundations (brief stages 0–6)
-FEATURES:67 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:105 | Application behaviour (brief stage 7)
-FEATURES:124 | What this inventory says to do next
+FEATURES:68 | Look and feel (owner's requirement: exactly like the Qt application)
+FEATURES:106 | Application behaviour (brief stage 7)
+FEATURES:125 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 

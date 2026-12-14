@@ -20,9 +20,10 @@ pub enum PopupId {
     PageMenu,
     PresetCard,
     ObjectSettings,
+    PresetDiff,
 }
 
-const COUNT: usize = 6;
+const COUNT: usize = 7;
 
 impl PopupId {
     fn index(self) -> usize {
@@ -33,6 +34,7 @@ impl PopupId {
             PopupId::PageMenu => 3,
             PopupId::PresetCard => 4,
             PopupId::ObjectSettings => 5,
+            PopupId::PresetDiff => 6,
         }
     }
 }
