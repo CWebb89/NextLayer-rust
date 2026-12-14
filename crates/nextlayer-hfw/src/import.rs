@@ -29,6 +29,8 @@ use crate::library::{self, Kind};
 /// What an imported file gave this application, and what it could not use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
+    /// A shared NextLayer YAML is copied as settings, not translated by the dialect reader.
+    pub native: bool,
     /// Which of the three preset lists it belongs in.
     pub kind: Kind,
     /// What the preset is called: the file's own name, else the file's stem.
@@ -56,6 +58,13 @@ pub struct Imported {
 impl Imported {
     /// One line a panel can show beside the import.
     pub fn summary(&self) -> String {
+        if self.native {
+            return format!(
+                "{}: {} saved settings (NextLayer)",
+                self.name,
+                self.values.len()
+            );
+        }
         format!(
             "{}: {} applied, {} partial, {} recognised, {} unconverted, {} unknown of {} keys",
             self.name,
@@ -76,11 +85,35 @@ impl Imported {
 
 /// Reads a preset file into the values that apply here, and the report of the rest.
 ///
-/// The file may be either dialect's: `key = value` or a JSON object of the same names,
+/// Besides a shared NextLayer YAML, the file may be either dialect's: `key = value` or a JSON object of the same names,
 /// which is the same pair of shapes `--preset` accepts.
 pub fn read(path: &Path) -> Result<Imported, String> {
     let text =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+    {
+        let preset = library::parse_preset(&text, path)?
+            .ok_or_else(|| "Expected a NextLayer preset with a kind and settings".to_owned())?;
+        let kind = Kind::from_store(&preset.kind)
+            .ok_or_else(|| format!("Unknown preset kind: {}", preset.kind))?;
+        let values = library::preset_pairs(&preset);
+        return Ok(Imported {
+            native: true,
+            kind,
+            name: preset.name,
+            based_on: preset.based_on,
+            applied: values.len(),
+            values,
+            partial: 0,
+            recognised: 0,
+            unconverted: 0,
+            unknown: 0,
+            gaps: Vec::new(),
+            warnings: Vec::new(),
+        });
+    }
     let preset = Preset::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
     let (_config, report) = PrinterConfig::from_preset(&preset);
 
@@ -91,14 +124,30 @@ pub fn read(path: &Path) -> Result<Imported, String> {
         .collect();
     let mut values = BTreeMap::new();
     let mut gaps = Vec::new();
+    let mut warnings = report.warnings().to_vec();
+    if let Some(parent) = preset.inherits() {
+        warnings.push(format!(
+            "Only settings in this file are included, not those inherited from {parent}."
+        ));
+    }
+    let declared = declared_kind(&text);
+    let mut unknown = 0;
     for (key, intake) in report.entries() {
         match intake {
             Intake::Applied | Intake::Partial => {
+                if matches!(intake, Intake::Partial) {
+                    warnings.push(format!("{key}: partially supported"));
+                }
                 if let Some(value) = given.get(key) {
                     values.insert(key.to_owned(), (*value).to_owned());
                 }
             }
-            _ => gaps.push((key.to_owned(), class_word(intake).to_owned())),
+            // The engine doesn't use this setting, but the importer does: it's metadata.
+            Intake::Unknown if key == "type" && declared.is_some() => {}
+            _ => {
+                unknown += usize::from(matches!(intake, Intake::Unknown));
+                gaps.push((key.to_owned(), class_word(intake).to_owned()));
+            }
         }
     }
 
@@ -107,7 +156,8 @@ pub fn read(path: &Path) -> Result<Imported, String> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "imported".to_owned());
     Ok(Imported {
-        kind: kind_of(&text, &given),
+        native: false,
+        kind: declared.unwrap_or_else(|| inferred_kind(&given)),
         name: if preset.name().is_empty() {
             stem
         } else {
@@ -123,10 +173,10 @@ pub fn read(path: &Path) -> Result<Imported, String> {
         partial: report.count(Intake::Partial),
         recognised: report.count(Intake::Recognised),
         unconverted: report.count(Intake::Unconverted),
-        unknown: report.count(Intake::Unknown),
+        unknown,
         values,
         gaps,
-        warnings: report.warnings().to_vec(),
+        warnings,
     })
 }
 
@@ -145,7 +195,7 @@ pub fn save(dir: &Path, imported: &Imported) -> Result<PathBuf, String> {
 ///
 /// A preset that names its kind is believed; one that does not is read from the keys only
 /// one kind carries, because a resolved config block has no type field at all.
-fn kind_of(text: &str, given: &BTreeMap<&str, &str>) -> Kind {
+fn declared_kind(text: &str) -> Option<Kind> {
     let word = serde_json::from_str::<serde_json::Value>(text)
         .ok()
         .and_then(|value| {
@@ -154,14 +204,15 @@ fn kind_of(text: &str, given: &BTreeMap<&str, &str>) -> Kind {
                 .and_then(|kind| kind.as_str())
                 .map(str::to_owned)
         });
-    if let Some(word) = word {
-        match word.trim().to_ascii_lowercase().as_str() {
-            "filament" | "material" => return Kind::Filament,
-            "printer" | "machine" => return Kind::Machine,
-            "process" | "print" => return Kind::Process,
-            _ => {}
-        }
+    match word?.trim().to_ascii_lowercase().as_str() {
+        "filament" | "material" => Some(Kind::Filament),
+        "printer" | "machine" => Some(Kind::Machine),
+        "process" | "print" => Some(Kind::Process),
+        _ => None,
     }
+}
+
+fn inferred_kind(given: &BTreeMap<&str, &str>) -> Kind {
     let has = |name: &str| given.contains_key(name);
     if has("filament_type") || has("filament_flow_ratio") || has("hot_plate_temp") {
         return Kind::Filament;

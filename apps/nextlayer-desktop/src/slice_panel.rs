@@ -911,6 +911,35 @@ impl SlicePanel {
             .map(|dir| dir.display().to_string())
     }
 
+    pub fn shared_preset(&self, kind: PresetKind) -> Result<String, String> {
+        self.library
+            .as_ref()
+            .map_err(Clone::clone)?
+            .shared_preset(kind.library_kind(), self.preset_name(kind))
+    }
+
+    /// Add to the list without switching the active profile or losing unsaved changes.
+    pub fn import_preset(
+        &mut self,
+        preset: &nextlayer_hfw::import::Imported,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.library
+            .as_ref()
+            .map_err(Clone::clone)?
+            .save_preset(
+                preset.kind,
+                &preset.name,
+                preset.based_on.as_deref(),
+                &preset.values,
+            )
+            .map_err(|error| error.to_string())?;
+        self.reload_library();
+        cx.notify();
+        self.library.as_ref().map_err(Clone::clone)?;
+        Ok(())
+    }
+
     fn reload_library(&mut self) {
         self.library = match &self.library_root {
             Some(root) => PresetLibrary::discover(root).map_err(|error| error.to_string()),

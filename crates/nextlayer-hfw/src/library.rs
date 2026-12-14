@@ -49,7 +49,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn from_store(text: &str) -> Option<Kind> {
+    pub(crate) fn from_store(text: &str) -> Option<Kind> {
         match text {
             "printer" => Some(Kind::Machine),
             "print" => Some(Kind::Process),
@@ -457,12 +457,16 @@ pub fn write_preset(
         return Err(format!("'{name}' would be written with no settings"));
     }
     let path = dir.join(preset_file_name(kind, name));
-    if path.exists() {
-        return Err(format!("{} already exists", path.display()));
-    }
     std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     let text = render_preset(kind, name, based_on, values);
-    std::fs::write(&path, text)
+    let mut file = std::fs::File::create_new(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} already exists", path.display())
+        } else {
+            format!("could not create {}: {error}", path.display())
+        }
+    })?;
+    std::io::Write::write_all(&mut file, text.as_bytes())
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     Ok(path)
 }
@@ -608,7 +612,7 @@ fn slug(name: &str) -> String {
 /// parser makes of it, and this file is meant to survive being opened in an editor. Lists
 /// that HFW's surface calls lists are written one item per line, the way the Qt store writes
 /// them; everything else is one scalar.
-fn render_preset(
+pub(crate) fn render_preset(
     kind: Kind,
     name: &str,
     based_on: Option<&str>,

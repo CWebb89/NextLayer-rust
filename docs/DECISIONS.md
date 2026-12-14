@@ -8058,3 +8058,24 @@ a real pointer in the window: `preset-editor process` -> click `Save as preset`
 `2.4 (mine)`, and the card closed. Captures: `/tmp/dialog-before.png`, `/tmp/card-before.png`.
 **Gate:** `tools/nl-build gate` -> fmt ok, clippy ok, **562 passed, 17 skipped**, doc tests green
 (run inside a fresh network namespace because host IPv4 loopback is blocked, D203).
+
+## D205 — Share and review a local preset file in the scope editor
+
+**Changed.** The editor follows the wrapping action row in `PresetEditorDialog.qml`:
+Rename, Delete, Share…, Import…. Share writes the selected user preset's saved values
+to a new YAML file, never pending edits. Import accepts a shared NextLayer YAML or a
+single OrcaSlicer/PrusaSlicer JSON or INI. It rejects the wrong scope, empty results
+and duplicate names. Confirmation saves the reviewed values without re-reading the
+source, changing the selection or clearing edits. Closing the editor discards the review.
+
+**Differences.** The Qt shared-file dialog accepts YAML directly. Here the extra review
+step shows what the foreign reader skipped or only partially understood. This does not
+search other installations or resolve parents. Compare, Add printer, the name field,
+per-tool filament row and resize grip remain open.
+
+**Checked.** `cargo test -p nextlayer-desktop preset_files::` exercises review and file
+exchange in scratch stores. With `tools/nl-cockpit start --features gpui/default`,
+`cmd preset-editor process` and `cmd preset-import PATH` on a JSON process file,
+the photographed row changed from Share/Import to Confirm import/Cancel and the report
+named the unknown setting without counting the preset type as a dropped key. The native
+file chooser and the live Qt comparison were not exercised.

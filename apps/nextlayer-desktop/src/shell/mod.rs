@@ -21,6 +21,7 @@ mod object_drawer;
 mod object_settings;
 mod plate_toolbar;
 mod preferences;
+mod preset_files;
 mod preview_chrome;
 mod shortcuts;
 mod sidebar;
@@ -232,6 +233,7 @@ pub struct Shell {
     /// and there is no undo (PresetEditorDialog.qml, `confirmingDelete`). A bool here, in the
     /// shell, because the dialog is redrawn from it and nothing else holds the press.
     preset_delete_confirm: bool,
+    preset_file: Option<preset_files::FileState>,
     _preset_card_events: Subscription,
     /// Keeps the viewport's plate-badge presses subscribed.
     _viewport_events: Subscription,
@@ -552,6 +554,7 @@ impl Shell {
             preset_card_open: false,
             preset_editor: None,
             preset_delete_confirm: false,
+            preset_file: None,
             _preset_card_events: preset_card_events,
             name_prompt,
             name_prompt_open: false,
@@ -2143,6 +2146,7 @@ impl Shell {
                 }
                 None => "error preset-editor wants machine, process or filament".to_owned(),
             },
+            Command::PresetImport(path) => self.review_preset_file(Path::new(&path), cx),
             Command::PresetEditorClose => {
                 self.close_preset_editor(cx);
                 "ok preset editor closed".to_owned()
@@ -3540,6 +3544,7 @@ impl Shell {
         let location = kind.location().to_owned();
         // A confirm is about the preset that was on screen when it was pressed.
         self.preset_delete_confirm = false;
+        self.preset_file = None;
         match self.preset_editor.clone() {
             Some(page) => page.update(cx, |page, cx| page.as_compact(&location, cx)),
             None => {
@@ -3557,6 +3562,7 @@ impl Shell {
 
     /// Closes the preset dialog.
     pub fn close_preset_editor(&mut self, cx: &mut Context<Self>) {
+        self.preset_file = None;
         if self.preset_editor.take().is_some() {
             cx.notify();
         }

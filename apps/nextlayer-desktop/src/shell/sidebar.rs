@@ -373,6 +373,8 @@ impl Shell {
                                 div()
                                     .text_size(px(TypeScale::CAPTION))
                                     .text_color(rgb(palette.primary))
+                                    .min_w(px(0.0))
+                                    .truncate()
                                     .child(name),
                             )
                             .child(div().flex_1())
@@ -427,6 +429,33 @@ impl Shell {
                                         },
                                     )),
                             )
+                            .child(
+                                div()
+                                    .id("preset-dialog-close")
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .px(px(Metrics::CONTROL_PADDING_X))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(rgb(palette.surface_high))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text))
+                                    .cursor_pointer()
+                                    .child("Close")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.close_preset_editor(cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.0))
+                            .px(px(12.0))
+                            .py(px(6.0))
                             .child(
                                 div()
                                     .id("preset-dialog-rename")
@@ -494,24 +523,9 @@ impl Shell {
                                         },
                                     )),
                             )
-                            .child(
-                                div()
-                                    .id("preset-dialog-close")
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(Metrics::CONTROL_PADDING_X))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .bg(rgb(palette.surface_high))
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.text))
-                                    .cursor_pointer()
-                                    .child("Close")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.close_preset_editor(cx);
-                                    })),
-                            ),
+                            .child(self.preset_file_actions(kind, own, cx)),
                     )
+                    .child(self.preset_file_report(cx))
                     .child(div().flex_1().min_h(px(0.0)).child(page)),
             )
             .into_any_element()

@@ -200,6 +200,25 @@ impl PresetLibrary {
             .is_some_and(|preset| crate::library::is_own(dir, &preset.path))
     }
 
+    /// Share the saved settings, never pending edits or unrelated contents of the source file.
+    pub fn shared_preset(&self, kind: crate::library::Kind, name: &str) -> Result<String, String> {
+        let preset = self
+            .backend
+            .store()
+            .and_then(|store| store.find(kind, name))
+            .filter(|preset| {
+                self.write_dir()
+                    .is_some_and(|dir| crate::library::is_own(dir, &preset.path))
+            })
+            .ok_or_else(|| format!("Only a preset you saved can be shared: {name}"))?;
+        Ok(crate::library::render_preset(
+            kind,
+            &preset.name,
+            preset.based_on.as_deref(),
+            &crate::library::preset_pairs(preset),
+        ))
+    }
+
     /// Rewrites a preset this application wrote, in place (the reference's Save).
     pub fn overwrite_preset(
         &self,

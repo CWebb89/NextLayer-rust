@@ -21,9 +21,9 @@ quote three different counts.
 
 ## Two layers
 
-This project is an application (`~/dev/NextLayer-rust`) on an engine (`~/dev/HFW`, **pinned at
-`28e967f`** by the five `rev =` lines in `crates/nextlayer-hfw/Cargo.toml`, D170 — the same revision
-as HFW's own `HEAD` when this was written, so there is nothing to bump). That pin carries the
+NextLayer-Rust uses HFW **pinned at `cab7f1f`** (D203; verify with
+`git grep 'rev =' -- crates/nextlayer-hfw/Cargo.toml`). That pin includes the wall-width
+model and skin overlap changes, as well as the
 sub-bead shell band (a wall narrower than one bead is laid while it still is one), a volumetric-rate
 cap solved on the move it is written on, a crossing counter that no longer counts a wipe as one, and everything
 the pins before it carried: HFW's skin-anchor fix (HR-3), B-11 (the solid band inside the
@@ -50,7 +50,12 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-14: `tools/nl-build gate` → **fmt ok, clippy ok, 562 passed, 17 skipped** (the
+Offline preset verification (D205): `cargo fmt --check`, `tools/nl-build clippy` and
+`tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
+with `CARGO_NET_OFFLINE=true` → **534 passed, 47 skipped**, doc tests clean. This is a
+filtered run, not a full gate. Do not run tests that open network connections or listeners.
+
+Previous full run, 2026-12-14: `tools/nl-build gate` → **fmt ok, clippy ok, 562 passed, 17 skipped** (the
 five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
@@ -163,8 +168,8 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    (per-triangle paint, per-layer bands) inventoried in `docs/HARVEST.md`.
 6. **The preset window.** Save as preset, Save, Rename and Delete are built (D177), with
    Save as offered on a shipped preset as Qt's is (D204) and Rename, Save and Delete gated on
-   one this application wrote. What is missing from Qt's dialog is the other three rows:
-   Share..., Import..., Compare..., and the per-printer creation its `Add printer` does.
+   one this application wrote. Share writes local YAML; Import reviews a single YAML, JSON
+   or INI before adding it to the library (D205). Compare and Add printer remain open.
 7. **Preview polish the reference has and this does not:** ambient occlusion, seam markers,
    per-move ticks on the moves slider (a texture at 371 moves), the top/bottom view legend.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
@@ -174,7 +179,7 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
     for their own scope (before D178 only Printer and Filament changed anything) and it now
     carries the scope's category strip and search, which is what Qt's `presetPages`
     and `SettingsTree` do. Still missing from it: an always-visible name field (Rename covers
-    it), `Share...`, `Import...`, `Compare...`, `Add printer`, the per-tool filament row and the
+    it), `Compare...`, `Add printer`, the per-tool filament row and the
     resize grip.
 
 ## The Device screen: landed, and what it cost to get right
@@ -306,10 +311,12 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Preset lifecycle** - the four verbs (Save as, Save, Rename, Delete) and the per-scope
-   editor window are built (D177, D178, D204). What is left is the dialog's remaining rows and
-   chrome: `Import...` (the library's `import` reader already exists), `Share...`, `Compare...`,
-   `Add printer`, the always-visible name field, the per-tool filament row and the resize grip.
+7. **Next: Compare… in the preset editor.** Show the differing values for presets of the
+   same kind side by side, then reuse the comparison for pending edits from “N changed”
+   (see `QT-PARITY-SPEC.md`, Presets). Save as, Save, Rename, Delete, local Share and
+   Import are built (D177, D178, D204, D205). The import review was photographed; the
+   native file picker and live Qt comparison remain unchecked. After Compare: Add printer,
+   the always-visible name field, per-tool filament row and resize grip.
 8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
    brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
