@@ -81,16 +81,41 @@ case "$verb" in
         scoped cargo run -p nextlayer-desktop "$@"
         ;;
     prune)
-        # `target/` reached 92 GB on 2026-12-08: 89 GB of it debug, and 70 GB of that in
-        # `build/<pkg>/<hash>/out` directories - one per distinct build configuration, each
-        # holding a full 866 MB copy of the desktop binary that cargo writes and never
-        # prunes. Incremental directories were another 20 GB. Everything below is rebuilt
-        # on demand, so the only cost is the next build's re-link.
+        # `target/` reached 92 GB on 2026-12-08 and 138 GB on 2026-12-12, both measured with
+        # `du -sh target`. Two leaks, and this verb now closes both.
+        #
+        # 1. `build/<pkg>/<hash>/out` holds one directory per distinct build configuration,
+        #    each with a full 866 MB - 1.0 GB copy of the desktop binary and (for CEF) its
+        #    own extracted 1.4 GB `libcef.so`; cargo writes them and never prunes them.
+        # 2. The hash directories themselves. Deleting only the fat is why it came back
+        #    from 92 GB to 138 GB in four days: 588 of them were 17.7 GB while holding
+        #    almost nothing. Cargo consults only the directory its current hash names, so
+        #    every other one is dead. Keep the two newest per crate, not one, because the
+        #    newest is often a fingerprint-only directory written after the artefacts.
+        #
+        # Everything below is rebuilt on demand, so the only cost is the next build's
+        # re-run of build scripts and re-link.
+        # Pruning while a build runs deletes directories cargo is still writing, so refuse
+        # rather than trust whoever called it. The weekly timer below hits this check too.
+        if pgrep -x rustc >/dev/null 2>&1 || pgrep -x cargo >/dev/null 2>&1; then
+            echo "prune: a build is running; nothing was deleted. Try again when it is idle." >&2
+            exit 1
+        fi
         before=$(df --output=avail -BG . | tail -1 | tr -dc 0-9)
         find target -path '*/out/*' -type f -size +20M -delete 2>/dev/null || true
+        for crate in target/*/build/*/; do
+            [ -d "$crate" ] || continue
+            ls -1dt "$crate"*/ 2>/dev/null | tail -n +3 | while IFS= read -r dead; do
+                rm -rf "$dead"
+            done
+        done
         rm -rf target/debug/incremental target/release/incremental
         after=$(df --output=avail -BG . | tail -1 | tr -dc 0-9)
         echo "freed $((after - before)) GB; $(du -sh target | cut -f1) left in target/"
+        left=$(du -sm target | cut -f1)
+        if [ "$left" -gt 20480 ]; then
+            echo "prune: target/ is ${left} MB, past the 20 GB budget - cargo never prunes on its own" >&2
+        fi
         ;;
     bench-slice)
         file="${1:?bench-slice needs a model file}"

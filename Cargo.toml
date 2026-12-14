@@ -20,6 +20,36 @@ publish = false
 # they run, including anything reachable over a network.
 license = "AGPL-3.0-or-later"
 
+# Debug info for this application's own code, and nothing more.
+#
+# `target/` reached 138 GB on 2026-12-12 (measured with `du -sh target`): 106 GB of it in
+# `debug/build/<crate>/<hash>/`, one directory per distinct fingerprint. Cargo writes one
+# and never removes one, and each held a full 866 MB - 1.0 GB *unstripped* copy of the
+# desktop binary. Full debug info is most of that size and most of the ~150 MB that a hash
+# directory costs even when it holds no binary. `line-tables-only` still gives `file.rs:line`
+# for every frame of a backtrace, which is what a panic report is read for; it drops only the
+# variable and type DWARF, which nothing here decodes.
+#
+# Measured with `tools/nl-build build -p nextlayer-desktop --features cef` on rustc
+# 1.100.1: 1,068,122,216 -> 321,944,496 bytes (307 MB, 3.3x smaller), so the leak above
+# costs a third of what it did each time it recurs. Dropping line tables as well reached
+# 74,289,256 bytes, but that loses file:line from every backtrace; 307 MB is the price of
+# keeping them.
+#
+# Do NOT add `strip = "debuginfo"` or `split-debuginfo = "unpacked"` here. Both were tried
+# on 2026-12-13 and both were wrong on this platform: `strip = "debuginfo"` also removes the
+# `.debug_line` sections, so a backtrace keeps function names and loses file:line
+# (`readelf -S` then shows `.debug_gdb_scripts` and nothing else); and
+# `split-debuginfo = "unpacked"` writes no side file at all on Linux/ELF — that is macOS
+# behaviour — so `find target -name '*.dwo'` finds nothing and the debug info is simply gone.
+#
+# `incremental = false` because incremental artefacts for crates built at opt-level 3 with
+# debug info were 27 GB (same measurement). It is the per-edit speed of this crate's own
+# code that pays for it; override a single run with `CARGO_INCREMENTAL=1` when iterating hard.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
 # Dependencies — HFW above all — are optimised even in a `dev` build.
 #
 # A slice of `3DBenchy.stl` at 0.2 mm takes 49 s in a plain dev build and 6 s in a release
