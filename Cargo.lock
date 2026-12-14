@@ -3275,12 +3275,12 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 [[package]]
 name = "hfw-config"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 
 [[package]]
 name = "hfw-engine"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-config",
  "hfw-geometry",
@@ -3296,12 +3296,12 @@ dependencies = [
 [[package]]
 name = "hfw-font"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 
 [[package]]
 name = "hfw-gcode"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-config",
  "hfw-kernel",
@@ -3313,12 +3313,12 @@ dependencies = [
 [[package]]
 name = "hfw-geometry"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 
 [[package]]
 name = "hfw-infill"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-kernel",
  "hfw-walls",
@@ -3327,7 +3327,7 @@ dependencies = [
 [[package]]
 name = "hfw-kernel"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "i_overlay",
 ]
@@ -3335,7 +3335,7 @@ dependencies = [
 [[package]]
 name = "hfw-mesh"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-geometry",
  "hfw-kernel",
@@ -3345,7 +3345,7 @@ dependencies = [
 [[package]]
 name = "hfw-plate"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-engine",
  "hfw-kernel",
@@ -3355,7 +3355,7 @@ dependencies = [
 [[package]]
 name = "hfw-slicing"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-geometry",
  "hfw-mesh",
@@ -3364,7 +3364,7 @@ dependencies = [
 [[package]]
 name = "hfw-support"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-infill",
  "hfw-kernel",
@@ -3374,7 +3374,7 @@ dependencies = [
 [[package]]
 name = "hfw-text"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-font",
  "hfw-geometry",
@@ -3385,7 +3385,7 @@ dependencies = [
 [[package]]
 name = "hfw-toolpath"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-kernel",
  "hfw-walls",
@@ -3394,7 +3394,7 @@ dependencies = [
 [[package]]
 name = "hfw-walls"
 version = "0.8.0"
-source = "git+https://github.com/CWebb89/HFW?rev=b0c0fd2#b0c0fd20a2160021258f891e550c297e94619c27"
+source = "git+https://github.com/CWebb89/HFW?rev=cab7f1f#cab7f1f98ed7faa429d51cd82b157f46a1f4c352"
 dependencies = [
  "hfw-kernel",
 ]
