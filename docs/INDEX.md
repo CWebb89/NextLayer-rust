@@ -201,9 +201,10 @@ D197 | The ruler: two clicks, a distance, and a correction about pointer input |
 D198 | Cut: a Z plane, HFW's clipper, and one undo step | 7870
 D199 | Fuzzy skin is a door, and cards sit beside the rail | 7894
 D200 | Text as an object: HFW's font, prism and mesh, and the dialog that had to stop being an entity | 7913
-D202 | Filament shares a draw with the bed, not the bed's material | 7958
-D203 | The pin moves to HFW `cab7f1f`, where walls share their overlap and solid skin laps | 7982
-D204 | Save as opens for a shipped preset, and Rename still does nothing for one | 8015
+D201 | The settings page closes on `preview`, and D193 named a command that does not exist | 7958
+D202 | Filament shares a draw with the bed, not the bed's material | 7981
+D203 | The pin moves to HFW `cab7f1f`, where walls share their overlap and solid skin laps | 8005
+D204 | Save as opens for a shipped preset, and Rename still does nothing for one | 8038
 
 ## `docs/STATE.md`
 

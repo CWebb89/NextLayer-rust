@@ -7955,6 +7955,29 @@ the filter as the way to narrow it. The engine-side font enumeration and the mes
 the plate - the line stands on the bed (`low.z` 0) inside the bed's usable area, and a second line lands
 beside the first rather than on top of it (Qt's `placeNext`).
 
+## D201 — The settings page closes on `preview`, and D193 named a command that does not exist
+
+**What D193 got wrong.** D193 says "`settings-close` shuts the page and answers `ok plate shown`".
+No such command is parsed: `apps/nextlayer-desktop/src/control.rs` has `settings` (open, optionally
+on a location), `search` (open and search), `preset-editor-close` and `close-guard` — and nothing
+named `settings-close`, in any spelling. The page it was written to close still cannot be closed by
+the name it gives, which is the same trap it was written to prevent: a session opens the page, cannot
+shut it, photographs a flat page and reads a rendering fault (three rounds, all recorded in D193).
+
+**What actually closes it.** `preview` (`control.rs:505` → `Command::Preview`): the arm sets
+`settings_open = false` and answers `ok preview` (`shell/mod.rs:3068`). That is the closing verb, and
+it is the one a capture should use. Nothing else in the shell sets `settings_open = false`; every
+other assignment is `true`.
+
+**Why the record is not rewritten.** Decisions are append-only, so D193 stands as the history of the
+discovery — a settings page that could not be shut was real, and the answer it quotes is what the
+command was *meant* to say. This entry corrects the name and carries the capability forward.
+
+**Proved, not asserted.** `preview_closes_the_settings_page` in `shell/mod.rs` opens the page through
+`Command::Settings(None)`, then asserts `Command::Preview` answers `ok preview` and leaves
+`settings_open` false. Both strings are the ones a cockpit session reads back, so a rename in either
+place fails a test instead of an eye.
+
 ## D202 — Filament shares a draw with the bed, not the bed's material
 
 **What changed.** The walls and end caps of a preview extrusion now use the camera lights

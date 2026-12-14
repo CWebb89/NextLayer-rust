@@ -4049,6 +4049,24 @@ mod tests {
     }
 
     #[test]
+    fn preview_closes_the_settings_page() {
+        // D193 said a `settings-close` command shut this page. There is no such command: the
+        // page opens on `settings` and closes on `preview` (D201). A session that could not
+        // close it photographed a flat page and read it as a rendering fault three rounds
+        // running, so the closing verb gets a test rather than a sentence.
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::Settings(None), cx),
+                "ok settings open"
+            );
+            assert!(shell.settings_open, "the settings page opens");
+            assert_eq!(shell.execute(Command::Preview, cx), "ok preview");
+            assert!(!shell.settings_open, "preview closes the settings page");
+        });
+    }
+
+    #[test]
     fn a_menu_can_be_dragged_off_its_button() {
         // The owner's rule: a popup can be moved and resized. The ruler's own
         // test proves the picking; this proves the drag the menus share (D196, D197).
