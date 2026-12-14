@@ -50,9 +50,9 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Last run, 2026-12-14: `tools/nl-build gate` → **fmt ok, clippy ok, 556 passed, 22 skipped**; five
-loopback printer tests skipped (local IPv4 TCP blocked, D203). The CEF code is behind
-`--features cef` and is not in that sweep; it has its own line —
+Last run, 2026-12-14: `tools/nl-build gate` → **fmt ok, clippy ok, 562 passed, 17 skipped** (the
+five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
+The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last
 recorded run passed everything, and it is re-run before any engine claim, never quoted from here.
@@ -161,10 +161,10 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    `hfw-font` + `hfw-text`, added by a dialog placed by coordinates rather than centred (D200).
    The paint brushes and layer-height painting are what is left, and both need HFW surfaces
    (per-triangle paint, per-layer bands) inventoried in `docs/HARVEST.md`.
-   press - all four only for a preset this application wrote, with all three refusals proved
-   by test and the gate measured in the dialog's own pixels (D177). What is missing from
-   Qt's dialog is the other three rows: Share..., Import..., Compare..., and the per-printer
-   creation its `Add printer` does.
+6. **The preset window.** Save as preset, Save, Rename and Delete are built (D177), with
+   Save as offered on a shipped preset as Qt's is (D204) and Rename, Save and Delete gated on
+   one this application wrote. What is missing from Qt's dialog is the other three rows:
+   Share..., Import..., Compare..., and the per-printer creation its `Add printer` does.
 7. **Preview polish the reference has and this does not:** ambient occlusion, seam markers,
    per-move ticks on the moves slider (a texture at 371 moves), the top/bottom view legend.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
@@ -306,10 +306,10 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Preset lifecycle** - Save-as first (it is what the owner asked for), then the per-scope
-   editor window, then rename/delete/compare. The library is read-only today: a tweak made in the
-   settings page lives only in the project, which is the gap a person hits on their first real
-   print setup.
+7. **Preset lifecycle** - the four verbs (Save as, Save, Rename, Delete) and the per-scope
+   editor window are built (D177, D178, D204). What is left is the dialog's remaining rows and
+   chrome: `Import...` (the library's `import` reader already exists), `Share...`, `Compare...`,
+   `Add printer`, the always-visible name field, the per-tool filament row and the resize grip.
 8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
    brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.

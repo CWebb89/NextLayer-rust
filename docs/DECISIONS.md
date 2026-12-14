@@ -8011,3 +8011,27 @@ printer tests skipped: IPv4 loopback connections time out on this machine (a lis
 `127.0.0.1:0` is never reached, while `::1` connects), so only the socket stub tests could not run.
 
 **Reverses** by moving the five `rev =` lines back to `28e967f` and `cargo update -p hfw-engine`.
+
+## D204 — Save as opens for a shipped preset, and Rename still does nothing for one
+
+**The defect.** `preset_dialog`'s `Save as preset` press carried the same `preset_is_own` gate
+that D177 put on Save, so on a shipped preset — the one a person starts from — the press opened no
+card at all. Qt's `PresetEditorDialog.qml` gates only Save, Rename and Delete on
+`currentIsUser`; its Save as is enabled for any preset (`enabled: root.currentIsUser ||
+root.modified > 0`), and D177's own capture read the button at 199 on both. `Rename` was the
+mirror image: the press opened a card that then refused on save, though its label was dimmed for
+a shipped preset. One guard was on the wrong button and one was missing.
+
+**The fix.** `preset_dialog_save_as` and `preset_dialog_rename` in `shell/sidebar.rs` are the two
+presses. Save-as opens the card for any preset (the card pre-fills "<name> (mine)" and writes a
+new file); Rename returns before opening anything unless the preset is ours. No file format, no
+panel verb and no gate in `library` changed.
+
+**Proved by** `the_preset_dialog_offers_save_as_on_a_shipped_preset_and_rename_does_nothing` (a
+shipped process preset: Rename leaves the card shut, Save-as opens it on the process scope) and by
+a real pointer in the window: `preset-editor process` -> click `Save as preset`
+(`tools/nl-cockpit click 710 234`) -> `card open` -> click the card's `Save` -> the file
+`preset-print-2-4-mine.yaml` was written into `NEXTLAYER_PRESET_WRITE_DIR`, the panel selected
+`2.4 (mine)`, and the card closed. Captures: `/tmp/dialog-before.png`, `/tmp/card-before.png`.
+**Gate:** `tools/nl-build gate` -> fmt ok, clippy ok, **562 passed, 17 skipped**, doc tests green
+(run inside a fresh network namespace because host IPv4 loopback is blocked, D203).

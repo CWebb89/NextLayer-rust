@@ -4,6 +4,41 @@
 use super::*;
 
 impl Shell {
+    /// The preset dialog's `Save as preset` press.
+    ///
+    /// Qt's Save as is offered for any preset, a shipped one included (the button is enabled
+    /// when `currentIsUser || modified > 0`); only Save, Rename and Delete are gated on
+    /// `currentIsUser` (D177). This press carried the same gate as Save, so on the shipped
+    /// preset a person starts with it opened no card at all (D204).
+    pub fn preset_dialog_save_as(
+        &mut self,
+        kind: PresetKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_preset_card(kind, cx);
+        self.preset_card
+            .update(cx, |card, cx| card.focus(window, cx));
+    }
+
+    /// The preset dialog's `Rename` press: does nothing for a preset this application did not
+    /// write, as Qt disables it (`currentIsUser`; D177).
+    pub fn preset_dialog_rename(
+        &mut self,
+        kind: PresetKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.slice.read(cx).preset_is_own(kind) {
+            return;
+        }
+        self.open_preset_card(kind, cx);
+        self.preset_card.update(cx, |card, cx| {
+            card.open_rename(kind, cx);
+            card.focus(window, cx);
+        });
+    }
+
     /// The docked settings sidebar: the three presets at the top, then HFW's settings surface.
     ///
     /// The Qt application never hides this. A slicer's numbers *are* the interface — the
@@ -356,12 +391,7 @@ impl Shell {
                                     .child("Save as preset")
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
-                                            if !this.slice.read(cx).preset_is_own(kind) {
-                                                return;
-                                            }
-                                            this.open_preset_card(kind, cx);
-                                            this.preset_card
-                                                .update(cx, |card, cx| card.focus(window, cx));
+                                            this.preset_dialog_save_as(kind, window, cx);
                                         },
                                     )),
                             )
@@ -416,11 +446,7 @@ impl Shell {
                                     .child("Rename")
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
-                                            this.open_preset_card(kind, cx);
-                                            this.preset_card.update(cx, |card, cx| {
-                                                card.open_rename(kind, cx);
-                                                card.focus(window, cx);
-                                            });
+                                            this.preset_dialog_rename(kind, window, cx);
                                         },
                                     )),
                             )

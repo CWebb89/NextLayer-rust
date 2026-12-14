@@ -203,6 +203,7 @@ D199 | Fuzzy skin is a door, and cards sit beside the rail | 7894
 D200 | Text as an object: HFW' + chr(39) + 's font, prism and mesh, and the dialog that had to stop being an entity | 7913
 D202 | Filament shares a draw with the bed, not the bed's material | 7958
 D203 | The pin moves to HFW `cab7f1f`, where walls share their overlap and solid skin laps | 7982
+D204 | Save as opens for a shipped preset, and Rename still does nothing for one | 8015
 
 ## `docs/STATE.md`
 

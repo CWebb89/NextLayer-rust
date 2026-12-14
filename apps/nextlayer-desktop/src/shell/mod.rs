@@ -5165,6 +5165,48 @@ mod tests {
     }
 
     #[test]
+    fn the_preset_dialog_offers_save_as_on_a_shipped_preset_and_rename_does_nothing() {
+        // Qt offers Save as for a preset that ships (PresetEditorDialog.qml, enabled when
+        // currentIsUser || modified > 0) and gates only Save, Rename and Delete on
+        // currentIsUser (D177). The dialog's Save-as press used to carry Save's gate, so a
+        // shipped preset - the one a person starts from - opened no card at all (D204).
+        let dir = crate::slice_panel::scratch_store("shell-dialog-save-as");
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        window.update(|shell, window, cx| {
+            assert_eq!(
+                shell.execute(Command::PresetEditor("process".to_owned()), cx),
+                "ok preset editor open for process"
+            );
+            assert!(
+                !shell.slice.read(cx).preset_is_own(PresetKind::Process),
+                "the fixture's presets ship with the store"
+            );
+            // Rename is one of the three gated verbs: a press does nothing.
+            shell.preset_dialog_rename(PresetKind::Process, window, cx);
+            assert!(
+                !shell.preset_card_open(),
+                "Rename opened a card for a shipped preset"
+            );
+            // Save as is not gated: it opens the card on the scope it was pressed for.
+            shell.preset_dialog_save_as(PresetKind::Process, window, cx);
+            assert!(
+                shell.preset_card_open(),
+                "Save as opened no card for a shipped preset"
+            );
+            assert_eq!(
+                shell.preset_card.read(cx).kind(),
+                PresetKind::Process,
+                "Save as opened the card on the wrong scope"
+            );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_save_as_card_opens_on_a_scope_and_closes_when_it_saves() {
         let dir = crate::slice_panel::scratch_store("shell-card");
         let mut app = TestApp::new();
