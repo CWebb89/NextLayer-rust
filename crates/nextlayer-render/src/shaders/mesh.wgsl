@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Lit mesh: one directional light plus a sky/ground term, so no face is black.
+// Shared mesh pass: the plate, preview extrusions and placed models.
 
 struct Globals {
     view_proj: mat4x4<f32>,
@@ -43,29 +43,26 @@ struct Model {
     // Multiplies the vertex colour. `w` is the no-lighting flag: 1.0 leaves the object flat
     // in its own colour, which is what the hovered face wants (Qt's `NoLighting`, D138).
     tint: vec4<f32>,
-    // x: how much of the bed' + chr(39) + 's grain this surface takes (1 for the plate, 0 for a part).
+    // x: grain strength for the plate. Extrusions never inherit it.
     surface: vec4<f32>,
 };
 
-@group(2) @binding(0) var<uniform> object: Model;
-
-// The plate's artwork. A vertex with no UVs never samples it: see `NO_UV` in scene.rs,
-// whose -1 lands here as a negative `u`.
-@group(1) @binding(0) var plate_artwork: texture_2d<f32>;
-@group(1) @binding(1) var plate_sampler: sampler;
+@group(1) @binding(0) var<uniform> object: Model;
 
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec3<f32>,
-    @location(3) uv: vec2<f32>,
+    @location(3) is_toolpath: u32,
 };
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) normal: vec3<f32>,
+    // A thin bead can cover an MSAA sample but miss the pixel centre. Keep the
+    // interpolated normal inside the facet rather than extrapolating past its crest.
+    @location(0) @interpolate(perspective, centroid) normal: vec3<f32>,
     @location(1) color: vec3<f32>,
-    @location(2) uv: vec2<f32>,
+    @location(2) @interpolate(flat) is_toolpath: u32,
     @location(3) world: vec3<f32>,
 };
 
@@ -76,7 +73,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.clip_position = globals.view_proj * world;
     output.normal = object.normal * input.normal;
     output.color = input.color * object.tint.rgb;
-    output.uv = input.uv;
+    output.is_toolpath = input.is_toolpath;
     output.world = world.xyz;
     return output;
 }
@@ -114,6 +111,13 @@ fn bed_grain(p: vec2<f32>) -> f32 {
 
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Beads share the stage draw, not its material. Only the bed takes grain;
+    // flat selection highlights also use this branch but have zero grain.
+    if (input.is_toolpath == 0u && object.tint.w > 0.5) {
+        let grain = object.surface.x * bed_grain(input.world.xy) * 0.30;
+        return vec4<f32>(min(input.color * (1.0 + grain), vec3<f32>(1.0)), 1.0);
+    }
+
     // Into the space the lights live in, which is the camera's.
     let normal = normalize((globals.view * vec4<f32>(input.normal, 0.0)).xyz);
     let eye_position = (globals.view * vec4<f32>(input.world, 1.0)).xyz;
@@ -122,25 +126,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let lit = light(normal, to_eye, KEY_TRAVEL, KEY_AMBIENT, KEY_DIFFUSE, KEY_SPECULAR, KEY_SHININESS)
         + light(normal, to_eye, FILL_TRAVEL, FILL_AMBIENT, FILL_DIFFUSE, FILL_SPECULAR, FILL_SHININESS);
 
-    // A negative `u` means "this surface has no artwork" (NO_UV in scene.rs), so it keeps
-    // its flat colour. The printed plate face samples the bed picture instead.
-    var albedo = input.color;
-    if (input.uv.x >= 0.0) {
-        albedo = textureSample(plate_artwork, plate_sampler, input.uv).rgb;
-    }
-    // The bed is a sheet, not a swatch: a grain of about a seventh either side, measured in
-    // plate millimetres so it stays put as the camera turns (D196).
-    albedo = albedo * (1.0 + object.surface.x * bed_grain(input.world.xy) * 0.30);
-
-    // A flat highlight: the face under the pointer is its own colour, not a lit surface, so
-    // it reads the same from every angle instead of going dark where the part does.
-    if (object.tint.w > 0.5) {
-        return vec4<f32>(min(albedo, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
-    }
-
     // Each light already carries its own ambient, diffuse and highlight; the sum is multiplied by
     // the colour and only clipped at the very end, as the reference does. Clamping a term first
     // flattened every surface steeper than the clamp into one colour — on a bead that is its whole
     // crest, the one part that has to read as a curve (D132).
-    return vec4<f32>(min(albedo * lit, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
+    return vec4<f32>(min(input.color * lit, vec3<f32>(1.0, 1.0, 1.0)), 1.0);
 }

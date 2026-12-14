@@ -32,9 +32,7 @@ pub struct PlateTexture {
 }
 
 impl PlateTexture {
-    /// A 1x1 opaque white image. The renderer binds this when there is no artwork, so the
-    /// shader's texture binding is always valid and the branch on [`crate::scene::NO_UV`]
-    /// decides which surfaces sample it.
+    /// A 1x1 opaque white image keeps the decal binding valid until artwork is loaded.
     pub fn white() -> Self {
         Self {
             width: 1,

@@ -298,16 +298,10 @@ pub struct MeshVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 3],
-    /// Where this vertex lands on the plate's artwork, in 0..=1 across the plate.
-    ///
-    /// [`NO_UV`] on everything that is not the printed top face. The shader branches on the
-    /// sign of `u` rather than on a second attribute: one flag is cheaper than a vertex
-    /// field, and a triangle either has UVs on all three corners or on none.
-    pub uv: [f32; 2],
+    /// 1 for extrusions (including end caps), 0 to use the draw's material.
+    /// The bed and the preview share a draw, but not lighting or surface grain.
+    pub is_toolpath: u32,
 }
-
-/// A vertex that samples no texture, and keeps its flat [`MeshVertex::color`].
-pub const NO_UV: [f32; 2] = [-1.0, -1.0];
 
 /// A vertex of an unlit line.
 #[repr(C)]
@@ -550,8 +544,7 @@ impl Scene {
 
     /// The stage whose plate face is drawn from an artwork image.
     ///
-    /// `printed` drops the line grid and puts UVs on the plate's top face: a bed picture
-    /// brings its own grid, and drawing ours over it would double every millimetre line.
+    /// `printed` adds the bed picture as a separate textured decal (D190).
     pub fn stage_printed(width_mm: f32, depth_mm: f32, colors: StageColors, printed: bool) -> Self {
         Self::stage_at([0.0, 0.0], width_mm, depth_mm, colors, printed)
     }
@@ -739,7 +732,7 @@ impl Scene {
                     .normalize_or_zero()
                     .to_array(),
                 color,
-                uv: NO_UV,
+                is_toolpath: 0,
             });
         }
     }
@@ -1221,7 +1214,7 @@ impl Scene {
                     position: point.position.to_array(),
                     normal: normal.to_array(),
                     color,
-                    uv: NO_UV,
+                    is_toolpath: 1,
                 });
             }
         }
@@ -1234,7 +1227,7 @@ impl Scene {
                 position: point.position.to_array(),
                 normal: point.normal.to_array(),
                 color,
-                uv: NO_UV,
+                is_toolpath: 1,
             });
         }
     }
@@ -1257,7 +1250,7 @@ impl Scene {
                 position: position.to_array(),
                 normal,
                 color,
-                uv: NO_UV,
+                is_toolpath: 0,
             });
         }
     }
@@ -1345,7 +1338,7 @@ impl Scene {
                     position: position.to_array(),
                     normal: normal.to_array(),
                     color,
-                    uv: NO_UV,
+                    is_toolpath: 0,
                 });
             }
         }
@@ -1470,9 +1463,7 @@ impl Scene {
                     position,
                     normal: [0.0, 0.0, 1.0],
                     color,
-                    // `NO_UV`: the shader samples the bed artwork for any non-negative
-                    // `u`, and a chrome quad painted with the bed picture came out white.
-                    uv: NO_UV,
+                    is_toolpath: 0,
                 });
             }
         }
@@ -1511,10 +1502,7 @@ impl Scene {
                     position: position.to_array(),
                     normal: [0.0, 0.0, 1.0],
                     color: self.colors.plate,
-                    // No UV: the bed picture is its own blended quad now (D190). Sampling it
-                    // here made the plate itself black, because a printer's picture is mostly
-                    // transparent and an opaque draw of it paints the transparent parts.
-                    uv: NO_UV,
+                    is_toolpath: 0,
                 });
             }
         }
@@ -1772,7 +1760,7 @@ pub fn cube(center: [f32; 3], size: f32, color: [f32; 3]) -> Vec<MeshVertex> {
                 position,
                 normal,
                 color,
-                uv: NO_UV,
+                is_toolpath: 0,
             });
         }
     }
@@ -2484,6 +2472,22 @@ mod tests {
             high = high.max(vertex.position[1]);
         }
         (low, high)
+    }
+
+    #[test]
+    fn preview_walls_and_caps_do_not_inherit_the_beds_material() {
+        let mut scene = Scene::stage(200.0, 200.0);
+        let stage_end = scene.mesh.len();
+        assert!(stage_end > 0);
+        let path = toolpath_of(vec![straight(
+            Vec3::new(10.0, 10.0, 0.2),
+            Vec3::new(30.0, 10.0, 0.2),
+        )]);
+        scene.push_toolpath(&path, 1);
+        let (stage, bead) = scene.mesh.split_at(stage_end);
+        assert!(stage.iter().all(|v| v.is_toolpath == 0));
+        assert_eq!(bead.len(), BEAD_VERTICES + 2 * LID_VERTICES);
+        assert!(bead.iter().all(|v| v.is_toolpath == 1));
     }
 
     #[test]
@@ -3286,9 +3290,11 @@ mod tests {
 
     #[test]
     fn vertex_structs_match_the_gpu_layout() {
-        // position 12 + normal 12 + colour 12 + uv 8, and no padding: the pipeline's
-        // attribute offsets (0, 12, 24, 36) are these fields' offsets.
-        assert_eq!(std::mem::size_of::<MeshVertex>(), 44);
+        // The stride is checked with the pipeline; check the individual attributes here.
+        assert_eq!(std::mem::offset_of!(MeshVertex, position), 0);
+        assert_eq!(std::mem::offset_of!(MeshVertex, normal), 12);
+        assert_eq!(std::mem::offset_of!(MeshVertex, color), 24);
+        assert_eq!(std::mem::offset_of!(MeshVertex, is_toolpath), 36);
         assert_eq!(std::mem::size_of::<LineVertex>(), 24);
     }
 

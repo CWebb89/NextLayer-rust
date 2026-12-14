@@ -81,7 +81,8 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   a stale-by-revision guard; `--slice --save-gcode` writes a file HFW's own verifier accepts.
 - **Preview.** Beads drawn as the reference draws them — a diamond section one layer tall with
   normals radial from its centre line, every bead however short, lights carried into view space
-  (D132, D133, D135, D136). Legend, layer slider with its band, moves slider, G-code window.
+  without inheriting the bed's grain or unlit material (D132, D133, D135, D136, D202).
+  Legend, layer slider with its band, moves slider, G-code window.
 - **The legend is Orca's table.** One list: the sixteen line types, then the writer's own moves —
   `travel`, `wipe`, `retract`, `unretract`, `seam` — each with a count and a show/hide dot
   (D147). It folds to the five line types that printed the most, plus `Show all 21 ▾`, so it is a

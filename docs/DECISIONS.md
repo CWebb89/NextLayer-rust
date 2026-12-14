@@ -7954,3 +7954,27 @@ the filter as the way to narrow it. The engine-side font enumeration and the mes
 `text-add 6 1.0 NL` answers `ok text 9.6mm Adwaita Mono` and leaves `selection text: NL` with two objects on
 the plate - the line stands on the bed (`low.z` 0) inside the bed' + chr(39) + 's usable area, and a second line lands
 beside the first rather than on top of it (Qt' + chr(39) + 's `placeNext`).
+
+## D202 — Filament shares a draw with the bed, not the bed's material
+
+**What changed.** The walls and end caps of a preview extrusion now use the camera lights
+from D136. The stage draw contains both the bed and those extrusions. Making that draw unlit
+(D187) and adding bed grain (D196) had bypassed the lighting calculation for every bead.
+Sampling the same patch of grain at the same XY on successive layers painted vertical stripes
+up the Benchy's cabin and chimney.
+
+The mesh carries a flat toolpath flag in place of the obsolete artwork coordinates. Artwork
+already has its own decal pass (D190), so the mesh no longer uploads a second copy of the
+picture. The shader interpolates normals at a covered point in the pixel (MSAA centroid),
+so a narrow facet doesn't borrow a normal from beyond its edge. The stage stays unlit and
+the selection highlight still uses the object's own material.
+
+**What still differs.** This restores lighting, not OrcaSlicer's paths or colour scheme.
+The legend keeps NextLayer's feature colours, and contour steps and seams in HFW's plan
+remain visible. No bead was moved, widened or hidden to smooth the image.
+
+**Check.** `tools/nl-build gate` includes
+`preview_walls_and_caps_do_not_inherit_the_beds_material`. For the visual check, use
+`tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`, `tools/nl-cockpit cmd slice`,
+then `tools/nl-cockpit cmd preview`, `tools/nl-cockpit frame` and `tools/nl-cockpit zoom -2.5`.
+Inspect the chimney and both sides of the cabin, then the plate alongside them.

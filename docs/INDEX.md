@@ -201,17 +201,18 @@ D197 | The ruler: two clicks, a distance, and a correction about pointer input |
 D198 | Cut: a Z plane, HFW's clipper, and one undo step | 7870
 D199 | Fuzzy skin is a door, and cards sit beside the rail | 7894
 D200 | Text as an object: HFW' + chr(39) + 's font, prism and mesh, and the dialog that had to stop being an entity | 7913
+D202 | Filament shares a draw with the bed, not the bed's material | 7958
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:70 | What works, and what proves it
-STATE:106 | What is broken, or differs and is not yet closed
-STATE:178 | The Device screen: landed, and what it cost to get right
-STATE:305 | Then, in order (biggest visible difference per hour)
-STATE:321 | Rules for the next session
-STATE:332 | Where the history went
+STATE:107 | What is broken, or differs and is not yet closed
+STATE:179 | The Device screen: landed, and what it cost to get right
+STATE:306 | Then, in order (biggest visible difference per hour)
+STATE:322 | Rules for the next session
+STATE:333 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

@@ -262,10 +262,9 @@ pub struct Renderer {
     grid_buffer: VertexBuffer,
     globals_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    /// Bind group 1: the plate's artwork, or a 1x1 white image when there is none.
+    /// Decal group 1: the plate artwork or chrome atlas.
     texture_layout: wgpu::BindGroupLayout,
-    texture_bind_group: wgpu::BindGroup,
-    /// Bind group 2: the per-object model matrix, read through a dynamic offset so one buffer
+    /// Mesh group 1: the per-object model matrix, read through a dynamic offset so one buffer
     /// and one bind group serve every object drawn.
     model_layout: wgpu::BindGroupLayout,
     model_buffer: wgpu::Buffer,
@@ -356,9 +355,7 @@ impl Renderer {
             }],
         });
 
-        // Group 1 is the plate's artwork. It is bound for every mesh draw, texture or not:
-        // a pipeline whose layout declares a texture needs one bound, and an unused binding
-        // is cheaper than a second pipeline and a second shader.
+        // Only the decal pipeline samples artwork (D190).
         let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("nextlayer plate artwork layout"),
             entries: &[
@@ -380,14 +377,12 @@ impl Renderer {
                 },
             ],
         });
-        let texture_bind_group =
-            plate_bind_group(device, queue, &texture_layout, &PlateTexture::white());
         // The chrome atlas starts as a white 1x1, so the decal pass always has a texture bound;
         // the app replaces it as soon as it has one (D93).
         let chrome_bind_group =
             plate_bind_group(device, queue, &texture_layout, &PlateTexture::white());
 
-        // Group 2 is each object's placement and colour, reached through a dynamic offset:
+        // Mesh group 1 is each object's placement and colour, reached through a dynamic offset:
         // one buffer, one bind group, and one uniform write per rebuild instead of one buffer
         // per object (D92 records the choice against a storage buffer indexed by instance).
         let model_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -411,11 +406,7 @@ impl Renderer {
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nextlayer pipeline layout"),
-            bind_group_layouts: &[
-                Some(&bind_group_layout),
-                Some(&texture_layout),
-                Some(&model_layout),
-            ],
+            bind_group_layouts: &[Some(&bind_group_layout), Some(&model_layout)],
             immediate_size: 0,
         });
 
@@ -455,7 +446,7 @@ impl Renderer {
                             shader_location: 2,
                         },
                         wgpu::VertexAttribute {
-                            format: wgpu::VertexFormat::Float32x2,
+                            format: wgpu::VertexFormat::Uint32,
                             offset: 36,
                             shader_location: 3,
                         },
@@ -778,7 +769,6 @@ impl Renderer {
             globals_buffer,
             bind_group,
             texture_layout,
-            texture_bind_group,
             model_layout,
             model_buffer,
             model_bind_group,
@@ -927,12 +917,6 @@ impl Renderer {
         queue: &wgpu::Queue,
         texture: Option<&PlateTexture>,
     ) {
-        self.texture_bind_group = plate_bind_group(
-            device,
-            queue,
-            &self.texture_layout,
-            texture.unwrap_or(&PlateTexture::white()),
-        );
         // The bed picture is sampled by the artwork pass through the decal pipeline, which
         // has a texture slot of its own (D190).
         self.artwork_bind_group = plate_bind_group(
@@ -1027,8 +1011,7 @@ impl Renderer {
             if self.mesh_buffer.len > 0 {
                 pass.set_pipeline(&self.mesh_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_bind_group(1, &self.texture_bind_group, &[]);
-                pass.set_bind_group(2, &self.model_bind_group, &[0]);
+                pass.set_bind_group(1, &self.model_bind_group, &[0]);
                 pass.set_vertex_buffer(0, self.mesh_buffer.buffer.slice(..));
                 pass.draw(0..self.mesh_buffer.len, 0..1);
             }
@@ -1049,11 +1032,10 @@ impl Renderer {
                 if !mesh_pipeline_set {
                     pass.set_pipeline(&self.mesh_pipeline);
                     pass.set_bind_group(0, &self.bind_group, &[]);
-                    pass.set_bind_group(1, &self.texture_bind_group, &[]);
                     mesh_pipeline_set = true;
                 }
                 let offset = entry_offset(entry, self.model_slot_size);
-                pass.set_bind_group(2, &self.model_bind_group, &[offset]);
+                pass.set_bind_group(1, &self.model_bind_group, &[offset]);
                 pass.set_vertex_buffer(0, vertices.buffer.slice(..));
                 pass.draw(0..vertices.len, 0..1);
             }
@@ -1384,7 +1366,7 @@ fn object_vertices(mesh: &ModelMesh) -> Vec<MeshVertex> {
             position: *position,
             normal: *normal,
             color: OBJECT_VERTEX_COLOR,
-            uv: scene::NO_UV,
+            is_toolpath: 0,
         })
         .collect()
 }
@@ -1496,8 +1478,8 @@ mod tests {
 
     #[test]
     fn vertex_strides_match_the_pipeline_layouts() {
-        // position 12 + normal 12 + colour 12 + uv 8
-        assert_eq!(std::mem::size_of::<MeshVertex>() as u64, 44);
+        // position 12 + normal 12 + colour 12 + toolpath flag 4
+        assert_eq!(std::mem::size_of::<MeshVertex>() as u64, 40);
         assert_eq!(std::mem::size_of::<LineVertex>() as u64, 24);
         // position 12 + colour 16 + uv 8, which is the decal pipeline's stride.
         assert_eq!(std::mem::size_of::<DecalVertex>() as u64, 36);
@@ -1570,16 +1552,10 @@ mod tests {
 
     #[test]
     fn a_drag_frame_costs_a_matrix_not_the_vertices() {
-        // The number the report quotes: 144 bytes of placement per object, against the
-        // 44 bytes per vertex a Benchy frame used to send. (144 became 160 with the bed's grain
-        // flag, which is still four orders of magnitude under the vertices it replaces.)
+        // Compare the placement uniform to re-uploading a Benchy in today's vertex format.
         let verts = 677_118;
         let vertex_bytes = verts * std::mem::size_of::<MeshVertex>();
-        assert_eq!(
-            vertex_bytes / (1024 * 1024),
-            28,
-            "the old per-frame traffic"
-        );
+        assert_eq!(vertex_bytes / (1024 * 1024), 25, "a full vertex upload");
         assert_eq!(ModelUniform::SIZE, 144);
     }
 
@@ -1615,12 +1591,12 @@ mod tests {
     }
 
     #[test]
-    fn object_vertices_are_white_and_untextured() {
+    fn object_vertices_use_the_draw_material() {
         // The colour comes from the uniform, so a selection changing colour never touches a
-        // vertex buffer; and no UV, or the shader would sample the bed's artwork.
+        // vertex buffer. Flat highlights must still respect that uniform.
         let vertices = object_vertices(&small_mesh());
         assert_eq!(vertices.len(), 4);
-        assert!(vertices.iter().all(|v| v.uv == scene::NO_UV));
+        assert!(vertices.iter().all(|v| v.is_toolpath == 0));
         assert!(vertices.iter().all(|v| v.color == [1.0, 1.0, 1.0]));
         assert_eq!(vertices[2].position, [1.0, 1.0, 0.0]);
     }
