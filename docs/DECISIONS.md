@@ -8107,3 +8107,30 @@ clicks, search, Escape, saved values independent of edits, and scope-preserving 
 captures showed the edited layer height in the cell and both changes under Surface and
 Adhesion. Reopening the editor and running `cmd preset-compare` showed the saved values
 in separate columns, including a key missing on the right.
+
+## D207 — Add printer creates a local machine preset
+
+**Changed.** In the Printer editor, Add printer toggles the inline name and X/Y/Z
+row from Qt's `PresetEditorDialog.qml`. The draft starts with the resolved bed and
+current build height. Create machine writes a front-left-origin rectangle and the
+height into a copy of the current machine settings. Only after the new preset is
+available does the editor clear the saved edits, select it and resize the plate.
+Invalid dimensions and duplicate names leave the draft and original plate intact.
+
+Machine saves include the nozzle diameter. HFW files it under Tool, not Printer,
+so filtering by Printer alone silently dropped it even though Qt stores it with
+the machine. Save and Save as share the same reload and selection path as Create.
+
+**Differences.** Qt creates a vendor bundle and selects Standard and Generic.
+This application writes only its own machine YAML and keeps the current process,
+filament and their pending edits. It does not change retraction defaults or set up
+a connection. Invalid typed sizes are reported rather than silently clamped.
+The name field in this row is for creation, not the editor's permanent name field.
+
+**Checked.** `cargo test -p nextlayer-desktop preset_machine::` uses a scratch
+store, simulated button presses and keyboard input, including a later Save. With
+`tools/nl-cockpit start --features gpui/default --file ~/downloads/3DBenchy.stl`,
+`cmd preset-editor machine` and `cmd preset-add-printer`, the capture showed the
+Voron dimensions (350.00 × 350.00 × 325.00) and Create machine. Switching with
+`cmd preset-editor process` removed both the button and row. No live Qt comparison
+or physical pointer check was made.

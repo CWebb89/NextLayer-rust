@@ -23,6 +23,7 @@ mod plate_toolbar;
 mod preferences;
 mod preset_diff;
 mod preset_files;
+mod preset_machine;
 mod preview_chrome;
 mod shortcuts;
 mod sidebar;
@@ -236,6 +237,7 @@ pub struct Shell {
     preset_delete_confirm: bool,
     preset_file: Option<preset_files::FileState>,
     preset_diff: Option<preset_diff::Dialog>,
+    add_printer: Option<preset_machine::Form>,
     _preset_card_events: Subscription,
     /// Keeps the viewport's plate-badge presses subscribed.
     _viewport_events: Subscription,
@@ -559,6 +561,7 @@ impl Shell {
             preset_delete_confirm: false,
             preset_file: None,
             preset_diff: None,
+            add_printer: None,
             _preset_card_events: preset_card_events,
             name_prompt,
             name_prompt_open: false,
@@ -1817,7 +1820,7 @@ impl Render for Shell {
                                     )
                                 },
                             )
-                            .child(self.preset_dialog(cx))
+                            .child(self.preset_dialog(window, cx))
                             .when(self.preset_card_open, |area| {
                                 // Top-right, so it never covers the move card and never
                                 // grows the workspace: a card over the viewport, not a
@@ -2152,6 +2155,7 @@ impl Shell {
                 None => "error preset-editor wants machine, process or filament".to_owned(),
             },
             Command::PresetCompare => self.compare_presets(cx),
+            Command::PresetAddPrinter => self.toggle_add_printer(cx),
             Command::PresetChanges => {
                 let page = self
                     .preset_editor
@@ -3561,6 +3565,7 @@ impl Shell {
         self.preset_delete_confirm = false;
         self.preset_file = None;
         self.preset_diff = None;
+        self.add_printer = None;
         match self.preset_editor.clone() {
             Some(page) => page.update(cx, |page, cx| page.as_compact(&location, cx)),
             None => {
@@ -3581,6 +3586,7 @@ impl Shell {
     pub fn close_preset_editor(&mut self, cx: &mut Context<Self>) {
         self.preset_file = None;
         self.preset_diff = None;
+        self.add_printer = None;
         if self.preset_editor.take().is_some() {
             cx.notify();
         }

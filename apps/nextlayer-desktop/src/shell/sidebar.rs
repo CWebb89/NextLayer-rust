@@ -318,7 +318,7 @@ impl Shell {
 impl Shell {
     /// The dialog's frame: a header naming the scope and the preset, the editors, and the two
     /// actions that matter — save these numbers as a preset, or close.
-    pub(super) fn preset_dialog(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn preset_dialog(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let Some(page) = self.preset_editor.clone() else {
             return div().into_any_element();
@@ -526,6 +526,7 @@ impl Shell {
                             .child(self.preset_file_actions(kind, own, cx)),
                     )
                     .child(self.preset_file_report(cx))
+                    .child(self.add_printer_row(window, cx))
                     .child(div().flex_1().min_h(px(0.0)).child(page)),
             )
             .into_any_element()

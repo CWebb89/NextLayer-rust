@@ -36,6 +36,7 @@ impl Shell {
             return "error open a preset editor first".to_owned();
         };
         self.preset_delete_confirm = false;
+        self.add_printer = None;
         let review = import::read(path).and_then(|mut preset| {
             preset.name = preset.name.trim().to_owned();
             if preset.name.is_empty() || preset.name.chars().any(char::is_control) {
@@ -217,6 +218,23 @@ impl Shell {
                     this.compare_presets(cx);
                 })),
         )
+        .when(kind == PresetKind::Machine, |row| {
+            row.child(
+                crate::controls::action_button(
+                    "preset-dialog-add-printer",
+                    "Add printer",
+                    false,
+                    true,
+                    palette,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.toggle_add_printer(cx);
+                    if let Some(form) = &this.add_printer {
+                        window.focus(&form.focus, cx);
+                    }
+                })),
+            )
+        })
     }
 
     pub(super) fn preset_file_report(&self, cx: &Context<Self>) -> impl IntoElement {

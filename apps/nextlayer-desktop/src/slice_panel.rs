@@ -745,7 +745,9 @@ impl SlicePanel {
         let location = kind.location();
         let mut out = BTreeMap::new();
         for row in settings::rows() {
-            if row.location != location {
+            // The nozzle lives under Tool in HFW but on the machine preset in Qt.
+            let nozzle = kind == PresetKind::Machine && row.name == "nozzle_diameter";
+            if row.location != location && !nozzle {
                 continue;
             }
             if let Some(value) = self.overrides.get(&row.name) {
@@ -778,9 +780,59 @@ impl SlicePanel {
         name: &str,
         cx: &mut Context<Self>,
     ) -> Result<PathBuf, String> {
+        self.save_new_preset(kind, name.trim(), self.scope_values(kind), cx)
+    }
+
+    /// Use the same resolved bed as the viewport, including unsaved machine edits.
+    pub fn machine_dimensions(&self) -> [f64; 3] {
+        let (x, y) = self
+            .profile
+            .as_ref()
+            .ok()
+            .and_then(|profile| profile.bed_mm().ok())
+            .unwrap_or((250., 210.));
+        let z = self
+            .scope_values(PresetKind::Machine)
+            .get("max_print_height")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|z| z.is_finite() && *z > 0.)
+            .unwrap_or(250.);
+        [x.into(), y.into(), z]
+    }
+
+    /// Build the rectangle in the copy, not through set_override: neither typing
+    /// dimensions nor a refused save should move the current plate or its objects.
+    pub fn create_machine(
+        &mut self,
+        name: &str,
+        [x, y, z]: [f64; 3],
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, String> {
+        let name = name.trim();
+        if name.contains(['/', '\\']) || !name.chars().any(char::is_alphanumeric) {
+            return Err("A printer name needs a letter or digit and cannot contain a slash".into());
+        }
+        if !(50.0..=2000.).contains(&x)
+            || !(50.0..=2000.).contains(&y)
+            || !(20.0..=2000.).contains(&z)
+        {
+            return Err("Use 50–2000 mm for X and Y, and 20–2000 mm for Z".into());
+        }
+        let mut values = self.scope_values(PresetKind::Machine);
+        values.insert("bed_shape".into(), format!("0x0,{x}x0,{x}x{y},0x{y}"));
+        values.insert("max_print_height".into(), z.to_string());
+        self.save_new_preset(PresetKind::Machine, name, values, cx)
+    }
+
+    fn save_new_preset(
+        &mut self,
+        kind: PresetKind,
+        name: &str,
+        values: BTreeMap<String, String>,
+        cx: &mut Context<Self>,
+    ) -> Result<PathBuf, String> {
         let path = {
             let library = self.library.as_ref().map_err(|reason| reason.clone())?;
-            let values = self.scope_values(kind);
             if values.is_empty() {
                 return Err(format!(
                     "nothing to save: no {} settings are set",
@@ -792,16 +844,28 @@ impl SlicePanel {
                 .save_preset(kind.library_kind(), name, Some(&based_on), &values)
                 .map_err(|error| error.to_string())?
         };
-        // The index was built before the file existed: read the library again, or the new
-        // preset is a file on disk that the panel cannot select.
-        self.reload_library();
-        self.choose_preset(kind, name, cx);
-        if self.overrides.count_in(kind.location()) > 0 {
-            let mut next = self.overrides.clone();
-            next.reset_location(kind.location());
-            self.apply_overrides(next, cx);
-        }
+        self.select_saved_preset(kind, name, cx)?;
         Ok(path)
+    }
+
+    fn select_saved_preset(
+        &mut self,
+        kind: PresetKind,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.reload_library();
+        self.library.as_ref().map_err(Clone::clone)?;
+        if !self.preset_names_for(kind).iter().any(|n| n == name) {
+            return Err(format!("Saved '{name}' but could not reload it"));
+        }
+        // Resolve once, without letting an old bed override mask the new rectangle.
+        self.overrides.reset_location(kind.location());
+        if kind == PresetKind::Machine {
+            self.overrides.reset("nozzle_diameter");
+        }
+        self.choose_preset(kind, name, cx);
+        Ok(())
     }
 
     /// Whether the preset in force for one scope is one this application wrote.
@@ -840,13 +904,7 @@ impl SlicePanel {
                 .overwrite_preset(kind.library_kind(), &name, &values)
                 .map_err(|error| error.to_string())?
         };
-        self.reload_library();
-        self.choose_preset(kind, &name, cx);
-        if self.overrides.count_in(kind.location()) > 0 {
-            let mut next = self.overrides.clone();
-            next.reset_location(kind.location());
-            self.apply_overrides(next, cx);
-        }
+        self.select_saved_preset(kind, &name, cx)?;
         Ok(path)
     }
 

@@ -92,6 +92,7 @@ pub enum Command {
     /// Stage a file for review in the open editor. Never writes a preset.
     PresetImport(String),
     PresetCompare,
+    PresetAddPrinter,
     PresetChanges,
     /// Change one setting, as the settings page does.
     Set {
@@ -408,6 +409,7 @@ impl Command {
             "preset-editor" => Command::PresetEditor(need("preset-editor")?),
             "preset-editor-close" => Command::PresetEditorClose,
             "preset-compare" => Command::PresetCompare,
+            "preset-add-printer" => Command::PresetAddPrinter,
             "preset-changes" => Command::PresetChanges,
             "preset-import" => Command::PresetImport(need("preset-import")?),
             "overrides" => Command::Overrides,
@@ -726,6 +728,7 @@ impl Command {
             "preset-editor machine|process|filament   what the gear opens: that scope's settings",
             "preset-editor-close                      close that dialog",
             "preset-compare                          compare saved presets in the open editor",
+            "preset-add-printer                      toggle local machine creation in the printer editor",
             "preset-changes                          review edits in the editor or sidebar",
             "preset-import PATH                       review a file in the open preset editor",
             "set NAME=VALUE            change a setting, as the page does",

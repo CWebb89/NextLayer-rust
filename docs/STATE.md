@@ -50,9 +50,9 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
-Offline preset verification (D206): `cargo fmt --check`, `tools/nl-build clippy` and
+Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **537 passed, 47 skipped**, doc tests clean. This is a
+with `CARGO_NET_OFFLINE=true` → **539 passed, 47 skipped**, doc tests clean. This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
 Previous full run, 2026-12-14: `tools/nl-build gate` → **fmt ok, clippy ok, 562 passed, 17 skipped** (the
@@ -171,6 +171,8 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    one this application wrote. Share writes local YAML; Import reviews a single YAML, JSON
    or INI before adding it to the library (D205). Compare… shows saved values side by
    side; “N changed” reviews and resets pending edits in just that scope (D206).
+   Add printer creates and selects a local machine from the current settings and
+   the entered bed dimensions, leaving process and filament selections alone (D207).
 7. **Preview polish the reference has and this does not:** ambient occlusion, seam markers,
    per-move ticks on the moves slider (a texture at 371 moves), the top/bottom view legend.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
@@ -180,8 +182,7 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
     for their own scope (before D178 only Printer and Filament changed anything) and it now
     carries the scope's category strip and search, which is what Qt's `presetPages`
     and `SettingsTree` do. Still missing from it: an always-visible name field (Rename covers
-    it), `Add printer`, the per-tool filament row and the
-    resize grip.
+    it), the per-tool filament row and the resize grip.
 
 ## The Device screen: landed, and what it cost to get right
 
@@ -312,10 +313,9 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Next: Add printer in the preset editor.** Create a local machine preset from the
-   current settings, not a printer connection. Then the always-visible name field,
-   per-tool filament row and editor resize grip. Import review, saved comparison and
-   pending edits were photographed; the native file picker and live Qt comparison
+7. **Next: the always-visible name field in the preset editor.** Then the per-tool
+   filament row and editor resize grip. Import review, saved comparison, pending edits
+   and Add printer were photographed; the native file picker and live Qt comparison
    remain unchecked.
 8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
    brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
