@@ -50,6 +50,11 @@ tools/nl-cockpit cmd slice ; tools/nl-cockpit cmd "wait 900"
 tools/nl-cockpit shot /tmp/look.png ; tools/nl-cockpit stop
 ```
 
+Batch edits before verification. Do not rebuild the desktop or run tests after every
+edit. Use a focused test to investigate a failure; otherwise run the offline checks
+once at the end of a code change. Launch the app when the UI is ready to photograph.
+Do not repeat a completed check just because a new session starts.
+
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
 with `CARGO_NET_OFFLINE=true` → **539 passed, 47 skipped**, doc tests clean. This is a

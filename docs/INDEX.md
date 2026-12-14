@@ -213,12 +213,12 @@ D207 | Add printer creates a local machine preset | 8111
 
 STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
-STATE:76 | What works, and what proves it
-STATE:113 | What is broken, or differs and is not yet closed
-STATE:187 | The Device screen: landed, and what it cost to get right
-STATE:314 | Then, in order (biggest visible difference per hour)
-STATE:330 | Rules for the next session
-STATE:341 | Where the history went
+STATE:81 | What works, and what proves it
+STATE:118 | What is broken, or differs and is not yet closed
+STATE:192 | The Device screen: landed, and what it cost to get right
+STATE:319 | Then, in order (biggest visible difference per hour)
+STATE:335 | Rules for the next session
+STATE:346 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
