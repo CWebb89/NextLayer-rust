@@ -216,6 +216,7 @@ D212 | The preset dialog has Qt's searchable Preset combo box | 8348
 D213 | The preset dialog is a window modal with Qt's resize grip | 8394
 D214 | The themed scrollbar has hover and press states, and the device panel and preset-file report use it | 8441
 D215 | The panel resize grip sits under the popups, not over them | 8483
+D216 | The moves slider draws Qt's per-move ticks, up to 240 moves | 8514
 
 ## `docs/STATE.md`
 
@@ -223,10 +224,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:82 | What works, and what proves it
 STATE:119 | What is broken, or differs and is not yet closed
-STATE:196 | The Device screen: landed, and what it cost to get right
-STATE:323 | Then, in order (biggest visible difference per hour)
-STATE:342 | Rules for the next session
-STATE:353 | Where the history went
+STATE:197 | The Device screen: landed, and what it cost to get right
+STATE:324 | Then, in order (biggest visible difference per hour)
+STATE:343 | Rules for the next session
+STATE:354 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

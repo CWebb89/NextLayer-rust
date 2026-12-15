@@ -182,7 +182,8 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    Add printer creates and selects a local machine from the current settings and
    the entered bed dimensions, leaving process and filament selections alone (D207).
 7. **Preview polish the reference has and this does not:** ambient occlusion, seam markers,
-   per-move ticks on the moves slider (a texture at 371 moves), the top/bottom view legend.
+   the top/bottom view legend. Per-move ticks on the moves slider landed (D216: Qt's
+   `MovesSlider.qml` draws them only up to 240 moves, not as a texture at 371).
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
 9. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
 
@@ -322,8 +323,8 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Next: preview polish** (ambient occlusion, seam markers, per-move ticks on the moves
-   slider, the top/bottom view legend), then the D211 leftovers (scroll handles on the device
+7. **Next: preview polish** (ambient occlusion, seam markers, the top/bottom view legend;
+   per-move ticks landed in D216), then the D211 leftovers (scroll handles on the device
    panel and preset-file report, scrollbar hover/press accent, WebKit fallback load-failure
    capture). The preset dialog's combo box, window-level modal and resize grip landed (D212,
    D213); its per-tool filament row waits on HR-7. Import review, saved comparison, pending

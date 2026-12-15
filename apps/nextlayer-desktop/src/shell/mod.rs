@@ -1112,6 +1112,13 @@ impl Shell {
     const SLIDER_KNOB: f32 = 19.0;
     const SLIDER_PAD: f32 = 16.0;
 
+    /// Qt's `MovesSlider` draws one tick per move only while the layer has at most this
+    /// many (`tickCount > 0 && tickCount <= 240`); a denser track draws none.
+    const SLIDER_TICK_LIMIT: usize = 240;
+    /// A tick is `Metrics.hairline` wide and `Metrics.sm` tall, in `textTertiary` at 0.45.
+    const SLIDER_TICK_WIDTH: f32 = 1.0;
+    const SLIDER_TICK_HEIGHT: f32 = 6.0;
+
     /// The height of the moves slider's stack: its `Move a-b / n` label, the gap, the track.
     ///
     /// Qt gives this band to the slider and pushes the camera card above it
@@ -1145,6 +1152,27 @@ impl Shell {
     fn moves_x(width: f32, progress: f32) -> f32 {
         let usable = (width - Self::SLIDER_KNOB).max(1.0);
         Self::SLIDER_KNOB / 2.0 + usable * progress.clamp(0.0, 1.0)
+    }
+
+    /// One tick per move of the cut layer, where Qt draws them: `MovesSlider.qml` keeps
+    /// its Repeater at `tickCount > 0 && tickCount <= 240`, so a dense layer has none.
+    ///
+    /// Each tick sits at `positionOf(index / (count - 1))` (at the right end for a single
+    /// move, as Qt's guard does), under the accent span and the knobs.
+    fn move_tick_positions(width: f32, count: usize) -> Vec<f32> {
+        if count == 0 || count > Self::SLIDER_TICK_LIMIT {
+            return Vec::new();
+        }
+        (0..count)
+            .map(|index| {
+                let progress = if count > 1 {
+                    index as f32 / (count - 1) as f32
+                } else {
+                    1.0
+                };
+                Self::moves_x(width, progress)
+            })
+            .collect()
     }
 
     /// The move a pointer at `x` is over, in the range `0..=top`.
@@ -1596,6 +1624,21 @@ impl Shell {
             ),
             None => (Self::SLIDER_KNOB / 2.0, Self::SLIDER_KNOB / 2.0),
         };
+        let mut ticks = div().absolute().size_full();
+        if let Some(width) = width {
+            for x in Self::move_tick_positions(width, count) {
+                ticks = ticks.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px((Self::SLIDER_KNOB - Self::SLIDER_TICK_HEIGHT) / 2.0))
+                        .w(px(Self::SLIDER_TICK_WIDTH))
+                        .h(px(Self::SLIDER_TICK_HEIGHT))
+                        .bg(rgb(palette.text_tertiary))
+                        .opacity(0.45),
+                );
+            }
+        }
         track = track
             .child(
                 div()
@@ -1617,6 +1660,7 @@ impl Shell {
                             .bg(rgb(palette.primary)),
                     ),
             )
+            .child(ticks)
             .child({
                 let knob = |id: &'static str, left: f32, filled: bool| {
                     div()
@@ -4095,6 +4139,37 @@ mod tests {
             Shell::moves_handle_at(left + 2.0, width, 0, top_move),
             SliderHandle::Lower
         );
+    }
+
+    #[test]
+    fn the_moves_slider_ticks_are_qt_s_own_rule() {
+        // Qt's `MovesSlider`: one tick per move at `positionOf(index / (count - 1))`, and
+        // only while the layer has at most 240 moves (`tickCount <= 240`); 371 draws none.
+        let width = 400.0;
+        let left = Shell::moves_x(width, 0.0);
+        let right = Shell::moves_x(width, 1.0);
+
+        let few = Shell::move_tick_positions(width, 231);
+        assert_eq!(few.len(), 231, "one tick per move under the limit");
+        assert!(
+            (few[0] - left).abs() < 1e-3,
+            "first tick at the left handle"
+        );
+        assert!(
+            (few[230] - right).abs() < 1e-3,
+            "last tick at the right handle"
+        );
+        assert!(few.windows(2).all(|pair| pair[1] > pair[0]));
+
+        assert_eq!(Shell::move_tick_positions(width, 240).len(), 240);
+        assert!(Shell::move_tick_positions(width, 241).is_empty());
+        assert!(Shell::move_tick_positions(width, 371).is_empty());
+        assert!(Shell::move_tick_positions(width, 0).is_empty());
+
+        // A one-move layer sits at the right end, as Qt's `tickCount > 1` fallback does.
+        let one = Shell::move_tick_positions(width, 1);
+        assert_eq!(one.len(), 1);
+        assert!((one[0] - right).abs() < 1e-3);
     }
 
     /// Four layers of two beads, for the slider tests: enough to have a middle layer.

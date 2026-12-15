@@ -8510,3 +8510,38 @@ has no hairline in the dialog at the panel edge (pixels at x=551..557 are the di
 and `/tmp/panel-grip-outside.png` after `cmd "panel right"` and `preset-editor-close` still has
 the 2 px edge line at the right panel's boundary (x=1347..1348), so the grip was not deleted,
 only layered below the popups. The panel was restored to the right at its remembered 554 px.
+
+## D216 — The moves slider draws Qt's per-move ticks, up to 240 moves
+
+**Changed.**
+
+- **Per-move ticks on the moves slider.** `MovesSlider.qml` draws one tick per move of the cut
+  layer from a Repeater gated at `tickCount > 0 && tickCount <= 240`: a `Metrics.hairline` ×
+  `Metrics.sm` (1 × 6 px) rectangle in `textTertiary` at 0.45 opacity, at
+  `positionOf(index / (tickCount - 1))` (the right end for a single move), under the accent span
+  and the two knobs. `Shell::move_tick_positions` carries the rule and `preview_moves_slider`
+  draws the ticks between the track background and the knobs; the doc comment that said the
+  track carried one tick per move "while a layer has few enough" now names Qt's 240-move bound.
+  Proved by `the_moves_slider_ticks_are_qt_s_own_rule`: 231 moves give 231 ticks whose first and
+  last sit on the two handle positions, 240 gives 240, and 0, 241 and 371 give none.
+- **Correction to the feature table.** The row said "No per-move ticks (a texture at 371 moves)".
+  Qt draws none at 371: its own rule is `tickCount <= 240`. The cube reference frame at layer 100
+  (`Move 1-555 / 555`) and at layer 1 (`Move 1-459 / 459`) draw a bare track;
+  `sphere_r12.stl` at `--layer 240` (`Move 1-93 / 93`) draws the notches.
+
+**Differences.** Ticks are individual divs rather than a texture; the rule, geometry and colours
+are Qt's. Still open from the preview-polish list: ambient occlusion, seam markers and the
+top/bottom view legend.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **553 passed, 47 skipped**, doc tests
+clean. Captured at 1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+--features gpui/default`, `cmd slice`, `cmd "wait 900"`, `cmd preview`, `cmd "moves all"`:
+`/tmp/ticks-231.png` (layer 161, 231 moves — ticks across the track, between the handles) and its
+crop `/tmp/ticks-231-slider.crop.png`, and `/tmp/ticks-dense.png` (layer 100, 254 moves — bare
+track). Beside Qt reference frames from `cd ~/dev/NextLayer/upstream && QT_QPA_PLATFORM=eglfs
+build/src/next-layer-qt/next-layer-qt ../oracle/models/<model>.stl --preview
+../oracle/baseline/gcode/<gcode>.gcode --layer N --smoke --shot /tmp/qt-ticks.png`:
+`cube_20.stl` + `cube_default.gcode` at layers 1 and 100 (no ticks), and `sphere_r12.stl` +
+`sphere_default.gcode` at layer 240 (ticks, cropped in `/tmp/qt-ticks-slider2.png`).
