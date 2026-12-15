@@ -89,6 +89,9 @@ pub struct SettingsPage {
     /// says which scope it is showing.
     compact: bool,
     _profile_subscription: Subscription,
+    /// Whether the page held the keyboard on the previous frame, so a frame can see
+    /// focus leave and commit the open editor as Qt's `NumberField` does (D220).
+    focused: bool,
 }
 
 /// One line of the settings scroll: a section heading, or a setting.
@@ -140,6 +143,7 @@ impl SettingsPage {
             list_height: Default::default(),
             compact: false,
             _profile_subscription: subscription,
+            focused: false,
         }
     }
 
@@ -162,6 +166,7 @@ impl SettingsPage {
     pub fn show_location(&mut self, location: &str, cx: &mut Context<Self>) {
         let location = if self.compact { location } else { "Print" };
         if settings::locations().iter().any(|entry| entry == location) {
+            self.commit_focus_loss(cx);
             self.location = location.to_owned();
             self.page = first_page(location);
             self.scroll.set_offset(zero_offset());
@@ -173,6 +178,7 @@ impl SettingsPage {
 
     /// Puts text in the search box, as typing it would: the page filters to matching rows.
     pub fn search_for(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.commit_focus_loss(cx);
         self.search.set(text);
         // The control channel can type into this field from outside, so it is the same
         // visible state as pressing the magnifier and typing.
@@ -185,6 +191,7 @@ impl SettingsPage {
 
     /// Puts the search field in focus, showing it in the page row if it was not.
     pub fn focus_search(&mut self, cx: &mut Context<Self>) {
+        self.commit_focus_loss(cx);
         self.searching = true;
         self.focus = Focus::Search;
         self.editing = None;
@@ -193,6 +200,7 @@ impl SettingsPage {
 
     /// Shows or hides the search field, as the magnifier in the page row does.
     pub fn toggle_search(&mut self, cx: &mut Context<Self>) {
+        self.commit_focus_loss(cx);
         self.searching = !self.searching;
         if self.searching {
             self.focus = Focus::Search;
@@ -206,11 +214,26 @@ impl SettingsPage {
 
     /// Starts editing one setting, from the value in force.
     pub fn begin_edit(&mut self, name: &str, cx: &mut Context<Self>) {
+        let same_row = self
+            .editing
+            .as_ref()
+            .is_some_and(|editing| editing.name == name);
+        // Clicking another row takes focus from the field that was being typed into:
+        // Qt's `NumberField` commits on `activeFocusChanged` (D220).
+        if !same_row {
+            self.commit_focus_loss(cx);
+        }
         let Some(row) = settings::row(name) else {
             return;
         };
         // A boolean row's whole editor is its checkbox: there is nothing to type into.
         if !row.is_applied() || row.kind == Kind::Boolean {
+            return;
+        }
+        // Clicking inside the field being edited keeps the typing, as Qt keeps focus.
+        if same_row {
+            self.focus = Focus::Row;
+            cx.notify();
             return;
         }
         let current = {
@@ -278,6 +301,40 @@ impl SettingsPage {
         cx.notify();
     }
 
+    /// Commits the open editor when its field loses focus, as Qt's `NumberField` does.
+    ///
+    /// A value that is empty or not a number for the row is put back rather than written:
+    /// the field closes showing the value in force, which is `NumberField.commit()`'s own
+    /// revert for text it cannot parse. A valid value goes through the same validated write
+    /// as Return; if the engine refuses it, the reason stays beside the row.
+    pub fn commit_focus_loss(&mut self, cx: &mut Context<Self>) {
+        let Some(editing) = self.editing.as_ref() else {
+            return;
+        };
+        let name = editing.name.clone();
+        let text = editing.field.text().to_owned();
+        let trimmed = text.trim();
+        let valid = !trimmed.is_empty()
+            && settings::row(&name).is_some_and(|row| row.kind.validate(trimmed).is_ok());
+        if !valid {
+            self.editing = None;
+            self.focus = Focus::Rows;
+            self.error = None;
+            cx.notify();
+            return;
+        }
+        let result = self
+            .slice
+            .update(cx, |panel, cx| panel.set_override(&name, &text, cx));
+        self.editing = None;
+        self.focus = Focus::Rows;
+        match result {
+            Ok(()) => self.error = None,
+            Err(reason) => self.error = Some((name, reason)),
+        }
+        cx.notify();
+    }
+
     /// Leaves the editor as it was.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.editing.take().is_some() {
@@ -308,7 +365,19 @@ impl SettingsPage {
             .slice
             .update(cx, |panel, cx| panel.set_override(name, &next, cx))
         {
-            Ok(()) => self.error = None,
+            Ok(()) => {
+                self.error = None;
+                // Qt's `bump` writes the stepped value back into a field that is being
+                // typed into, so the buffer and the profile do not disagree (D220).
+                if self
+                    .editing
+                    .as_ref()
+                    .is_some_and(|editing| editing.name == name)
+                    && let Some(editing) = self.editing.as_mut()
+                {
+                    editing.field.set(display_text(row, &next));
+                }
+            }
             Err(reason) => self.error = Some((name.to_owned(), reason)),
         }
         cx.notify();
@@ -350,6 +419,7 @@ impl SettingsPage {
 
     /// Puts one setting back to its preset value.
     pub fn revert(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.commit_focus_loss(cx);
         self.slice
             .update(cx, |panel, cx| panel.reset_override(name, cx));
         if self.editing.as_ref().is_some_and(|edit| edit.name == name) {
@@ -388,6 +458,7 @@ impl SettingsPage {
     }
 
     pub fn revert_tab(&mut self, cx: &mut Context<Self>) {
+        self.commit_focus_loss(cx);
         let names = self.changed_in_tab(cx);
         if names.is_empty() {
             return;
@@ -459,10 +530,25 @@ impl SettingsPage {
                     }
                     true
                 }
-                Typed::Other => false,
+                // Qt's `NumberField` steps on Up/Down while its field is focused:
+                // `Keys.onUpPressed: root.bump(1)` and `onDownPressed: root.bump(-1)` (D220).
+                Typed::Other => match event.keystroke.key.as_str() {
+                    "up" => self.step_editing(1, cx),
+                    "down" => self.step_editing(-1, cx),
+                    _ => false,
+                },
             },
             Focus::Rows => false,
         }
+    }
+
+    /// Steps the setting whose editor has the keyboard, as Up/Down do in Qt's field.
+    fn step_editing(&mut self, direction: i32, cx: &mut Context<Self>) -> bool {
+        let Some(name) = self.editing.as_ref().map(|editing| editing.name.clone()) else {
+            return false;
+        };
+        self.bump(&name, direction, cx);
+        true
     }
 
     /// The layout tab this page is drawing: `process` for the docked sidebar, the scope
@@ -483,6 +569,7 @@ impl SettingsPage {
 
     /// Switches page, ending any edit and starting the new page at its top.
     fn select_page(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        self.commit_focus_loss(cx);
         self.page = key;
         self.editing = None;
         self.error = None;
@@ -813,6 +900,7 @@ impl SettingsPage {
             // (`QT-PARITY-SPEC.md`, "Row anatomy"): one bordered box, the steppers or the
             // checkbox inside it, the unit beside the value in the muted tone.
             let mut cell = div()
+                .id(format!("setting-field-{}", row.name))
                 .w(px(EDITOR_WIDTH))
                 .h(px(FIELD_HEIGHT))
                 .flex()
@@ -953,6 +1041,23 @@ impl SettingsPage {
                     row.name.clone(),
                     1,
                     cx,
+                ));
+            }
+            // Qt's `NumberField` holds the wheel on the field itself, so a notch over the
+            // number steps it instead of scrolling the page (D220).
+            if matches!(
+                row.kind,
+                Kind::Integer | Kind::Number | Kind::NumberOrPercent
+            ) {
+                let name = row.name.clone();
+                cell = cell.on_scroll_wheel(cx.listener(
+                    move |this, event: &gpui::ScrollWheelEvent, _window, cx| {
+                        let Some(direction) = wheel_step(event.delta) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        this.bump(&name, direction, cx);
+                    },
                 ));
             }
             cell.into_any_element()
@@ -1159,6 +1264,23 @@ pub fn unit_suffix(row: &SettingRow) -> String {
     }
 }
 
+/// One wheel event's step direction, as `NumberField.qml`'s `WheelHandler` reads it:
+/// `angleDelta.y > 0 ? 1 : -1`. GPUI's positive y is a notch up on both its line and
+/// pixel units, so the sign carries straight through.
+pub fn wheel_step(delta: gpui::ScrollDelta) -> Option<i32> {
+    let y = match delta {
+        gpui::ScrollDelta::Lines(delta) => delta.y,
+        gpui::ScrollDelta::Pixels(delta) => f32::from(delta.y),
+    };
+    if y > 0.0 {
+        Some(1)
+    } else if y < 0.0 {
+        Some(-1)
+    } else {
+        None
+    }
+}
+
 /// What one press of a stepper does to a value, as the text to write.
 ///
 /// The Qt application's `NumberField` steps by the smallest increment its decimals allow
@@ -1315,7 +1437,15 @@ fn row_frame(
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Qt's `NumberField` commits when the focused field loses `activeFocus` (D220):
+        // the page held the keyboard last frame and does not have it now, so the open
+        // editor is committed before anything else draws.
+        let focused = self.focus_handle.is_focused(window);
+        if self.focused && !focused {
+            self.commit_focus_loss(cx);
+        }
+        self.focused = focused;
         let theme = Theme::current(cx);
         let palette = theme.palette;
         let visible = self.visible();
@@ -1754,6 +1884,51 @@ G1 X0",
             .is_none()
         );
         assert!(stepped("", Kind::Number, 1).is_none());
+    }
+
+    #[test]
+    fn the_wheel_steps_up_on_a_positive_notch_and_down_on_a_negative_one() {
+        let lines = |y: f32| gpui::ScrollDelta::Lines(gpui::point(0.0, y));
+        let pixels = |y: f32| gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(y)));
+        assert_eq!(wheel_step(lines(3.0)), Some(1));
+        assert_eq!(wheel_step(lines(-3.0)), Some(-1));
+        assert_eq!(wheel_step(pixels(40.0)), Some(1));
+        assert_eq!(wheel_step(pixels(-40.0)), Some(-1));
+        assert_eq!(wheel_step(lines(0.0)), None);
+    }
+
+    #[test]
+    fn leaving_a_row_commits_a_valid_value_and_reverts_an_invalid_one() {
+        let mut app = TestAppContext::single();
+        let (page, slice) = page(&mut app);
+        page.update(&mut app, |page, cx| {
+            page.begin_edit("layer_height", cx);
+            page.set_editing_text("0.31");
+            // Clicking another row is a focus loss: the typed value is written before the
+            // new row opens (D220).
+            page.begin_edit("first_layer_height", cx);
+            assert_eq!(
+                slice.read(cx).overrides().get("layer_height"),
+                Some("0.31"),
+                "leaving the layer-height editor did not commit it"
+            );
+            assert_eq!(
+                page.editing.as_ref().map(|editing| editing.name.as_str()),
+                Some("first_layer_height")
+            );
+
+            // A value that is not a number is put back rather than written, as
+            // NumberField.commit() reverts text it cannot parse.
+            page.set_editing_text("thick");
+            page.focus_search(cx);
+            assert_eq!(
+                slice.read(cx).overrides().get("first_layer_height"),
+                None,
+                "invalid text was written as an override"
+            );
+            assert!(page.editing.is_none());
+            assert!(page.error.is_none(), "focus loss left an error behind");
+        });
     }
 
     #[test]

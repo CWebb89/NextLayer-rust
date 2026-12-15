@@ -8652,3 +8652,56 @@ those ticks.)
 
 **Checked.** Documentation only — no code changed, so no gate was run; `tools/docs-index --check`
 is clean. Captures listed above.
+
+## D220 — The settings stepper takes the wheel and Up/Down, and commits on focus loss
+
+**Changed.**
+
+- **Wheel stepping.** `NumberField.qml` puts a `WheelHandler` on the field:
+  `angleDelta.y > 0 ? 1 : -1`, accepted so the page does not scroll. The row's control cell (only
+  for applied `Integer`/`Number`/`NumberOrPercent` rows) now listens on the scroll wheel, takes
+  the sign from GPUI's `ScrollDelta` (both lines and pixels; positive is a notch up), stops
+  propagation and calls `bump` with ±1; the rule is `wheel_step`. The D59 step rule (increment
+  from the shown decimals floored at two, unit carried) is untouched.
+- **Up/Down stepping.** While a row editor holds `Focus::Row`, Up steps +1 and Down −1 through
+  `bump`, matching `Keys.onUpPressed` / `onDownPressed`. `bump` also writes the stepped value
+  back into the open editor's buffer, as Qt's `bump` sets `input.text`, so the field and the
+  profile agree.
+- **Commit on focus loss.** Qt's `NumberField.commit()` runs on `activeFocusChanged` (and Return
+  and a stepper) and reverts text it cannot parse. The settings page now notices its focus handle
+  leaving on the frame it renders (it held the keyboard last frame and does not now) and runs
+  `commit_focus_loss`: a valid value for the row's kind goes through the same validated
+  `set_override` as Return; empty or unparseable text closes the field on the value in force with
+  no error, as `NumberField` reverts. Internal moves that take focus from the field — clicking
+  another row, the search field, a page tab, a gear/location, revert — call the same commit first.
+  Clicking the row already being edited keeps the typed buffer instead of resetting it.
+- **Diagnostic channel.** `edit NAME=VALUE` opens one row's editor with typed text and leaves the
+  commit to the next focus change; `step NAME up|down` steps one setting. Both are in `help`. The
+  D59 `− value unit +` cell, `mm or %` typing, `⟲` and the Return refusal behaviour are
+  unchanged.
+- **Tests.** `the_wheel_steps_up_on_a_positive_notch_and_down_on_a_negative_one`,
+  `leaving_a_row_commits_a_valid_value_and_reverts_an_invalid_one`,
+  `up_down_and_the_wheel_step_a_row_and_the_editor_follows`,
+  `the_wheel_over_a_settings_field_steps_it_without_opening_an_editor`,
+  `wheel_stepping_keeps_the_typed_unit_and_the_steppers_interval`, and
+  `a_settings_row_commits_when_the_field_loses_focus_to_the_viewport` (which clicks a row, types
+  `0.31` and clicks the viewport).
+
+**Differences.** `NumberField.qml` clamps to the setting's `[from, to]` and quantises typed
+values to metadata `decimals`; HFW's settings surface publishes neither, so steps still come from
+the displayed value (D59) and a numeric value outside a range is accepted, not clamped. Return on
+a refused value still keeps the editor open with the reason (D59), where Qt's Return reverts;
+focus loss mirrors Qt's revert. A row whose displayed value is not a parseable number (HFW's debug
+default spelling) has no step, as in D59. The wheel sign is read per event like Qt's
+`angleDelta.y > 0`, so notch magnitude is ignored.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **560 passed, 47 skipped**, doc tests
+clean. Captured at 1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+--features gpui/default`, `cmd settings`, `cmd "search layer_height"`, `cmd "edit
+layer_height=0.24"`: `/tmp/stepper-typing.png` shows the field mid-edit with `0.24▏` in the cell
+and the footer still `0.30 mm`; the next `cmd "search layer_height"` moves focus to the search
+box and `overrides` answers `layer_height=0.24`, `/tmp/stepper-committed.png` and its crop
+`/tmp/stepper-row.crop.crop.png` show the row accented with `0.24 mm`, the steppers and `⟲`, the
+changed count `1 changed`, and the footer `0.24 mm layers`.

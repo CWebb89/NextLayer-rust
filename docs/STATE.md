@@ -57,7 +57,7 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **554 passed, 47 skipped**, doc tests clean (D217). This is a
+with `CARGO_NET_OFFLINE=true` → **560 passed, 47 skipped**, doc tests clean (D220). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
@@ -108,7 +108,8 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   left is `Actual speed` and `Actual flow` (**HR-6**: the plan holds what the file asks for, not what
   the machine reaches after acceleration) and `Tool`/`Filament`, which are 0 for every move in a
   single-extruder engine.
-- **Settings.** 383 of HFW's settings in Qt's 8/8/7 pages, `− value unit +` cells, per-row revert,
+- **Settings.** 383 of HFW's settings in Qt's 8/8/7 pages, `− value unit +` cells stepped by
+  the wheel and Up/Down, typed values committed on Return and focus loss (D220), per-row revert,
   overrides that reach the G-code.
 - **Files.** Project save/open (HFW 3MF, manifest v3, plate beds, print setup), G-code export, the
   unsaved-changes guard.
@@ -187,10 +188,9 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    legend" was verified as the already-built preview legend plus the layer slider's top/bottom
    labels (D219). Seam markers wait on **HR-8** (HFW's seam moves carry no width; D218) rather
    than a guessed marker.
-8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
-9. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
+8. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
 
-10. **The preset window is Qt's window in shape, not yet in full.** All three gears open it
+9. **The preset window is Qt's window in shape, not yet in full.** All three gears open it
     for their own scope (before D178 only Printer and Filament changed anything) and it now
     carries the scope's category strip, the inline `search every page` field, Qt's title, size
     and always-visible Name field (D211), Qt's row-2 `Preset` searchable combo box (D212), the
@@ -326,19 +326,22 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Next: the D211 leftovers** (scroll handles on the device
-   panel and preset-file report, scrollbar hover/press accent, WebKit fallback load-failure
-   capture). The preset dialog's combo box, window-level modal and resize grip landed (D212,
-   D213); its per-tool filament row waits on HR-7. Import review, saved comparison, pending
-   edits and Add printer were photographed; the native file picker and live Qt comparison remain
-   unchecked. Preview polish landed and closed (D216–D219), seam markers waiting on HR-8.
-8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
+7. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
    brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
+   The preset dialog's per-tool filament row waits on HR-7; import review, saved comparison,
+   pending edits and Add printer were photographed, while the native file picker and live Qt
+   comparison remain unchecked.
+8. **Home thumbnails** — a picture per recent file, as Qt's `HomeView.qml` draws.
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
 
 **Closed from this list:** *the remaining view types* (it was item 7 here). D175 and D176 took the
 legend to 9 of Qt's 13 - every view type the engine can answer - so what is left of that item is
-HR-6 (post-limit numbers) and nothing this repository can do alone.
+HR-6 (post-limit numbers) and nothing this repository can do alone. **The stepper parity details**
+(D59) closed by D220: wheel and Up/Down step the shown increment, and focus loss commits a valid
+typed value or reverts one that is not a number. The old D211-leftovers item was stale: the
+scroll handles and scrollbar accent landed in D214, and the WebKit fallback's load-failure
+capture needs a refusing printer address so it cannot be run offline. Preview polish landed and
+closed (D216–D219), with seam markers waiting on HR-8.
 **Printing is not on this list.** D127: no test prints until the engine and the application are
 judged good on their own. `~/dev/HFW/docs/PRINT-TESTS.md` stays an empty sheet on purpose.
 

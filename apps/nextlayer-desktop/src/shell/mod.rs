@@ -2312,6 +2312,37 @@ impl Shell {
                     Err(reason) => format!("error {reason}"),
                 }
             }
+            Command::Edit { name, value } => {
+                self.settings_open = true;
+                let opened = self.settings.update(cx, |page, cx| {
+                    page.begin_edit(&name, cx);
+                    let opened = page.editing_text().is_some();
+                    if opened {
+                        page.set_editing_text(&value);
+                    }
+                    opened
+                });
+                cx.notify();
+                if opened {
+                    format!("ok editing {name}")
+                } else {
+                    format!("error '{name}' is not an editable setting")
+                }
+            }
+            Command::Step { name, direction } => {
+                self.settings_open = true;
+                self.settings
+                    .update(cx, |page, cx| page.bump(&name, direction, cx));
+                cx.notify();
+                format!(
+                    "ok {} {name}",
+                    if direction > 0 {
+                        "stepped up"
+                    } else {
+                        "stepped down"
+                    }
+                )
+            }
             Command::Reset(name) => {
                 self.slice
                     .update(cx, |slice, cx| slice.reset_override(&name, cx));
@@ -4950,6 +4981,172 @@ mod tests {
         let after = window.read(|shell, cx| shell.slice.read(cx).profile_label());
         assert_ne!(before, after, "typing did not reach the profile");
         assert!(after.contains("0.31"), "the profile says: {after}");
+    }
+
+    #[test]
+    fn up_down_and_the_wheel_step_a_row_and_the_editor_follows() {
+        // Qt's NumberField steps on Up/Down while its field is focused and on a wheel notch
+        // over the field; both use its smallest increment, 10^-decimals (D220).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, window, cx| {
+            shell.panel_on_left = true;
+            shell.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            shell.settings_open = true;
+            shell.settings.update(cx, |page, cx| {
+                page.focus(window, cx);
+                page.begin_edit("layer_height", cx);
+                page.set_editing_text("");
+            });
+            cx.notify();
+        });
+        window.simulate_keystroke("up");
+        window.read(|shell, cx| {
+            let page = shell.settings.read(cx);
+            assert_eq!(
+                page.editing_text(),
+                Some("0.21"),
+                "Up did not step the field"
+            );
+            assert_eq!(
+                shell.slice.read(cx).overrides().get("layer_height"),
+                Some("0.21"),
+                "Up did not write the stepped value"
+            );
+        });
+        window.simulate_keystroke("down");
+        window.read(|shell, cx| {
+            assert_eq!(shell.settings.read(cx).editing_text(), Some("0.20"));
+            assert_eq!(
+                shell.slice.read(cx).overrides().get("layer_height"),
+                Some("0.20")
+            );
+        });
+        window.simulate_keystroke("escape");
+        window.draw();
+        window.read(|shell, cx| {
+            assert!(
+                shell.settings.read(cx).editing_text().is_none(),
+                "Escape did not leave the field"
+            );
+        });
+    }
+
+    #[test]
+    fn the_wheel_over_a_settings_field_steps_it_without_opening_an_editor() {
+        // A fresh page (no changed count yet) puts Surface's second row, layer_height, at
+        // y 408.5..448.5 inside the 514 px sidebar. A mouse move makes the field the
+        // hovered target, as the pointer is when a person scrolls over it (D220).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.panel_on_left = true;
+            shell.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            shell.settings_open = true;
+            cx.notify();
+        });
+        window.draw();
+        let field = gpui::point(px(370.), px(428.));
+        window.simulate_mouse_move(field);
+        window.simulate_scroll(field, gpui::point(px(0.), px(40.)));
+        window.draw();
+        window.read(|shell, cx| {
+            assert_eq!(
+                shell.slice.read(cx).overrides().get("layer_height"),
+                Some("0.21"),
+                "a wheel notch up did not step layer_height"
+            );
+            assert!(
+                shell.settings.read(cx).editing_text().is_none(),
+                "the wheel opened an editor"
+            );
+        });
+        // Reset first: an override adds `1 changed` to the top row, which wraps the page
+        // strip and moves every row down 40 px.
+        window.update(|shell, _window, cx| {
+            shell.slice.update(cx, |slice, cx| {
+                slice.reset_override("layer_height", cx);
+            });
+            cx.notify();
+        });
+        window.draw();
+        window.simulate_mouse_move(field);
+        window.simulate_scroll(field, gpui::point(px(0.), px(-40.)));
+        window.draw();
+        window.read(|shell, cx| {
+            assert_eq!(
+                shell.slice.read(cx).overrides().get("layer_height"),
+                Some("0.19"),
+                "a wheel notch down did not step layer_height down"
+            );
+        });
+    }
+
+    #[test]
+    fn wheel_stepping_keeps_the_typed_unit_and_the_steppers_interval() {
+        // The unit rule is the same one the buttons use: a share carries its %, a length
+        // its decimals, and a whole number steps by one (D59, D220).
+        assert_eq!(
+            crate::settings_page::stepped("15%", nextlayer_hfw::settings::Kind::NumberOrPercent, 1)
+                .as_deref(),
+            Some("15.01%")
+        );
+        assert_eq!(
+            crate::settings_page::stepped("0.24", nextlayer_hfw::settings::Kind::Number, 1)
+                .as_deref(),
+            Some("0.25")
+        );
+        assert_eq!(
+            crate::settings_page::stepped("4", nextlayer_hfw::settings::Kind::Integer, 1)
+                .as_deref(),
+            Some("5")
+        );
+    }
+
+    #[test]
+    fn a_settings_row_commits_when_the_field_loses_focus_to_the_viewport() {
+        // Typing then clicking the viewport takes the keyboard away from the settings page:
+        // Qt's NumberField commits on activeFocusChanged (D220).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.panel_on_left = true;
+            shell.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            shell.settings_open = true;
+            cx.notify();
+        });
+        window.draw();
+        window.simulate_click(gpui::point(px(370.), px(428.)), MouseButton::Left);
+        window.draw();
+        window.read(|shell, cx| {
+            assert!(
+                shell.settings.read(cx).editing_text().is_some(),
+                "a click on layer_height did not open its editor"
+            );
+        });
+        window.update(|shell, _window, cx| {
+            shell
+                .settings
+                .update(cx, |page, _| page.set_editing_text(""));
+        });
+        window.simulate_input("0.31");
+        window.read(|shell, cx| {
+            assert_eq!(shell.settings.read(cx).editing_text(), Some("0.31"));
+        });
+        // Move the pointer first: GPUI ignores a click's hover test while the last input was
+        // the keyboard, and a real person moves the pointer to the viewport before clicking.
+        let viewport = gpui::point(px(1000.), px(500.));
+        window.simulate_mouse_move(viewport);
+        window.simulate_click(viewport, MouseButton::Left);
+        window.draw();
+        window.read(|shell, cx| {
+            assert!(
+                shell.settings.read(cx).editing_text().is_none(),
+                "the editor stayed open after the viewport took focus"
+            );
+            assert_eq!(
+                shell.slice.read(cx).overrides().get("layer_height"),
+                Some("0.31"),
+                "focus loss did not write the typed value"
+            );
+        });
     }
 
     #[test]

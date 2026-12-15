@@ -101,6 +101,17 @@ pub enum Command {
         name: String,
         value: String,
     },
+    /// Put typed text in one settings row's editor, leaving the commit to the next focus
+    /// change, as a person typing and then clicking elsewhere does (D220).
+    Edit {
+        name: String,
+        value: String,
+    },
+    /// Step one setting up or down, as a wheel notch or Up/Down does (D220).
+    Step {
+        name: String,
+        direction: i32,
+    },
     /// Put one setting back to its preset value.
     Reset(String),
     /// Every setting that has been changed.
@@ -404,6 +415,31 @@ impl Command {
                 Command::Set {
                     name: name.trim().to_owned(),
                     value: value.to_owned(),
+                }
+            }
+            "edit" => {
+                let (name, value) = rest.split_once('=').ok_or_else(|| {
+                    "edit wants NAME=VALUE, as the settings page's rows do".to_owned()
+                })?;
+                Command::Edit {
+                    name: name.trim().to_owned(),
+                    value: value.to_owned(),
+                }
+            }
+            "step" => {
+                let (name, direction) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or_else(|| "step wants NAME up|down".to_owned())?;
+                let direction = match direction.trim() {
+                    "up" | "+1" => 1,
+                    "down" | "-1" => -1,
+                    other => {
+                        return Err(format!("step wants up or down, not '{other}'"));
+                    }
+                };
+                Command::Step {
+                    name: name.trim().to_owned(),
+                    direction,
                 }
             }
             "reset" => Command::Reset(need("reset")?),
@@ -736,6 +772,8 @@ impl Command {
             "preset-changes                          review edits in the editor or sidebar",
             "preset-import PATH                       review a file in the open preset editor",
             "set NAME=VALUE            change a setting, as the page does",
+            "edit NAME=VALUE           type into one row's editor; the next focus change commits it",
+            "step NAME up|down         step one setting, as a wheel notch or Up/Down does",
             "reset NAME                put one setting back",
             "overrides                 every changed setting",
             "slice                     start slicing",
@@ -951,6 +989,27 @@ mod tests {
             Ok(Command::Set {
                 name: "start_gcode".to_owned(),
                 value: "M104 S200 ; warm up".to_owned()
+            })
+        );
+        assert_eq!(
+            Command::parse("edit layer_height=0.31"),
+            Ok(Command::Edit {
+                name: "layer_height".to_owned(),
+                value: "0.31".to_owned()
+            })
+        );
+        assert_eq!(
+            Command::parse("step layer_height up"),
+            Ok(Command::Step {
+                name: "layer_height".to_owned(),
+                direction: 1
+            })
+        );
+        assert_eq!(
+            Command::parse("step layer_height down"),
+            Ok(Command::Step {
+                name: "layer_height".to_owned(),
+                direction: -1
             })
         );
         assert_eq!(
