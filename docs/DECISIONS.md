@@ -8545,3 +8545,54 @@ build/src/next-layer-qt/next-layer-qt ../oracle/models/<model>.stl --preview
 ../oracle/baseline/gcode/<gcode>.gcode --layer N --smoke --shot /tmp/qt-ticks.png`:
 `cube_20.stl` + `cube_default.gcode` at layers 1 and 100 (no ticks), and `sphere_r12.stl` +
 `sphere_default.gcode` at layer 240 (ticks, cropped in `/tmp/qt-ticks-slider2.png`).
+
+## D217 — Ambient occlusion in the preview, from the reference's own settings
+
+**Changed.**
+
+- **The reference's AO, mirrored.** The Qt toolpath preview is libvgcode over the shared scene
+  renderer, whose default `ShadingType` is `PBR` — past `Shadows`, so `ao_enabled()` is true —
+  with `GraphicsSettings.hpp`'s `AmbientOcclusion` defaults: 32 kernel samples, a 4 × 4 rotation
+  noise, radius 30 mm, bias 1.5, z threshold 5 mm, intensity 1.0, a 5-tap horizontal then vertical
+  box blur, and the AO map at half the viewport's resolution (`ao_texture.fs`, `ao_hblur.fs`,
+  `ao_vblur.fs`; `Scene.cpp`). `REFERENCE_AO` / `AoSettings` in `nextlayer-render` carry those
+  numbers, pinned by `the_ambient_occlusion_is_the_reference_s_own_settings`.
+- **The passes.** In `crates/nextlayer-render`: a non-MSAA geometry pass
+  (`gbuffer_pipeline`, entry `fs_gbuffer` in `mesh.wgsl`) draws the same stage and object
+  vertices with the same model matrices into `Rgba16Float` eye-space normals and a fresh
+  `Depth32Float`; `ao.wgsl` computes the half-resolution `R16Float` occlusion map from depth and
+  normals (inverse projection reconstruction, hemisphere kernel and tangent-plane noise built in
+  the shader, the reference's range check and `pow(1 - occlusion / n, intensity)`);
+  `ao_blur.wgsl` runs the two box passes; `mesh.wgsl` samples the final map with a linear filter
+  and multiplies only the ambient term: `(key ambient + fill ambient) * ao + diffuse + specular`,
+  the formula `ao_lighting.fs` uses. All AO resources resize with the viewport
+  (`Renderer::ensure_ao`).
+- **Preview only.** `Frame` gains `projection` and `ambient_occlusion`;
+  `viewport_view` asks for AO when `preview.show() && preview.toolpath().is_some()`, matching
+  Qt's two renderers (its model viewport sets `aoEnabled: false`). When the frame is not the
+  preview the AO passes are skipped and a 1 × 1 white texture is bound as the AO map, so the
+  Model screen's shading is bit-for-bit what it was before.
+
+**Differences.** Travel and wipe lines are drawn unlit by `lines.wgsl` and do not enter the
+geometry pass, so they take no AO (the reference's option segments do); the rotation noise is a
+deterministic per-pixel hash on the same 4 × 4 cell grid rather than a CPU-generated 4 × 4
+texture, and the kernel samples are generated in the shader with the same distribution and
+scale curve. Qt shades its toolpath with `ShadingType::PBR` (`pbr_intensity` 20, ambient
+0.25, tonemapped); this preview keeps the Phong key/fill rig measured earlier (D133, D136) and
+applies AO to its ambient term exactly as the reference's lighting formula does — the PBR
+shading model itself is a separate, pre-existing difference. Still open from the preview-polish
+list: seam markers and the top/bottom view legend.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **554 passed, 47 skipped**, doc tests
+clean. Captured at 1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+--features gpui/default`, `cmd slice`, `cmd "wait 900"`, `cmd preview`, `cmd "moves all"`, and
+zoomed with `nl-cockpit zoom 45` twice: `/tmp/ao-preview2.png` (same camera and layer as the
+pre-AO `/tmp/ticks-231.png`: hull pixel 950,530 goes 219,114,1 → 195,101,1 and a top surface
+960,480 goes 1,216,158 → 1,197,144, with the creases and grooves between beads darker in
+`/tmp/ao-closer.png`); nothing wgpu-invalid in `/run/user/1000/nextlayer-rust/app.log`. A live
+Qt window was opened with `--preview ../oracle/baseline/gcode/cube_default.gcode` and
+photographed (`/tmp/pi-shots/pi-2026-12-15_212224-qt-ao.png`), but it landed half-tiled so it
+served only as a sanity check of the chrome, not a pixel comparison; the AO parameters come from
+the reference's source, not a frame.

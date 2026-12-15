@@ -1573,9 +1573,18 @@ impl ViewportView {
         let target_size = target.size();
         let width = target_size.width.0.max(1) as u32;
         let height = target_size.height.0.max(1) as u32;
-        let projection = self.camera.view_projection(width as f32 / height as f32);
+        let aspect = width as f32 / height as f32;
+        let view_projection = self.camera.view_projection(aspect);
+        let projection = self.camera.projection(aspect);
         // The canvas belongs to the palette, as it does in the Qt application.
         let clear = Theme::current(cx).palette.viewport();
+        // Qt's toolpath renderer runs ambient occlusion and its model viewport turns it off
+        // (`aoEnabled: false` in `Viewport.qml`); this renderer draws both, so the preview alone
+        // asks for it (D217).
+        let ambient_occlusion = {
+            let preview = self.preview.read(cx);
+            preview.show() && preview.toolpath().is_some()
+        };
 
         renderer.render(
             context.device(),
@@ -1583,10 +1592,12 @@ impl ViewportView {
             target.view(),
             [width, height],
             nextlayer_render::Frame {
-                view_projection: projection,
+                view_projection,
+                projection,
                 view: self.camera.view_matrix(),
                 eye: self.camera.eye(),
                 clear,
+                ambient_occlusion,
                 mm_per_pixel: self
                     .camera
                     .mm_per_pixel(width as f32 / height as f32, height as f32),

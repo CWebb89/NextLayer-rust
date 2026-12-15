@@ -23,6 +23,12 @@ pub use scene::{DecalVertex, LineVertex, MeshVertex, ObjectDraw, Scene};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// The half-resolution ambient-occlusion map's format: 16-bit float, as libvgcode's `R16F`
+/// target is (D217).
+const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+/// Eye-space normals, the ambient-occlusion geometry pass's only colour output.
+const AO_GBUFFER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 /// Samples per pixel for the offscreen target.
 ///
 /// A toolpath is tens of thousands of beads a fraction of a millimetre wide, and a bead
@@ -59,6 +65,38 @@ struct Globals {
     mm_per_pixel: [f32; 4],
 }
 
+/// The reference's ambient occlusion, as `GraphicsSettings.hpp` runs it (D217).
+///
+/// The Qt application's toolpath preview is libvgcode over the shared scene renderer, whose
+/// default shading type is `ShadingType::PBR` — past `Shadows`, so `ao_enabled()` is true — with
+/// `AmbientOcclusion`'s defaults. `ao.wgsl` and `ao_blur.wgsl` carry these same numbers as
+/// constants: 32 kernel samples, a 4 x 4 rotation noise, a 5-tap horizontal then vertical box
+/// blur, an AO map at half the viewport's resolution, radius 30 mm, bias 1.5, z threshold 5 mm
+/// and intensity 1.0. The numbers live in one place here so a change starts from the reference.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AoSettings {
+    pub kernel_size: u32,
+    pub noise_size: u32,
+    pub blur_taps: u32,
+    pub scale: u32,
+    pub radius_mm: f32,
+    pub bias: f32,
+    pub z_threshold: f32,
+    pub intensity: f32,
+}
+
+/// `GraphicsSettings.hpp`'s `AmbientOcclusion` defaults, value for value.
+pub const REFERENCE_AO: AoSettings = AoSettings {
+    kernel_size: 32,
+    noise_size: 4,
+    blur_taps: 5,
+    scale: 2,
+    radius_mm: 30.0,
+    bias: 1.5,
+    z_threshold: 5.0,
+    intensity: 1.0,
+};
+
 /// One frame's camera, as the renderer needs it.
 ///
 /// `clear` is the colour behind everything, in the same 0..=1 scale wgpu uses: it comes from the
@@ -67,11 +105,18 @@ struct Globals {
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
     pub view_projection: Mat4,
+    /// The projection matrix alone: the ambient-occlusion pass projects its samples with it.
+    pub projection: Mat4,
     /// The view matrix alone: the fragment shader needs it to put a normal into the space the
     /// lights live in (D136).
     pub view: Mat4,
     pub eye: glam::Vec3,
     pub clear: [f32; 3],
+    /// Whether to run the ambient-occlusion passes this frame (D217).
+    ///
+    /// Qt's toolpath renderer runs them and its model viewport does not (`aoEnabled: false` in
+    /// `Viewport.qml`); this renderer draws both, so the caller says which is up.
+    pub ambient_occlusion: bool,
     /// Millimetres of plate per screen pixel at the orbit target: the grid's line width.
     pub mm_per_pixel: f32,
     /// How far the bed's pictures stand above the plate, in millimetres.
@@ -168,6 +213,22 @@ impl ModelUniform {
             surface: [0.0, 0.0, 0.0, 0.0],
         }
     }
+}
+
+/// The ambient-occlusion pass's uniform block, laid out for `ao.wgsl`'s `AoParams`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct AoParams {
+    projection: [[f32; 4]; 4],
+    inverse_projection: [[f32; 4]; 4],
+    /// x, y: the full-resolution viewport in pixels; z, w: the AO map's own size.
+    viewport: [f32; 4],
+    /// x: radius (mm), y: bias, z: z threshold, w: intensity — `REFERENCE_AO`.
+    config: [f32; 4],
+}
+
+impl AoParams {
+    const SIZE: u64 = std::mem::size_of::<Self>() as u64;
 }
 
 /// What one wanted mesh needs from the caller.
@@ -295,6 +356,40 @@ pub struct Renderer {
     depth: Option<DepthTarget>,
     colour: Option<MsaaTarget>,
     color_format: wgpu::TextureFormat,
+    /// The ambient-occlusion geometry pass: the mesh vertex shader with a fragment shader that
+    /// writes eye-space normals (D217).
+    gbuffer_pipeline: wgpu::RenderPipeline,
+    ao_pipeline: wgpu::RenderPipeline,
+    ao_blur_h_pipeline: wgpu::RenderPipeline,
+    ao_blur_v_pipeline: wgpu::RenderPipeline,
+    ao_params_buffer: wgpu::Buffer,
+    ao_params_bind_group: wgpu::BindGroup,
+    ao_depth_layout: wgpu::BindGroupLayout,
+    ao_texel_layout: wgpu::BindGroupLayout,
+    ao_sample_layout: wgpu::BindGroupLayout,
+    ao_linear_sampler: wgpu::Sampler,
+    /// 1 x 1 white, bound as the AO map whenever the frame is not the preview: the mesh shader's
+    /// ambient term is then multiplied by 1.0, exactly its shading before D217.
+    _ao_white_texture: wgpu::Texture,
+    ao_white_bind_group: wgpu::BindGroup,
+    ao: Option<AoTargets>,
+}
+
+/// The ambient-occlusion targets, resized with the viewport.
+struct AoTargets {
+    size: (u32, u32),
+    /// The geometry pass's attachments: eye-space normal colour and depth.
+    normal_view: wgpu::TextureView,
+    depth_view: wgpu::TextureView,
+    /// The AO map, the horizontal blur's output and the final map, at half resolution.
+    raw_view: wgpu::TextureView,
+    hblur_view: wgpu::TextureView,
+    final_view: wgpu::TextureView,
+    /// Group 1 of the AO pass (depth + normal), group 0 of each blur, and the mesh shader's AO map.
+    depth_bind_group: wgpu::BindGroup,
+    raw_bind_group: wgpu::BindGroup,
+    hblur_bind_group: wgpu::BindGroup,
+    sample_bind_group: wgpu::BindGroup,
 }
 
 struct DepthTarget {
@@ -410,6 +505,91 @@ impl Renderer {
             immediate_size: 0,
         });
 
+        // Ambient occlusion's layouts (D217). The mesh pipeline takes the AO map as group 2;
+        // the occlusion pass reads the geometry pass's depth and normals; the blur passes read
+        // one float texture.
+        let ao_params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nextlayer ao params layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(AoParams::SIZE),
+                },
+                count: None,
+            }],
+        });
+        let ao_depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nextlayer ao gbuffer layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let ao_texel_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nextlayer ao blur layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let ao_sample_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nextlayer ao sample layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nextlayer mesh layout"),
+            bind_group_layouts: &[
+                Some(&bind_group_layout),
+                Some(&model_layout),
+                Some(&ao_sample_layout),
+            ],
+            immediate_size: 0,
+        });
+
         let mesh_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nextlayer mesh shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/mesh.wgsl").into()),
@@ -421,7 +601,7 @@ impl Renderer {
 
         let mesh_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("nextlayer mesh pipeline"),
-            layout: Some(&pipeline_layout),
+            layout: Some(&mesh_layout),
             vertex: wgpu::VertexState {
                 module: &mesh_shader,
                 entry_point: Some("vs_main"),
@@ -753,6 +933,224 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // The ambient-occlusion geometry pass: the same vertices, model matrices and view
+        // projection as the mesh pass, writing eye-space normals for ao.wgsl (D217).
+        let gbuffer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nextlayer ao gbuffer pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &mesh_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<MeshVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &[
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 0,
+                            shader_location: 0,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 12,
+                            shader_location: 1,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Float32x3,
+                            offset: 24,
+                            shader_location: 2,
+                        },
+                        wgpu::VertexAttribute {
+                            format: wgpu::VertexFormat::Uint32,
+                            offset: 36,
+                            shader_location: 3,
+                        },
+                    ],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &mesh_shader,
+                entry_point: Some("fs_gbuffer"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: AO_GBUFFER_FORMAT,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
+        let ao_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nextlayer ao shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ao.wgsl").into()),
+        });
+        let ao_blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("nextlayer ao blur shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ao_blur.wgsl").into()),
+        });
+        let ao_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nextlayer ao layout"),
+            bind_group_layouts: &[Some(&ao_params_layout), Some(&ao_depth_layout)],
+            immediate_size: 0,
+        });
+        let ao_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nextlayer ao pipeline"),
+            layout: Some(&ao_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &ao_shader,
+                entry_point: Some("vs_fullscreen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &ao_shader,
+                entry_point: Some("fs_ao"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: AO_FORMAT,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let ao_blur_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nextlayer ao blur pipeline layout"),
+            bind_group_layouts: &[Some(&ao_texel_layout)],
+            immediate_size: 0,
+        });
+        let ao_blur_pipeline = |entry: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("nextlayer ao blur pipeline"),
+                layout: Some(&ao_blur_layout),
+                vertex: wgpu::VertexState {
+                    module: &ao_blur_shader,
+                    entry_point: Some("vs_fullscreen"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &ao_blur_shader,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: AO_FORMAT,
+                        blend: Some(wgpu::BlendState::REPLACE),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let ao_blur_h_pipeline = ao_blur_pipeline("fs_hblur");
+        let ao_blur_v_pipeline = ao_blur_pipeline("fs_vblur");
+
+        let ao_params = AoParams {
+            projection: Mat4::IDENTITY.to_cols_array_2d(),
+            inverse_projection: Mat4::IDENTITY.to_cols_array_2d(),
+            viewport: [1.0, 1.0, 1.0, 1.0],
+            config: [
+                REFERENCE_AO.radius_mm,
+                REFERENCE_AO.bias,
+                REFERENCE_AO.z_threshold,
+                REFERENCE_AO.intensity,
+            ],
+        };
+        let ao_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nextlayer ao params"),
+            contents: bytemuck::bytes_of(&ao_params),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let ao_params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nextlayer ao params"),
+            layout: &ao_params_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: ao_params_buffer.as_entire_binding(),
+            }],
+        });
+        let ao_linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("nextlayer ao sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let ao_white_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nextlayer ao white"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &ao_white_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255u8],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(1),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let ao_white_view = ao_white_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let ao_white_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nextlayer ao white"),
+            layout: &ao_sample_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&ao_white_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&ao_linear_sampler),
+                },
+            ],
+        });
+
         let mut renderer = Self {
             mesh_pipeline,
             line_pipeline,
@@ -781,6 +1179,19 @@ impl Renderer {
             depth: None,
             colour: None,
             color_format,
+            gbuffer_pipeline,
+            ao_pipeline,
+            ao_blur_h_pipeline,
+            ao_blur_v_pipeline,
+            ao_params_buffer,
+            ao_params_bind_group,
+            ao_depth_layout,
+            ao_texel_layout,
+            ao_sample_layout,
+            ao_linear_sampler,
+            _ao_white_texture: ao_white_texture,
+            ao_white_bind_group,
+            ao: None,
         };
         // One path for the first scene and every later one, so the two cannot disagree about
         // what an upload means.
@@ -940,9 +1351,11 @@ impl Renderer {
     ) {
         let Frame {
             view_projection,
+            projection,
             view: view_matrix,
             eye,
             clear,
+            ambient_occlusion,
             mm_per_pixel,
             decal_lift_mm,
             overlay_lift_mm,
@@ -950,6 +1363,23 @@ impl Renderer {
         let width = size[0].max(1);
         let height = size[1].max(1);
         self.ensure_targets(device, width, height);
+        let ao_enabled = ambient_occlusion;
+        if ao_enabled {
+            self.ensure_ao(device, width, height);
+            let half = self.ao.as_ref().map(|ao| ao.size).unwrap_or((1, 1));
+            let params = AoParams {
+                projection: projection.to_cols_array_2d(),
+                inverse_projection: projection.inverse().to_cols_array_2d(),
+                viewport: [width as f32, height as f32, half.0 as f32, half.1 as f32],
+                config: [
+                    REFERENCE_AO.radius_mm,
+                    REFERENCE_AO.bias,
+                    REFERENCE_AO.z_threshold,
+                    REFERENCE_AO.intensity,
+                ],
+            };
+            queue.write_buffer(&self.ao_params_buffer, 0, bytemuck::bytes_of(&params));
+        }
 
         let globals = Globals {
             view_proj: view_projection.to_cols_array_2d(),
@@ -970,6 +1400,118 @@ impl Renderer {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("nextlayer encoder"),
         });
+        if ao_enabled {
+            let ao = self.ao.as_ref().expect("ao targets created above");
+            // The ambient-occlusion geometry pass: eye-space normals and depth for the solid
+            // geometry the preview draws (D217).
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("nextlayer ao gbuffer pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &ao.normal_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &ao.depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                if self.mesh_buffer.len > 0 {
+                    pass.set_pipeline(&self.gbuffer_pipeline);
+                    pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(1, &self.model_bind_group, &[0]);
+                    pass.set_vertex_buffer(0, self.mesh_buffer.buffer.slice(..));
+                    pass.draw(0..self.mesh_buffer.len, 0..1);
+                }
+                let mut pipeline_set = self.mesh_buffer.len > 0;
+                for (entry, (slot, _)) in self.object_draws.iter().enumerate() {
+                    let vertices = &self.object_buffers[*slot];
+                    if vertices.len == 0 {
+                        continue;
+                    }
+                    if !pipeline_set {
+                        pass.set_pipeline(&self.gbuffer_pipeline);
+                        pass.set_bind_group(0, &self.bind_group, &[]);
+                        pipeline_set = true;
+                    }
+                    let offset = entry_offset(entry, self.model_slot_size);
+                    pass.set_bind_group(1, &self.model_bind_group, &[offset]);
+                    pass.set_vertex_buffer(0, vertices.buffer.slice(..));
+                    pass.draw(0..vertices.len, 0..1);
+                }
+            }
+            // The occlusion pass, then the horizontal and vertical box blurs (D217).
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nextlayer ao pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &ao.raw_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.ao_pipeline);
+            pass.set_bind_group(0, &self.ao_params_bind_group, &[]);
+            pass.set_bind_group(1, &ao.depth_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nextlayer ao blur h pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &ao.hblur_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.ao_blur_h_pipeline);
+            pass.set_bind_group(0, &ao.raw_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("nextlayer ao blur v pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &ao.final_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.ao_blur_v_pipeline);
+            pass.set_bind_group(0, &ao.hblur_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        let ao_bind_group = if ao_enabled {
+            &self
+                .ao
+                .as_ref()
+                .expect("ao targets created above")
+                .sample_bind_group
+        } else {
+            &self.ao_white_bind_group
+        };
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("nextlayer scene pass"),
@@ -1006,6 +1548,7 @@ impl Renderer {
                 pass.set_pipeline(&self.mesh_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_bind_group(1, &self.model_bind_group, &[0]);
+                pass.set_bind_group(2, ao_bind_group, &[]);
                 pass.set_vertex_buffer(0, self.mesh_buffer.buffer.slice(..));
                 pass.draw(0..self.mesh_buffer.len, 0..1);
             }
@@ -1026,6 +1569,7 @@ impl Renderer {
                 if !mesh_pipeline_set {
                     pass.set_pipeline(&self.mesh_pipeline);
                     pass.set_bind_group(0, &self.bind_group, &[]);
+                    pass.set_bind_group(2, ao_bind_group, &[]);
                     mesh_pipeline_set = true;
                 }
                 let offset = entry_offset(entry, self.model_slot_size);
@@ -1142,6 +1686,130 @@ impl Renderer {
                 size,
             });
         }
+    }
+
+    /// Creates or resizes the ambient-occlusion targets and their bind groups (D217).
+    ///
+    /// The geometry pass is full resolution; the AO map and both blur targets are half, as
+    /// libvgcode's are (`viewport.width / 2, viewport.height / 2`, `R16F`).
+    fn ensure_ao(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if self
+            .ao
+            .as_ref()
+            .is_some_and(|ao| ao.size == (width, height))
+        {
+            return;
+        }
+        let half = (
+            (width / REFERENCE_AO.scale).max(1),
+            (height / REFERENCE_AO.scale).max(1),
+        );
+        let normal_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nextlayer ao normals"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: AO_GBUFFER_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let normal_view = normal_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("nextlayer ao depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor {
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..Default::default()
+        });
+        let half_target = |label: &'static str| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: half.0,
+                    height: half.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: AO_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            texture.create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let raw_view = half_target("nextlayer ao map");
+        let hblur_view = half_target("nextlayer ao blur horizontal");
+        let final_view = half_target("nextlayer ao final");
+        let depth_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nextlayer ao gbuffer"),
+            layout: &self.ao_depth_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&normal_view),
+                },
+            ],
+        });
+        let blur_group = |view: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("nextlayer ao blur"),
+                layout: &self.ao_texel_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                }],
+            })
+        };
+        let raw_bind_group = blur_group(&raw_view);
+        let hblur_bind_group = blur_group(&hblur_view);
+        let sample_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nextlayer ao sample"),
+            layout: &self.ao_sample_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&final_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.ao_linear_sampler),
+                },
+            ],
+        });
+        self.ao = Some(AoTargets {
+            size: (width, height),
+            normal_view,
+            depth_view,
+            raw_view,
+            hblur_view,
+            final_view,
+            depth_bind_group,
+            raw_bind_group,
+            hblur_bind_group,
+            sample_bind_group,
+        });
     }
 }
 
@@ -1617,5 +2285,28 @@ mod tests {
             ModelUniform::SIZE as u32 <= 256,
             "one entry fits one aligned slot"
         );
+    }
+
+    #[test]
+    fn the_ambient_occlusion_is_the_reference_s_own_settings() {
+        // `GraphicsSettings.hpp`'s `AmbientOcclusion` defaults; `ao.wgsl` and `ao_blur.wgsl`
+        // carry the same numbers (D217).
+        assert_eq!(
+            REFERENCE_AO,
+            AoSettings {
+                kernel_size: 32,
+                noise_size: 4,
+                blur_taps: 5,
+                scale: 2,
+                radius_mm: 30.0,
+                bias: 1.5,
+                z_threshold: 5.0,
+                intensity: 1.0,
+            }
+        );
+        // The shader module names the constants it shares with this struct, so a rename is a
+        // compile error in the tests rather than a silent divergence.
+        assert!(include_str!("shaders/ao.wgsl").contains("const KERNEL_SIZE: i32 = 32;"));
+        assert!(include_str!("shaders/ao_blur.wgsl").contains("const FILTER_SIZE: i32 = 5;"));
     }
 }

@@ -49,6 +49,12 @@ struct Model {
 
 @group(1) @binding(0) var<uniform> object: Model;
 
+// The blurred ambient occlusion map, half the viewport's resolution, sampled with a linear
+// filter (D217). A 1 x 1 white texture is bound when the preview is not up, so the model view
+// is shaded exactly as it was before.
+@group(2) @binding(0) var ao_texture: texture_2d<f32>;
+@group(2) @binding(1) var ao_sampler: sampler;
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -109,6 +115,14 @@ fn bed_grain(p: vec2<f32>) -> f32 {
     return (fine - 0.5) * 0.75 + (coarse - 0.5) * 0.25;
 }
 
+// The ambient-occlusion geometry pass: the same vertices and model matrices as `fs_main`,
+// writing the eye-space normal for `ao.wgsl` to build its occlusion from.
+@fragment
+fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> {
+    let eye_normal = normalize((globals.view * vec4<f32>(input.normal, 0.0)).xyz);
+    return vec4<f32>(eye_normal, 1.0);
+}
+
 @fragment
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Beads share the stage draw, not its material. Only the bed takes grain;
@@ -126,8 +140,14 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let eye_position = (globals.view * vec4<f32>(input.world, 1.0)).xyz;
     let to_eye = -normalize(eye_position);
 
-    let lit = light(normal, to_eye, KEY_TRAVEL, KEY_AMBIENT, KEY_DIFFUSE, KEY_SPECULAR, KEY_SHININESS)
-        + light(normal, to_eye, FILL_TRAVEL, FILL_AMBIENT, FILL_DIFFUSE, FILL_SPECULAR, FILL_SHININESS);
+    // Ambient occlusion darkens the ambient term only, as libvgcode's lighting shader does
+    // (`ambient * ao + diffuse + specular`); with a white map the sum is unchanged.
+    let ao_size = vec2<f32>(textureDimensions(ao_texture));
+    let ao = textureSample(ao_texture, ao_sampler, input.clip_position.xy / ao_size).r;
+    let ambient = (KEY_AMBIENT + FILL_AMBIENT) * ao;
+    let lit = ambient
+        + light(normal, to_eye, KEY_TRAVEL, 0.0, KEY_DIFFUSE, KEY_SPECULAR, KEY_SHININESS)
+        + light(normal, to_eye, FILL_TRAVEL, 0.0, FILL_DIFFUSE, FILL_SPECULAR, FILL_SHININESS);
 
     // Each light already carries its own ambient, diffuse and highlight; the sum is multiplied by
     // the colour and only clipped at the very end, as the reference does. Clamping a term first

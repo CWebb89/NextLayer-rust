@@ -217,6 +217,7 @@ D213 | The preset dialog is a window modal with Qt's resize grip | 8394
 D214 | The themed scrollbar has hover and press states, and the device panel and preset-file report use it | 8441
 D215 | The panel resize grip sits under the popups, not over them | 8483
 D216 | The moves slider draws Qt's per-move ticks, up to 240 moves | 8514
+D217 | Ambient occlusion in the preview, from the reference's own settings | 8549
 
 ## `docs/STATE.md`
 
@@ -224,10 +225,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:82 | What works, and what proves it
 STATE:119 | What is broken, or differs and is not yet closed
-STATE:197 | The Device screen: landed, and what it cost to get right
-STATE:324 | Then, in order (biggest visible difference per hour)
-STATE:343 | Rules for the next session
-STATE:354 | Where the history went
+STATE:198 | The Device screen: landed, and what it cost to get right
+STATE:325 | Then, in order (biggest visible difference per hour)
+STATE:344 | Rules for the next session
+STATE:355 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
@@ -290,8 +291,8 @@ DEVELOPMENT:1023 | Reaching a printer — planned, and what it will call
 
 FEATURES:35 | Foundations (brief stages 0–6)
 FEATURES:69 | Look and feel (owner's requirement: exactly like the Qt application)
-FEATURES:107 | Application behaviour (brief stage 7)
-FEATURES:126 | What this inventory says to do next
+FEATURES:108 | Application behaviour (brief stage 7)
+FEATURES:127 | What this inventory says to do next
 
 ## `docs/HARVEST.md`
 
