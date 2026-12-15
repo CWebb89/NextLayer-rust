@@ -222,17 +222,18 @@ D218 | Seam markers are waiting on HFW's seam size (HR-8), not approximated here
 D219 | The "top/bottom view legend" is the legend and the layer slider's own labels, and both are already Qt's | 8624
 D220 | The settings stepper takes the wheel and Up/Down, and commits on focus loss | 8656
 D221 | Support and seam painting, with the variable layer height rail tool | 8709
+D222 | Home's recent rows have icons, not thumbnails; the row tokens now match | 8787
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
-STATE:82 | What works, and what proves it
-STATE:120 | What is broken, or differs and is not yet closed
-STATE:202 | The Device screen: landed, and what it cost to get right
-STATE:329 | Then, in order (biggest visible difference per hour)
-STATE:351 | Rules for the next session
-STATE:362 | Where the history went
+STATE:83 | What works, and what proves it
+STATE:123 | What is broken, or differs and is not yet closed
+STATE:207 | The Device screen: landed, and what it cost to get right
+STATE:334 | Then, in order (biggest visible difference per hour)
+STATE:357 | Rules for the next session
+STATE:368 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

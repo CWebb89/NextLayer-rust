@@ -57,8 +57,9 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **565 passed, 47 skipped**, doc tests clean (D221). This is a
-filtered run, not a full gate. Do not run tests that open network connections or listeners.
+with `CARGO_NET_OFFLINE=true` → **567 passed, 47 skipped**, doc tests clean (D222; D221
+recorded 565 before the two Home-row tests). This is a filtered run, not a full gate. Do not run
+tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
 **fmt ok, clippy ok, 572 passed, 17 skipped** (the
@@ -113,9 +114,11 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   overrides that reach the G-code.
 - **Files.** Project save/open (HFW 3MF, manifest v3, plate beds, print setup), G-code export, the
   unsaved-changes guard.
-- **Home** (D144, D145). Hero copy, `Start` (New project / Open project / Open model), `Recently
-  opened`, `This machine` (printer · process · filament), and `The rest of the stack` — the HFW
-  and `layer` cards, each opening its repository.
+- **Home** (D144, D145, D222). Hero copy, `Start` (New project / Open project / Open model),
+  `Recently opened` (a row per file with Qt's `folder_special`/`deployed_code` icon, the
+  `project` or `model  ·  path` line, the stamp, and a hover close button), `This machine`
+  (printer · process · filament), and `The rest of the stack` — the HFW and `layer` cards, each
+  opening its repository. The reference's recent rows draw no thumbnails (D222).
 
 ## What is broken, or differs and is not yet closed
 
@@ -190,7 +193,9 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    legend" was verified as the already-built preview legend plus the layer slider's top/bottom
    labels (D219). Seam markers wait on **HR-8** (HFW's seam moves carry no width; D218) rather
    than a guessed marker.
-8. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
+8. **Home recent rows** — D222 verified `HomeView.qml` draws icons, not thumbnails; the row
+   icon, second line and hover forget now match. Still differs: relative stamp (D145), end not
+   middle ellipsis, no path tooltip, and eight entries rather than Qt's six/four.
 
 9. **The preset window is Qt's window in shape, not yet in full.** All three gears open it
     for their own scope (before D178 only Printer and Filament changed anything) and it now
@@ -328,8 +333,7 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Home thumbnails** — a picture per recent file, as Qt's `HomeView.qml` draws.
-8. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
+7. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
 
 The tool rail's remaining item, **colour painting**, waits on HFW's per-triangle tool channel
 (**HR-9**, with **HR-7**'s multi-tool list); the preset dialog's per-tool filament row also waits
@@ -344,7 +348,9 @@ typed value or reverts one that is not a number. The old D211-leftovers item was
 scroll handles and scrollbar accent landed in D214, and the WebKit fallback's load-failure
 capture needs a refusing printer address so it cannot be run offline. Preview polish landed and
 closed (D216–D219), with seam markers waiting on HR-8. **Support and seam painting** and the
-variable layer height rail button closed by D221; colour painting waits on HR-9.
+variable layer height rail button closed by D221; colour painting waits on HR-9. **Home
+thumbnails** closed by D222: the reference's recent rows draw no plate picture (icons only), so
+the item was corrected instead of inventing one.
 **Printing is not on this list.** D127: no test prints until the engine and the application are
 judged good on their own. `~/dev/HFW/docs/PRINT-TESTS.md` stays an empty sheet on purpose.
 

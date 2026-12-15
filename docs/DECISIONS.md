@@ -8783,3 +8783,47 @@ the status `painted 2973 facet(s)`; `/tmp/paint-final.png` after `cmd "tool seam
 icons, and `painted 8263 facet(s)`. (The pointer route was exercised through GPUI's simulated
 click in `painting_a_support_dab_writes_the_channel_draws_the_overlay_and_erases`; `ydotoold` is
 not running on this seat, so the cockpit used the `paint` verb.)
+
+## D222 — Home's recent rows have icons, not thumbnails; the row tokens now match
+
+**What the reference does.** The ordered item said Qt's `HomeView.qml` draws a plate picture
+beside each recent file. Read from the frozen reference
+(`~/dev/NextLayer/src/qt/qml/views/HomeView.qml:228-326`), it does not: the recent-row delegate
+has one `Icon` (`folder_special` for a project, `deployed_code` for a model, 18 px
+`Type.iconLead`, `textTertiary` at rest and `accent` under the pointer, lines 254-259), the
+name (18 px `sizeBody`, middle-elided, `textSecondary`/`textPrimary`), a second line
+(`project`, or `model  ·  <path>`, 16 px `sizeSmall`, `textMuted`, line 279), the stamp
+(16 px `sizeSmall`, `textMuted`), and a hover-only 38 px `close` ToolButton with hint
+`Forget this file` (lines 297-308). `grep -n 'Image\|Icon\|thumbnail'
+~/dev/NextLayer/src/qt/qml/views/HomeView.qml` finds its only `Image` at line 526, the hero
+artwork in the aside; the recent delegate has none. The Qt app's `; thumbnail` machinery is the
+G-code block writer (`PlateThumbnail.cpp`, `SliceController::capturePlateThumbnail`), not a
+Home picture. So no thumbnail was invented: the item was a misreading of the reference.
+
+**Changed — the row's real gaps.** `recents.rs` now names the row's glyph (`Entry::icon`) and
+second line (`Entry::subtitle`), and has `Recents::forget(path)`. `shell/home.rs` draws the
+row at Qt's 46 px (`Metrics.rowHeight + Metrics.sm`), 6 px lead and 4 px trail with an 8 px
+gap, `surfaceContainerHigh` hover, an 18 px `textTertiary` icon turning `accent` with the
+row hover, an 18 px name at `textSecondary` turning `textPrimary`, 16 px second line and
+stamp at `textMuted`, and the 38 px `close` `ToolButton` that appears on hover and removes
+just that entry and saves the list. The old row drew one `deployed_code` glyph for both kinds,
+a bold 16 px name, a `model · path` line for projects too, an 8 % hover tint, and no per-row
+forget. The two text lines carry 22/19 px line heights so they fit the 46 px row without
+overflowing.
+
+**Still differs.** The stamp is relative rather than Qt's absolute `yyyy-MM-dd HH:mm` (D145), the
+name and path elide at the end rather than in the middle, there is no hover path `Tooltip`,
+and Home draws all eight stored recents rather than Qt's `recentShown` slice of six (four when
+the aside is compact). No thumbnail difference remains because the reference has none.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the
+filtered run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **567 passed, 47 skipped**, doc tests
+clean; the two new tests are `forgetting_one_file_leaves_the_rest_in_order` and
+`a_row_picks_qt_s_icon_and_second_line`. Captured at 1902 × 1058 after `tools/nl-cockpit start
+--file ~/downloads/3DBenchy.stl`, `cmd home`: `/tmp/home-recent-rows.png` and
+`/tmp/home-recent-rows.crop.png` show the four real entries in the local recents list
+(`3DBenchy.stl`, `plate-overrides.3mf`, `cube_20mm_binary.stl`, `cone.stl`) with the
+model glyph, the `model  ·  path` line, the stamp, and — with the pointer over `cone.stl` —
+the hover fill and the `close` button. No file was staged for the capture and no local path
+was added to a tracked file. No thumbnail capture exists because the reference draws none.

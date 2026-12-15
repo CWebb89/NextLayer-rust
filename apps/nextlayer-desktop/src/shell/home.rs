@@ -4,13 +4,13 @@
 //! Qt's HomeView is an overlay over the plate — the viewport and the sidebar are still underneath,
 //! so leaving Home is a mode change and nothing is rebuilt. Its column is the pitch
 //! (HomeIntro.qml), **Start** with its action cards, **Recently opened** with Clear all and a row
-//! per file (name, project-or-model and path, and when it was opened), **This machine**, and the
-//! version line.
+//! per file (a folder/part icon, the name, its project-or-model line, when it was opened, and a
+//! close button under the pointer), **This machine**, and the version line. Qt's recent rows have
+//! no thumbnail; D222 verified that and matched the row tokens.
 //!
-//! Qt draws its wide two-column form only when it has hero artwork to put beside the pitch
-//! (wide: width >= 1240 && root.heroSource !== ""). This application has no such artwork, so it
-//! draws Qt's *narrow* column — the same sections in the same order, 720 px wide, centred — which
-//! is the layout the reference itself falls back to.
+//! Qt draws its wide two-column form when it has hero artwork beside the pitch (wide: width >=
+//! 1240 && root.heroSource !== ""). This application has that artwork, so it draws the wide form:
+//! the action column at 70 px in, a 35 px gutter, then the aside card (D145).
 
 use gpui::StyledImage;
 
@@ -242,57 +242,101 @@ impl Shell {
                     .children(PROMISES.iter().map(|promise| chip(promise, palette))),
             );
 
-        // Recently opened: Qt's rows are two lines — the name with its stamp at the right, then
-        // "model · /path" — inside one pressable row.
+        // Recently opened: Qt's row is 46 px tall with a folder/part glyph, the name and its
+        // second line, the stamp, and a close button that appears under the pointer
+        // (HomeView.qml:233-324). Qt draws no thumbnail in this row.
         let mut rows = div().flex().flex_col().gap(px(2.0)).max_h(px(300.0));
         for entry in self.recents.entries() {
             let name = entry.name();
-            let kind = entry.kind();
+            let subtitle = entry.subtitle();
+            let icon_name = entry.icon();
             let shown = entry.path.display().to_string();
             let stamp = crate::recents::stamp(entry.at, now);
             let open = entry.path.clone();
+            let forget = entry.path.clone();
             rows = rows.child(
                 div()
                     .id(format!("home-recent-{shown}"))
+                    .group("home-recent-row")
                     .flex_none()
-                    .px(px(10.0))
-                    .py(px(6.0))
+                    .h(px(Metrics::ROW_HEIGHT + 6.0))
+                    .pl(px(6.0))
+                    .pr(px(4.0))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(Metrics::SPACING))
                     .rounded(px(Metrics::RADIUS_SMALL))
                     .cursor_pointer()
-                    .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
-                    .child(icons::icon("deployed_code", 18.0, palette.text_dim))
+                    .hover(move |style| style.bg(rgb(palette.surface_high)))
+                    .child(
+                        icons::icon(icon_name, 18.0, palette.text_tertiary)
+                            .group_hover("home-recent-row", move |style| {
+                                style.text_color(rgb(palette.primary))
+                            }),
+                    )
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
+                            .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(TypeScale::SMALL))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(palette.text))
+                                    .text_size(px(TypeScale::BODY))
+                                    .line_height(px(22.0))
+                                    .text_color(rgb(palette.text_dim))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .group_hover("home-recent-row", move |style| {
+                                        style.text_color(rgb(palette.text))
+                                    })
                                     .child(name),
                             )
                             .child(
                                 div()
-                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_size(px(TypeScale::SMALL))
+                                    .line_height(px(19.0))
                                     .text_color(rgb(palette.text_muted))
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .child(format!("{kind} · {shown}")),
+                                    .child(subtitle),
                             ),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(TypeScale::CAPTION))
+                            .text_size(px(TypeScale::SMALL))
+                            .line_height(px(19.0))
                             .text_color(rgb(palette.text_muted))
                             .child(stamp),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .opacity(0.0)
+                            .group_hover("home-recent-row", |style| style.opacity(1.0))
+                            .child(
+                                crate::controls::tool_button(
+                                    gpui::SharedString::from(format!("home-recent-forget-{shown}")),
+                                    "close",
+                                    Metrics::CONTROL_HEIGHT,
+                                    18.0,
+                                    false,
+                                    false,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        cx.stop_propagation();
+                                        this.recents.forget(&forget);
+                                        let _ = this.recents.save();
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         // Opening from Home lands on the plate, which is where the file appears.

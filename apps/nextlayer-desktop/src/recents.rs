@@ -2,9 +2,10 @@
 //! The recently opened list on the Home screen (D144, D145).
 //!
 //! Qt's `HomeView` reads `root.recentFiles`: name, whether it is a project or a model, the path
-//! and **when** it was opened (`HomeView.qml:226-330`). This is that list's storage — one entry per
-//! line, `path<TAB>unix-seconds`, newest first, deduplicated by path, written the moment a file
-//! opens.
+//! and **when** it was opened (`HomeView.qml:226-330`). Each row draws an icon — `folder_special`
+//! for a project, `deployed_code` for a model — not a thumbnail. This is that list's storage — one
+//! entry per line, `path<TAB>unix-seconds`, newest first, deduplicated by path, written the moment
+//! a file opens.
 //!
 //! One line per entry rather than JSON: the contents are a path and a number, and a format that
 //! cannot fail to parse cannot leave the list unreadable after a crash mid-write. A line written by
@@ -66,6 +67,34 @@ impl Entry {
             "model"
         }
     }
+
+    /// The row glyph: Qt's `HomeView` draws `folder_special` for a project and
+    /// `deployed_code` for a model (`HomeView.qml:254-259`).
+    pub fn icon(&self) -> &'static str {
+        recent_icon(self.is_project())
+    }
+
+    /// The row's second line: a project says only "project"; a model says
+    /// "model  ·  /path" with Qt's two spaces around the dot (`HomeView.qml:279`).
+    pub fn subtitle(&self) -> String {
+        recent_subtitle(self.kind(), &self.path)
+    }
+}
+
+fn recent_icon(project: bool) -> &'static str {
+    if project {
+        "folder_special"
+    } else {
+        "deployed_code"
+    }
+}
+
+fn recent_subtitle(kind: &str, path: &Path) -> String {
+    if kind == "project" {
+        "project".to_string()
+    } else {
+        format!("{kind}  ·  {}", path.display())
+    }
 }
 
 /// Paths recently opened, newest first.
@@ -121,6 +150,13 @@ impl Recents {
         self.entries.retain(|existing| existing.path != entry.path);
         self.entries.insert(0, entry);
         self.entries.truncate(RECENT_LIMIT);
+    }
+
+    /// Drops one path, as a row's close button does. Returns whether it was there.
+    pub fn forget(&mut self, path: &Path) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|entry| entry.path != path);
+        self.entries.len() != before
     }
 
     /// Forgets everything, as "Clear all" does.
@@ -278,5 +314,35 @@ mod tests {
         recents.clear();
         assert!(recents.is_empty());
         assert_eq!(recents.entries(), []);
+    }
+
+    #[test]
+    fn forgetting_one_file_leaves_the_rest_in_order() {
+        let mut recents = Recents::default();
+        recents.push_entry(at("/models/a.stl", 10));
+        recents.push_entry(at("/models/b.stl", 20));
+        recents.push_entry(at("/models/c.stl", 30));
+        assert!(recents.forget(Path::new("/models/b.stl")));
+        assert_eq!(
+            recents.entries(),
+            [at("/models/c.stl", 30), at("/models/a.stl", 10)]
+        );
+        assert!(!recents.forget(Path::new("/models/b.stl")));
+    }
+
+    #[test]
+    fn a_row_picks_qt_s_icon_and_second_line() {
+        assert_eq!(recent_icon(true), "folder_special");
+        assert_eq!(recent_icon(false), "deployed_code");
+        assert_eq!(
+            recent_subtitle("project", Path::new("/p/a.nextproj")),
+            "project"
+        );
+        assert_eq!(
+            recent_subtitle("model", Path::new("/p/a.stl")),
+            "model  ·  /p/a.stl"
+        );
+        assert_eq!(at("/models/a.stl", 0).icon(), "deployed_code");
+        assert_eq!(at("/models/a.stl", 0).subtitle(), "model  ·  /models/a.stl");
     }
 }
