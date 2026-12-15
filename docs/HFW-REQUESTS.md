@@ -283,3 +283,29 @@ tool-change path.
 
 **What happens today**: the dialog draws no Tools row and resolves exactly one filament preset. No
 picker is shown whose choice could not reach the slice.
+
+## HR-8 — the width and height a seam marker is drawn at  **open**
+
+The reference draws every seam as a small diamond marker: libpgcode stores a zero-length
+`MoveType::Seam` vertex carrying the pen width and height in force at that point
+(`ProcessorImpl.cpp` `store_move`, `m_width` / `m_height` of the extrusion that starts there;
+`GCodeView.cpp` leaves the `Seam` option visible, colour 0.90/0.90/0.90), and libvgcode's
+`segments.vs` renders a zero-length segment as a `width × height` box — for a 0.45 mm wall at
+0.20 mm layers, a 0.45 × 0.20 mm marker. This application already gets the seam's position and
+count from HFW (`MovePlan` `kind: "seam"`, `writer.rs`'s `record(pts[0], pts[0], z, z,
+MoveKind::Seam, None, 0.0, 0.0, 0.0)`), and the preview legend lists the Seam row with its count,
+but the move carries `width_start = width_end = 0.0` — so the renderer draws nothing (a zero-length
+move has no geometry, and there is no width to give a marker).
+
+**Wanted**: on a `MoveKind::Seam` entry in the move plan, the extrusion width and height in force
+at that seam (the same values the following extrusion's `width_start` and the layer's height
+carry) — or a dedicated marker size — so the renderer can draw the reference's seam marker without
+inventing its size from the surrounding beads.
+
+**Who calls it**: `crates/nextlayer-hfw/src/toolpath.rs` (`toolpath_from_moves` passes the width
+through), `crates/nextlayer-render/src/scene.rs` (`push_move_lines` draws the marker when
+`MoveKind::Seam` is shown).
+
+**What happens today**: seam moves are counted in the Options legend and drawn as nothing; the
+only way to size a marker here would be to copy the neighbouring bead's width, which is how the
+resolution was refused in D218.

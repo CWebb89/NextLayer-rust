@@ -8596,3 +8596,27 @@ Qt window was opened with `--preview ../oracle/baseline/gcode/cube_default.gcode
 photographed (`/tmp/pi-shots/pi-2026-12-15_212224-qt-ao.png`), but it landed half-tiled so it
 served only as a sanity check of the chrome, not a pixel comparison; the AO parameters come from
 the reference's source, not a frame.
+
+## D218 — Seam markers are waiting on HFW's seam size (HR-8), not approximated here
+
+**Changed.**
+
+- **Recorded HR-8 instead of drawing a marker.** The reference draws a seam as a zero-length
+  segment of the pen's width × height (`ProcessorImpl.cpp` `store_move`: a `MoveType::Seam` vertex
+  with `m_width`/`m_height`; `segments.vs` renders a zero-length segment as a
+  `width × height` box; `GCodeView.cpp` leaves the `Seam` option on with colour 0.90/0.90/0.90).
+  HFW's `MovePlan` does emit seam moves, and `toolpath_from_moves` already maps them to
+  `MoveKind::Seam` and counts them in the legend's Options row, but the writer records them with
+  `width_start = width_end = 0.0` (`writer.rs`'s `record(..., MoveKind::Seam, None, 0.0, 0.0,
+  0.0)`), and a zero-length move draws nothing (`push_move_lines` skips
+  `start.distance(end) < 1e-3`). Sizing the marker from the following bead's width would be an
+  application-side guess at an engine value the plan does not carry, so `docs/HFW-REQUESTS.md`
+  HR-8 asks for the width and height on the seam move and no marker is drawn until it lands.
+- **Feature table.** The bead row's remaining differences now names HR-8 for seam markers.
+
+**Differences.** Seam markers are absent: the legend's Seam row carries its count (the plan's own
+seam moves), but the preview draws no seam geometry. The top/bottom view legend is the last
+preview-polish item.
+
+**Checked.** Documentation only — no code changed, so no gate was run; `tools/docs-index --check`
+is clean.
