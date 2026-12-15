@@ -249,6 +249,8 @@ pub struct Shell {
     /// the accent under the pointer).
     preset_dialog_grip_hover: bool,
     preset_file: Option<preset_files::FileState>,
+    /// The preset-file report's own scroll, for the themed scrollbar (D214).
+    preset_file_scroll: gpui::ScrollHandle,
     preset_diff: Option<preset_diff::Dialog>,
     add_printer: Option<preset_machine::Form>,
     _preset_card_events: Subscription,
@@ -601,6 +603,7 @@ impl Shell {
             preset_combo_needs_focus: false,
             preset_dialog_grip_hover: false,
             preset_file: None,
+            preset_file_scroll: gpui::ScrollHandle::new(),
             preset_diff: None,
             add_printer: None,
             _preset_card_events: preset_card_events,
@@ -3632,6 +3635,8 @@ impl Shell {
         // A confirm is about the preset that was on screen when it was pressed.
         self.preset_delete_confirm = false;
         self.preset_file = None;
+        self.preset_file_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
         self.preset_diff = None;
         self.add_printer = None;
         self.preset_combo.reset();
@@ -3676,6 +3681,8 @@ impl Shell {
     pub fn close_preset_editor(&mut self, cx: &mut Context<Self>) {
         self.preset_name_focused = false;
         self.preset_file = None;
+        self.preset_file_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
         self.preset_diff = None;
         self.add_printer = None;
         self.preset_combo.reset();

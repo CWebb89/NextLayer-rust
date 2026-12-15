@@ -214,6 +214,7 @@ D210 | Plates appear beside each other, and the plate's name is a bare clickable
 D211 | The preview cards share the column, the legend's folds show, and the numbers print at Qt's decimals | 8282
 D212 | The preset dialog has Qt's searchable Preset combo box | 8348
 D213 | The preset dialog is a window modal with Qt's resize grip | 8394
+D214 | The themed scrollbar has hover and press states, and the device panel and preset-file report use it | 8441
 
 ## `docs/STATE.md`
 
@@ -221,10 +222,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:82 | What works, and what proves it
 STATE:119 | What is broken, or differs and is not yet closed
-STATE:194 | The Device screen: landed, and what it cost to get right
-STATE:321 | Then, in order (biggest visible difference per hour)
-STATE:340 | Rules for the next session
-STATE:351 | Where the history went
+STATE:196 | The Device screen: landed, and what it cost to get right
+STATE:323 | Then, in order (biggest visible difference per hour)
+STATE:342 | Rules for the next session
+STATE:353 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

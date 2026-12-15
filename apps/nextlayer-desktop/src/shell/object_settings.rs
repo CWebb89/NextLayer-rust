@@ -755,6 +755,7 @@ impl Shell {
             .min_h(px(0.0))
             .child(list)
             .child(crate::controls::scrollbar(
+                "object-settings-scroll",
                 &self.object_settings_scroll,
                 palette,
             ))

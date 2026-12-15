@@ -501,7 +501,11 @@ impl Shell {
             .w(px(LEFT_WIDTH))
             .h_full()
             .child(left_list)
-            .child(crate::controls::scrollbar(&self.home_scroll, palette));
+            .child(crate::controls::scrollbar(
+                "home-scroll",
+                &self.home_scroll,
+                palette,
+            ));
 
         // A product card in "The rest of the stack": icon and name, a paragraph, and the tags.
         let stack_card = |icon: &'static str,
@@ -634,7 +638,11 @@ impl Shell {
             .border_color(rgb(palette.edge))
             .overflow_hidden()
             .child(aside_list)
-            .child(crate::controls::scrollbar(&self.home_aside_scroll, palette));
+            .child(crate::controls::scrollbar(
+                "home-aside-scroll",
+                &self.home_aside_scroll,
+                palette,
+            ));
 
         // Two columns, as Qt's wide form: the plate of actions on the left, the pitch framed on
         // the right.

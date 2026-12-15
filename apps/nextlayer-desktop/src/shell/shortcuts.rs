@@ -131,7 +131,11 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .child(list)
-                .child(crate::controls::scrollbar(&self.shortcuts_scroll, palette)),
+                .child(crate::controls::scrollbar(
+                    "shortcuts-scroll",
+                    &self.shortcuts_scroll,
+                    palette,
+                )),
         );
         div()
             .absolute()

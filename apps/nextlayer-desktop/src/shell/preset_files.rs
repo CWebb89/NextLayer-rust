@@ -37,6 +37,8 @@ impl Shell {
         };
         self.preset_delete_confirm = false;
         self.add_printer = None;
+        self.preset_file_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
         let review = import::read(path).and_then(|mut preset| {
             preset.name = preset.name.trim().to_owned();
             if preset.name.is_empty() || preset.name.chars().any(char::is_control) {
@@ -234,43 +236,55 @@ impl Shell {
         let palette = Theme::current(cx).palette;
         let report = div()
             .id("preset-file-report")
+            .flex()
+            .flex_col()
             .flex_none()
+            .w_full()
             .max_h(px(136.0))
             .overflow_y_scroll()
+            .track_scroll(&self.preset_file_scroll)
             .px(px(12.0))
             .pb(px(6.0))
             .text_size(px(TypeScale::CAPTION))
             .text_color(rgb(palette.text));
-        match state {
+        let inner = match state {
             FileState::Message(Ok(message)) => report.child(message.clone()),
             FileState::Message(Err(message)) => {
                 report.text_color(rgb(palette.error)).child(message.clone())
             }
             FileState::Review(preset) => {
-                let details = preset
-                    .warnings
-                    .iter()
-                    .cloned()
-                    .chain(
-                        preset
-                            .gaps
-                            .iter()
-                            .map(|(key, why)| format!("Skipped {key}: {why}")),
-                    )
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let mut details = div().flex_none().flex().flex_col();
+                for warning in &preset.warnings {
+                    details = details.child(div().child(warning.clone()));
+                }
+                for (key, why) in &preset.gaps {
+                    details = details.child(div().child(format!("Skipped {key}: {why}")));
+                }
                 report
                     .child(
                         div()
+                            .flex_none()
                             .text_color(rgb(palette.primary))
                             .child(preset.summary()),
                     )
-                    .when(!details.is_empty(), |report| {
-                        report.child(div().child(details))
-                    })
+                    .when(
+                        !preset.warnings.is_empty() || !preset.gaps.is_empty(),
+                        |report| report.child(details),
+                    )
             }
-        }
-        .into_any_element()
+        };
+        div()
+            .relative()
+            .flex_none()
+            .w_full()
+            .max_h(px(136.0))
+            .child(inner)
+            .child(crate::controls::scrollbar(
+                "preset-file-report-scroll",
+                &self.preset_file_scroll,
+                palette,
+            ))
+            .into_any_element()
     }
 }
 
@@ -321,6 +335,13 @@ mod tests {
             assert!(shell.execute(command(), cx).starts_with("ok review"));
         });
         window.draw();
+        window.read(|shell, _| {
+            let height = f32::from(shell.preset_file_scroll.bounds().size.height);
+            assert!(
+                height > 0.0,
+                "the preset-file report has no tracked scroll handle: {height}"
+            );
+        });
         fs::write(&file, "not the file we saw").unwrap();
         window.update(|shell, _, cx| {
             shell.confirm_preset_import(cx);
@@ -339,6 +360,56 @@ mod tests {
         let draft = store.find(kind.library_kind(), "Local draft").unwrap();
         assert_eq!(library::preset_pairs(draft)["layer_height"], "0.26");
         assert!(!library::preset_pairs(draft).contains_key("zaa_enabled"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_long_review_report_scrolls_with_the_themed_handle() {
+        // A review with sixteen skipped keys overflows the 136 px report: the themed handle
+        // appears, and pressing the thumb sets the accent state until a release (D214).
+        let dir = crate::slice_panel::scratch_store("long-review");
+        let file = dir.join("Long.json");
+        let gaps = (0..120)
+            .map(|index| format!(r#""unknown_{index}":"{index}""#))
+            .collect::<Vec<_>>()
+            .join(",");
+        fs::write(
+            &file,
+            format!(r#"{{"name":"Long","type":"process","layer_height":"0.26",{gaps}}}"#),
+        )
+        .unwrap();
+        let root = dir.clone();
+        let mut app = TestApp::new();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(root), cx, None, false));
+        window.draw();
+        window.update(|shell, _, cx| {
+            shell.open_preset_editor(PresetKind::Process, cx);
+            let answer = shell.review_preset_file(&file, cx);
+            assert!(answer.starts_with("ok review"), "{answer}");
+        });
+        window.draw();
+        window.draw();
+        let (bounds, max) = window.read(|shell, _| {
+            let handle = &shell.preset_file_scroll;
+            (handle.bounds(), f32::from(handle.max_offset().y))
+        });
+        assert!(max > 0.0, "the long review did not overflow: max {max}");
+        let view = f32::from(bounds.size.height);
+        assert!(view > 0.0);
+        let press = gpui::point(
+            px(f32::from(bounds.origin.x) + f32::from(bounds.size.width) - 3.0),
+            px(f32::from(bounds.origin.y) + 5.0),
+        );
+        window.simulate_mouse_down(press, MouseButton::Left);
+        assert!(
+            crate::controls::scrollbar_pressed("preset-file-report-scroll"),
+            "a press on the thumb did not reach the scrollbar strip"
+        );
+        window.simulate_mouse_up(press, MouseButton::Left);
+        assert!(!crate::controls::scrollbar_pressed(
+            "preset-file-report-scroll"
+        ));
         fs::remove_dir_all(dir).unwrap();
     }
 

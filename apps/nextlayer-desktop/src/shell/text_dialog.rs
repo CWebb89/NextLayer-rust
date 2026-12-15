@@ -278,7 +278,11 @@ impl Shell {
                     .px(px(Metrics::PANEL_PADDING))
                     .pt(px(Metrics::SPACING))
                     .child(list)
-                    .child(crate::controls::scrollbar(&self.font_scroll, palette))
+                    .child(crate::controls::scrollbar(
+                        "text-dialog-fonts-scroll",
+                        &self.font_scroll,
+                        palette,
+                    ))
             })
             .when_some(error, |card, reason| {
                 card.child(

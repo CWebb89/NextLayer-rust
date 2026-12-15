@@ -383,7 +383,11 @@ impl Shell {
                     .flex_col()
                     .max_h(px(list_max))
                     .child(bands)
-                    .child(crate::controls::scrollbar(&self.legend_scroll, palette)),
+                    .child(crate::controls::scrollbar(
+                        "legend-bands-scroll",
+                        &self.legend_scroll,
+                        palette,
+                    )),
             );
         } else if !collapsed {
             // Column headings, as Qt prints them: line type, share, usage.
@@ -737,7 +741,11 @@ impl Shell {
                     .flex_col()
                     .max_h(px(list_max))
                     .child(list)
-                    .child(crate::controls::scrollbar(&self.legend_scroll, palette)),
+                    .child(crate::controls::scrollbar(
+                        "legend-rows-scroll",
+                        &self.legend_scroll,
+                        palette,
+                    )),
             );
             card = card.child(folds);
         }

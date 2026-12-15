@@ -915,32 +915,42 @@ impl Shell {
                 }
                 screen.child(
                     div()
-                        .id("device-panel")
-                        .child(
-                            // The panel's rectangle, measured: an embedded page is a child
-                            // window placed over it, and a frame is scaled into it (D152, D153).
-                            gpui::canvas(
-                                move |bounds, _window, _cx| report.set(Some(bounds)),
-                                |_bounds, _prepared, _window, _cx| {},
-                            )
-                            .absolute()
-                            .size_full(),
-                        )
+                        .relative()
                         .flex_1()
                         .min_h(px(0.0))
                         .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(Metrics::SPACING * 2.0))
-                        .p(px(Metrics::PANEL_PADDING * 2.0))
-                        .overflow_y_scroll()
-                        .track_scroll(&self.device_scroll)
-                        .rounded(px(Metrics::RADIUS_MEDIUM))
-                        .bg(rgb(palette.surface_low))
-                        .border_1()
-                        .border_color(rgb(palette.edge))
-                        .child(body)
-                        .when(configured, |panel| panel.child(file_list)),
+                        .child(
+                            div()
+                                .id("device-panel")
+                                .size_full()
+                                .child(
+                                    // The panel's rectangle, measured: an embedded page is a child
+                                    // window placed over it, and a frame is scaled into it (D152, D153).
+                                    gpui::canvas(
+                                        move |bounds, _window, _cx| report.set(Some(bounds)),
+                                        |_bounds, _prepared, _window, _cx| {},
+                                    )
+                                    .absolute()
+                                    .size_full(),
+                                )
+                                .flex()
+                                .flex_col()
+                                .gap(px(Metrics::SPACING * 2.0))
+                                .p(px(Metrics::PANEL_PADDING * 2.0))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.device_scroll)
+                                .rounded(px(Metrics::RADIUS_MEDIUM))
+                                .bg(rgb(palette.surface_low))
+                                .border_1()
+                                .border_color(rgb(palette.edge))
+                                .child(body)
+                                .when(configured, |panel| panel.child(file_list)),
+                        )
+                        .child(crate::controls::scrollbar(
+                            "device-panel-scroll",
+                            &self.device_scroll,
+                            palette,
+                        )),
                 )
             })
             .when(typing, |screen| {

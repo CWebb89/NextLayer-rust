@@ -194,7 +194,11 @@ impl Shell {
                             .flex_none()
                             .max_h(px(420.0))
                             .child(list)
-                            .child(crate::controls::scrollbar(&self.catalogue_scroll, palette)),
+                            .child(crate::controls::scrollbar(
+                                "catalogue-scroll",
+                                &self.catalogue_scroll,
+                                palette,
+                            )),
                     )
                     .child(
                         div()

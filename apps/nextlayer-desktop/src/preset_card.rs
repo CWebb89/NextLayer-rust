@@ -346,7 +346,11 @@ impl Render for PresetCard {
                     .flex_none()
                     .max_h(px(LIST_MAX_HEIGHT))
                     .child(list)
-                    .child(crate::controls::scrollbar(&self.scroll, palette)),
+                    .child(crate::controls::scrollbar(
+                        "preset-card-scroll",
+                        &self.scroll,
+                        palette,
+                    )),
             )
             .when(!dir.is_empty(), |card| {
                 card.child(

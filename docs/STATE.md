@@ -57,10 +57,10 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **549 passed, 47 skipped**, doc tests clean (D213). This is a
+with `CARGO_NET_OFFLINE=true` → **551 passed, 47 skipped**, doc tests clean (D214). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
-Last unfiltered run (2026-12-15, before D212–D213 added four tests): `tools/nl-build gate` →
+Last unfiltered run (2026-12-15, before D212–D214 added six tests): `tools/nl-build gate` →
 **fmt ok, clippy ok, 572 passed, 17 skipped** (the
 five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
@@ -151,6 +151,8 @@ transparent background, the plate's teal, 22.6 % coverage against the reference'
 this application leaves the page empty, with no message saying why. **Job control landed** (D180):
 Pause while the job prints, Resume while it is paused, Cancel behind a second press - Moonraker's
 own three verbs, proved against a stub Moonraker and photographed in both states.
+The WebKit fallback's load-failure panel is compiled but not photographed: it needs a printer
+address that refuses, and this work is offline (D211, D214).
 ### What calibration needs, measured rather than guessed
 
 Qt's `Calibration.cpp` is 1 038 lines and eight tests: temperature, pressure advance, flow

@@ -49,46 +49,128 @@ pub fn separator(palette: Palette) -> Rgba {
     alpha(palette.text, 0.12)
 }
 
+thread_local! {
+    /// Qt's `ThemedScrollBar` turns the accent only on the handle being pressed, and there is
+    /// one pointer: the id of that handle, cleared on any release.
+    static SCROLL_PRESSED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn scrollbar_pressed(id: &'static str) -> bool {
+    SCROLL_PRESSED.with(|pressed| pressed.get() == Some(id))
+}
+
+/// The 6 px thumb of a scroll area, in window coordinates: `(x, y, width, height)`.
+fn scrollbar_thumb(handle: &gpui::ScrollHandle) -> Option<(f32, f32, f32, f32)> {
+    let max = f32::from(handle.max_offset().y);
+    let bounds = handle.bounds();
+    let view = f32::from(bounds.size.height);
+    if max <= 0.5 || view <= 0.5 {
+        return None;
+    }
+    let content = view + max;
+    let thumb = (view * view / content).max(view * 0.08).min(view);
+    let travel = (view - thumb).max(0.0);
+    let progress = (-f32::from(handle.offset().y) / max).clamp(0.0, 1.0);
+    let x = f32::from(bounds.origin.x) + f32::from(bounds.size.width) - 6.0;
+    let y = f32::from(bounds.origin.y) + progress * travel;
+    Some((x, y, 6.0, thumb))
+}
+
+/// Qt's `ThemedScrollBar.qml` colours: `accent` while pressed, `textTertiary` while hovered,
+/// `separator` at rest.
+fn scrollbar_colour(pressed: bool, hovered: bool, palette: Palette) -> Rgba {
+    if pressed {
+        rgb(palette.primary)
+    } else if hovered {
+        rgb(palette.text_tertiary)
+    } else {
+        separator(palette)
+    }
+}
+
 /// Qt's `components/ThemedScrollBar.qml`: a 6 px rounded handle over the list, no track,
-/// the separator's brightness at rest, and at least 8 % of the viewport tall.
+/// `separator` at rest, `textTertiary` under the pointer and `accent` while pressed, and at
+/// least 8 % of the viewport tall.
 ///
 /// GPUI scrolls without drawing anything, so a long list reads as one that simply ends. The
 /// caller places this inside a `relative()` box covering the scrolling element and passes the
 /// `ScrollHandle` that element already tracks, so the handle and the bar cannot disagree about
-/// how far down the list is. An empty element when there is nothing to scroll.
-pub fn scrollbar(handle: &gpui::ScrollHandle, palette: Palette) -> gpui::AnyElement {
+/// how far down the list is. `id` names the narrow hit strip at the right edge for hover and
+/// press. Nothing is drawn when there is nothing to scroll.
+pub fn scrollbar(
+    id: &'static str,
+    handle: &gpui::ScrollHandle,
+    palette: Palette,
+) -> gpui::AnyElement {
     // Painted from the handle's own recorded bounds at paint time: a `div` built from the
     // handle's values on the render pass before the list has been laid out reads zero and never
     // appears until the first scroll re-renders its parent (D211).
     let handle = handle.clone();
-    gpui::canvas(
-        move |_bounds, _window, _cx| (),
-        move |_bounds, _prepared, window, _cx| {
-            let max = f32::from(handle.max_offset().y);
-            let view = f32::from(handle.bounds().size.height);
-            if max <= 0.5 || view <= 0.5 {
+    let down_handle = handle.clone();
+    let mut strip = gpui::div()
+        .id(id)
+        .absolute()
+        .right_0()
+        .top_0()
+        .bottom_0()
+        .w(px(6.0))
+        .on_hover(|_hovered: &bool, window, _cx| window.refresh())
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            move |event: &gpui::MouseDownEvent, window, _cx| {
+                if let Some((x, y, width, height)) = scrollbar_thumb(&down_handle) {
+                    let (px_x, px_y) = (f32::from(event.position.x), f32::from(event.position.y));
+                    if px_x >= x && px_x <= x + width && px_y >= y && px_y <= y + height {
+                        SCROLL_PRESSED.with(|pressed| pressed.set(Some(id)));
+                        window.refresh();
+                    }
+                }
+            },
+        );
+    strip
+        .interactivity()
+        .on_mouse_up_all(move |event, _phase, _hitbox, window, _cx| {
+            if event.button != gpui::MouseButton::Left {
                 return;
             }
-            let content = view + max;
-            let thumb = (view * view / content).max(view * 0.08).min(view);
-            let travel = (view - thumb).max(0.0);
-            let progress = (-f32::from(handle.offset().y) / max).clamp(0.0, 1.0);
-            let origin = handle.bounds().origin;
-            let x = f32::from(origin.x) + f32::from(handle.bounds().size.width) - 6.0;
-            let y = f32::from(origin.y) + progress * travel;
-            window.paint_quad(
-                gpui::PaintQuad::new(gpui::bounds(
-                    gpui::point(px(x), px(y)),
-                    gpui::size(px(6.0), px(thumb)),
-                ))
-                .corner_radii(px(3.0))
-                .background(separator(palette)),
-            );
-        },
-    )
-    .absolute()
-    .size_full()
-    .into_any_element()
+            SCROLL_PRESSED.with(|pressed| {
+                if pressed.get() == Some(id) {
+                    pressed.set(None);
+                    window.refresh();
+                }
+            });
+        });
+    strip
+        .child(
+            gpui::canvas(
+                move |_bounds, _window, _cx| (),
+                move |_bounds, _prepared, window, _cx| {
+                    let Some((x, y, width, height)) = scrollbar_thumb(&handle) else {
+                        return;
+                    };
+                    let bounds = handle.bounds();
+                    let pointer = window.mouse_position();
+                    let (px_x, px_y) = (f32::from(pointer.x), f32::from(pointer.y));
+                    let hovered = px_x >= x
+                        && px_x <= x + width
+                        && px_y >= f32::from(bounds.origin.y)
+                        && px_y <= f32::from(bounds.origin.y) + f32::from(bounds.size.height);
+                    let pressed = SCROLL_PRESSED.with(|pressed| pressed.get() == Some(id));
+                    window.paint_quad(
+                        gpui::PaintQuad::new(gpui::bounds(
+                            gpui::point(px(x), px(y)),
+                            gpui::size(px(width), px(height)),
+                        ))
+                        .corner_radii(px(3.0))
+                        .background(scrollbar_colour(pressed, hovered, palette)),
+                    );
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .into_any_element()
 }
 
 /// Qt's `components/MenuPanel.qml` surface: `surfaceContainerLow` fill, `outlineVariant`
@@ -883,8 +965,25 @@ impl ComboBox {
                         .overflow_y_scroll()
                         .children(rows),
                 )
-                .child(scrollbar(&self.scroll, palette)),
+                .child(scrollbar("combo-popup-scroll", &self.scroll, palette)),
         )
+    }
+}
+
+#[cfg(test)]
+mod scrollbar_tests {
+    use super::*;
+
+    #[test]
+    fn the_scroll_handle_turns_tertiary_on_hover_and_accent_when_pressed() {
+        let palette = crate::theme::Scheme::Catppuccin.palette();
+        assert_eq!(scrollbar_colour(false, false, palette), separator(palette));
+        assert_eq!(
+            scrollbar_colour(false, true, palette),
+            rgb(palette.text_tertiary)
+        );
+        assert_eq!(scrollbar_colour(true, false, palette), rgb(palette.primary));
+        assert_eq!(scrollbar_colour(true, true, palette), rgb(palette.primary));
     }
 }
 

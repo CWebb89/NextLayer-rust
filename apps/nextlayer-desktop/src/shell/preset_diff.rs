@@ -582,7 +582,11 @@ impl Shell {
                                     }))
                             })),
                     )
-                    .child(crate::controls::scrollbar(&picker.scroll, palette)),
+                    .child(crate::controls::scrollbar(
+                        "preset-diff-picker-scroll",
+                        &picker.scroll,
+                        palette,
+                    )),
             )
     }
 

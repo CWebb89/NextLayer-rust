@@ -349,7 +349,7 @@ impl Shell {
             list = list.child(row);
         }
         drawer = drawer.child(div().relative().flex_1().min_h(px(0.0)).child(list).child(
-            crate::controls::scrollbar(&self.object_list_scroll, palette),
+            crate::controls::scrollbar("object-list-scroll", &self.object_list_scroll, palette),
         ));
         drawer = drawer.child(div().flex_none().h(px(1.0)).bg(rgb(palette.edge)));
 

@@ -8437,3 +8437,45 @@ window with the sidebar inside the scrim) and the 3× corner crop
 `/tmp/qt-preset-dialog.png` from `cd ~/dev/NextLayer/upstream && QT_QPA_PLATFORM=eglfs
 build/src/next-layer-qt/next-layer-qt ../oracle/models/cube_20.stl --preset-dialog process
 --smoke --shot /tmp/qt-preset-dialog.png` (`covered 90.08%`).
+
+## D214 — The themed scrollbar has hover and press states, and the device panel and preset-file report use it
+
+**Changed.**
+
+- **Generic scrollbar states.** `controls::scrollbar` now takes a stable `id` and behaves as
+  `components/ThemedScrollBar.qml` does: `separator` at rest, `textTertiary` while the pointer
+  is over the 6 px scrollbar strip, `accent` while the handle is pressed. A 6 px hit strip at
+  the right edge of the scroll area tracks hover (the listener asks for a repaint and the paint
+  pass reads `window.mouse_position()`) and records the pressed handle's id thread-locally
+  from a press on the thumb until any left release. Every scroll area now passes a unique id;
+  the handle is still painted from the `ScrollHandle`'s own bounds at paint time.
+- **Device panel.** The scrolling `device-panel` (its canvas bounds, padding, rounded border
+  and `device_scroll` track) moved into a relative `flex_1` wrapper with the scrollbar as its
+  sibling, so the printer's file list and state draw the themed handle.
+- **Preset-file report.** `Shell::preset_file_scroll` tracks the 136 px review/message report,
+  the report is wrapped in a relative box with its scrollbar, and the review's skipped-key
+  lines are one child div per line instead of one multi-line string — the same list, with a
+  height that does not depend on how the text system measures newlines. Its offset resets when
+  the editor opens/closes or a new review starts.
+- **Tests.** `scrollbar_tests::the_scroll_handle_turns_tertiary_on_hover_and_accent_when_pressed`
+  checks the three colour roles; `preset_files::tests::a_long_review_report_scrolls_with_the_themed_handle`
+  reviews a 120-gap file, asserts the report overflowed and its handle's press sets/clears the
+  accent state, and the existing review test asserts the report's scroll handle has bounds.
+
+**Differences.** The handle's press turns the accent, but dragging the thumb to scroll is still
+not built — the lists scroll by wheel as before (Qt's `ScrollBar` can drag). The device panel's
+handle was not photographed: showing that panel needs a configured printer and a connection,
+which this offline pass does not make. The WebKit fallback's load-failure panel remains compiled
+but unphotographed for the same reason (no printer address that refuses is contacted).
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker)
+or test(webview) or test(loopback))'` → **551 passed, 47 skipped**, doc tests clean. Captured at
+1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl --features gpui/default`,
+`cmd "preset-editor process"`, `cmd "preset-import /tmp/nl-long-review.json"` (16 skipped keys,
+a file written for the check): `/tmp/preset-report-rest.png` (report scrollbar at rest, pixel
+`(65, 53, 49)` at 1535,265) and `/tmp/preset-report-hover.png` after
+`tools/nl-cockpit move 1536 270` (the same pixel `(178, 165, 159)`, `textTertiary`); `ydotoold`
+was started for the pointer and killed afterwards. The Qt reference is `ThemedScrollBar.qml`
+itself; no Qt frame was produced for the import report because the report is this application's
+own.

@@ -1437,7 +1437,11 @@ impl Render for SettingsPage {
                     .min_h(px(0.0))
                     .w_full()
                     .child(list)
-                    .child(crate::controls::scrollbar(&self.scroll, palette)),
+                    .child(crate::controls::scrollbar(
+                        "settings-scroll",
+                        &self.scroll,
+                        palette,
+                    )),
             )
     }
 }
