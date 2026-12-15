@@ -238,15 +238,17 @@ impl Page {
         }
     }
 
-    /// Why the page's last load failed, in the engine's words.
+    /// Why the page's last load failed, in the engine's words — or why it never opened at all.
     pub fn load_error(&self) -> Option<String> {
         match self {
             Page::Bridge(view) => view.load_error(),
             #[cfg(feature = "cef")]
-            Page::Chromium(chromium) => chromium
-                .surface
-                .as_ref()
-                .and_then(|surface| surface.status().error),
+            Page::Chromium(chromium) => chromium.failure.clone().or_else(|| {
+                chromium
+                    .surface
+                    .as_ref()
+                    .and_then(|surface| surface.status().error)
+            }),
         }
     }
 

@@ -487,6 +487,13 @@ impl PageSurface {
         if size.0 == 0 || size.1 == 0 {
             return Err(format!("a page of {}x{} has no size", size.0, size.1));
         }
+        let cache = std::path::PathBuf::from(cache_dir());
+        if let Some(pid) = crate::profile_lock_owner(&cache, std::process::id()) {
+            return Err(format!(
+                "Chromium's profile is in use by another NextLayer-Rust window (process {pid}). \
+                 Close that window, then press Try again."
+            ));
+        }
         initialise()?;
 
         let state = PageState::default();

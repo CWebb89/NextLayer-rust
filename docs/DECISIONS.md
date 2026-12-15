@@ -8827,3 +8827,54 @@ clean; the two new tests are `forgetting_one_file_leaves_the_rest_in_order` and
 model glyph, the `model  ·  path` line, the stamp, and — with the pointer over `cone.stl` —
 the hover fill and the `close` button. No file was staged for the capture and no local path
 was added to a tracked file. No thumbnail capture exists because the reference draws none.
+
+## D223 — A second window says Chromium's profile is in use, and the WebKit fallback's failure panel is photographed
+
+**Changed.**
+
+- **The profile lock is read before CEF initialises.** `nextlayer_page::profile_lock_owner(dir,
+  me)` reads Chromium's `SingletonLock` symlink (`<host>-<pid>`), ignores this process, ignores a
+  dead pid and a live pid whose `/proc/<pid>/comm` is another program, and returns the live
+  window's pid otherwise. `PageSurface::open_with` checks the cache directory before
+  `initialise()` and refuses with: *"Chromium's profile is in use by another NextLayer-Rust window
+  (process N). Close that window, then press Try again."* A stale lock left by a crashed run is not
+  reported; Chromium replaces it itself.
+- **An open failure keeps its panel.** `Page::load_error` now includes `Chromium::failure` (the
+  reason a page never opened, when `surface` is `None`), so the page ticker no longer clears it on
+  its first tick. `Shell::start_page` puts that reason in `page_error` and clears the previous
+  load/stopped state; `close_device` clears the same; `retry_page` calls `start_page` again when
+  the page has no surface instead of doing nothing, so closing the other window and pressing Try
+  again recovers without leaving Device. The failure panel now takes a headline: a load failure
+  keeps Qt's `<address> did not answer`, while a page that never opened says `the printer's page
+  could not open`.
+- **The WebKit fallback** already wrote its `<frame>.error` sidecar and hid the GTK window on a
+  failed load (D211); no helper code changed. It is now photographed offline.
+
+**Tests.** `a_profile_lock_names_the_other_window_holding_it` and
+`a_stale_or_unrelated_profile_lock_is_not_another_window` in `nextlayer-page` cover the live,
+self, stale and malformed lock cases.
+
+**Still differs.** None in this respect. The existing Device differences stand: Software OSR
+copies every frame through memory and an occluded X11 window still stalls a present (D172); the
+WebKit fallback is a fallback, not the reference engine.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy`, the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **569 passed, 47 skipped**, doc tests
+clean, and the CEF line
+`CARGO_NET_OFFLINE=true systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo
+clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` clean.
+
+Captured at 1902 × 1058. The local `printer.json` was temporarily set to the deliberately invalid
+`host` / `device_url` `bad[host` / `http://bad[host/`, so both the API refresh and the page URL
+failed at URL parsing without any network call or loopback probe, then restored from its backup.
+- **CEF, second instance.** `tools/nl-cockpit start --features cef`, `cmd device` (pid 3775368
+  held the profile lock), then a second window launched directly on workspace 9 and sent
+  `device`: `/tmp/pi-shots/pi-2026-12-15_233842-profile-in-use.png` shows the Device screen and
+  the panel `the printer's page could not open` / `Chromium's profile is in use by another
+  NextLayer-Rust window (process 3775368). Close that window, then press Try again.` / `Try
+  again`; `page info` answered the same error text.
+- **WebKit fallback.** `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl --bridge`,
+  `cmd device`: `/tmp/webkit-page-failure.png` shows `bad[host did not answer`, `The URL can't
+  be shown` and `Try again` over the page rectangle, with `page info` reporting the sidecar
+  error.

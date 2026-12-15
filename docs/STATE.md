@@ -57,8 +57,8 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **567 passed, 47 skipped**, doc tests clean (D222; D221
-recorded 565 before the two Home-row tests). This is a filtered run, not a full gate. Do not run
+with `CARGO_NET_OFFLINE=true` → **569 passed, 47 skipped**, doc tests clean (D223; D222
+recorded 567 before the two profile-lock tests). This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
@@ -142,21 +142,17 @@ Live defects are in `docs/BUGS.md`; this is the list that decides the next work.
 
 **Application-side, in the order they cost a person something:**
 
-4. **A sliced file reaches a printer, and now its page is drawn in the tab — two pieces of that
-   screen are still missing.** Closed since this item was written: `Send to printer…` posts the file
-   to Moonraker (the real Voron 2.4 took 4 300 162 bytes, sha256 equal to the local file) and the
-   Device screen exists (D148), with the printer's own page inside it through CEF (D158-D173).
-   Closed since this item was written: `Send to printer...` posts the file to Moonraker (the real
-Voron 2.4 took a 4 300 162-byte file whose sha256 matched the local one), the Device screen exists
-(D148) with the printer's own page inside it through CEF (D158-D178), and a sliced file
-now carries **both thumbnail blocks** in OrcaSlicer's own format - 48x48 and 300x300,
-transparent background, the plate's teal, 22.6 % coverage against the reference's 22.2 %
-(D179) - so Mainsail draws the print instead of an empty card. Still open: pasting the address of a printer whose page is already open in another instance of
-this application leaves the page empty, with no message saying why. **Job control landed** (D180):
-Pause while the job prints, Resume while it is paused, Cancel behind a second press - Moonraker's
-own three verbs, proved against a stub Moonraker and photographed in both states.
-The WebKit fallback's load-failure panel is compiled but not photographed: it needs a printer
-address that refuses, and this work is offline (D211, D214).
+4. **A sliced file reaches a printer, and its page is drawn in the tab — closed by D223.**
+   `Send to printer…` posts the file to Moonraker (the real Voron 2.4 took a 4 300 162-byte file
+   whose sha256 matched the local one), the Device screen exists (D148) with the printer's own page
+   inside it through CEF (D158-D178), and a sliced file carries **both thumbnail blocks** in
+   OrcaSlicer's own format - 48x48 and 300x300, transparent background, the plate's teal, 22.6 %
+   coverage against the reference's 22.2 % (D179) - so Mainsail draws the print instead of an empty
+   card. **Job control landed** (D180): Pause while the job prints, Resume while it is paused,
+   Cancel behind a second press - Moonraker's own three verbs, proved against a stub Moonraker and
+   photographed in both states. D223 closed the last two pieces: a second window now says
+   Chromium's profile is in use instead of leaving the page empty, and the WebKit fallback's
+   load-failure panel is photographed (D211, D214). Nothing remains open on this item.
 ### What calibration needs, measured rather than guessed
 
 Qt's `Calibration.cpp` is 1 038 lines and eight tests: temperature, pressure advance, flow
@@ -305,8 +301,10 @@ e. **The printer's own page inside this window — in progress, and it is what t
    widgets, not a page, so it is not the same measurement. **Open:** a window that is hidden behind
    another still stalls about a second per present (0 stalls in 12 s in front, 11 in 14 s hidden) —
    the compositor does not tell an X11 client it is occluded, so `is_visible()` stays true and the
-   ticker backs off by measured cost rather than avoiding the present. Two instances cannot share one CEF profile, so a second launch shows an empty page
-   area rather than saying why — that message is the next thing to write. Presses are exact: a page that reports where it was pressed says
+   ticker backs off by measured cost rather than avoiding the present. Two instances cannot share
+   one CEF profile: since D223 the second window says so in the page-failure panel instead of
+   drawing an empty area, and pressing Try again reopens the page once the other window is closed.
+   Presses are exact: a page that reports where it was pressed says
 `clicked (100, 200) -> page saw 100,200` (`fixtures/pages/press.html`). Timing this screen
    requires the window to be *in front* — a window on a workspace nobody is looking at stalls GPUI
    on presentation and reports 700 ms whatever the application does, which is why
@@ -345,9 +343,9 @@ legend to 9 of Qt's 13 - every view type the engine can answer - so what is left
 HR-6 (post-limit numbers) and nothing this repository can do alone. **The stepper parity details**
 (D59) closed by D220: wheel and Up/Down step the shown increment, and focus loss commits a valid
 typed value or reverts one that is not a number. The old D211-leftovers item was stale: the
-scroll handles and scrollbar accent landed in D214, and the WebKit fallback's load-failure
-capture needs a refusing printer address so it cannot be run offline. Preview polish landed and
-closed (D216–D219), with seam markers waiting on HR-8. **Support and seam painting** and the
+scroll handles and scrollbar accent landed in D214, and D223 photographed the WebKit fallback's
+load-failure panel offline with an invalid URL, closing that leftover too. Preview polish landed
+and closed (D216–D219), with seam markers waiting on HR-8. **Support and seam painting** and the
 variable layer height rail button closed by D221; colour painting waits on HR-9. **Home
 thumbnails** closed by D222: the reference's recent rows draw no plate picture (icons only), so
 the item was corrected instead of inventing one.

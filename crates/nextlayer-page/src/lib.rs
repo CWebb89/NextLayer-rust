@@ -17,6 +17,7 @@
 //! Nothing here knows about printers, Moonraker or GPUI. A URL and a size go in; frames and a load
 //! state come out.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// The Device panel's pixel size on this machine, as D152 measured it.
@@ -24,6 +25,36 @@ use std::sync::{Arc, Mutex};
 /// A page laid out at anything else is drawn magnified or squashed, which is why the panel is
 /// measured before it is filled.
 pub const PANEL: (u32, u32) = (1856, 907);
+
+/// The pid of another live process holding Chromium's profile lock in `dir`, if there is one.
+///
+/// Chromium's ProcessSingleton writes `SingletonLock` as a symlink to `<hostname>-<pid>`. Two
+/// windows sharing one user-data directory collide on it: the second one never starts the engine
+/// and used to draw an empty page (D172). Reading the symlink and checking that the pid is alive
+/// (and, when `/proc` names it, that it is this same program) turns that into a sentence instead.
+/// A stale lock left by a crashed run is not reported: Chromium replaces it itself.
+pub fn profile_lock_owner(dir: &Path, me: u32) -> Option<u32> {
+    let target = std::fs::read_link(dir.join("SingletonLock")).ok()?;
+    let target = target.to_string_lossy();
+    let pid: u32 = target.rsplit_once('-')?.1.parse().ok()?;
+    if pid == me || pid == 0 {
+        return None;
+    }
+    let proc_dir = Path::new("/proc").join(pid.to_string());
+    if !proc_dir.exists() {
+        return None;
+    }
+    // A recycled pid belongs to some other program, not to the window that took the profile.
+    // If either comm cannot be read, a live pid in the lock is still the safer answer.
+    if let (Ok(owner), Ok(mine)) = (
+        std::fs::read_to_string(proc_dir.join("comm")),
+        std::fs::read_to_string("/proc/self/comm"),
+    ) && owner.trim() != mine.trim()
+    {
+        return None;
+    }
+    Some(pid)
+}
 
 /// One frame, as Chromium painted it.
 #[derive(Clone, Debug)]
@@ -633,6 +664,50 @@ mod tests {
         state.end_load(200);
         assert_eq!(state.status().error, None);
         assert_eq!(state.status().http, Some(200));
+    }
+
+    fn lock_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nextlayer-page-lock-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|time| time.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        dir
+    }
+
+    #[test]
+    fn a_profile_lock_names_the_other_window_holding_it() {
+        let dir = lock_dir("live");
+        let me = std::process::id();
+        std::os::unix::fs::symlink(format!("host-{me}"), dir.join("SingletonLock"))
+            .expect("the lock symlink");
+        // This process is alive and is this program: from another window it is the owner.
+        assert_eq!(crate::profile_lock_owner(&dir, 0), Some(me));
+        // This window itself is not "another" window.
+        assert_eq!(crate::profile_lock_owner(&dir, me), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stale_or_unrelated_profile_lock_is_not_another_window() {
+        let dir = lock_dir("stale");
+        std::os::unix::fs::symlink("my-host-4294967295", dir.join("SingletonLock"))
+            .expect("the lock symlink");
+        assert_eq!(crate::profile_lock_owner(&dir, 0), None);
+        let _ = std::fs::remove_file(dir.join("SingletonLock"));
+        std::os::unix::fs::symlink("no-pid-here", dir.join("SingletonLock"))
+            .expect("the lock symlink");
+        assert_eq!(crate::profile_lock_owner(&dir, 0), None);
+        assert_eq!(
+            crate::profile_lock_owner(&lock_dir("missing"), 0),
+            None,
+            "no lock file is no other window"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

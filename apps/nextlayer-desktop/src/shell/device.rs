@@ -163,6 +163,14 @@ impl Shell {
             .map(|page| page.url())
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| config.host.clone());
+        // A page that never opened (no engine, another window holding the profile) is not a host
+        // that failed to answer: say so instead of blaming the printer.
+        let page_open_failure = self.page.as_ref().and_then(|page| page.failure()).is_some();
+        let page_headline = if page_open_failure {
+            "the printer's page could not open".to_owned()
+        } else {
+            format!("{} did not answer", display_address(&address_for_panel))
+        };
         let status = device.status.clone();
         let files = device.files.clone();
         let files_error = device.files_error.clone();
@@ -832,9 +840,8 @@ impl Shell {
                         // A page whose last load failed says so *instead of* its picture: Qt hides
                         // the web view and centres this over the same rectangle (D162).
                         .when_some(page_error.clone(), |screen, reason| {
-                            let address = address_for_panel.clone();
                             screen.child(page_failure_panel(
-                                address,
+                                page_headline.clone(),
                                 reason,
                                 &palette,
                                 cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -889,7 +896,6 @@ impl Shell {
                 // A page that never painted because its load failed: the same rectangle, the same
                 // panel, rather than the printer's state in its place.
                 if self.page.is_some() && page_error.is_some() {
-                    let address = address_for_panel.clone();
                     let reason = page_error.clone().unwrap_or_default();
                     return screen.child(
                         div()
@@ -904,7 +910,7 @@ impl Shell {
                             .border_1()
                             .border_color(rgb(palette.edge))
                             .child(page_failure_panel(
-                                address,
+                                page_headline.clone(),
                                 reason,
                                 &palette,
                                 cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -994,12 +1000,11 @@ fn reading(label: &'static str, value: String, palette: crate::theme::Palette) -
 /// `cloud_off` mark, "<address> did not answer", the engine's reason, and Try again — which asks
 /// the page, not the printer, to load again.
 fn page_failure_panel(
-    address: String,
+    headline: String,
     reason: String,
     palette: &crate::theme::Palette,
     retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::AnyElement {
-    let headline = format!("{} did not answer", display_address(&address));
     div()
         .id("device-page-failure")
         .absolute()
@@ -1154,11 +1159,10 @@ impl Shell {
     /// presses the *page*, not the printer (D162). The error clears when the engine starts loading.
     pub fn retry_page(&mut self, cx: &mut Context<Self>) {
         match self.page.as_mut() {
-            Some(page) => page.reload(),
-            None => {
-                // No page at all: opening one is what "again" means.
-                self.start_page(cx);
-            }
+            // A page that never opened has no surface to reload: open one again, so closing the
+            // other window and pressing Try again recovers without leaving Device (D223).
+            Some(page) if page.failure().is_none() => page.reload(),
+            _ => self.start_page(cx),
         }
         cx.notify();
     }
@@ -1186,6 +1190,9 @@ impl Shell {
         self.legend_hover.set(false);
         self.page = None;
         self.page_frame = None;
+        self.page_error = None;
+        self.page_stopped = None;
+        self.page_loading = false;
         self.page_focused = false;
         self.device_focused = false;
         self.device.loading = false;
@@ -1340,6 +1347,9 @@ impl Shell {
         if !config.configured() {
             self.page = None;
             self.page_frame = None;
+            self.page_error = None;
+            self.page_stopped = None;
+            self.page_loading = false;
             return;
         }
         let url = config.page_url();
@@ -1358,8 +1368,14 @@ impl Shell {
         // An embedded page (the WebKit helper on X11) is placed over the panel rather than drawn.
         self.page_placed = placed;
         // The first frame arrives a moment later; the screen shows the native panel until then,
-        // which is honest (a blank rectangle would look broken).
-        if let Some(failure) = page.failure() {
+        // which is honest (a blank rectangle would look broken). A page that never opened at all
+        // puts its reason in `page_error`, which is what draws the failure panel instead of a
+        // silent void (D223; the profile-in-use message is one of these).
+        let failure = page.failure();
+        self.page_error = failure.clone();
+        self.page_stopped = None;
+        self.page_loading = false;
+        if let Some(failure) = failure {
             self.say(failure, cx);
         }
         // Nothing to draw yet: the first frame lands on the ticker's next turn.
