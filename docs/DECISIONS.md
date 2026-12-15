@@ -8390,3 +8390,50 @@ new preset; restored to `2.4` before stopping), beside the Qt reference frame
 `/tmp/qt-preset-dialog.png` from `cd ~/dev/NextLayer/upstream &&
 QT_QPA_PLATFORM=eglfs build/src/next-layer-qt/next-layer-qt ../oracle/models/cube_20.stl
 --preset-dialog process --smoke --shot /tmp/qt-preset-dialog.png` (`covered 90.08%`).
+
+## D213 — The preset dialog is a window modal with Qt's resize grip
+
+**Changed.**
+
+- **Window-level modal.** `Shell::preset_dialog` moved out of the viewport column and is rendered at
+  the window root above `modal_shield`, where Qt's `Popup` sits on `Overlay.overlay` with
+  `modal: true; dim: true`. Its 45 % scrim now covers the header, footer and docked sidebar as
+  well as the viewport, and the dialog centres on the window — before, with the sidebar docked,
+  it centred on the viewport column (D211 called it window-centred, which was only true with the
+  sidebar hidden).
+- **Resize grip.** `floating::PopupId::PresetDialog` carries the resized size across frames and
+  `shell::preset_dialog_grip` mirrors `components/ResizeGrip.qml`: a 20 px hit area 4 px in
+  from the bottom-right corner, a 16 px filled triangle with two 1.6 px `surfaceContainer` ribs
+  and a 2 px corner dot, `textTertiary` at 28 % at rest, 80 % under the pointer and 95 % while
+  pressed, turning the accent on hover or press, with the diagonal-resize cursor. A press calls
+  `Floating::grab_resize_within` with the dialog's current size and the window less Qt's 8 px
+  margin; the existing whole-window drag shield follows the pointer and ends the drag. It floors
+  at Qt's `minWidth: 420`/`minHeight: 260` (not the cards' smaller floor), and the size persists
+  across close and reopen because Qt breaks the `width` binding on the first drag.
+- **Tests.** `floating::tests::the_preset_dialog_resizes_to_its_own_bounds` checks its own floor,
+  its window ceiling and that `resizing()` is only true for the active resize;
+  `shell::tests::the_preset_dialog_resize_grip_drags_its_own_size` presses the grip at the
+  window-centred corner, moves the pointer and checks the recorded size.
+- **Per-tool filament row.** Recorded as **HR-7** rather than faked: HFW's profile has one
+  `filament_*` block and no tool count, and the application resolves one filament, so Qt's row
+  (shown only when a machine has more than one tool) has no engine to drive it.
+- **Features table.** `docs/FEATURES.md`'s preset-window row no longer lists the name field,
+  combo box or resize grip as missing.
+
+**Differences.** The per-tool filament row is not drawn until HR-7 lands. The grip's drag stops at
+the window less 8 px during the drag as Qt's does, but the dialog stays centred while resizing (Qt
+recomputes `x`/`y` from the bound `width`/`height`, so the same). Still left from D211: the
+device panel and preset-file report scrollers have no `ScrollHandle` for the themed scrollbar,
+the scroll handle does not turn accent on hover or press, and the WebKit fallback's load-failure
+path has not been photographed because it needs a printer address to refuse.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker)
+or test(webview) or test(loopback))'` → **549 passed, 47 skipped**, doc tests clean. Captured at
+1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl --features gpui/default`
+and `cmd "preset-editor process"`: `/tmp/preset-dialog-grip.png` (dialog centred over the whole
+window with the sidebar inside the scrim) and the 3× corner crop
+`/tmp/pi-shots/pi-2026-12-15_204247-preset-grip2.png` (grip wedge at the bottom-right) beside
+`/tmp/qt-preset-dialog.png` from `cd ~/dev/NextLayer/upstream && QT_QPA_PLATFORM=eglfs
+build/src/next-layer-qt/next-layer-qt ../oracle/models/cube_20.stl --preset-dialog process
+--smoke --shot /tmp/qt-preset-dialog.png` (`covered 90.08%`).

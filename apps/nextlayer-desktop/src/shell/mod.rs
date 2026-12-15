@@ -245,6 +245,9 @@ pub struct Shell {
     preset_combo: crate::controls::ComboBox,
     preset_combo_focus: gpui::FocusHandle,
     preset_combo_needs_focus: bool,
+    /// Whether the pointer is over the preset dialog's resize grip (Qt's `ResizeGrip` turns
+    /// the accent under the pointer).
+    preset_dialog_grip_hover: bool,
     preset_file: Option<preset_files::FileState>,
     preset_diff: Option<preset_diff::Dialog>,
     add_printer: Option<preset_machine::Form>,
@@ -596,6 +599,7 @@ impl Shell {
             preset_combo: crate::controls::ComboBox::searchable(),
             preset_combo_focus: cx.focus_handle(),
             preset_combo_needs_focus: false,
+            preset_dialog_grip_hover: false,
             preset_file: None,
             preset_diff: None,
             add_printer: None,
@@ -1859,7 +1863,6 @@ impl Render for Shell {
                                     )
                                 },
                             )
-                            .child(self.preset_dialog(window, cx))
                             .when(self.preset_card_open, |area| {
                                 // Top-right, so it never covers the move card and never
                                 // grows the workspace: a card over the viewport, not a
@@ -1908,6 +1911,10 @@ impl Render for Shell {
             // Everything floating sits over a shield, so a click beside a menu closes it instead of
             // turning the plate (D189).
             .child(self.modal_shield(cx))
+            // The preset dialog is a window-level modal (Qt's Popup on Overlay.overlay with
+            // `modal: true; dim: true`): its scrim covers the sidebar and the header too, and it
+            // centres on the window rather than on the viewport column (D213).
+            .child(self.preset_dialog(window, cx))
             .child(self.preset_combo_popup(cx))
             .child(self.preset_diff_dialog(window, cx))
             // While a popup is being dragged or resized its pointer events are taken by a
@@ -3628,6 +3635,7 @@ impl Shell {
         self.preset_diff = None;
         self.add_printer = None;
         self.preset_combo.reset();
+        self.preset_dialog_grip_hover = false;
         // Qt's `openOn`: a preset this application wrote opens on its own name; one that
         // ships with the store opens on a free copy name, so saving needs no second dialog.
         self.preset_name_focused = false;
@@ -3671,6 +3679,7 @@ impl Shell {
         self.preset_diff = None;
         self.add_printer = None;
         self.preset_combo.reset();
+        self.preset_dialog_grip_hover = false;
         if self.preset_editor.take().is_some() {
             cx.notify();
         }
@@ -5568,6 +5577,67 @@ mod tests {
             );
             assert!(!shell.preset_combo.open, "a row press left the popup open");
         });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_preset_dialog_resize_grip_drags_its_own_size() {
+        // Qt's PresetEditorDialog carries ResizeGrip.qml in its bottom-right corner: the
+        // press grabs the dialog's current size, the pointer delta resizes it, and the
+        // release ends the drag (D213).
+        let dir = crate::slice_panel::scratch_store("dialog-grip");
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::PresetEditor("process".to_owned()), cx),
+                "ok preset editor open for process"
+            );
+        });
+        window.draw();
+        let size = window.update(|_, window, _| window.viewport_size());
+        let (w, h) = (f32::from(size.width), f32::from(size.height));
+        let (width, height) = (
+            (w - 96.0).clamp(400.0, 1180.0),
+            (h - 96.0).clamp(320.0, 880.0),
+        );
+        // The dialog is centred over the window, and the 20 px grip hit area sits 4 px in
+        // from its bottom-right corner.
+        let grip = gpui::point(px((w + width) / 2.0 - 14.0), px((h + height) / 2.0 - 14.0));
+        window.simulate_mouse_down(grip, MouseButton::Left);
+        assert!(
+            window.read(|shell, _| shell
+                .floating
+                .resizing(crate::floating::PopupId::PresetDialog)),
+            "the grip press did not start a dialog resize"
+        );
+        window.draw();
+        let moved = grip + gpui::point(px(80.0), px(60.0));
+        window.simulate_event(MouseMoveEvent {
+            position: moved,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        let resized = window.read(|shell, _| {
+            shell
+                .floating
+                .size(crate::floating::PopupId::PresetDialog)
+                .expect("the drag recorded no size")
+        });
+        assert!(
+            (resized.0 - (width + 80.0)).abs() < 1.0 && (resized.1 - (height + 60.0)).abs() < 1.0,
+            "the dialog resized to {resized:?} from {width}x{height}"
+        );
+        window.simulate_mouse_up(moved, MouseButton::Left);
+        assert!(!window.read(|shell, _| {
+            shell
+                .floating
+                .resizing(crate::floating::PopupId::PresetDialog)
+        }));
+        window.draw();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

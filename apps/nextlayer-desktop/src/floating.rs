@@ -21,9 +21,10 @@ pub enum PopupId {
     PresetCard,
     ObjectSettings,
     PresetDiff,
+    PresetDialog,
 }
 
-const COUNT: usize = 7;
+const COUNT: usize = 8;
 
 impl PopupId {
     fn index(self) -> usize {
@@ -35,6 +36,7 @@ impl PopupId {
             PopupId::PresetCard => 4,
             PopupId::ObjectSettings => 5,
             PopupId::PresetDiff => 6,
+            PopupId::PresetDialog => 7,
         }
     }
 }
@@ -59,11 +61,26 @@ struct Active {
     id: PopupId,
     kind: Grab,
     pointer: Point<Pixels>,
+    /// A popup-specific ceiling found when the drag began (the preset dialog clamps to the
+    /// window it sits in, less Qt's ResizeGrip margin).
+    max: Option<(f32, f32)>,
 }
 
 /// The smallest a popup may be dragged down to, and the largest it may grow.
 const MIN_SIZE: (f32, f32) = (180.0, 96.0);
 const MAX_SIZE: (f32, f32) = (900.0, 820.0);
+
+/// Qt's `ResizeGrip` bounds for the preset dialog: `minWidth: 420`, `minHeight: 260`. The
+/// overlay clamp is applied when the dialog is laid out, against the window it sits in.
+const DIALOG_MIN_SIZE: (f32, f32) = (420.0, 260.0);
+const DIALOG_MAX_SIZE: (f32, f32) = (4096.0, 4096.0);
+
+fn limits(id: PopupId) -> ((f32, f32), (f32, f32)) {
+    match id {
+        PopupId::PresetDialog => (DIALOG_MIN_SIZE, DIALOG_MAX_SIZE),
+        _ => (MIN_SIZE, MAX_SIZE),
+    }
+}
 
 /// Every popup's frame, and the drag in flight.
 #[derive(Clone, Copy, Debug)]
@@ -98,17 +115,42 @@ impl Floating {
             id,
             kind: Grab::Move,
             pointer,
+            max: None,
         });
     }
 
     /// Starts resizing `id` from `pointer`, at whatever size it has now.
     pub fn grab_resize(&mut self, id: PopupId, pointer: Point<Pixels>, size: (f32, f32)) {
         let frame = &mut self.frames[id.index()];
-        frame.size = Some(clamp(size));
+        frame.size = Some(clamp_for(id, size));
         self.active = Some(Active {
             id,
             kind: Grab::Resize,
             pointer,
+            max: None,
+        });
+    }
+
+    /// Starts resizing a popup whose maximum size is the window it sits in, less a margin.
+    pub fn grab_resize_within(
+        &mut self,
+        id: PopupId,
+        pointer: Point<Pixels>,
+        size: (f32, f32),
+        max: (f32, f32),
+    ) {
+        let frame = &mut self.frames[id.index()];
+        let (min, hard) = limits(id);
+        let ceiling = (hard.0.min(max.0), hard.1.min(max.1));
+        frame.size = Some((
+            size.0.clamp(min.0, ceiling.0.max(min.0)),
+            size.1.clamp(min.1, ceiling.1.max(min.1)),
+        ));
+        self.active = Some(Active {
+            id,
+            kind: Grab::Resize,
+            pointer,
+            max: Some(max),
         });
     }
 
@@ -131,7 +173,15 @@ impl Floating {
             }
             Grab::Resize => {
                 let (width, height) = frame.size.unwrap_or((0.0, 0.0));
-                frame.size = Some(clamp((width + dx, height + dy)));
+                let (min, hard) = limits(active.id);
+                let max = active
+                    .max
+                    .map(|window| (hard.0.min(window.0), hard.1.min(window.1)))
+                    .unwrap_or(hard);
+                frame.size = Some((
+                    (width + dx).clamp(min.0, max.0.max(min.0)),
+                    (height + dy).clamp(min.1, max.1.max(min.1)),
+                ));
             }
         }
         self.active = Some(Active { pointer, ..active });
@@ -150,6 +200,18 @@ impl Floating {
         self.active.is_some()
     }
 
+    /// Whether this particular popup is being resized right now.
+    pub fn resizing(&self, id: PopupId) -> bool {
+        matches!(
+            self.active,
+            Some(Active {
+                id: active,
+                kind: Grab::Resize,
+                ..
+            }) if active == id
+        )
+    }
+
     /// The popup is back where it started, at its own size.
     ///
     /// Used when a popup closes: a menu that has been dragged off the control it hangs from
@@ -162,11 +224,9 @@ impl Floating {
     // an unused method is a warning, and a warning is a failed gate.)
 }
 
-fn clamp((width, height): (f32, f32)) -> (f32, f32) {
-    (
-        width.clamp(MIN_SIZE.0, MAX_SIZE.0),
-        height.clamp(MIN_SIZE.1, MAX_SIZE.1),
-    )
+fn clamp_for(id: PopupId, (width, height): (f32, f32)) -> (f32, f32) {
+    let (min, max) = limits(id);
+    (width.clamp(min.0, max.0), height.clamp(min.1, max.1))
 }
 
 /// The grip in a popup's bottom-right corner: two diagonal strokes, the way a resizer is drawn.
@@ -233,6 +293,36 @@ mod tests {
         floating.grab_resize(PopupId::PresetCard, at(0.0, 0.0), (320.0, 230.0));
         floating.pointer_moved(at(5000.0, 5000.0));
         assert_eq!(floating.size(PopupId::PresetCard), Some(MAX_SIZE));
+    }
+
+    #[test]
+    fn the_preset_dialog_resizes_to_its_own_bounds() {
+        let mut floating = Floating::default();
+        floating.grab_resize(PopupId::PresetDialog, at(0.0, 0.0), (1180.0, 880.0));
+        assert!(floating.resizing(PopupId::PresetDialog));
+        assert!(floating.pointer_moved(at(40.0, -30.0)));
+        assert_eq!(floating.size(PopupId::PresetDialog), Some((1220.0, 850.0)));
+        // Qt's ResizeGrip floors the dialog at minWidth 420 / minHeight 260, not at the
+        // small popup floor the cards use.
+        floating.grab_resize(PopupId::PresetDialog, at(0.0, 0.0), (1220.0, 850.0));
+        floating.pointer_moved(at(-5000.0, -5000.0));
+        assert_eq!(floating.size(PopupId::PresetDialog), Some(DIALOG_MIN_SIZE));
+        // Against the window it sits in, the drag stops at the window less the 8 px grip
+        // margin instead of running off the overlay.
+        floating.grab_resize_within(
+            PopupId::PresetDialog,
+            at(0.0, 0.0),
+            (1180.0, 880.0),
+            (1000.0, 700.0),
+        );
+        floating.pointer_moved(at(5000.0, 5000.0));
+        assert_eq!(floating.size(PopupId::PresetDialog), Some((1000.0, 700.0)));
+        floating.release();
+        assert!(!floating.resizing(PopupId::PresetDialog));
+        // A card still floors at its own MIN_SIZE.
+        floating.grab_resize(PopupId::PresetCard, at(0.0, 0.0), (300.0, 200.0));
+        floating.pointer_moved(at(-1000.0, -1000.0));
+        assert_eq!(floating.size(PopupId::PresetCard), Some(MIN_SIZE));
     }
 
     #[test]

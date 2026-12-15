@@ -57,10 +57,11 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **547 passed, 47 skipped**, doc tests clean (D212). This is a
+with `CARGO_NET_OFFLINE=true` → **549 passed, 47 skipped**, doc tests clean (D213). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
-Full run, 2026-12-15: `tools/nl-build gate` → **fmt ok, clippy ok, 572 passed, 17 skipped** (the
+Last unfiltered run (2026-12-15, before D212–D213 added four tests): `tools/nl-build gate` →
+**fmt ok, clippy ok, 572 passed, 17 skipped** (the
 five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
@@ -186,8 +187,9 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
 10. **The preset window is Qt's window in shape, not yet in full.** All three gears open it
     for their own scope (before D178 only Printer and Filament changed anything) and it now
     carries the scope's category strip, the inline `search every page` field, Qt's title, size
-    and always-visible Name field (D211) and Qt's row-2 `Preset` searchable combo box (D212).
-    Still missing from it: the per-tool filament row and the resize grip.
+    and always-visible Name field (D211), Qt's row-2 `Preset` searchable combo box (D212), the
+    window-level scrim and Qt's resize grip (D213). Still missing from it: the per-tool filament
+    row, which needs multi-tool support in HFW (HR-7).
 
 ## The Device screen: landed, and what it cost to get right
 
@@ -318,9 +320,13 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Next in the preset dialog: the `Preset` combo box**, then the per-tool filament row
-   and editor resize grip. Import review, saved comparison, pending edits and Add printer
-   were photographed; the native file picker and live Qt comparison remain unchecked.
+7. **Next: preview polish** (ambient occlusion, seam markers, per-move ticks on the moves
+   slider, the top/bottom view legend), then the D211 leftovers (scroll handles on the device
+   panel and preset-file report, scrollbar hover/press accent, WebKit fallback load-failure
+   capture). The preset dialog's combo box, window-level modal and resize grip landed (D212,
+   D213); its per-tool filament row waits on HR-7. Import review, saved comparison, pending
+   edits and Add printer were photographed; the native file picker and live Qt comparison remain
+   unchecked.
 8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
    brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.

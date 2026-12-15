@@ -653,6 +653,100 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Qt's `components/ResizeGrip.qml` in the dialog's bottom-right corner: a 16 px filled
+    /// triangle inside a 20 px hit area (4 px from the edge), two ribs cut out in
+    /// `surfaceContainer`, a 2 px corner dot, `textTertiary` at 28 % at rest, 80 % under the
+    /// pointer and 95 % while pressed, turning the accent under the pointer or press.
+    pub(super) fn preset_dialog_grip(
+        &self,
+        width: f32,
+        height: f32,
+        window_size: (f32, f32),
+        palette: crate::theme::Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let hovering = self.preset_dialog_grip_hover;
+        let pressing = self
+            .floating
+            .resizing(crate::floating::PopupId::PresetDialog);
+        let tint = if hovering || pressing {
+            palette.primary
+        } else {
+            palette.text_tertiary
+        };
+        let opacity = if pressing {
+            0.95
+        } else if hovering {
+            0.8
+        } else {
+            0.28
+        };
+        div()
+            .id("preset-dialog-resize-grip")
+            .absolute()
+            .right(px(4.0))
+            .bottom(px(4.0))
+            .w(px(20.0))
+            .h(px(20.0))
+            .cursor_se_resize()
+            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                if this.preset_dialog_grip_hover != *hovered {
+                    this.preset_dialog_grip_hover = *hovered;
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.floating.grab_resize_within(
+                        crate::floating::PopupId::PresetDialog,
+                        event.position,
+                        (width, height),
+                        (window_size.0 - 8.0, window_size.1 - 8.0),
+                    );
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::canvas(
+                    move |_bounds, _window, _cx| (),
+                    move |bounds, _prepared, window, _cx| {
+                        let size = 16.0_f32;
+                        let right = f32::from(bounds.origin.x) + f32::from(bounds.size.width);
+                        let bottom = f32::from(bounds.origin.y) + f32::from(bounds.size.height);
+                        let mut triangle = gpui::PathBuilder::fill();
+                        triangle.move_to(gpui::point(px(right), px(bottom - size)));
+                        triangle.line_to(gpui::point(px(right), px(bottom)));
+                        triangle.line_to(gpui::point(px(right - size), px(bottom)));
+                        triangle.close();
+                        if let Ok(path) = triangle.build() {
+                            window.paint_path(path, crate::controls::alpha(tint, opacity));
+                        }
+                        let mut ribs = gpui::PathBuilder::stroke(px(1.6));
+                        for step in 1..=2 {
+                            let offset = step as f32 * (size / 3.2);
+                            ribs.move_to(gpui::point(px(right - offset), px(bottom)));
+                            ribs.line_to(gpui::point(px(right), px(bottom - offset)));
+                        }
+                        if let Ok(path) = ribs.build() {
+                            window.paint_path(path, rgb(palette.surface_container));
+                        }
+                        window.paint_quad(
+                            gpui::PaintQuad::new(gpui::bounds(
+                                gpui::point(px(right - 2.0), px(bottom - 2.0)),
+                                gpui::size(px(2.0), px(2.0)),
+                            ))
+                            .corner_radii(px(1.0))
+                            .background(crate::controls::alpha(tint, 0.8)),
+                        );
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+
     /// The dialog's frame: Qt's `PresetEditorDialog`. A header naming the kind, with the change
     /// count and revert on the right; the always-visible Name row; the preset actions; then the
     /// category strip, an inline search and the settings body (D211).
@@ -667,10 +761,20 @@ impl Shell {
         let own = slice.preset_is_own(kind);
         let changed = page.read(cx).changed_count(cx);
         let confirming = self.preset_delete_confirm;
-        // Qt: `Math.min(1180, window.width - 96)` by `Math.min(880, window.height - 96)`.
+        // Qt: `Math.min(1180, window.width - 96)` by `Math.min(880, window.height - 96)`;
+        // once the resize grip is used its size is the user's, clamped by the grip to
+        // `minWidth: 420`/`minHeight: 260` and to the overlay less `margin: 8` (D213).
         let viewport = window.viewport_size();
-        let width = (f32::from(viewport.width) - 96.0).clamp(400.0, 1180.0);
-        let height = (f32::from(viewport.height) - 96.0).clamp(320.0, 880.0);
+        let (width, height) = match self.floating.size(crate::floating::PopupId::PresetDialog) {
+            Some((width, height)) => (
+                width.clamp(420.0, (f32::from(viewport.width) - 8.0).max(420.0)),
+                height.clamp(260.0, (f32::from(viewport.height) - 8.0).max(260.0)),
+            ),
+            None => (
+                (f32::from(viewport.width) - 96.0).clamp(400.0, 1180.0),
+                (f32::from(viewport.height) - 96.0).clamp(320.0, 880.0),
+            ),
+        };
         let glyph = |id: &'static str, text: &'static str, enabled: bool| {
             div()
                 .id(id)
@@ -704,6 +808,7 @@ impl Shell {
             .occlude()
             .child(
                 div()
+                    .relative()
                     .w(px(width))
                     .h(px(height))
                     .flex()
@@ -951,7 +1056,14 @@ impl Shell {
                     )
                     .child(self.preset_file_report(cx))
                     .child(self.add_printer_row(window, cx))
-                    .child(div().flex_1().min_h(px(0.0)).child(page)),
+                    .child(div().flex_1().min_h(px(0.0)).child(page))
+                    .child(self.preset_dialog_grip(
+                        width,
+                        height,
+                        (f32::from(viewport.width), f32::from(viewport.height)),
+                        palette,
+                        cx,
+                    )),
             )
             .into_any_element()
     }

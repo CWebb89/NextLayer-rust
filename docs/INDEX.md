@@ -213,17 +213,18 @@ D209 | The bed controls lose their dark pills, and the grid follows the plate's 
 D210 | Plates appear beside each other, and the plate's name is a bare clickable caption | 8242
 D211 | The preview cards share the column, the legend's folds show, and the numbers print at Qt's decimals | 8282
 D212 | The preset dialog has Qt's searchable Preset combo box | 8348
+D213 | The preset dialog is a window modal with Qt's resize grip | 8394
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
-STATE:81 | What works, and what proves it
-STATE:118 | What is broken, or differs and is not yet closed
-STATE:192 | The Device screen: landed, and what it cost to get right
-STATE:319 | Then, in order (biggest visible difference per hour)
-STATE:334 | Rules for the next session
-STATE:345 | Where the history went
+STATE:82 | What works, and what proves it
+STATE:119 | What is broken, or differs and is not yet closed
+STATE:194 | The Device screen: landed, and what it cost to get right
+STATE:321 | Then, in order (biggest visible difference per hour)
+STATE:340 | Rules for the next session
+STATE:351 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

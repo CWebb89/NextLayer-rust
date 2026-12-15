@@ -261,3 +261,25 @@ more palette rows and two more picker entries — the band machinery needs nothi
 
 **What happens today**: neither row is offered. Showing the planned value under a name that says
 "actual" would be a legend that lies about what it colours, which is worse than a missing row.
+## HR-7 — a tool list and one filament preset per tool  **open**
+
+Qt's `PresetEditorDialog` draws a `Tools` row under its actions when the machine has more than one
+tool: one `T1`..`Tn` picker per tool (visible when `PresetStore.filaments.length > 1`), each
+choosing a filament profile, and `setFilamentForTool(tool, name)` feeds the slice's filament list.
+This engine slices one filament: `hfw_config::PrinterConfig` has a single `filament_*` block (no
+tool count, no per-tool material or temperature), `nextlayer_hfw::slice::PresetLibrary::resolve_with`
+takes one `filament: &str`, and `SlicePanel` holds one `filament: String`. There is also no
+surface setting that reports how many tools a machine has, which is the row's own visibility rule.
+
+**Wanted**: a tool count on the resolved profile (or `PrinterConfig`), per-tool filament selection
+in bundle/profile resolution (`resolve_with` taking a list, or a `filaments: &[String]`), and the
+per-tool filament values reaching the G-code writer (tool changes, per-tool temperature, cooling and
+filament density). With no tool changer the list is one entry, which is today's behaviour.
+
+**Who calls it**: `apps/nextlayer-desktop/src/shell/sidebar.rs` (the preset dialog's Tools row),
+`crates/nextlayer-hfw/src/slice.rs` (`resolve_with`, `values`),
+`apps/nextlayer-desktop/src/slice_panel.rs` (`filament`, `profile`), and the G-code writer's
+tool-change path.
+
+**What happens today**: the dialog draws no Tools row and resolves exactly one filament preset. No
+picker is shown whose choice could not reach the slice.
