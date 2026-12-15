@@ -57,7 +57,7 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **545 passed, 47 skipped**, doc tests clean (D211). This is a
+with `CARGO_NET_OFFLINE=true` → **547 passed, 47 skipped**, doc tests clean (D212). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
 Full run, 2026-12-15: `tools/nl-build gate` → **fmt ok, clippy ok, 572 passed, 17 skipped** (the
@@ -186,8 +186,8 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
 10. **The preset window is Qt's window in shape, not yet in full.** All three gears open it
     for their own scope (before D178 only Printer and Filament changed anything) and it now
     carries the scope's category strip, the inline `search every page` field, Qt's title, size
-    and always-visible Name field (D211). Still missing from it: the in-dialog `Preset`
-    combo box, the per-tool filament row and the resize grip.
+    and always-visible Name field (D211) and Qt's row-2 `Preset` searchable combo box (D212).
+    Still missing from it: the per-tool filament row and the resize grip.
 
 ## The Device screen: landed, and what it cost to get right
 

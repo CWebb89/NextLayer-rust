@@ -550,3 +550,417 @@ pub fn tab_button(
     }
     tab
 }
+
+/// Qt's `components/ComboBox.qml` choices: a list of plain values or `{value, label}` rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComboChoice {
+    pub value: String,
+    pub label: String,
+}
+
+impl ComboChoice {
+    /// A choice whose value and label are the same word, which is every preset name.
+    pub fn named(value: impl Into<String>) -> Self {
+        let value = value.into();
+        Self {
+            label: value.clone(),
+            value,
+        }
+    }
+
+    /// A whole list of same-word choices, in the order the caller gave them.
+    pub fn from_names(names: impl IntoIterator<Item = String>) -> Vec<Self> {
+        names.into_iter().map(Self::named).collect()
+    }
+}
+
+/// What a keypress did to an open combo box.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComboKey {
+    None,
+    /// Escape closed it without choosing.
+    Closed,
+    /// Enter chose this value; the popup is closed.
+    Picked(String),
+}
+
+/// Qt's `components/ComboBox.qml`: dropdown over a value list, caller-driven — it shows
+/// `current` and reports the chosen value; it never assigns the current value itself, so a
+/// binding to the model survives. The search, cursor and list scroll live here so every
+/// combo box behaves the same way; the caller owns the popup placement and the selection.
+pub struct ComboBox {
+    pub open: bool,
+    pub searchable: bool,
+    pub search: crate::text_field::TextField,
+    /// Row index in the filtered list, moved by Up/Down.
+    pub cursor: usize,
+    pub scroll: gpui::ScrollHandle,
+    /// The trigger's own rectangle, reported at paint time so the popup can open under it.
+    pub anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+}
+
+impl Default for ComboBox {
+    fn default() -> Self {
+        Self {
+            open: false,
+            searchable: false,
+            search: crate::text_field::TextField::default(),
+            cursor: 0,
+            scroll: gpui::ScrollHandle::new(),
+            anchor: std::rc::Rc::new(std::cell::Cell::new(None)),
+        }
+    }
+}
+
+impl ComboBox {
+    pub fn searchable() -> Self {
+        Self {
+            searchable: true,
+            ..Self::default()
+        }
+    }
+
+    /// Opens the popup on `current`: empty search, the cursor on the chosen row, scrolled into view.
+    pub fn open_on(&mut self, choices: &[ComboChoice], current: &str) {
+        self.open = true;
+        self.search.set("");
+        self.cursor = choices
+            .iter()
+            .position(|choice| choice.value == current)
+            .unwrap_or(0);
+        self.scroll.scroll_to_item(self.cursor);
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.cursor = 0;
+    }
+
+    /// Drops the popup and everything it was filtering by.
+    pub fn reset(&mut self) {
+        self.close();
+        self.search.set("");
+    }
+
+    /// The choices whose label contains the search text, case-insensitively.
+    pub fn matches<'a>(&self, choices: &'a [ComboChoice]) -> Vec<&'a ComboChoice> {
+        let needle = self.search.text().trim().to_lowercase();
+        choices
+            .iter()
+            .filter(|choice| needle.is_empty() || choice.label.to_lowercase().contains(&needle))
+            .collect()
+    }
+
+    /// Handles one key while open. Typing filters, Up/Down move through `matches`, Enter chooses.
+    pub fn key(&mut self, event: &gpui::KeyDownEvent, matches: &[&ComboChoice]) -> ComboKey {
+        if !self.open {
+            return ComboKey::None;
+        }
+        let count = matches.len();
+        match crate::text_field::typed(event) {
+            crate::text_field::Typed::Cancel => {
+                self.close();
+                ComboKey::Closed
+            }
+            crate::text_field::Typed::Accept => {
+                if count == 0 {
+                    return ComboKey::None;
+                }
+                let value = matches[self.cursor.min(count - 1)].value.clone();
+                self.close();
+                ComboKey::Picked(value)
+            }
+            crate::text_field::Typed::Character(character) => {
+                self.search.push(character, |_| true);
+                self.cursor = 0;
+                self.scroll.scroll_to_item(0);
+                ComboKey::None
+            }
+            crate::text_field::Typed::Backspace => {
+                self.search.backspace();
+                self.cursor = 0;
+                self.scroll.scroll_to_item(0);
+                ComboKey::None
+            }
+            crate::text_field::Typed::Other => match event.keystroke.key.as_str() {
+                "up" => {
+                    self.cursor = self.cursor.saturating_sub(1);
+                    self.scroll.scroll_to_item(self.cursor);
+                    ComboKey::None
+                }
+                "down" => {
+                    self.cursor = (self.cursor + 1).min(count.saturating_sub(1));
+                    self.scroll.scroll_to_item(self.cursor);
+                    ComboKey::None
+                }
+                _ => ComboKey::None,
+            },
+        }
+    }
+
+    /// The trigger: Qt's `surfaceContainerHigh` fill, `edge` outline (`edgeStrong` while focused
+    /// or open), a 16 px label, the caption chevron, and the hover wash. The caller attaches the
+    /// press, focus and keys; the trigger reports its bounds for the popup.
+    pub fn trigger(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        label: impl Into<gpui::SharedString>,
+        palette: Palette,
+        focused: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = label.into();
+        let empty = label.is_empty();
+        let open = self.open;
+        let anchor = self.anchor.clone();
+        gpui::div()
+            .id(id)
+            .group("combo-box")
+            .relative()
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .flex()
+            .flex_row()
+            .items_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_high))
+            .border_1()
+            .border_color(rgb(if open || focused {
+                palette.edge_strong
+            } else {
+                palette.edge
+            }))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_fill(palette)))
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .pl(px(8.0))
+                    .pr(px(6.0))
+                    .text_size(px(TypeScale::SMALL))
+                    .text_color(rgb(if empty {
+                        palette.text_muted
+                    } else {
+                        palette.text
+                    }))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label),
+            )
+            .child(
+                gpui::div()
+                    .flex_none()
+                    .pr(px(8.0))
+                    .text_size(px(TypeScale::CAPTION))
+                    .text_color(rgb(palette.text_tertiary))
+                    .group_hover("combo-box", move |style| {
+                        style.text_color(rgb(palette.primary))
+                    })
+                    .child("\u{25be}"),
+            )
+            .child(
+                gpui::canvas(
+                    move |bounds, _window, _cx| anchor.set(Some(bounds)),
+                    |_bounds, _prepared, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+
+    /// Qt's `ComboBox` popup: the search field when searchable, then up to eight 40 px ListRows
+    /// with the selected row's accent bar, wash and ink, scrolling when there are more.
+    /// `on_pick` receives the value of a clicked row; the caller decides what it means.
+    pub fn popup(
+        &self,
+        id: &'static str,
+        choices: &[ComboChoice],
+        current: &str,
+        width: f32,
+        palette: Palette,
+        on_pick: impl Fn(String, &ClickEvent, &mut gpui::Window, &mut gpui::App) + Clone + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let matches = self.matches(choices);
+        let visible = matches.len().min(8);
+        let mut content = gpui::div()
+            .id(id)
+            .occlude()
+            .flex()
+            .flex_col()
+            .w(px(width))
+            .gap(px(4.0))
+            .p(px(4.0))
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_high))
+            .border_2()
+            .border_color(rgb(palette.edge_strong))
+            .text_size(px(TypeScale::SMALL));
+        if self.searchable {
+            let text = self.search.text();
+            let (shown, colour) = if text.is_empty() {
+                ("Search".to_owned(), palette.text_muted)
+            } else {
+                (format!("{text}\u{258f}"), palette.text)
+            };
+            content = content.child(
+                gpui::div()
+                    .h(px(Metrics::CONTROL_HEIGHT))
+                    .w_full()
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(Metrics::RADIUS_SMALL))
+                    .bg(rgb(palette.surface_container))
+                    .border_1()
+                    .border_color(rgb(palette.primary))
+                    .text_size(px(TypeScale::SMALL))
+                    .text_color(rgb(colour))
+                    .child(shown),
+            );
+        }
+        let rows = matches.into_iter().enumerate().map(|(index, choice)| {
+            let selected = choice.value == current;
+            let value = choice.value.clone();
+            let pick = on_pick.clone();
+            let mut row = gpui::div()
+                .id(gpui::SharedString::from(format!("{id}-row-{index}")))
+                .relative()
+                .flex_none()
+                .h(px(Metrics::ROW_HEIGHT))
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .pl(px(if selected { 10.0 } else { 8.0 }))
+                .pr(px(8.0))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(if selected {
+                    selected_fill(palette)
+                } else {
+                    transparent()
+                })
+                .text_size(px(TypeScale::SMALL))
+                .text_color(rgb(if selected {
+                    palette.primary
+                } else {
+                    palette.text
+                }))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover_fill(palette)))
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(choice.label.clone()),
+                )
+                .on_click(move |event, window, cx| pick(value.clone(), event, window, cx));
+            if selected {
+                row = row.child(
+                    gpui::div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(2.0))
+                        .rounded(px(1.0))
+                        .bg(rgb(palette.primary)),
+                );
+            }
+            row
+        });
+        content.child(
+            gpui::div()
+                .id(gpui::SharedString::from(format!("{id}-scroll")))
+                .relative()
+                .w_full()
+                .h(px(visible as f32 * Metrics::ROW_HEIGHT))
+                .child(
+                    gpui::div()
+                        .id(gpui::SharedString::from(format!("{id}-list")))
+                        .size_full()
+                        .track_scroll(&self.scroll)
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
+                .child(scrollbar(&self.scroll, palette)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod combo_tests {
+    use super::*;
+    use gpui::{KeyDownEvent, Keystroke};
+
+    fn key(name: &str, character: Option<&str>) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers: Default::default(),
+                key: name.to_owned(),
+                key_char: character.map(str::to_owned),
+            },
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    #[test]
+    fn a_combo_filters_steps_and_picks_the_way_qt_s_does() {
+        let choices = vec![
+            ComboChoice::named("Alpha"),
+            ComboChoice::named("Beta"),
+            ComboChoice::named("Gamma"),
+        ];
+        let mut combo = ComboBox::searchable();
+        combo.open_on(&choices, "Beta");
+        assert!(combo.open);
+        assert_eq!(combo.cursor, 1);
+        let matches = combo.matches(&choices);
+        // Down walks to the end and stops there; Up walks back.
+        assert_eq!(combo.key(&key("down", None), &matches), ComboKey::None);
+        assert_eq!(combo.cursor, 2);
+        assert_eq!(combo.key(&key("down", None), &matches), ComboKey::None);
+        assert_eq!(combo.cursor, 2);
+        let matches = combo.matches(&choices);
+        assert_eq!(
+            combo.key(&key("enter", None), &matches),
+            ComboKey::Picked("Gamma".to_owned())
+        );
+        assert!(!combo.open);
+        // Typing filters by label, case-insensitively, and resets the cursor.
+        combo.open_on(&choices, "Gamma");
+        let matches = combo.matches(&choices);
+        assert_eq!(combo.key(&key("b", Some("b")), &matches), ComboKey::None);
+        let matches = combo.matches(&choices);
+        assert_eq!(
+            matches
+                .iter()
+                .map(|choice| choice.value.as_str())
+                .collect::<Vec<_>>(),
+            ["Beta"]
+        );
+        assert_eq!(combo.cursor, 0);
+        assert_eq!(
+            combo.key(&key("enter", None), &matches),
+            ComboKey::Picked("Beta".to_owned())
+        );
+        // Escape closes without choosing; an empty match list cannot choose.
+        combo.open_on(&choices, "Alpha");
+        let matches = combo.matches(&choices);
+        assert_eq!(combo.key(&key("escape", None), &matches), ComboKey::Closed);
+        assert!(!combo.open);
+        combo.open_on(&choices, "Alpha");
+        let matches = combo.matches(&choices);
+        for character in ["z", "z"] {
+            assert_eq!(
+                combo.key(&key(character, Some(character)), &matches),
+                ComboKey::None
+            );
+        }
+        let matches = combo.matches(&choices);
+        assert!(matches.is_empty());
+        assert_eq!(combo.key(&key("enter", None), &matches), ComboKey::None);
+        assert!(combo.open);
+    }
+}

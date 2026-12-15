@@ -89,6 +89,8 @@ pub enum Command {
     PresetEditor(String),
     /// Close it again, so a capture can show the window with and without it.
     PresetEditorClose,
+    /// Open or close the preset dialog's Preset combo box (Qt's searchable ComboBox).
+    PresetCombo(String),
     /// Stage a file for review in the open editor. Never writes a preset.
     PresetImport(String),
     PresetCompare,
@@ -408,6 +410,7 @@ impl Command {
             "preset-card" => Command::PresetCard(need("preset-card")?),
             "preset-editor" => Command::PresetEditor(need("preset-editor")?),
             "preset-editor-close" => Command::PresetEditorClose,
+            "preset-combo" => Command::PresetCombo(need("preset-combo")?),
             "preset-compare" => Command::PresetCompare,
             "preset-add-printer" => Command::PresetAddPrinter,
             "preset-changes" => Command::PresetChanges,
@@ -727,6 +730,7 @@ impl Command {
             "preset-card machine|process|filament   show the save-as card",
             "preset-editor machine|process|filament   what the gear opens: that scope's settings",
             "preset-editor-close                      close that dialog",
+            "preset-combo open|close                   open or close the dialog's Preset combo box",
             "preset-compare                          compare saved presets in the open editor",
             "preset-add-printer                      toggle local machine creation in the printer editor",
             "preset-changes                          review edits in the editor or sidebar",

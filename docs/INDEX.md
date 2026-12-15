@@ -212,6 +212,7 @@ D208 | Buttons, tabs and every highlight are Qt's components over the whole wind
 D209 | The bed controls lose their dark pills, and the grid follows the plate's own shape | 8202
 D210 | Plates appear beside each other, and the plate's name is a bare clickable caption | 8242
 D211 | The preview cards share the column, the legend's folds show, and the numbers print at Qt's decimals | 8282
+D212 | The preset dialog has Qt's searchable Preset combo box | 8348
 
 ## `docs/STATE.md`
 

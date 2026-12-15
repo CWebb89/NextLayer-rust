@@ -8344,3 +8344,49 @@ model screen's decimals and strip tail, Preview folded (`Show all 21 ▾`, `Opti
 `RANGE`, seven G-code lines), expanded legend, range legend, the Options fold scrolled to its
 rows, the preset dialog, the text dialog, Home, the object drawer, shortcuts, the catalogue
 and the preset card; Qt reference frames from `~/dev/NextLayer/upstream` compared beside them.
+
+## D212 — The preset dialog has Qt's searchable Preset combo box
+
+**Changed.**
+
+- **Generic `controls::ComboBox`.** `components/ComboBox.qml` is now a reusable control in
+  `controls.rs`: a caller-driven trigger (300 px here, `surfaceContainerHigh` fill, `edge`
+  outline turning `edgeStrong` while focused or open, 16 px label, caption chevron turning the
+  accent under the pointer), a searchable popup at `max(trigger, 420)` px with
+  `surfaceContainerHigh`, a 2 px `edgeStrong` frame, radius medium and 4 px padding, a
+  `Search` field, up to eight 40 px `ListRow` rows (selected fill, 2 px accent bar, accent
+  ink), a themed scroll handle, and a press-outside backdrop with no dim. Keys follow the QML:
+  typing filters by label case-insensitively, Up/Down move the cursor, Enter picks the filtered
+  row, Escape closes; closed, Space/Return open and Up/Down step the selection.
+- **PresetEditorDialog row 2.** Qt's Flow row now starts with the 56 px `Preset` (`Machine` on
+  the printer scope) caption and the 300 px combo, then the existing Rename/Delete/Share/Import/
+  Compare/Add-printer controls. Choices come from `SlicePanel::preset_names_for(kind)`, the
+  same list the sidebar row and the preset list offer; choosing a row calls
+  `SlicePanel::choose_preset`, the same path as the sidebar and the `preset` command, updates
+  the always-visible Name field for process and filament (not for a machine, as Qt's
+  `selectPreset` does) and cancels an armed Delete confirm.
+- **Control verb.** `preset-combo open|close` opens or shuts the dialog's combo popup so a
+  capture can show it without a pointer.
+- **Tests.** `controls::combo_tests` covers filtering, stepping, choosing, Escape and an empty
+  match list; `the_preset_dialog_combo_switches_presets_through_choose_preset` clicks the
+  trigger, types a search and presses Enter, reopens and picks a row, checks the Name field and
+  closed-state Up/Down stepping. The Add-printer click test's button moved 368 px right
+  (56 + 300 + two 6 px gaps).
+
+**Differences.** The trigger still elides the label on the right (`text_ellipsis`), where Qt's
+`ComboBox` defaults to `Text.ElideLeft` so preset names keep their distinguishing tail; the
+truncated-value hover tooltip is not drawn, and the 100 ms fill/border colour animation is not
+animated. The per-tool filament row and the editor resize grip remain unbuilt.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the
+filtered run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **547 passed, 47 skipped**, doc tests
+clean. Captured at 1902 × 1022 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+--features gpui/default`, `cmd "preset-editor process"`: `/tmp/preset-combo-dialog.png`
+(trigger reads `2.4`, row reads `Preset`), `/tmp/preset-combo-open.png` (popup under the
+trigger: `Search`, seven rows, `2.4` selected with accent bar and wash) and
+`/tmp/preset-combo-switched.png` after `cmd "preset process Voron 0.2"` (trigger follows the
+new preset; restored to `2.4` before stopping), beside the Qt reference frame
+`/tmp/qt-preset-dialog.png` from `cd ~/dev/NextLayer/upstream &&
+QT_QPA_PLATFORM=eglfs build/src/next-layer-qt/next-layer-qt ../oracle/models/cube_20.stl
+--preset-dialog process --smoke --shot /tmp/qt-preset-dialog.png` (`covered 90.08%`).

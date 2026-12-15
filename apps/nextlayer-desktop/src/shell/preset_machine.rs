@@ -306,8 +306,10 @@ mod tests {
         });
         window.draw();
         // Toggle the draft off and on with the real button. Opening focuses the name.
-        // Header 56 + Name row 50 puts the preset-action row's 38 px button at 112..150.
-        let add = top_left + gpui::point(px(535.), px(131.));
+        // Header 56 + Name row 50 puts the preset-action row's 38 px button at 112..150, and
+        // the dialog's Preset label (56) + combo (300) + two gaps (12) push the buttons 368
+        // px to the right (D212).
+        let add = top_left + gpui::point(px(535. + 368.), px(131.));
         window.simulate_click(add, MouseButton::Left);
         window.draw();
         window.update(|shell, _, _| assert!(shell.add_printer.is_none()));

@@ -477,6 +477,182 @@ impl Shell {
 }
 
 impl Shell {
+    /// The preset names the dialog's combo box offers: the same list the sidebar row and the
+    /// dialogs' preset list read, in the library's order.
+    pub(super) fn preset_choices(
+        &self,
+        kind: PresetKind,
+        cx: &gpui::App,
+    ) -> Vec<crate::controls::ComboChoice> {
+        crate::controls::ComboChoice::from_names(self.slice.read(cx).preset_names_for(kind))
+    }
+
+    /// The label the trigger prints: the preset in force, or the empty string while the library
+    /// does not offer it (Qt's `currentLabel` is "" when `selectedIndex` is -1).
+    fn preset_choice_label(&self, kind: PresetKind, cx: &gpui::App) -> String {
+        let slice = self.slice.read(cx);
+        let current = slice.preset_name(kind);
+        if slice
+            .preset_names_for(kind)
+            .iter()
+            .any(|name| name == current)
+        {
+            current.to_owned()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Opens the combo popup on the preset in force, or closes it when it is already up.
+    pub(super) fn toggle_preset_combo(&mut self, cx: &mut Context<Self>) {
+        if self.preset_combo.open {
+            self.preset_combo.close();
+            cx.notify();
+            return;
+        }
+        self.open_preset_combo(cx);
+    }
+
+    pub(super) fn open_preset_combo(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.editor_kind(cx) else {
+            return;
+        };
+        let choices = self.preset_choices(kind, cx);
+        let current = self.slice.read(cx).preset_name(kind).to_owned();
+        self.preset_combo.open_on(&choices, &current);
+        self.preset_combo_needs_focus = true;
+        cx.notify();
+    }
+
+    /// Chooses one preset from the dialog's combo box. Qt's `selectPreset` updates the Name
+    /// field for process and filament (not for a machine) and switches through the same
+    /// `choose_preset` the sidebar and the `preset` command use.
+    pub(super) fn select_preset_from_dialog(
+        &mut self,
+        kind: PresetKind,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.slice
+            .update(cx, |slice, cx| slice.choose_preset(kind, name, cx));
+        if kind != PresetKind::Machine {
+            self.preset_name = crate::text_field::TextField::starting_from(name);
+        }
+        self.preset_name_focused = false;
+        self.preset_delete_confirm = false;
+        self.preset_combo.close();
+        cx.notify();
+    }
+
+    /// Keys for the dialog's combo box: while open, typing filters and Up/Down/Enter/Escape
+    /// follow Qt's `ComboBox.qml`; while closed, Space/Return opens it and Up/Down step the
+    /// preset in force.
+    pub(super) fn preset_combo_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(kind) = self.editor_kind(cx) else {
+            return;
+        };
+        let choices = self.preset_choices(kind, cx);
+        if !self.preset_combo.open {
+            match event.keystroke.key.as_str() {
+                "space" | "return" | "enter" => {
+                    cx.stop_propagation();
+                    self.open_preset_combo(cx);
+                }
+                "up" | "down" => {
+                    cx.stop_propagation();
+                    let current = self.slice.read(cx).preset_name(kind).to_owned();
+                    let base = choices
+                        .iter()
+                        .position(|choice| choice.value == current)
+                        .unwrap_or(0) as i32;
+                    let step = if event.keystroke.key == "up" { -1 } else { 1 };
+                    if let Some(choice) =
+                        choices.get((base + step).clamp(0, choices.len() as i32 - 1) as usize)
+                    {
+                        let name = choice.value.clone();
+                        self.select_preset_from_dialog(kind, &name, cx);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        cx.stop_propagation();
+        let reply = {
+            let matches = self.preset_combo.matches(&choices);
+            self.preset_combo.key(event, &matches)
+        };
+        match reply {
+            crate::controls::ComboKey::Picked(name) => {
+                self.select_preset_from_dialog(kind, &name, cx);
+            }
+            crate::controls::ComboKey::Closed | crate::controls::ComboKey::None => {
+                cx.notify();
+            }
+        }
+    }
+
+    /// The combo popup, drawn by the window under its trigger. Qt sizes it `max(trigger,
+    /// popupWidth)` (300 → 420 here) and snaps it inside the window; a press outside closes it
+    /// without dimming the dialog behind it.
+    pub(super) fn preset_combo_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Theme::current(cx).palette;
+        if !self.preset_combo.open {
+            return div().into_any_element();
+        }
+        let Some(kind) = self.editor_kind(cx) else {
+            return div().into_any_element();
+        };
+        let Some(anchor) = self.preset_combo.anchor.get() else {
+            return div().into_any_element();
+        };
+        let choices = self.preset_choices(kind, cx);
+        let current = self.slice.read(cx).preset_name(kind).to_owned();
+        let width = f32::from(anchor.size.width).max(420.0);
+        let shell = cx.weak_entity();
+        let on_pick = std::rc::Rc::new(
+            move |value: String, _: &ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.select_preset_from_dialog(kind, &value, cx);
+                });
+            },
+        );
+        let panel = self.preset_combo.popup(
+            "preset-combo",
+            &choices,
+            &current,
+            width,
+            palette,
+            move |value, event, window, cx| on_pick(value, event, window, cx),
+        );
+        div()
+            .id("preset-combo-layer")
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("preset-combo-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _: &MouseDownEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.preset_combo.close();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(gpui::deferred(
+                gpui::anchored()
+                    .position(gpui::point(anchor.left(), anchor.bottom() + px(2.0)))
+                    .snap_to_window()
+                    .child(panel),
+            ))
+            .into_any_element()
+    }
+
     /// The dialog's frame: Qt's `PresetEditorDialog`. A header naming the kind, with the change
     /// count and revert on the right; the always-visible Name row; the preset actions; then the
     /// category strip, an inline search and the settings body (D211).
@@ -664,7 +840,9 @@ impl Shell {
                                 )),
                             ),
                     )
-                    // The actions on the preset in force.
+                    // Qt's Flow row: the in-dialog Preset (or Machine) combo box, then the actions
+                    // on the preset in force. Choosing a row goes through SlicePanel::choose_preset,
+                    // the same call the sidebar's list and the `preset` command use (D212).
                     .child(
                         div()
                             .flex_none()
@@ -674,6 +852,43 @@ impl Shell {
                             .gap(px(6.0))
                             .px(px(12.0))
                             .py(px(6.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(56.0))
+                                    .h(px(Metrics::CONTROL_HEIGHT))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text_muted))
+                                    .child(if kind == PresetKind::Machine {
+                                        "Machine"
+                                    } else {
+                                        "Preset"
+                                    }),
+                            )
+                            .child(
+                                div().flex_none().w(px(300.0)).child(
+                                    self.preset_combo
+                                        .trigger(
+                                            "preset-dialog-combo",
+                                            self.preset_choice_label(kind, cx),
+                                            palette,
+                                            self.preset_combo_focus.is_focused(window),
+                                        )
+                                        .track_focus(&self.preset_combo_focus)
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, _window, cx| {
+                                                this.toggle_preset_combo(cx);
+                                            },
+                                        ))
+                                        .on_key_down(cx.listener(
+                                            |this, event: &KeyDownEvent, _window, cx| {
+                                                this.preset_combo_key(event, cx);
+                                            },
+                                        )),
+                                ),
+                            )
                             .child(
                                 crate::controls::action_button(
                                     "preset-dialog-rename",

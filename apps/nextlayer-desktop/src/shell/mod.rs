@@ -240,6 +240,11 @@ pub struct Shell {
     preset_name: crate::text_field::TextField,
     preset_name_focus: gpui::FocusHandle,
     preset_name_focused: bool,
+    /// The preset dialog's row-2 `Preset` combo box (Qt's `PresetEditorDialog.qml`): the same
+    /// choices the sidebar's row and preset list offer, searchable, switching the scope's preset.
+    preset_combo: crate::controls::ComboBox,
+    preset_combo_focus: gpui::FocusHandle,
+    preset_combo_needs_focus: bool,
     preset_file: Option<preset_files::FileState>,
     preset_diff: Option<preset_diff::Dialog>,
     add_printer: Option<preset_machine::Form>,
@@ -588,6 +593,9 @@ impl Shell {
             preset_name: crate::text_field::TextField::default(),
             preset_name_focus: cx.focus_handle(),
             preset_name_focused: false,
+            preset_combo: crate::controls::ComboBox::searchable(),
+            preset_combo_focus: cx.focus_handle(),
+            preset_combo_needs_focus: false,
             preset_file: None,
             preset_diff: None,
             add_printer: None,
@@ -1696,6 +1704,10 @@ impl Render for Shell {
             self.text_dialog_needs_focus = false;
             window.focus(&self.text_dialog_focus, cx);
         }
+        if self.preset_combo_needs_focus {
+            self.preset_combo_needs_focus = false;
+            window.focus(&self.preset_combo_focus, cx);
+        }
         if self.shortcuts_open && self.shortcuts_needs_focus {
             // The window takes the keyboard so Escape closes it rather than reaching the
             // viewport, where it would clear the selection.
@@ -1896,6 +1908,7 @@ impl Render for Shell {
             // Everything floating sits over a shield, so a click beside a menu closes it instead of
             // turning the plate (D189).
             .child(self.modal_shield(cx))
+            .child(self.preset_combo_popup(cx))
             .child(self.preset_diff_dialog(window, cx))
             // While a popup is being dragged or resized its pointer events are taken by a
             // shield over the whole window: a menu is a small target and a drag that leaves it
@@ -2197,6 +2210,22 @@ impl Shell {
                 self.close_preset_editor(cx);
                 "ok preset editor closed".to_owned()
             }
+            Command::PresetCombo(action) => match action.as_str() {
+                "open" => {
+                    if self.editor_kind(cx).is_none() {
+                        "error open a preset editor first".to_owned()
+                    } else {
+                        self.open_preset_combo(cx);
+                        "ok preset combo open".to_owned()
+                    }
+                }
+                "close" => {
+                    self.preset_combo.close();
+                    cx.notify();
+                    "ok preset combo closed".to_owned()
+                }
+                _ => "error preset-combo wants open or close".to_owned(),
+            },
             Command::PresetCard(kind) => match preset_kind(&kind) {
                 Some(kind) => {
                     self.open_preset_card(kind, cx);
@@ -3598,6 +3627,7 @@ impl Shell {
         self.preset_file = None;
         self.preset_diff = None;
         self.add_printer = None;
+        self.preset_combo.reset();
         // Qt's `openOn`: a preset this application wrote opens on its own name; one that
         // ships with the store opens on a free copy name, so saving needs no second dialog.
         self.preset_name_focused = false;
@@ -3640,6 +3670,7 @@ impl Shell {
         self.preset_file = None;
         self.preset_diff = None;
         self.add_printer = None;
+        self.preset_combo.reset();
         if self.preset_editor.take().is_some() {
             cx.notify();
         }
@@ -5415,6 +5446,127 @@ mod tests {
                 shell.slice.read(cx).preset_name(PresetKind::Process),
                 "Benchy 0.2"
             );
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_preset_dialog_combo_switches_presets_through_choose_preset() {
+        // Qt's PresetEditorDialog row 2: a 300 px searchable Preset combo box whose onSelected
+        // calls selectPreset, which reloads the scope's preset. Here it drives the same
+        // SlicePanel::choose_preset the sidebar's list and the `preset` command use (D212).
+        use nextlayer_hfw::library::{Kind, write_preset};
+        let dir = crate::slice_panel::scratch_store("dialog-combo");
+        write_preset(
+            &dir,
+            Kind::Process,
+            "Thin",
+            Some("Test 0.2"),
+            &[("layer_height".into(), "0.1".into())].into(),
+        )
+        .unwrap();
+        let mut app = TestApp::new();
+        let library = dir.clone();
+        let mut window =
+            app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::PresetEditor("process".to_owned()), cx),
+                "ok preset editor open for process"
+            );
+        });
+        window.draw();
+        let (anchor, names, original) = window.update(|shell, _window, cx| {
+            let anchor = shell
+                .preset_combo
+                .anchor
+                .get()
+                .expect("the combo trigger painted no anchor");
+            let slice = shell.slice.read(cx);
+            (
+                anchor,
+                slice.preset_names_for(PresetKind::Process),
+                slice.preset_name(PresetKind::Process).to_owned(),
+            )
+        });
+        assert!(
+            names.len() >= 2,
+            "the fixture needs two process presets: {names:?}"
+        );
+        let target = names
+            .iter()
+            .find(|name| **name != original)
+            .expect("a second process preset")
+            .clone();
+        let press = gpui::point(anchor.left() + px(40.), anchor.top() + px(19.));
+        window.simulate_click(press, MouseButton::Left);
+        window.draw();
+        window.update(|shell, _window, _| {
+            assert!(shell.preset_combo.open, "the press did not open the combo");
+        });
+        // Typing filters the list; Enter chooses the matching row through choose_preset, and
+        // the Name field follows the chosen preset as Qt's selectPreset does.
+        window.simulate_input(&target.to_lowercase());
+        window.draw();
+        window.simulate_keystroke("enter");
+        window.draw();
+        window.update(|shell, _window, cx| {
+            let slice = shell.slice.read(cx);
+            assert_eq!(slice.preset_name(PresetKind::Process), target);
+            assert_eq!(shell.preset_name.text(), target);
+            assert!(!shell.preset_combo.open, "Enter left the popup open");
+        });
+        // Escape closes only the popup; the chosen preset stays.
+        window.simulate_click(press, MouseButton::Left);
+        window.draw();
+        window.simulate_keystroke("escape");
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert!(!shell.preset_combo.open, "Escape left the popup open");
+            assert_eq!(
+                shell.slice.read(cx).preset_name(PresetKind::Process),
+                target
+            );
+        });
+        // Up/Down while closed step the preset in force, as ComboBox.step does.
+        let before_step = window.read(|shell, cx| {
+            shell
+                .slice
+                .read(cx)
+                .preset_name(PresetKind::Process)
+                .to_owned()
+        });
+        let index = names.iter().position(|name| *name == before_step).unwrap();
+        window.simulate_keystroke("down");
+        window.draw();
+        let expected = names.get((index + 1).min(names.len() - 1)).unwrap().clone();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.slice.read(cx).preset_name(PresetKind::Process),
+                expected
+            );
+        });
+        // A press on a popup row picks it: row 0 is the first preset in the library's order.
+        window.simulate_click(press, MouseButton::Left);
+        window.draw();
+        let row_press = gpui::point(
+            anchor.left() + px(60.),
+            anchor.bottom()
+                + px(2.0)
+                + px(4.0)
+                + px(Metrics::CONTROL_HEIGHT)
+                + px(4.0)
+                + px(Metrics::ROW_HEIGHT * 0.5),
+        );
+        window.simulate_click(row_press, MouseButton::Left);
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.slice.read(cx).preset_name(PresetKind::Process),
+                names[0]
+            );
+            assert!(!shell.preset_combo.open, "a row press left the popup open");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
