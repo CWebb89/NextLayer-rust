@@ -112,6 +112,11 @@ pub enum Command {
         name: String,
         direction: i32,
     },
+    /// Paint one dab at a window position, with the armed brush (D221).
+    Paint {
+        x: f32,
+        y: f32,
+    },
     /// Put one setting back to its preset value.
     Reset(String),
     /// Every setting that has been changed.
@@ -442,6 +447,20 @@ impl Command {
                     direction,
                 }
             }
+            "paint" => {
+                let parts: Vec<&str> = rest.split_whitespace().collect();
+                if parts.len() != 2 {
+                    return Err("paint wants X Y in window pixels".to_owned());
+                }
+                let number = |text: &str| {
+                    text.parse::<f32>()
+                        .map_err(|_| format!("'{text}' is not a number"))
+                };
+                Command::Paint {
+                    x: number(parts[0])?,
+                    y: number(parts[1])?,
+                }
+            }
             "reset" => Command::Reset(need("reset")?),
             "preset-card" => Command::PresetCard(need("preset-card")?),
             "preset-editor" => Command::PresetEditor(need("preset-editor")?),
@@ -758,7 +777,7 @@ impl Command {
             "select N M …              select several: the last one is the primary",
             "select all                select every object, as Ctrl+A does",
             "placement X Y Z           move the selection",
-            "tool move|none            arm or disarm the move tool",
+            "tool move|rotate|scale|face|cut|measure|support|seam|none   arm or disarm a tool",
             "measure                   arm or disarm the ruler (Qt's U)",
             "presets machine|process|filament   the names the library offers",
             "preset machine|process|filament NAME   choose one",
@@ -774,6 +793,7 @@ impl Command {
             "set NAME=VALUE            change a setting, as the page does",
             "edit NAME=VALUE           type into one row's editor; the next focus change commits it",
             "step NAME up|down         step one setting, as a wheel notch or Up/Down does",
+            "paint X Y                 paint one dab with the armed brush at window pixels",
             "reset NAME                put one setting back",
             "overrides                 every changed setting",
             "slice                     start slicing",
@@ -1011,6 +1031,10 @@ mod tests {
                 name: "layer_height".to_owned(),
                 direction: -1
             })
+        );
+        assert_eq!(
+            Command::parse("paint 660 490"),
+            Ok(Command::Paint { x: 660.0, y: 490.0 })
         );
         assert_eq!(
             Command::parse("preset machine Voron 2.4 350"),

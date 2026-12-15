@@ -57,7 +57,7 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **560 passed, 47 skipped**, doc tests clean (D220). This is a
+with `CARGO_NET_OFFLINE=true` → **565 passed, 47 skipped**, doc tests clean (D221). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
@@ -165,16 +165,18 @@ describe, with its own width, height, speed and a verbatim G-code `prefix`) and 
 band, one label stroke per band. The other seven tests need **per-band process overrides** (a
 region printed at a different `extrusion_multiplier`, flow or retraction) that HFW does not have:
 that is an HR, not a workaround, and it is what makes the tower the right first slice.
-5. **The tool rail draws 6 of Qt's 13** (move, rotate, scale, face, measure, cut) and now draws **only** those:
-   the extra buttons it used to carry (drop, duplicate, delete, centre, arrange, auto-orient, fit,
-   preview) were second copies of controls the strip, the object drawer's footer row and the
-   camera card already draw, which is why the owner saw two trash cans (D181). Missing: the three
-   paint brushes, layer-height painting, calibrate. Measure landed with the ruler's own readout
-   card and two simulated-pointer tests (D197); cut landed on HFW's own clipper (D198);
-   fuzzy skin is a door into the settings page (D199); text is an object built from
-   `hfw-font` + `hfw-text`, added by a dialog placed by coordinates rather than centred (D200).
-   The paint brushes and layer-height painting are what is left, and both need HFW surfaces
-   (per-triangle paint, per-layer bands) inventoried in `docs/HARVEST.md`.
+5. **The tool rail draws 11 of Qt's 13 ready tools** — move, rotate, scale, face, cut,
+   measure, text, fuzzy skin, support painting, seam painting, and the variable layer height
+   button — and no longer draws the second copies of the strip's, drawer's and camera card's
+   buttons (D181). Support and seam painting landed on HFW's two paint channels (D221): the rail
+   buttons arm a brush bar (kind, size, Enforce/Block/Erase, Overhangs only, Done), a dab is one
+   undo step, painted facets overlay in Qt's amber/blue/purple, and the channels reach the slice
+   and project file. Variable layer height opens the existing ObjectSettingsDialog layer page
+   (D99). Missing: **colour painting**, which needs a per-triangle tool channel HFW's `Paint`
+   does not carry (**HR-9**, with multi-tool **HR-7**), and **calibration**, its own ordered item.
+   `ObjectSettingsDialog`'s Painting block (brush type Circle/Sphere, highlight angle, swatches,
+   More) is not built yet (D221). Measure, cut, fuzzy skin and text landed earlier (D197, D198,
+   D199, D200).
 6. **The preset window.** Save as preset, Save, Rename and Delete are built (D177), with
    Save as offered on a shipped preset as Qt's is (D204) and Rename, Save and Delete gated on
    one this application wrote. Share writes local YAML; Import reviews a single YAML, JSON
@@ -326,13 +328,13 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
-   brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
-   The preset dialog's per-tool filament row waits on HR-7; import review, saved comparison,
-   pending edits and Add printer were photographed, while the native file picker and live Qt
-   comparison remain unchecked.
-8. **Home thumbnails** — a picture per recent file, as Qt's `HomeView.qml` draws.
-9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
+7. **Home thumbnails** — a picture per recent file, as Qt's `HomeView.qml` draws.
+8. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.
+
+The tool rail's remaining item, **colour painting**, waits on HFW's per-triangle tool channel
+(**HR-9**, with **HR-7**'s multi-tool list); the preset dialog's per-tool filament row also waits
+on HR-7. Import review, saved comparison, pending edits and Add printer were photographed, while
+the native file picker and live Qt comparison remain unchecked.
 
 **Closed from this list:** *the remaining view types* (it was item 7 here). D175 and D176 took the
 legend to 9 of Qt's 13 - every view type the engine can answer - so what is left of that item is
@@ -341,7 +343,8 @@ HR-6 (post-limit numbers) and nothing this repository can do alone. **The steppe
 typed value or reverts one that is not a number. The old D211-leftovers item was stale: the
 scroll handles and scrollbar accent landed in D214, and the WebKit fallback's load-failure
 capture needs a refusing printer address so it cannot be run offline. Preview polish landed and
-closed (D216–D219), with seam markers waiting on HR-8.
+closed (D216–D219), with seam markers waiting on HR-8. **Support and seam painting** and the
+variable layer height rail button closed by D221; colour painting waits on HR-9.
 **Printing is not on this list.** D127: no test prints until the engine and the application are
 judged good on their own. `~/dev/HFW/docs/PRINT-TESTS.md` stays an empty sheet on purpose.
 

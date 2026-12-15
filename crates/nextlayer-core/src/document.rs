@@ -91,6 +91,8 @@ pub struct ObjectSettings {
     /// `(z, height)` pairs: a layer whose bottom sits at or above `z` uses that height until
     /// the next pair takes over. Empty is the plate's own uniform layer height.
     pub layer_heights: Vec<(f64, f64)>,
+    /// Per-triangle support and seam paint (D221).
+    pub paint: crate::paint::Paint,
     /// What a file carried that this build could not apply.
     pub foreign: Vec<ForeignSetting>,
 }
@@ -98,7 +100,7 @@ pub struct ObjectSettings {
 impl ObjectSettings {
     /// Whether this object prints exactly like the plate.
     pub fn is_plain(&self) -> bool {
-        self.overrides.is_empty() && self.layer_heights.is_empty()
+        self.overrides.is_empty() && self.layer_heights.is_empty() && self.paint.is_empty()
     }
 
     /// How many settings this object overrides, for the dialog's "N override(s)".
@@ -1269,6 +1271,88 @@ impl Document {
         })
     }
 
+    /// Replaces one paint channel of an object, or clears it with an empty vector.
+    ///
+    /// The length is checked against the mesh: HFW's channel is either empty (no state
+    /// anywhere) or one byte per triangle, and a channel that cannot be applied would
+    /// otherwise be accepted here and refused by the slice (D221).
+    pub fn set_object_paint(
+        &mut self,
+        id: ObjectId,
+        channel: crate::paint::PaintChannel,
+        states: Vec<u8>,
+    ) -> bool {
+        let Some(triangles) = self.object(id).map(|object| object.mesh.triangle_count()) else {
+            return false;
+        };
+        if !states.is_empty() && states.len() != triangles {
+            return false;
+        }
+        self.edit_object_settings(id, |settings| {
+            let slot = settings.paint.channel_mut(channel);
+            if *slot == states {
+                return false;
+            }
+            *slot = states;
+            true
+        })
+    }
+
+    /// Clears one paint channel of an object.
+    pub fn clear_object_paint(
+        &mut self,
+        id: ObjectId,
+        channel: crate::paint::PaintChannel,
+    ) -> bool {
+        self.set_object_paint(id, channel, Vec::new())
+    }
+
+    /// Paints one dab onto an object, as Qt's `PlateDocument.paintObject` does, and
+    /// returns how many triangles changed state.
+    ///
+    /// The dab is one undo step. The brush is a world-space sphere or camera-projected
+    /// circle over the mesh's original triangles (see `paint::select_triangles`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn dab_object_paint(
+        &mut self,
+        id: ObjectId,
+        channel: crate::paint::PaintChannel,
+        mode: crate::paint::PaintMode,
+        brush: crate::paint::Brush,
+        hit_world: glam::Vec3,
+        eye_world: glam::Vec3,
+        facet_hint: Option<usize>,
+    ) -> usize {
+        let Some(object) = self.object(id) else {
+            return 0;
+        };
+        let triangle_count = object.mesh.triangle_count();
+        let selected = crate::paint::select_triangles(
+            &object.mesh,
+            &object.placement,
+            hit_world,
+            eye_world,
+            channel,
+            brush,
+            facet_hint,
+        );
+        if selected.is_empty() {
+            return 0;
+        }
+        let mut changed = 0;
+        let edited = self.edit_object_settings(id, |settings| {
+            changed = crate::paint::dab(
+                &mut settings.paint,
+                channel,
+                mode,
+                triangle_count,
+                &selected,
+            );
+            changed > 0
+        });
+        if edited { changed } else { 0 }
+    }
+
     /// Sets one band of an object to a different layer height: Qt's `setLayerHeightRange`.
     ///
     /// A layer-height profile has to cover the whole object: outside the edited band it restates
@@ -2120,6 +2204,7 @@ mod plate_tests {
                 settings: ObjectSettings {
                     overrides: vec![("walls".to_owned(), "4".to_owned())],
                     layer_heights: vec![(0.0, 0.2), (5.0, 0.3)],
+                    paint: Default::default(),
                     foreign: vec![ForeignSetting {
                         key: "third_party_key".to_owned(),
                         value: "7".to_owned(),

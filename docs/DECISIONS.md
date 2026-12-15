@@ -8705,3 +8705,81 @@ and the footer still `0.30 mm`; the next `cmd "search layer_height"` moves focus
 box and `overrides` answers `layer_height=0.24`, `/tmp/stepper-committed.png` and its crop
 `/tmp/stepper-row.crop.crop.png` show the row accented with `0.24 mm`, the steppers and `⟲`, the
 changed count `1 changed`, and the footer `0.24 mm layers`.
+
+## D221 — Support and seam painting, with the variable layer height rail tool
+
+**Changed.**
+
+- **Paint is part of the object's recipe.** `nextlayer_core::paint` defines the two channels HFW's
+  `Paint` carries at pin `cab7f1f` (`support`, `seam`; states 0 none, 1 enforcer, 2 blocker),
+  the brush (radius in world millimetres, circle or sphere, supports-only overhang filter with
+  Qt's `highlightAngle` 30°), and the triangle selection. `ObjectSettings` carries
+  `paint: Paint`, so undo, the project file and the slice read one copy. `Document` gains
+  `set_object_paint`, `clear_object_paint` and `dab_object_paint`; a dab is one undo step through
+  the existing `SetObjectSettings` command and a locked plate refuses it. `nextlayer-hfw` sends
+  both channels to `PlateObject::set_paint` when the plate is built and reads them back in
+  `settings_from_object`, so they survive save/reopen and reach HFW's support generator and seam
+  planner.
+- **The brush geometry is core's, not the viewport's.** `select_triangles` works in world space
+  over the mesh's original triangles: the circle brush selects camera-facing triangle centres
+  within the radius of the ray from the eye through the hit point, the sphere brush selects
+  centres within the radius of the hit point, and the clicked facet is always included. The
+  overhang filter keeps supports whose normal points down within `highlight_angle_deg` of
+  straight down. `dab` writes the chosen state and shrinks a channel to empty when the last
+  state is erased, matching HFW's "a short channel means no state".
+- **Viewport painting.** `ViewportView` gains a `PaintTarget` (object, channel, mode, brush),
+  world hit + normal from the same raycast `lay on face` uses, and the press/drag/release
+  gesture: a left press on the target paints and drags paint more dabs when the facet changes or
+  the pointer travels 6 px; a press on the background or with Ctrl held orbits instead (Qt's
+  `paintOrbiting`); a paint-mode release never changes selection. Painted triangles are drawn as
+  unlit overlay meshes at Qt's `PlateScene::rebuildPaintPiece` colours — support enforcer
+  amber (0.95, 0.55, 0.10), support blocker blue (0.25, 0.55, 0.95), seam purple
+  (0.85, 0.20, 0.85) — scaled 1.002 about the object's own origin like Qt's `paintNode`. The brush
+  footprint is a 32-segment ring in the facet plane in `Scene::overlay`, and each dab emits
+  `ViewportEvent::Painted { facets }`.
+- **Rail and brush bar.** `Tool::Support` and `Tool::Seam` join the tool table; the rail draws
+  Qt's fourth group's `brush` and `gesture` buttons with Qt's hints and requires a selected
+  object ("select an object first", as Qt's `runTool` says). The brush bar mirrors Qt's
+  `brushBar` (`Viewport.qml:1133`): Support/Seam kind buttons, the 130 px 5 px-track/19 px-knob
+  Slider from 0.5 to 20 mm in 0.5 mm steps with its `X.X mm` readout, Enforce / Block / Erase
+  (`Enforce seam` / `Block seam` for seams), `Overhangs only` for supports, and Done. It sits
+  above the selection card so its controls stay reachable. The status line repeats Qt's
+  `painted N facet(s)` / `erased paint`, and Done clears the status. The rail also gains Qt's
+  `height` button for Variable layer height, which opens the existing `ObjectSettingsDialog`
+  on its layer-height page, as Qt's `runTool("layers")` does.
+- **Control channel.** `tool support|seam` arms a brush (against a selection) and `paint X Y`
+  makes one dab at a window pixel through the same ray and target check as a press, so a capture
+  of a painted part is reproducible without a pointer.
+- **Tests.** Core: a dab paints the clicked facet and erase clears the channel; the circle brush
+  skips back faces and the overhang filter keeps supports; a dab is one undo step and clear
+  removes the channel. Viewport: hovering draws the ring, clicking paints the channel and adds
+  the overlay object, erasing clears it. HFW adapter: the object-settings project roundtrip now
+  carries a support channel through save/reopen and into `PlateObject::paint`. Shell: arming
+  requires a selection, pushes the brush to the viewport and Done puts it away.
+
+**Differences.** Colour painting is not built: HFW's `Paint` is support and seam only and has no
+per-triangle tool channel, recorded as **HR-9** (with **HR-7**'s multi-tool list), so the rail
+and brush bar omit Qt's Colour button and swatches rather than showing a control that cannot
+reach G-code. `ObjectSettingsDialog`'s Painting block (brush type Circle/Sphere, highlight
+overhang angle slider, per-tool swatches, Start painting / Done / Erase all, and the bar's More
+button) is not built yet; the bar's brush type is the default Circle and the angle is 30°.
+HFW's paint is one byte per original triangle, where Qt's `TriangleSelector` splits facets, so a
+coarse face paints whole when the clicked facet is included and brush edges follow triangle
+centres rather than sub-facet cuts. The brush-size slider stops tracking if the pointer leaves
+its 130 px track while held (no drag shield yet). Painted overlay patches are separate unlit
+objects per channel rather than one vertex-coloured mesh, and a triangle painted in both channels
+shows the support colour because support is drawn first. Support and seam painting are drawn in
+the rail before the variable layer height button; calibration remains its own ordered item.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **565 passed, 47 skipped**, doc tests
+clean. Captured at 1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl
+--features gpui/default`: `/tmp/paint-support.png` after `cmd "tool support"` and
+`cmd "paint 660 490"` shows the amber support patch on the Benchy, the Support button active and
+the status `painted 2973 facet(s)`; `/tmp/paint-final.png` after `cmd "tool seam"` and
+`cmd "paint 640 510"` shows the purple seam patch beside it, Seam active, `Enforce seam` /
+`Block seam`, the Support-only `Overhangs only` checkbox gone, the new brush/gesture/height rail
+icons, and `painted 8263 facet(s)`. (The pointer route was exercised through GPUI's simulated
+click in `painting_a_support_dab_writes_the_channel_draws_the_overlay_and_erases`; `ydotoold` is
+not running on this seat, so the cockpit used the `paint` verb.)

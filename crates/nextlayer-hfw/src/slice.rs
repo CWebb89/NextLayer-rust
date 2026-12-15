@@ -22,7 +22,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use hfw_config::{Bundle, Kind, PrinterConfig};
-use hfw_engine::{MeshTransform, PlateOrder, Settings};
+use hfw_engine::{MeshTransform, Paint as HfwPaint, PlateOrder, Settings};
 use hfw_gcode::VerifyReport;
 use hfw_mesh::{Mesh, Point3, Triangle};
 use hfw_plate::{Plate, PlateError};
@@ -839,6 +839,16 @@ fn plate_from_objects(
             ))?;
             held.set_layer_heights(object.settings.layer_heights.clone())
                 .map_err(|error| SliceError::Profile(format!("'{}': {error}", object.name)))?;
+        }
+        if !object.settings.paint.is_empty() {
+            let held = plate.object_mut(id).ok_or(SliceError::Profile(
+                "the plate lost an object it had just accepted".to_string(),
+            ))?;
+            held.set_paint(HfwPaint {
+                support: object.settings.paint.support.clone(),
+                seam: object.settings.paint.seam.clone(),
+            })
+            .map_err(|error| SliceError::Profile(format!("'{}': {error}", object.name)))?;
         }
     }
     Ok(Some(plate))

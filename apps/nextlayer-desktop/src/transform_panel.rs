@@ -57,6 +57,10 @@ pub enum Tool {
     Measure,
     /// A Z plane through the selection, and both halves kept (D198).
     Cut,
+    /// Support painting: brush facets as an enforcer or a blocker (D221).
+    Support,
+    /// Seam painting: brush where the seam should run (D221).
+    Seam,
 }
 
 impl Tool {
@@ -70,6 +74,8 @@ impl Tool {
             Tool::Face => "face",
             Tool::Measure => "measure",
             Tool::Cut => "cut",
+            Tool::Support => "support",
+            Tool::Seam => "seam",
         }
     }
 
@@ -83,6 +89,8 @@ impl Tool {
             Tool::Face => "Lay on face",
             Tool::Measure => "Measure",
             Tool::Cut => "Cut",
+            Tool::Support => "Support painting",
+            Tool::Seam => "Seam painting",
         }
     }
 
@@ -96,6 +104,8 @@ impl Tool {
             "face" => Some(Tool::Face),
             "measure" | "ruler" => Some(Tool::Measure),
             "cut" => Some(Tool::Cut),
+            "support" | "supports" => Some(Tool::Support),
+            "seam" => Some(Tool::Seam),
             _ => None,
         }
     }
@@ -117,6 +127,8 @@ impl Tool {
             Tool::Measure => &[],
             // Qt puts the cut height in the same card as the transforms (`main.qml:944`).
             Tool::Cut => &[Field::CutHeight],
+            // The brush lives in its bar over the viewport, not in a transform card.
+            Tool::Support | Tool::Seam => &[],
         }
     }
 
@@ -135,6 +147,7 @@ impl Tool {
             Tool::Face => "",
             Tool::Measure => "",
             Tool::Cut => "Cut height Z",
+            Tool::Support | Tool::Seam => "",
         }
     }
 
@@ -632,7 +645,7 @@ impl TransformPanel {
             Tool::Rotate => &["", "", ""],
             Tool::Move => &["x", "y"],
             Tool::Scale => &[""],
-            Tool::Face | Tool::Measure | Tool::Cut | Tool::None => &[],
+            Tool::Face | Tool::Measure | Tool::Cut | Tool::Support | Tool::Seam | Tool::None => &[],
         };
         let mut row = div().flex().flex_row().items_center().gap(px(4.0));
         for (field, unit) in self.tool.fields().iter().zip(units.iter()) {
@@ -840,7 +853,12 @@ impl Render for TransformPanel {
                     Tool::Move => "Click a value to type. Drag the gizmo to move.",
                     Tool::Rotate => "Click a value to type its angle in degrees.",
                     Tool::Scale => "Click the factor to type. 1 is unchanged.",
-                    Tool::Face | Tool::Measure | Tool::Cut | Tool::None => "",
+                    Tool::Face
+                    | Tool::Measure
+                    | Tool::Cut
+                    | Tool::Support
+                    | Tool::Seam
+                    | Tool::None => "",
                 }),
         )
     }

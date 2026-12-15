@@ -471,6 +471,10 @@ pub fn objects_from_plate(plate: &Plate) -> Result<Vec<ProjectObject>, ProjectEr
 fn settings_from_object(object: &hfw_plate::PlateObject) -> ObjectSettings {
     let mut settings = ObjectSettings {
         layer_heights: object.layer_heights().to_vec(),
+        paint: nextlayer_core::paint::Paint {
+            support: object.paint().support.clone(),
+            seam: object.paint().seam.clone(),
+        },
         ..ObjectSettings::default()
     };
     if let Some(effective) = object.settings() {
@@ -635,6 +639,16 @@ mod tests {
         assert!(document.set_object_setting(id, "walls", "5"));
         assert!(document.set_object_setting(id, "infill_density", "35%"));
         assert!(document.set_layer_heights(id, vec![(0.0, 0.2), (6.0, 0.3)]));
+        let mut support = vec![0; mesh.triangle_count()];
+        support[0] = 1;
+        if support.len() > 2 {
+            support[2] = 2;
+        }
+        assert!(document.set_object_paint(
+            id,
+            nextlayer_core::paint::PaintChannel::Support,
+            support.clone()
+        ));
         save_document(&document, &settings(), &path, None).expect("save");
 
         let plates = match open_any(&path, &settings()).expect("open") {
@@ -655,6 +669,10 @@ mod tests {
             "and so did the density, in the engine's spelling"
         );
         assert_eq!(recipe.layer_heights, vec![(0.0, 0.2), (6.0, 0.3)]);
+        assert_eq!(
+            recipe.paint.support, support,
+            "the painted support facets came back"
+        );
 
         // What another slicer wrote and this one cannot use, exactly as an import keeps it: it
         // is not applied, it goes into the engine's object, and the engine's own writer puts it
@@ -705,6 +723,7 @@ mod tests {
             "the two settings are overrides"
         );
         assert_eq!(object.layer_heights(), &[(0.0, 0.2), (6.0, 0.3)]);
+        assert_eq!(object.paint().support, support);
         assert_eq!(object.foreign_settings().len(), 1);
         assert!(
             object.overrides().all(|key| key != "some_other_slicer_key"),

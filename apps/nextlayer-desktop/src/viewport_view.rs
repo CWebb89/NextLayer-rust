@@ -26,6 +26,7 @@ use gpui::{
     prelude::FluentBuilder, px, rgb, size,
 };
 use gpui_ce_wgpu::{WgpuContextHandle, WgpuRenderTarget};
+use nextlayer_core::paint::{Brush, PAINT_BLOCKER, PAINT_ENFORCER, PaintChannel, PaintMode};
 use nextlayer_core::{Axis, Document, Object, ObjectId, Placement, PlateId};
 use nextlayer_render::scene::StageColors;
 use nextlayer_render::{PlateTexture, Renderer, Scene};
@@ -65,6 +66,11 @@ const OFF_BED_COLOR: [f32; 3] = [0.85, 0.32, 0.28];
 /// `PlateScene::setHoverFacet` — drawn with no lighting, so the highlight is one flat tone
 /// from every angle rather than a shaded patch that disappears on a dark side.
 const HOVER_COLOR: [f32; 3] = [0.18, 0.74, 0.99];
+/// Painted facets, in Qt's `PlateScene::rebuildPaintPiece` colours: support enforcer amber,
+/// support blocker blue, seam purple (D221).
+const PAINT_SUPPORT_ENFORCER_COLOR: [f32; 3] = [0.95, 0.55, 0.10];
+const PAINT_SUPPORT_BLOCKER_COLOR: [f32; 3] = [0.25, 0.55, 0.95];
+const PAINT_SEAM_COLOR: [f32; 3] = [0.85, 0.20, 0.85];
 
 /// The stage colours for this frame, derived the way the Qt application derives them.
 ///
@@ -146,6 +152,17 @@ pub enum ViewportEvent {
     /// The lay-on-face tool laid a facet on the bed (D138), or refused: the shell says which in
     /// the toast, because that is where every other "what just happened" line is written.
     LaidOnFace(nextlayer_core::document::LaidOnFace),
+    /// A paint dab changed facets (D221): the shell repeats Qt's `painted N facet(s)` line.
+    Painted { facets: usize },
+}
+
+/// What the armed brush paints and where.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaintTarget {
+    pub object: ObjectId,
+    pub channel: PaintChannel,
+    pub mode: PaintMode,
+    pub brush: Brush,
 }
 
 /// The buttons Qt hangs down the right edge of every plate, in Qt's order (D83).
@@ -543,6 +560,17 @@ pub struct ViewportView {
     face_tool: bool,
     /// The measure tool is armed: a press takes a point on the model, or on the bed under it.
     measure_tool: bool,
+    /// The armed paint brush, if any (D221). The shell owns the brush settings and pushes
+    /// them here whenever they or the armed tool change.
+    paint_tool: Option<PaintTarget>,
+    /// A left press landed on the paint target and is still painting.
+    paint_pressed: bool,
+    /// The brush's footprint on the surface under the pointer: the object, the world hit
+    /// point and the world normal, drawn as a ring.
+    paint_hover: Option<(ObjectId, glam::Vec3, glam::Vec3)>,
+    /// Where the last dab of a stroke painted, so a drag does not serialise a dab per
+    /// mouse report.
+    paint_last: Option<(Point<Pixels>, usize)>,
     /// The two points of the measurement, in printer millimetres. One point means "click the
     /// second"; a third press starts again, as Qt's does (`Viewport.qml:121-128`).
     measure_points: [Option<glam::Vec3>; 2],
@@ -668,6 +696,10 @@ impl ViewportView {
             move_tool: false,
             face_tool: false,
             measure_tool: false,
+            paint_tool: None,
+            paint_pressed: false,
+            paint_hover: None,
+            paint_last: None,
             measure_points: [None, None],
             hover_facet: None,
             hover_patch: None,
@@ -1103,6 +1135,41 @@ impl ViewportView {
             );
         }
 
+        // Painted facets, drawn over the objects they belong to with Qt's `paintNode`
+        // colours and its 1.002 local scale so the overlay wins the depth test against the
+        // surface it sits on (D221).
+        for object in document.visible_objects() {
+            let paint = &object.settings.paint;
+            if paint.is_empty() {
+                continue;
+            }
+            let placement = self.preview_placement(object.id, &object.placement);
+            let matrix = placement.matrix() * glam::Mat4::from_scale(glam::Vec3::splat(1.002));
+            let push = |scene: &mut Scene, states: &[u8], keep: fn(u8) -> bool, colour| {
+                if let Some(patch) = nextlayer_core::paint::patch(&object.mesh, states, keep) {
+                    scene.push_unlit_object(std::sync::Arc::new(patch), matrix, colour);
+                }
+            };
+            push(
+                &mut scene,
+                &paint.support,
+                |state| state == PAINT_ENFORCER,
+                PAINT_SUPPORT_ENFORCER_COLOR,
+            );
+            push(
+                &mut scene,
+                &paint.support,
+                |state| state == PAINT_BLOCKER,
+                PAINT_SUPPORT_BLOCKER_COLOR,
+            );
+            push(
+                &mut scene,
+                &paint.seam,
+                |state| state == PAINT_ENFORCER || state == PAINT_BLOCKER,
+                PAINT_SEAM_COLOR,
+            );
+        }
+
         // The face under the pointer while the lay-on-face tool is armed (D138): the whole flat
         // face, lifted clear of the surface and drawn as one flat tint, so the face a press would
         // lay down is visible before the press. Drawn last, after the parts and their chrome, and
@@ -1131,6 +1198,17 @@ impl ViewportView {
             for (start, end, color) in gizmo.handle_lines(active, &self.camera) {
                 scene.push_overlay_line(start, end, color);
             }
+        }
+        // The brush's footprint under the pointer: a ring in the plane of the facet it
+        // would paint, always visible (Qt's `brushRingNode`, D221).
+        if let (Some(target), Some((_id, point, normal))) = (self.paint_tool, self.paint_hover) {
+            push_brush_ring(
+                &mut scene,
+                point,
+                normal,
+                target.brush.radius_mm,
+                rgb_components(palette.primary),
+            );
         }
         scene
     }
@@ -1739,19 +1817,166 @@ impl ViewportView {
     /// The same search as [`Self::object_at`], kept separate because it needs the triangle index
     /// as well as the object, and a click that lands on nothing must leave the plate alone.
     fn object_facet_at(&self, ray: Ray, cx: &App) -> Option<(ObjectId, usize)> {
+        self.object_hit_at(ray, cx)
+            .map(|(id, facet, _, _)| (id, facet))
+    }
+
+    /// The nearest visible mesh hit, with the world point and flat normal.
+    fn object_hit_at(
+        &self,
+        ray: Ray,
+        cx: &App,
+    ) -> Option<(ObjectId, usize, glam::Vec3, glam::Vec3)> {
         let document = self.document.read(cx);
-        let mut nearest: Option<(f32, ObjectId, usize)> = None;
+        let mut nearest: Option<(f32, ObjectId, usize, glam::Vec3, glam::Vec3)> = None;
         for object in document.visible_objects() {
             let transform = object.transform();
             let Some(hit) = raycast_transformed(ray, &object.mesh.positions, &transform, f32::MAX)
             else {
                 continue;
             };
-            if nearest.is_none_or(|(distance, _, _)| hit.distance < distance) {
-                nearest = Some((hit.distance, object.id, hit.triangle));
+            if nearest
+                .as_ref()
+                .is_none_or(|(distance, _, _, _, _)| hit.distance < *distance)
+            {
+                let point = ray.origin + ray.direction * hit.distance;
+                let local_normal = object
+                    .mesh
+                    .normals
+                    .get(hit.triangle * 3)
+                    .map(|normal| glam::Vec3::from(*normal))
+                    .unwrap_or(glam::Vec3::Z);
+                let normal = (object.placement.normal_matrix() * local_normal).normalize_or_zero();
+                nearest = Some((hit.distance, object.id, hit.triangle, point, normal));
             }
         }
-        nearest.map(|(_, id, facet)| (id, facet))
+        nearest.map(|(_, id, facet, point, normal)| (id, facet, point, normal))
+    }
+
+    /// Arms the paint brush for an object, or puts it away.
+    pub fn set_paint_tool(&mut self, target: Option<PaintTarget>, cx: &mut Context<Self>) {
+        if self.paint_tool == target {
+            return;
+        }
+        self.paint_tool = target;
+        self.paint_pressed = false;
+        self.paint_hover = None;
+        self.paint_last = None;
+        self.scene_dirty = true;
+        cx.notify();
+    }
+
+    /// Whether a brush is armed, and its target, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn paint_tool(&self) -> Option<PaintTarget> {
+        self.paint_tool
+    }
+
+    /// Writes one dab at a hit and says how many facets changed.
+    fn paint_dab(
+        &mut self,
+        hit: (ObjectId, usize, glam::Vec3, glam::Vec3),
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let Some(target) = self.paint_tool else {
+            return 0;
+        };
+        let (object, facet, point, _normal) = hit;
+        if object != target.object {
+            return 0;
+        }
+        let eye = self.camera.eye();
+        let changed = self.document.update(cx, |document, cx| {
+            let changed = document.dab_object_paint(
+                target.object,
+                target.channel,
+                target.mode,
+                target.brush,
+                point,
+                eye,
+                Some(facet),
+            );
+            if changed > 0 {
+                cx.notify();
+            }
+            changed
+        });
+        if changed > 0 {
+            self.scene_dirty = true;
+            cx.emit(ViewportEvent::Painted { facets: changed });
+            cx.notify();
+        }
+        changed
+    }
+
+    /// Follows the pointer while a brush is armed: the ring under a hovering pointer, and a
+    /// dab while the left button is held on the target (Qt's `paintStroke`, D221).
+    fn track_paint_pointer(
+        &mut self,
+        position: Point<Pixels>,
+        inside: bool,
+        pressed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.paint_tool else {
+            return;
+        };
+        let found = if inside {
+            self.ray_at(position)
+                .and_then(|ray| self.object_hit_at(ray, cx))
+                .filter(|(id, _, _, _)| *id == target.object)
+        } else {
+            None
+        };
+        let hover = found
+            .as_ref()
+            .map(|(id, _, point, normal)| (*id, *point, *normal));
+        if self.paint_hover != hover {
+            self.paint_hover = hover;
+            self.scene_dirty = true;
+            cx.notify();
+        }
+        if pressed
+            && self.paint_pressed
+            && let Some(hit) = found
+        {
+            let should_dab = match self.paint_last {
+                None => true,
+                Some((last, last_facet)) => {
+                    last_facet != hit.1
+                        || f32::from(position.x - last.x).powi(2)
+                            + f32::from(position.y - last.y).powi(2)
+                            >= 36.0
+                }
+            };
+            if should_dab {
+                self.paint_last = Some((position, hit.1));
+                self.paint_dab(hit, cx);
+            }
+        }
+    }
+
+    /// Paints one dab at a window position, for the control channel (D221): the same
+    /// ray, hit and target check a press makes.
+    pub fn paint_at(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> usize {
+        let Some(target) = self.paint_tool else {
+            return 0;
+        };
+        let Some(hit) = self
+            .ray_at(position)
+            .and_then(|ray| self.object_hit_at(ray, cx))
+            .filter(|(id, _, _, _)| *id == target.object)
+        else {
+            return 0;
+        };
+        self.paint_hover = Some((hit.0, hit.2, hit.3));
+        self.paint_dab(hit, cx)
+    }
+
+    /// Ends a paint stroke; the release itself does not paint again.
+    fn end_paint_stroke(&mut self) {
+        self.paint_pressed = false;
+        self.paint_last = None;
     }
 
     /// Handles a left press inside the viewport.
@@ -1798,6 +2023,32 @@ impl ViewportView {
         let Some(ray) = self.ray_at(event.position) else {
             return;
         };
+
+        // The paint brush takes a press on its own object and paints; a press on the
+        // background (or with Ctrl held) orbits instead, so a brush never freezes the
+        // camera (Qt's `paintOrbiting`, D221).
+        if let Some(target) = self.paint_tool {
+            if event.modifiers.control {
+                self.press_consumed = false;
+                self.begin_camera_drag(event, Drag::Orbit);
+                return;
+            }
+            if let Some(hit) = self
+                .object_hit_at(ray, cx)
+                .filter(|(id, _, _, _)| *id == target.object)
+            {
+                self.press_consumed = true;
+                self.paint_pressed = true;
+                self.paint_hover = Some((hit.0, hit.2, hit.3));
+                self.paint_last = Some((event.position, hit.1));
+                self.paint_dab(hit, cx);
+                return;
+            }
+            self.press_consumed = false;
+            self.paint_pressed = false;
+            self.begin_camera_drag(event, Drag::Orbit);
+            return;
+        }
 
         // The measure tool takes the press: a point on the model, or on the bed under it. It
         // neither selects nor drags (D197).
@@ -2700,6 +2951,12 @@ impl Render for ViewportView {
                             let inside = hover_hitbox.is_hovered(window);
                             let _ = view.update(cx, |view, cx| {
                                 view.track_hover_face(inside.then_some(event.position), cx);
+                                view.track_paint_pointer(
+                                    event.position,
+                                    inside,
+                                    event.pressed_button == Some(MouseButton::Left),
+                                    cx,
+                                );
                                 match event.pressed_button {
                                     Some(MouseButton::Left) if view.object_drag.is_some() => {
                                         let modifiers = event.modifiers;
@@ -2726,7 +2983,13 @@ impl Render for ViewportView {
                                     cx.notify();
                                 }
                                 MouseButton::Left => {
-                                    if view.object_drag.is_some() {
+                                    if view.paint_pressed {
+                                        view.end_paint_stroke();
+                                    } else if view.paint_tool.is_some() {
+                                        // A paint-mode press either painted or orbited; its
+                                        // release never changes the selection.
+                                        view.end_camera_gesture(MouseButton::Left);
+                                    } else if view.object_drag.is_some() {
                                         view.end_left_drag(cx);
                                     } else if view.end_camera_gesture(MouseButton::Left) {
                                         // A press that did not move is a click, as it is in the
@@ -2934,6 +3197,39 @@ fn placement_on_bed(mesh: &nextlayer_core::ModelMesh, bed: nextlayer_core::Bed) 
 }
 
 /// A small cross at a measured point, so it is visible against a plate or a part.
+/// One always-on-top circle in the plane of `normal`, around `centre`, of `radius` mm.
+fn push_brush_ring(
+    scene: &mut Scene,
+    centre: glam::Vec3,
+    normal: glam::Vec3,
+    radius: f32,
+    colour: [f32; 3],
+) {
+    if !radius.is_finite() || radius <= 0.0 {
+        return;
+    }
+    let normal = normal.normalize_or_zero();
+    if normal.length_squared() < 1.0e-6 {
+        return;
+    }
+    let helper = if normal.z.abs() < 0.9 {
+        glam::Vec3::Z
+    } else {
+        glam::Vec3::X
+    };
+    let u = normal.cross(helper).normalize();
+    let v = normal.cross(u);
+    let lift = centre + normal * 0.05;
+    const SEGMENTS: usize = 32;
+    for index in 0..SEGMENTS {
+        let a = std::f32::consts::TAU * index as f32 / SEGMENTS as f32;
+        let b = std::f32::consts::TAU * (index + 1) as f32 / SEGMENTS as f32;
+        let start = lift + (u * a.cos() + v * a.sin()) * radius;
+        let end = lift + (u * b.cos() + v * b.sin()) * radius;
+        scene.push_overlay_line(start.to_array(), end.to_array(), colour);
+    }
+}
+
 fn push_measure_point(scene: &mut Scene, point: glam::Vec3, colour: [f32; 3]) {
     const ARM_MM: f32 = 1.2;
     for axis in [glam::Vec3::X, glam::Vec3::Y, glam::Vec3::Z] {
@@ -3172,6 +3468,88 @@ mod tests {
             .expect("point should be on screen");
         window.simulate_mouse_move(point(px(pixel.x), px(pixel.y)));
         window.simulate_click(point(px(pixel.x), px(pixel.y)), MouseButton::Left);
+    }
+
+    #[test]
+    fn painting_a_support_dab_writes_the_channel_draws_the_overlay_and_erases() {
+        let (_dir, path) = write_plate();
+        let (_app, mut window, document, _preview) = open_viewport();
+        let id = load(&mut window, &path).expect("plate should load");
+        window.update(|view, _window, cx| {
+            view.set_paint_tool(
+                Some(PaintTarget {
+                    object: id,
+                    channel: PaintChannel::Support,
+                    mode: PaintMode::Enforce,
+                    brush: Brush {
+                        radius_mm: 4.0,
+                        shape: nextlayer_core::paint::BrushShape::Circle,
+                        overhang_only: false,
+                        highlight_angle_deg: 30.0,
+                    },
+                }),
+                cx,
+            );
+        });
+        window.draw();
+        assert!(window.read(|view, _| view.paint_tool().is_some()));
+
+        // Hovering draws the brush ring before any press.
+        let (width, height) = window
+            .read(|view, _| view.canvas_size())
+            .expect("canvas size");
+        let pixel = window
+            .read(|view, _| {
+                view.camera()
+                    .world_to_screen(glam::Vec3::new(110.0, 110.0, 0.0), width, height)
+            })
+            .expect("point should be on screen");
+        window.simulate_mouse_move(point(px(pixel.x), px(pixel.y)));
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert!(
+            !scene.overlay.is_empty(),
+            "the brush ring was not drawn under the pointer"
+        );
+
+        click_world_point(&mut window, glam::Vec3::new(110.0, 110.0, 0.0));
+        let support = window.read(|_, cx| {
+            document
+                .read(cx)
+                .object_settings(id)
+                .map(|settings| settings.paint.support.clone())
+                .unwrap_or_default()
+        });
+        assert_eq!(support.len(), 2, "the dab wrote the channel");
+        assert_eq!(support.iter().filter(|state| **state == 1).count(), 1);
+        let scene = window.read(|view, cx| view.scene_for_test(width, height, cx));
+        assert_eq!(
+            scene.objects.len(),
+            2,
+            "the painted facet's overlay object was not added"
+        );
+
+        window.update(|view, _window, cx| {
+            view.set_paint_tool(
+                Some(PaintTarget {
+                    object: id,
+                    channel: PaintChannel::Support,
+                    mode: PaintMode::Erase,
+                    brush: Brush::default(),
+                }),
+                cx,
+            );
+        });
+        window.draw();
+        click_world_point(&mut window, glam::Vec3::new(110.0, 110.0, 0.0));
+        window.read(|_, cx| {
+            assert!(
+                document
+                    .read(cx)
+                    .object_settings(id)
+                    .is_some_and(|settings| settings.paint.is_empty()),
+                "erasing the painted facet did not clear the channel"
+            );
+        });
     }
 
     #[test]

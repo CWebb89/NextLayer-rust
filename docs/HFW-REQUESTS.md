@@ -309,3 +309,27 @@ through), `crates/nextlayer-render/src/scene.rs` (`push_move_lines` draws the ma
 **What happens today**: seam moves are counted in the Options legend and drawn as nothing; the
 only way to size a marker here would be to copy the neighbouring bead's width, which is how the
 resolution was refused in D218.
+
+## HR-9 — a per-triangle tool channel the planner and writer consume  **open**
+
+Qt's colour brush paints a facet to another tool of the changer (`PaintKind::Tool`, state =
+tool index 1..n; the brush bar labels it `Colour`, and the object panel draws one swatch per
+tool). HFW's `hfw_mesh::Paint` at pin `cab7f1f` carries only `support` and `seam`; its own
+comment says the tool channel is added when something consumes it. Multi-tool slicing is already
+HR-7 (tool list, per-tool filament, tool changes); without a per-triangle tool state and a
+planner/writer that prints each painted region with its tool, a colour brush would be a panel
+writing a field no slice reads.
+
+**Wanted**: a `tool: Vec<u8>` channel on `hfw_mesh::Paint` (0 = the object's own tool, 1..n =
+changer tool), validated against the triangle count, saved and read by HFW's project format,
+carried through `hfw_plate::PlateObject::paint` / `set_paint` and the C ABI, and consumed by the
+planner and G-code writer so a painted facet prints with the chosen tool (with HR-7's tool
+changes).
+
+**Who calls it**: `crates/nextlayer-core/src/paint.rs` (`Paint::tool`),
+`apps/nextlayer-desktop/src/viewport_view.rs` (colour overlay),
+`apps/nextlayer-desktop/src/shell/paint.rs` (kind and swatch controls),
+`crates/nextlayer-hfw/src/slice.rs` and `project.rs`, and HFW's planner and writer.
+
+**What happens today**: the rail draws Support and Seam painting and omits Colour; no swatch row
+or tool-channel brush is shown, because the engine has nowhere to carry the state (D221).

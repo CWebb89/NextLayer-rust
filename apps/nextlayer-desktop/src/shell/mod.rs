@@ -19,6 +19,7 @@ mod home;
 mod menus;
 mod object_drawer;
 mod object_settings;
+mod paint;
 mod plate_toolbar;
 mod preferences;
 mod preset_diff;
@@ -42,6 +43,7 @@ use gpui::{
 
 use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
 
+use nextlayer_core::paint::{Brush, BrushShape, PaintChannel, PaintMode};
 use nextlayer_core::{Document, LegendValue, ObjectId, PlateId};
 use nextlayer_viewport::{Projection, ViewPreset};
 
@@ -387,6 +389,15 @@ pub struct Shell {
     /// Which of the window's own controls has its hint up (D95): the camera card and the tool
     /// rail. The plate's furniture is drawn by the viewport, which keeps its own.
     tooltip: crate::tooltip::Tooltip,
+    /// Support/seam brush settings, shared by the bar over the viewport and the
+    /// brush (D221).
+    paint: paint::PaintSettings,
+    /// The object an armed brush paints; fixed when the tool is armed, as Qt's
+    /// `paintObjectId`.
+    paint_target: Option<ObjectId>,
+    /// Bounds of the brush-size slider, so a pointer x becomes a radius.
+    paint_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    paint_dragging: bool,
     /// The text control channel, when one was asked for.
     control: Option<ControlServer>,
     /// Whether the polling loop for the control channel has been started.
@@ -472,6 +483,15 @@ impl Shell {
                     .to_string(),
                     cx,
                 );
+                cx.notify();
+            }
+            ViewportEvent::Painted { facets } => {
+                let said = if shell.paint.mode == PaintMode::Erase {
+                    "erased paint".to_string()
+                } else {
+                    format!("painted {facets} facet(s)")
+                };
+                shell.say(said, cx);
                 cx.notify();
             }
         });
@@ -705,6 +725,10 @@ impl Shell {
             catalogue_scroll: gpui::ScrollHandle::new(),
             object_settings: object_settings::ObjectSettingsState::default(),
             tooltip: crate::tooltip::Tooltip::new(),
+            paint: paint::PaintSettings::default(),
+            paint_target: None,
+            paint_track: std::rc::Rc::new(std::cell::Cell::new(None)),
+            paint_dragging: false,
             control: None,
             control_polling: false,
             tool: Tool::None,
@@ -1865,6 +1889,12 @@ impl Render for Shell {
                             // the viewport's bottom-left corner by design (D98).
                             .child(self.object_card(cx))
                             .child(self.measure_card(cx))
+                            // The brush bar is the active surface while a brush is armed, so it
+                            // sits above the selection card that shares the viewport's bottom
+                            // edge (D221).
+                            .when(matches!(self.tool, Tool::Support | Tool::Seam), |area| {
+                                area.child(self.paint_bar(cx))
+                            })
                             .when(self.preview.read(cx).show(), |area| {
                                 area.child(self.preview_layer_slider(cx))
                                     .child(self.preview_moves_slider(cx))
@@ -2158,9 +2188,15 @@ impl Shell {
             }
             Command::Tool(name) => {
                 let Some(tool) = Tool::from_id(&name) else {
-                    return format!("tool takes move, rotate, scale, face or none, not '{name}'");
+                    return format!(
+                        "tool takes move, rotate, scale, face, cut, measure, support, seam or none, not '{name}'"
+                    );
                 };
-                self.set_tool(tool, cx);
+                if matches!(tool, Tool::Support | Tool::Seam) {
+                    self.arm_tool(tool, cx);
+                } else {
+                    self.set_tool(tool, cx);
+                }
                 format!("ok {}", self.tool.id())
             }
             Command::Tools => format!(
@@ -2342,6 +2378,17 @@ impl Shell {
                         "stepped down"
                     }
                 )
+            }
+            Command::Paint { x, y } => {
+                let facets = self.viewport.update(cx, |viewport, cx| {
+                    viewport.paint_at(gpui::point(px(x), px(y)), cx)
+                });
+                cx.notify();
+                if facets == 0 {
+                    "error nothing was painted there".to_owned()
+                } else {
+                    format!("ok painted {facets} facet(s)")
+                }
             }
             Command::Reset(name) => {
                 self.slice
@@ -3671,6 +3718,23 @@ impl Shell {
     /// rotate and scale take numbers, not drags.
     pub fn arm_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         let next = if self.tool == tool { Tool::None } else { tool };
+        if matches!(next, Tool::Support | Tool::Seam) {
+            let Some(id) = self.document.read(cx).selection() else {
+                self.say("select an object first".to_string(), cx);
+                cx.notify();
+                return;
+            };
+            self.paint_target = Some(id);
+            let channel = if next == Tool::Support {
+                PaintChannel::Support
+            } else {
+                PaintChannel::Seam
+            };
+            if self.paint.kind != channel {
+                self.paint.kind = channel;
+                self.paint.mode = PaintMode::Enforce;
+            }
+        }
         self.set_tool(next, cx);
     }
 
@@ -3678,6 +3742,9 @@ impl Shell {
     pub fn set_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         if self.tool == tool {
             return;
+        }
+        if !matches!(tool, Tool::Support | Tool::Seam) {
+            self.paint_target = None;
         }
         self.tool = tool;
         self.panel.update(cx, |panel, cx| panel.set_tool(tool, cx));
@@ -3688,6 +3755,13 @@ impl Shell {
             viewport.set_move_tool(move_on, cx);
             viewport.set_face_tool(face_on, cx);
             viewport.set_measure_tool(measure_on, cx);
+        });
+        self.sync_paint(cx);
+        let paint_name = self.paint_target.and_then(|id| {
+            self.document
+                .read(cx)
+                .object(id)
+                .map(|object| object.name.clone())
         });
         self.say(
             match tool {
@@ -3702,6 +3776,14 @@ impl Shell {
                 }
                 // Qt's hint for the tool (main.qml:407).
                 Tool::Cut => "cut the object at a Z plane".to_string(),
+                Tool::Support => match paint_name {
+                    Some(name) => format!("painting support — drag on {name}"),
+                    None => "painting support — drag on the model".to_string(),
+                },
+                Tool::Seam => match paint_name {
+                    Some(name) => format!("painting seam — drag on {name}"),
+                    None => "painting seam — drag on the model".to_string(),
+                },
             },
             cx,
         );
@@ -5325,6 +5407,53 @@ mod tests {
             // A name that is not a tool is refused by name rather than silently ignored.
             let answer = shell.execute(Command::Tool("nonsense".to_owned()), cx);
             assert!(answer.starts_with("tool takes"), "{answer}");
+        });
+    }
+
+    #[test]
+    fn support_painting_arms_with_a_selection_and_done_puts_the_brush_away() {
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::Tool("support".to_owned()), cx),
+                "ok none",
+                "a brush cannot arm with nothing to paint"
+            );
+            assert!(
+                shell
+                    .notice
+                    .as_deref()
+                    .is_some_and(|said| said.contains("select an object first"))
+            );
+            let cube = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/models/cube_20mm_binary.stl");
+            shell.open_path(cube, cx).expect("the cube opens");
+            assert!(shell.document.read(cx).selection().is_some());
+            assert_eq!(
+                shell.execute(Command::Tool("support".to_owned()), cx),
+                "ok support"
+            );
+            assert_eq!(shell.tool, Tool::Support);
+            let target = shell
+                .viewport
+                .read(cx)
+                .paint_tool()
+                .expect("the brush is armed on the viewport");
+            assert_eq!(target.channel, PaintChannel::Support);
+            assert!(
+                shell.panel.read(cx).fields().is_empty(),
+                "no transform card"
+            );
+            shell.paint.mode = PaintMode::Block;
+            shell.sync_paint(cx);
+            assert_eq!(
+                shell.viewport.read(cx).paint_tool().unwrap().mode,
+                PaintMode::Block,
+                "a brush control pushes the mode to the viewport"
+            );
+            shell.finish_painting(cx);
+            assert_eq!(shell.tool, Tool::None);
+            assert!(shell.viewport.read(cx).paint_tool().is_none());
         });
     }
 

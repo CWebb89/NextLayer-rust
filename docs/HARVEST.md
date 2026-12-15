@@ -120,7 +120,7 @@ already reachable from HFW's Rust API:
 
 | feature | in HFW | what is missing |
 | --- | --- | --- |
-| paint channels per triangle | `plate::PlateObject::set_paint` / `paint()` | the brush UI, the picking, the overlay |
+| paint channels per triangle | `plate::PlateObject::set_paint` / `paint()` — **support and seam only** (D221); no tool channel (**HR-9**) | the brush UI, picking and overlay are built for support/seam (D221); colour painting waits on HR-9/HR-7 |
 | per-object settings | `PlateObject::set_settings` | the override editor |
 | per-object layer heights | `PlateObject::set_layer_heights(Vec<(f64,f64)>)` | the band widget |
 | volumes (part/negative/blocker/enforcer/modifier) | `PlateObject::add_volume[_placed]` | the panel and the gizmo |

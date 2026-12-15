@@ -171,5 +171,51 @@ impl Shell {
                     this.open_fuzzy_skin(cx);
                 })),
             )
+            .child(rule())
+            // Qt's fourth group is `support, seam, colour` (`main.qml:413-419`). Colour
+            // painting waits on HFW's per-triangle tool channel (HR-7, D221), so only the two
+            // channels the engine carries are drawn.
+            .child(
+                button(
+                    "rail-support",
+                    "brush",
+                    "Support painting — brush facets as an enforcer or a blocker",
+                    self.tool == Tool::Support,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Support, cx);
+                })),
+            )
+            .child(
+                button(
+                    "rail-seam",
+                    "gesture",
+                    "Seam painting — brush where the seam should run",
+                    self.tool == Tool::Seam,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Seam, cx);
+                })),
+            )
+            .child(rule())
+            // Qt's fifth group is `layers, calibrate`. Variable layer height opens the object
+            // panel on its layer-height page, which is what Qt's `runTool("layers")` does (D99,
+            // D221); calibration is the separate ordered item and has no button yet.
+            .child(
+                button(
+                    "rail-layers",
+                    "height",
+                    "Variable layer height — a layer height band on this object",
+                    false,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    if this.document.read(cx).selection().is_none() {
+                        this.say("select an object first".to_string(), cx);
+                    } else {
+                        this.open_object_layer_heights(cx);
+                    }
+                    cx.notify();
+                })),
+            )
     }
 }
