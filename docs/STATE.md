@@ -57,10 +57,10 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **551 passed, 47 skipped**, doc tests clean (D214). This is a
+with `CARGO_NET_OFFLINE=true` → **552 passed, 47 skipped**, doc tests clean (D215). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
-Last unfiltered run (2026-12-15, before D212–D214 added six tests): `tools/nl-build gate` →
+Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
 **fmt ok, clippy ok, 572 passed, 17 skipped** (the
 five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —

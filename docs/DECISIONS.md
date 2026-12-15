@@ -8479,3 +8479,34 @@ a file written for the check): `/tmp/preset-report-rest.png` (report scrollbar a
 was started for the pointer and killed afterwards. The Qt reference is `ThemedScrollBar.qml`
 itself; no Qt frame was produced for the import report because the report is this application's
 own.
+
+## D215 — The panel resize grip sits under the popups, not over them
+
+**Changed.**
+
+- The docked sidebar's resize grip (`panel_grip`) was a `gpui::deferred(...).priority(1)` child
+  of the workspace row. Deferred priority 1 paints after the normal tree and after the other
+  deferred layers, so its 2 px `edge` line painted straight through the preset dialog, menus
+  and cards wherever they crossed the sidebar's edge. It is now a normal root-layer child in an
+  absolute wrapper covering the middle row (`HEADER_HEIGHT` to `FOOTER_HEIGHT`, full width,
+  with a relative inner box so the grip still straddles the panel edge): above the sidebar and
+  the 3D canvas, below `modal_shield` and every root overlay, and below deferred popups. It is
+  still hidden while Home or Device covers the workspace, and now also while the preset card is
+  up.
+- Added `the_panel_grip_stays_out_of_popups_but_still_drags_the_panel`: it drags the grip
+  40 px to widen the left panel, opens the preset dialog, asserts a press at the grip's new
+  position neither resizes the panel nor starts `panel_drag`, then closes the dialog and checks
+  the grip takes presses again.
+
+**Differences.** None known; the grip is still a 10 px hit strip with a 2 px `edge` line that
+turns `accent` while dragging, as before (D185).
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy` and the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker)
+or test(webview) or test(loopback))'` → **552 passed, 47 skipped**, doc tests clean. Captured at
+1902 × 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl --features gpui/default`,
+`cmd "preset-editor process"` and `cmd "panel left"` (width 554): `/tmp/panel-grip-dialog-left.png`
+has no hairline in the dialog at the panel edge (pixels at x=551..557 are the dialog surface),
+and `/tmp/panel-grip-outside.png` after `cmd "panel right"` and `preset-editor-close` still has
+the 2 px edge line at the right panel's boundary (x=1347..1348), so the grip was not deleted,
+only layered below the popups. The panel was restored to the right at its remembered 554 px.

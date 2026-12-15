@@ -1770,14 +1770,6 @@ impl Render for Shell {
                     .when(!self.panel_on_left, |row| {
                         row.flex_row_reverse().child(self.sidebar(cx))
                     })
-                    // The grip is drawn in a later layer than the viewport it straddles, or the
-                    // 3D panel - which fills its column - would swallow the presses. It is not
-                    // drawn while a screen covers the workspace: a resize grip with nothing to
-                    // resize was a loose hairline down the Home and Device screens.
-                    .when(
-                        self.settings_open && !self.home_open && !self.device_open,
-                        |row| row.child(gpui::deferred(self.panel_grip(cx)).priority(1)),
-                    )
                     // While the grip is held the whole row takes the pointer. The grip moves
                     // *with* the boundary it is dragging, so a quick drag slides it out from
                     // under the pointer and the move events stop arriving - which is exactly
@@ -1911,6 +1903,30 @@ impl Render for Shell {
                     ),
             )
             .child(self.footer(cx))
+            // The panel resize grip is painted in its own layer over the workspace (above the
+            // sidebar and the 3D canvas, or the viewport would swallow the presses) but *under*
+            // every overlay: it used to be a deferred priority-1 child of the row, which put its
+            // 2 px hairline above the preset dialog, menus and cards (D215). It is not drawn
+            // while Home or Device covers the workspace, or while the preset card is up: a
+            // grip with nothing to resize was a loose hairline down a screen with no panel.
+            .when(
+                self.settings_open
+                    && !self.home_open
+                    && !self.device_open
+                    && !self.preset_card_open,
+                |root| {
+                    root.child(
+                        div()
+                            .id("panel-grip-layer")
+                            .absolute()
+                            .top(px(Metrics::HEADER_HEIGHT))
+                            .bottom(px(Metrics::FOOTER_HEIGHT))
+                            .left_0()
+                            .right_0()
+                            .child(div().relative().size_full().child(self.panel_grip(cx))),
+                    )
+                },
+            )
             // Everything floating sits over a shield, so a click beside a menu closes it instead of
             // turning the plate (D189).
             .child(self.modal_shield(cx))
@@ -6006,6 +6022,68 @@ mod tests {
             assert!(shell.panel_drag.is_none(), "a double-click ends the drag");
         });
     }
+    #[test]
+    fn the_panel_grip_stays_out_of_popups_but_still_drags_the_panel() {
+        // The grip used to be a deferred priority-1 child of the middle row, so its hairline
+        // painted over every popup. It now sits above the workspace and below the overlays
+        // (D215): the pointer still drags it, and a press under the preset dialog's scrim is the
+        // dialog's, not the panel's.
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.panel_on_left = true;
+            shell.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            cx.notify();
+        });
+        window.draw();
+        let grip = gpui::point(px(crate::theme::DEFAULT_PANEL_WIDTH), px(400.0));
+        window.simulate_mouse_down(grip, MouseButton::Left);
+        assert!(
+            window.read(|shell, _| shell.panel_drag.is_some()),
+            "the press missed the panel grip"
+        );
+        window.draw();
+        let moved = grip + gpui::point(px(40.0), px(0.0));
+        window.simulate_event(MouseMoveEvent {
+            position: moved,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: gpui::Modifiers::default(),
+        });
+        window.simulate_mouse_up(moved, MouseButton::Left);
+        assert_eq!(
+            window.read(|shell, _| shell.panel_width),
+            crate::theme::DEFAULT_PANEL_WIDTH + 40.0
+        );
+
+        let width_before = window.read(|shell, _| shell.panel_width);
+        window.update(|shell, _window, cx| {
+            shell.open_preset_editor(PresetKind::Process, cx);
+        });
+        window.draw();
+        let grip_now = gpui::point(px(width_before), px(400.0));
+        window.simulate_mouse_down(grip_now, MouseButton::Left);
+        window.draw();
+        window.simulate_mouse_up(grip_now, MouseButton::Left);
+        window.draw();
+        assert_eq!(
+            window.read(|shell, _| shell.panel_width),
+            width_before,
+            "a press under the dialog resized the panel"
+        );
+        assert!(
+            !window.read(|shell, _| shell.panel_drag.is_some()),
+            "the panel grip took a press meant for the dialog"
+        );
+
+        window.update(|shell, _window, cx| shell.close_preset_editor(cx));
+        window.draw();
+        window.simulate_mouse_down(grip_now, MouseButton::Left);
+        assert!(
+            window.read(|shell, _| shell.panel_drag.is_some()),
+            "the grip stopped taking presses after the dialog closed"
+        );
+        window.simulate_mouse_up(grip_now, MouseButton::Left);
+    }
+
     /// The camera's position, as the viewport can print it.
     fn camera_angles(window: &gpui::TestAppWindow<Shell>) -> String {
         window.read(|shell, cx| format!("{:?}", shell.viewport.read(cx).camera()))

@@ -215,6 +215,7 @@ D211 | The preview cards share the column, the legend's folds show, and the numb
 D212 | The preset dialog has Qt's searchable Preset combo box | 8348
 D213 | The preset dialog is a window modal with Qt's resize grip | 8394
 D214 | The themed scrollbar has hover and press states, and the device panel and preset-file report use it | 8441
+D215 | The panel resize grip sits under the popups, not over them | 8483
 
 ## `docs/STATE.md`
 
