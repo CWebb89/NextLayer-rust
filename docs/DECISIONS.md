@@ -8620,3 +8620,35 @@ preview-polish item.
 
 **Checked.** Documentation only — no code changed, so no gate was run; `tools/docs-index --check`
 is clean.
+
+## D219 — The "top/bottom view legend" is the legend and the layer slider's own labels, and both are already Qt's
+
+**Changed.**
+
+- **Checked the row against the reference, and found no separate feature.** The open list carried
+  "the top/bottom view legend" from `docs/FEATURES.md`'s first inventory (Dec 5, evidence column
+  "—") through `docs/STATE.md`. Read against the frozen Qt application, there is no separate
+  legend there: what sits at the top and the bottom of the preview viewport is the
+  `PreviewLegend` card in the right-hand `rightStack` (`main.qml`, top-right, with its
+  `</>` + view-type combo header and `Total estimation` block) and, on the layer slider,
+  `Layer N` + its cut height at the upper handle and `Layer 1` at the lower one
+  (`LayerSlider.qml`'s two label Columns, and the `RANGE / ALL / 1 LAYER` chip above them).
+  Both are built here and were photographed against Qt's own frame at the same scale: the top
+  legend card and its folds/rows in D147/D211, and the right-edge slider in D76. Crops of the
+  slider at 150 × 900 (`/tmp/qt-slider.png` from `/tmp/qt-preview.png`; `/tmp/our-slider.png`
+  from `/tmp/ao-preview2.png`, both 1902/1920-wide preview windows) show the same chip, the same
+  `Layer 100 / 19.80 mm` against `Layer 161 / 48.00 mm` layout and the same `Layer 1` lower
+  label.
+- **Feature table.** The row is recorded as verified against the reference rather than
+  "not started", with the two components it actually names. No code changed.
+- **The preview-polish item is closed.** Per-move ticks (D216), ambient occlusion (D217), seam
+  markers (waiting on **HR-8**, D218) and this row are all accounted for; the open work moves to
+  the D211 leftovers.
+
+**Differences.** None in this respect: the legend card and the layer slider's labels are present
+and match the Qt frames. (The layer slider's marker ticks for custom G-code/pause are a separate
+row and still have no marker model, as D78 recorded; this decision is about the view legend, not
+those ticks.)
+
+**Checked.** Documentation only — no code changed, so no gate was run; `tools/docs-index --check`
+is clean. Captures listed above.

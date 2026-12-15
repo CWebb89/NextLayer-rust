@@ -57,7 +57,7 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **552 passed, 47 skipped**, doc tests clean (D215). This is a
+with `CARGO_NET_OFFLINE=true` → **554 passed, 47 skipped**, doc tests clean (D217). This is a
 filtered run, not a full gate. Do not run tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
@@ -181,11 +181,12 @@ that is an HR, not a workaround, and it is what makes the tower the right first 
    side; “N changed” reviews and resets pending edits in just that scope (D206).
    Add printer creates and selects a local machine from the current settings and
    the entered bed dimensions, leaving process and filament selections alone (D207).
-7. **Preview polish the reference has and this does not:** the top/bottom view legend, and
-   seam markers, which wait on **HR-8** (HFW's seam moves carry no width; D218) rather than a
-   guessed marker. Per-move ticks on the moves slider landed (D216: Qt's `MovesSlider.qml`
-   draws them only up to 240 moves, not as a texture at 371) and the preview has the reference's
-   ambient occlusion (D217).
+7. **Preview polish — closed except seam markers.** Per-move ticks on the moves slider landed
+   (D216: Qt's `MovesSlider.qml` draws them only up to 240 moves, not as a texture at 371),
+   ambient occlusion landed with the reference's own settings (D217), and the "top/bottom view
+   legend" was verified as the already-built preview legend plus the layer slider's top/bottom
+   labels (D219). Seam markers wait on **HR-8** (HFW's seam moves carry no width; D218) rather
+   than a guessed marker.
 8. **Stepper parity details** (D59): wheel and Up/Down stepping, commit on focus loss.
 9. **Home has no thumbnails** — recents are names, where Qt draws the plate's own picture.
 
@@ -325,14 +326,12 @@ memory; it is now work in progress under (e), not a web-view decision deferred.
 
 ## Then, in order (biggest visible difference per hour)
 
-7. **Next: preview polish** (the top/bottom view legend; per-move ticks landed in D216 and
-   ambient occlusion in D217, seam markers wait on HR-8, D218), then the D211 leftovers (scroll
-   handles on the device
+7. **Next: the D211 leftovers** (scroll handles on the device
    panel and preset-file report, scrollbar hover/press accent, WebKit fallback load-failure
    capture). The preset dialog's combo box, window-level modal and resize grip landed (D212,
    D213); its per-tool filament row waits on HR-7. Import review, saved comparison, pending
    edits and Add printer were photographed; the native file picker and live Qt comparison remain
-   unchecked.
+   unchecked. Preview polish landed and closed (D216–D219), seam markers waiting on HR-8.
 8. **The rest of the tool rail**, in Qt's order, as HFW surfaces arrive: the three paint
    brushes, then layer-height painting. Cut, fuzzy skin and text are built (D198, D199, D200).
 9. **Calibration** (ten tests) - only if the owner wants it; it is a stage of its own.

@@ -219,6 +219,7 @@ D215 | The panel resize grip sits under the popups, not over them | 8483
 D216 | The moves slider draws Qt's per-move ticks, up to 240 moves | 8514
 D217 | Ambient occlusion in the preview, from the reference's own settings | 8549
 D218 | Seam markers are waiting on HFW's seam size (HR-8), not approximated here | 8600
+D219 | The "top/bottom view legend" is the legend and the layer slider's own labels, and both are already Qt's | 8624
 
 ## `docs/STATE.md`
 
@@ -226,10 +227,10 @@ STATE:22 | Two layers
 STATE:43 | Run it, gate it, look at it
 STATE:82 | What works, and what proves it
 STATE:119 | What is broken, or differs and is not yet closed
-STATE:199 | The Device screen: landed, and what it cost to get right
-STATE:326 | Then, in order (biggest visible difference per hour)
-STATE:346 | Rules for the next session
-STATE:357 | Where the history went
+STATE:200 | The Device screen: landed, and what it cost to get right
+STATE:327 | Then, in order (biggest visible difference per hour)
+STATE:345 | Rules for the next session
+STATE:356 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 
