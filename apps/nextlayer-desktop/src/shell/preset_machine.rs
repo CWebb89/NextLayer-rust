@@ -294,22 +294,28 @@ mod tests {
                 shell.add_printer.as_ref().unwrap().dimensions().unwrap(),
                 [180., 170., 260.]
             );
-            // The editor is centred between the tool strip and the permanent footer.
+            // The editor is centred on the window at Qt's `min(1180, w-96)` by
+            // `min(880, h-96)` (D211).
             let size = window.viewport_size();
+            let width = (f32::from(size.width) - 96.0).clamp(400.0, 1180.0);
+            let height = (f32::from(size.height) - 96.0).clamp(320.0, 880.0);
             gpui::point(
-                size.width / 2. - px(450.),
-                (size.height / 2. - px(312.)).max(px(120.)),
+                (size.width - px(width)) / 2.0,
+                (size.height - px(height)) / 2.0,
             )
         });
         window.draw();
         // Toggle the draft off and on with the real button. Opening focuses the name.
-        let add = top_left + gpui::point(px(535.), px(82.));
+        // Header 56 + Name row 50 puts the preset-action row's 38 px button at 112..150.
+        let add = top_left + gpui::point(px(535.), px(131.));
         window.simulate_click(add, MouseButton::Left);
         window.draw();
         window.update(|shell, _, _| assert!(shell.add_printer.is_none()));
         window.simulate_click(add, MouseButton::Left);
         window.draw();
-        let row = top_left + gpui::point(px(13.), px(126.));
+        // The draft form hangs under the preset row: 56 + 50 + 50 puts the 38 px row at
+        // 156..194.
+        let row = top_left + gpui::point(px(13.), px(175.));
         window.simulate_input("workshop");
         window.simulate_keystroke("tab");
         window.simulate_input("220");

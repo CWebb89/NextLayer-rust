@@ -63,6 +63,7 @@ pub struct TypeScale;
 impl TypeScale {
     pub const CAPTION: f32 = 14.0;
     pub const SMALL: f32 = 16.0;
+    pub const BODY: f32 = 18.0;
     pub const HEADING: f32 = 22.0;
 }
 
@@ -164,8 +165,12 @@ impl Scheme {
 /// lifted above a near-black stage, and is why the first attempt at this read as a grey slab on
 /// a black hole. An earlier capture of the same application measured `(36,36,40)` behind it;
 /// that was a different state of Orca (its preview canvas), not a second reference.
+///
+/// The plate constant sits one step below the measured `0x35353b` (D209): the grain and the
+/// grid lines lift the rendered mean by several levels, and at the measured value the plate read
+/// lighter than Orca's beside it.
 pub const ORCA_CANVAS: u32 = 0x54545a;
-pub const ORCA_PLATE: u32 = 0x35353b;
+pub const ORCA_PLATE: u32 = 0x2f2f35;
 pub const ORCA_GRID: u32 = 0x404048;
 /// The colours one frame uses. Hex, `0xRRGGBB`, so the values can be compared in tests
 /// and printed in a bug report.
@@ -178,6 +183,8 @@ pub struct Palette {
     pub surface_high: u32,
     pub text: u32,
     pub text_dim: u32,
+    /// `Colors.textTertiary`: the variant text at 70 %, for inactive labels and placeholders.
+    pub text_tertiary: u32,
     pub text_muted: u32,
     pub edge: u32,
     pub edge_strong: u32,
@@ -210,6 +217,7 @@ impl Palette {
             surface_high: mix(background, text, 0.11),
             text,
             text_dim: mix(text, background, 0.32),
+            text_tertiary: mix(mix(text, background, 0.32), background, 0.30),
             text_muted: mix(text, background, 0.58),
             edge: mix(background, text, 0.22),
             edge_strong: mix(background, text, 0.42),
@@ -230,6 +238,7 @@ impl Palette {
             surface_high: 0x322824,
             text: 0xf1dfd9,
             text_dim: 0xd8c2ba,
+            text_tertiary: mix(0xd8c2ba, 0x1a110e, 0.30),
             text_muted: mix(0xd8c2ba, 0x1a110e, 0.58),
             edge: 0x53433e,
             edge_strong: 0xa08d86,
@@ -314,6 +323,7 @@ impl Palette {
             surface_high: roles.surface_container_high,
             text,
             text_dim: roles.surface_variant_text,
+            text_tertiary: mix(roles.surface_variant_text, background, 0.30),
             text_muted: mix(roles.surface_variant_text, background, 0.58),
             edge: roles.outline_variant,
             edge_strong: roles.outline,

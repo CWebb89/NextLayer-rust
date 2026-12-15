@@ -25,9 +25,10 @@ impl Shell {
             .flex()
             .flex_col()
             .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_container))
+            // Qt's PreferencesDialog: `surfaceContainerLow` with an `outlineVariant` outline.
+            .bg(rgb(palette.surface_low))
             .border_1()
-            .border_color(rgb(palette.edge_strong))
+            .border_color(rgb(palette.edge))
             .child(
                 div()
                     .flex_none()
@@ -47,21 +48,20 @@ impl Shell {
                             .child("Preferences"),
                     )
                     .child(
-                        div()
-                            .id("preferences-close")
-                            .w(px(Metrics::CONTROL_HEIGHT))
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.surface_high)))
-                            .child(icons::icon("close", 18.0, palette.text_dim))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.preferences_open = false;
-                                cx.notify();
-                            })),
+                        crate::controls::tool_button(
+                            "preferences-close",
+                            "close",
+                            Metrics::CONTROL_HEIGHT,
+                            18.0,
+                            false,
+                            false,
+                            true,
+                            palette,
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.preferences_open = false;
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -75,6 +75,7 @@ impl Shell {
                         let mut list = div().flex().flex_col().gap(px(2.0));
                         for entry in crate::theme::Scheme::ALL {
                             let current = entry == scheme;
+                            let hover = crate::controls::hover_fill(palette);
                             list = list.child(
                                 div()
                                     .id(format!("preference-theme-{}", entry.slug()))
@@ -85,8 +86,15 @@ impl Shell {
                                     .items_center()
                                     .gap(px(Metrics::SPACING))
                                     .rounded(px(Metrics::RADIUS_SMALL))
+                                    // Qt's list row: `selectedFill` wash and accent ink when
+                                    // chosen, `hoverFill` under the pointer.
+                                    .when(current, |row| {
+                                        row.bg(crate::controls::selected_fill(palette))
+                                    })
                                     .cursor_pointer()
-                                    .hover(|style| style.bg(rgb(palette.surface_high)))
+                                    .when(!current, |row| {
+                                        row.hover(move |style| style.bg(hover))
+                                    })
                                     .child(
                                         div()
                                             .w(px(16.0))
@@ -102,8 +110,11 @@ impl Shell {
                                         div()
                                             .flex_1()
                                             .text_size(px(TypeScale::CAPTION))
+                                            .when(current, |text| {
+                                                text.font_weight(gpui::FontWeight::BOLD)
+                                            })
                                             .text_color(rgb(if current {
-                                                palette.text
+                                                palette.primary
                                             } else {
                                                 palette.text_dim
                                             }))
@@ -122,6 +133,7 @@ impl Shell {
                     // Qt's own row for this (`PreferencesDialog.qml`: "Settings panel
                     // on the left", "Off docks it on the right"): one switch, and the panel can
                     // also be dragged by its inner edge (D185).
+                    // Qt's row: the label with its description under it, and a Toggle.
                     .child(
                         div()
                             .flex()
@@ -131,47 +143,37 @@ impl Shell {
                             .child(
                                 div()
                                     .flex_1()
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.text))
-                                    .child("Settings panel on the left"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.text_muted))
-                                    .child(if on_left {
-                                        "off docks it on the right"
-                                    } else {
-                                        "on docks it on the left"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("preference-panel-side")
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(Metrics::CONTROL_PADDING_X))
                                     .flex()
-                                    .items_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .border_1()
-                                    .border_color(rgb(if on_left {
-                                        palette.primary
-                                    } else {
-                                        palette.edge_strong
-                                    }))
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(if on_left {
-                                        palette.primary
-                                    } else {
-                                        palette.text
-                                    }))
-                                    .cursor_pointer()
-                                    .child(if on_left { "On" } else { "Off" })
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _window, cx| {
-                                            this.set_panel_on_left(!on_left, cx);
-                                        },
-                                    )),
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(TypeScale::CAPTION))
+                                            .text_color(rgb(palette.text))
+                                            .child("Settings panel on the left"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(TypeScale::CAPTION))
+                                            .text_color(rgb(palette.text_muted))
+                                            .child(if on_left {
+                                                "Off docks it on the right"
+                                            } else {
+                                                "On docks it on the left"
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                crate::controls::checkbox(
+                                    "preference-panel-side",
+                                    on_left,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        this.set_panel_on_left(!on_left, cx);
+                                    },
+                                )),
                             ),
                     )
                     .child(Self::group_label("Behaviour", &palette))
@@ -208,40 +210,34 @@ impl Shell {
                                     .gap(px(Metrics::SPACING));
                                 for value in [2.0, 4.0, 6.0, 8.0, 12.0] {
                                     let current = (seconds - value).abs() < 0.5;
+                                    // Qt's `Button` with `primary: true` on the chosen span.
+                                    let id = match value as i64 {
+                                        2 => "preference-status-2",
+                                        4 => "preference-status-4",
+                                        6 => "preference-status-6",
+                                        8 => "preference-status-8",
+                                        _ => "preference-status-12",
+                                    };
                                     row = row.child(
-                                        div()
-                                            .id(format!("preference-status-{}", value as i64))
-                                            .h(px(Metrics::CONTROL_HEIGHT))
-                                            .px(px(Metrics::CONTROL_PADDING_X))
-                                            .flex()
-                                            .items_center()
-                                            .rounded(px(Metrics::RADIUS_SMALL))
-                                            .border_1()
-                                            .border_color(rgb(if current {
-                                                palette.primary
-                                            } else {
-                                                palette.edge_strong
-                                            }))
-                                            .bg(rgb(palette.surface_container))
-                                            .text_size(px(TypeScale::CAPTION))
-                                            .text_color(rgb(if current {
-                                                palette.primary
-                                            } else {
-                                                palette.text
-                                            }))
-                                            .cursor_pointer()
-                                            .child(format!("{value:.0} s"))
-                                            .on_click(cx.listener(
-                                                move |this, _: &ClickEvent, _window, cx| {
-                                                    crate::theme::set_status_seconds(value);
-                                                    this.say(
-                                                        format!(
-                                                            "the status message stays {value:.0} s"
-                                                        ),
-                                                        cx,
-                                                    );
-                                                },
-                                            )),
+                                        crate::controls::action_button(
+                                            id,
+                                            format!("{value:.0} s"),
+                                            current,
+                                            true,
+                                            palette,
+                                        )
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _window, cx| {
+                                                crate::theme::set_status_seconds(value);
+                                                this.say(
+                                                    format!(
+                                                        "the status message stays {value:.0} s"
+                                                    ),
+                                                    cx,
+                                                );
+                                            },
+                                        )),
                                     );
                                 }
                                 row
@@ -251,7 +247,7 @@ impl Shell {
                                     .text_size(px(TypeScale::CAPTION))
                                     .text_color(rgb(palette.text_muted))
                                     .child(
-                                        "How long the sentence in the viewport's corner stays,                                          after the action that said it.",
+                                        "How long the sentence in the viewport's corner stays, after the action that said it.",
                                     ),
                             ),
                     ),
@@ -352,7 +348,7 @@ impl Shell {
                             .justify_center()
                             .rounded(px(Metrics::RADIUS_SMALL))
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.surface_high)))
+                            .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                             .child(icons::icon("close", 18.0, palette.text_dim))
                             .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                                 this.about_open = false;

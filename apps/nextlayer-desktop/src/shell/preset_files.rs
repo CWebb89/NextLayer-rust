@@ -166,27 +166,21 @@ impl Shell {
     ) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let button = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .flex()
-                .items_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(palette.surface_high))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(palette.text))
-                .child(label)
+            crate::controls::action_button(id, label, false, true, palette)
         };
         let row = div().flex().flex_wrap().gap(px(6.0));
         if matches!(self.preset_file, Some(FileState::Review(_))) {
             return row
                 .child(
-                    button("preset-import-confirm", "Confirm import")
-                        .bg(rgb(palette.primary))
-                        .text_color(rgb(palette.on_primary))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| this.confirm_preset_import(cx))),
+                    crate::controls::action_button(
+                        "preset-import-confirm",
+                        "Confirm import",
+                        true,
+                        true,
+                        palette,
+                    )
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.confirm_preset_import(cx))),
                 )
                 .child(
                     button("preset-import-cancel", "Cancel")
@@ -197,15 +191,11 @@ impl Shell {
                         })),
                 );
         }
-        row.child(
-            button("preset-dialog-share", "Share…")
-                .text_color(rgb(if own { palette.text } else { palette.text_dim }))
-                .when(own, |button| {
-                    button.cursor_pointer().on_click(
-                        cx.listener(move |this, _, window, cx| this.pick_share(kind, window, cx)),
-                    )
-                }),
-        )
+        row.child(button("preset-dialog-share", "Share…").when(own, |button| {
+            button
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_share(kind, window, cx)))
+        }))
         .child(
             button("preset-dialog-import", "Import…")
                 .cursor_pointer()

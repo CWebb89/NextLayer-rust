@@ -104,8 +104,8 @@ fn bed_cell(p: vec2<f32>) -> f32 {
 
 // A textured print bed: fine grain at two scales, in plate millimetres.
 fn bed_grain(p: vec2<f32>) -> f32 {
-    let fine = bed_cell(floor(p / 0.42));
-    let coarse = bed_cell(floor(p / 1.7) + vec2<f32>(17.0, 3.0));
+    let fine = bed_cell(floor(p / 0.75));
+    let coarse = bed_cell(floor(p / 2.5) + vec2<f32>(17.0, 3.0));
     return (fine - 0.5) * 0.75 + (coarse - 0.5) * 0.25;
 }
 
@@ -114,7 +114,10 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     // Beads share the stage draw, not its material. Only the bed takes grain;
     // flat selection highlights also use this branch but have zero grain.
     if (input.is_toolpath == 0u && object.tint.w > 0.5) {
-        let grain = object.surface.x * bed_grain(input.world.xy) * 0.30;
+        // A gentle grain: the PEI sheet reads as a surface, not as static. At 0.30 over
+        // half-millimetre cells the hash aliased into a moire lattice that lifted the plate
+        // several levels above its own colour.
+        let grain = object.surface.x * bed_grain(input.world.xy) * 0.12;
         return vec4<f32>(min(input.color * (1.0 + grain), vec3<f32>(1.0)), 1.0);
     }
 

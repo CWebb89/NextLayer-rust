@@ -55,29 +55,16 @@ impl Shell {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let button = div()
-            .id(id)
-            .flex_none()
-            .w(px(Metrics::CONTROL_HEIGHT))
-            .h(px(Metrics::CONTROL_HEIGHT))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .when(enabled, |button| {
-                button
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.surface_high)))
-            })
-            .child(icons::icon(
-                icon,
-                18.0,
-                if enabled {
-                    palette.text_dim
-                } else {
-                    palette.text_muted
-                },
-            ));
+        let button = crate::controls::tool_button(
+            id,
+            icon,
+            Metrics::CONTROL_HEIGHT,
+            18.0,
+            false,
+            false,
+            enabled,
+            *palette,
+        );
         crate::tooltip::attach(
             button,
             &crate::tooltip::Hint {
@@ -223,8 +210,7 @@ impl Shell {
         // The rows.
         let mut list = div()
             .id("object-list")
-            .flex_1()
-            .min_h(px(0.0))
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(4.0))
@@ -246,17 +232,37 @@ impl Shell {
                 .renaming
                 .as_ref()
                 .is_some_and(|(other, _)| *other == id);
+            // Qt's `ObjectListPanel` row: a `selectedFill` wash and a 3 px accent bar down
+            // the leading edge when picked, `hoverFill` under the pointer otherwise.
+            let hover = crate::controls::hover_fill(palette);
             let mut row = div()
                 .id(("object-row", id.get() as usize))
+                .relative()
                 .flex_none()
                 .h(px(56.0))
-                .px(px(6.0))
+                .pl(px(6.0))
+                .pr(px(Metrics::SPACING))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
                 .rounded(px(Metrics::RADIUS_SMALL))
-                .when(picked, |row| row.bg(rgb(palette.surface_high)));
+                .when(picked, |row| {
+                    row.bg(crate::controls::selected_fill(palette))
+                })
+                .when(!picked, |row| row.hover(move |style| style.bg(hover)))
+                .when(picked, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(3.0))
+                            .rounded(px(1.5))
+                            .bg(rgb(palette.primary)),
+                    )
+                });
             // The visibility toggle is the functional half of the drawer: a hidden object is
             // not drawn, not picked and not printed (D98).
             row = row.child(
@@ -270,7 +276,7 @@ impl Shell {
                     .justify_center()
                     .cursor_pointer()
                     .rounded(px(Metrics::RADIUS_SMALL))
-                    .hover(|style| style.bg(rgb(palette.surface_container)))
+                    .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                     .child(icons::icon(
                         if visible {
                             "visibility"
@@ -342,7 +348,9 @@ impl Shell {
             }));
             list = list.child(row);
         }
-        drawer = drawer.child(list);
+        drawer = drawer.child(div().relative().flex_1().min_h(px(0.0)).child(list).child(
+            crate::controls::scrollbar(&self.object_list_scroll, palette),
+        ));
         drawer = drawer.child(div().flex_none().h(px(1.0)).bg(rgb(palette.edge)));
 
         // The footer: what is selected, then Qt's four actions on it.

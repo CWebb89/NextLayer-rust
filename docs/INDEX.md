@@ -208,6 +208,10 @@ D204 | Save as opens for a shipped preset, and Rename still does nothing for one
 D205 | Share and review a local preset file in the scope editor | 8062
 D206 | Compare saved presets and review pending edits separately | 8083
 D207 | Add printer creates a local machine preset | 8111
+D208 | Buttons, tabs and every highlight are Qt's components over the whole window | 8138
+D209 | The bed controls lose their dark pills, and the grid follows the plate's own shape | 8202
+D210 | Plates appear beside each other, and the plate's name is a bare clickable caption | 8242
+D211 | The preview cards share the column, the legend's folds show, and the numbers print at Qt's decimals | 8282
 
 ## `docs/STATE.md`
 
@@ -217,8 +221,8 @@ STATE:81 | What works, and what proves it
 STATE:118 | What is broken, or differs and is not yet closed
 STATE:192 | The Device screen: landed, and what it cost to get right
 STATE:319 | Then, in order (biggest visible difference per hour)
-STATE:335 | Rules for the next session
-STATE:346 | Where the history went
+STATE:334 | Rules for the next session
+STATE:345 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

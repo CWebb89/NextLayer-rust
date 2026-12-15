@@ -152,29 +152,9 @@ impl Shell {
         }
         body.push('.');
 
+        // Qt's `Button.qml`, with the primary variant on the save.
         let button = |id: &'static str, label: &'static str, primary: bool| {
-            let (fill, ink) = if primary {
-                (palette.primary, palette.on_primary)
-            } else {
-                (palette.surface_high, palette.text)
-            };
-            let mut element = div()
-                .id(id)
-                .flex_none()
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(fill))
-                .text_size(px(TypeScale::SMALL))
-                .text_color(rgb(ink))
-                .cursor_pointer();
-            if !primary {
-                element = element.hover(move |style| style.bg(rgb(palette.surface_container)));
-            }
-            element.child(label)
+            crate::controls::action_button(id, label, primary, true, palette).cursor_pointer()
         };
 
         div()
@@ -229,23 +209,24 @@ impl Shell {
                                     .child("Save this plate before closing?"),
                             )
                             .child(
-                                div()
-                                    .id("close-guard-cancel-x")
-                                    .w(px(Metrics::CONTROL_HEIGHT))
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(rgb(palette.surface_high)))
-                                    .child(icons::icon("close", 18.0, palette.text_dim))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                crate::controls::tool_button(
+                                    "close-guard-cancel-x",
+                                    "close",
+                                    Metrics::CONTROL_HEIGHT,
+                                    18.0,
+                                    false,
+                                    false,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
                                         this.cancel_close_guard(cx);
-                                    })),
+                                    },
+                                )),
                             ),
                     )
-                    .child(div().h(px(1.0)).bg(rgb(palette.edge)))
+                    .child(div().h(px(1.0)).bg(crate::controls::separator(palette)))
                     .child(
                         div()
                             .text_size(px(TypeScale::SMALL))

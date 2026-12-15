@@ -320,6 +320,42 @@ fn main() {
         }
     };
 
+    // WebKit's load failures reach the application as a sidecar file beside the page's own
+    // address file, and the engine's error page is suppressed: the screen draws its own
+    // `cloud_off` panel over the page rectangle instead (D211). While the load has failed the
+    // GTK window is unmapped, so the application's panel is what shows through.
+    {
+        let error_path = format!("{}.error", args.frame);
+        let _ = std::fs::remove_file(&error_path);
+        let failed_window = window.clone();
+        let failed_path = error_path.clone();
+        web.connect_load_failed(move |_web, _event, _uri, error| {
+            let _ = std::fs::write(&failed_path, error.message());
+            failed_window.hide();
+            true
+        });
+        let changed_window = window.clone();
+        let changed_path = error_path;
+        let embed = args.embed.is_some();
+        let (left, top, width, height) = (args.left, args.top, args.width, args.height);
+        web.connect_load_changed(move |_web, event| {
+            if event == webkit2gtk::LoadEvent::Started {
+                let _ = std::fs::remove_file(&changed_path);
+                if !changed_window.is_visible() {
+                    changed_window.show_all();
+                    if embed {
+                        place_later(
+                            changed_window.clone().upcast::<gtk::Widget>(),
+                            left,
+                            top,
+                            width,
+                            height,
+                        );
+                    }
+                }
+            }
+        });
+    }
     write_url(&web, &args);
     if args.embed.is_none() {
         write_frames(&web, &args);

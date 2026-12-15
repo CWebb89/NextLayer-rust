@@ -120,26 +120,9 @@ impl NamePrompt {
     ) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let on_click = std::rc::Rc::new(on_click);
-        div()
-            .id(id)
-            .h(px(Metrics::CONTROL_HEIGHT))
-            .px(px(Metrics::CONTROL_PADDING_X))
-            .flex()
-            .items_center()
-            .rounded(px(Metrics::RADIUS_SMALL))
+        // Qt's `Button.qml`: the accept is primary (accent wash, accent border, accent ink).
+        crate::controls::action_button(id, label, accept, true, palette)
             .cursor_pointer()
-            .text_size(px(TypeScale::CAPTION))
-            .bg(rgb(if accept {
-                palette.primary
-            } else {
-                palette.surface_high
-            }))
-            .text_color(rgb(if accept {
-                palette.on_primary
-            } else {
-                palette.text
-            }))
-            .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_click(this, cx);
                 cx.notify();
@@ -157,7 +140,7 @@ impl Render for NamePrompt {
             .font_family(FONT_FAMILY)
             .w(px(360.0))
             .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_container))
+            .bg(rgb(palette.surface_low))
             .border_1()
             .border_color(rgb(palette.edge))
             .track_focus(&self.focus_handle)

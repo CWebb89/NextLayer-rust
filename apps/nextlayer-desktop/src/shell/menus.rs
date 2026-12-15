@@ -222,37 +222,11 @@ impl Shell {
             ("file-about", "About NextLayer".to_owned(), String::new()),
             ("file-quit", "Quit".to_owned(), keys(Action::Quit)),
         ];
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .w(px(240.0))
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_high))
-            .border_1()
-            .border_color(rgb(palette.edge))
-            .py(px(4.0));
+        let mut list = crate::controls::menu_panel(palette, 320.0);
         for (id, label, keys) in items {
             list = list.child(
-                div()
-                    .id(id)
-                    .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(Metrics::SPACING))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(palette.text))
-                    .hover(|style| style.bg(rgb(palette.surface_container)))
-                    .cursor_pointer()
-                    .child(div().flex_1().child(label))
-                    .child(
-                        div()
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_muted))
-                            .child(keys),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                crate::controls::menu_row(id, label, keys, true, false, palette).on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.file_menu = false;
                         match id {
                             "file-open" => this.open_file_dialog(window, cx),
@@ -288,7 +262,8 @@ impl Shell {
                             _ => {}
                         }
                         cx.notify();
-                    })),
+                    }),
+                ),
             );
         }
         popup = popup.child(gpui::deferred(
@@ -399,15 +374,7 @@ impl Shell {
                 },
             )
         };
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .w(px(300.0))
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_high))
-            .border_1()
-            .border_color(rgb(palette.edge))
-            .py(px(4.0));
+        let mut list = crate::controls::menu_panel(palette, 320.0);
         // One row shape for both menus: label left, hint right, dimmed when it cannot be
         // pressed. Building it twice would let the plate list drift from the other menus
         // one padding at a time.
@@ -417,43 +384,8 @@ impl Shell {
                              enabled: bool,
                              separator: bool|
               -> gpui::Stateful<gpui::Div> {
-            let mut row = div()
-                .id(id)
-                .h(px(Metrics::ROW_HEIGHT))
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(12.0))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if enabled {
-                    palette.text
-                } else {
-                    palette.text_muted
-                }));
-            if separator {
-                row = row.mt(px(4.0)).border_t_1().border_color(rgb(palette.edge));
-            }
-            if enabled {
-                // The same hover in both menus: a row that lights up only in one of them
-                // reads as two different widgets.
-                row = row
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.surface_container)));
-            }
-            row.child(div().flex_none().child(label)).child(
-                // One line, elided: a hint that wraps turns a row of three words into a
-                // paragraph and pushes the row below it out of the menu.
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_align(gpui::TextAlign::Right)
-                    .text_size(px(TypeScale::SMALL - 3.0))
-                    .text_color(rgb(palette.text_muted))
-                    .child(hint),
-            )
+            let _ = separator;
+            crate::controls::menu_row(id, label, hint, enabled, false, palette)
         };
         for row in rows {
             let id = match row.plate {
@@ -467,7 +399,10 @@ impl Shell {
             } else {
                 format!("   {}", row.label)
             };
-            let element = menu_row(id, label, row.hint.to_owned(), true, row.separator);
+            if row.separator {
+                list = list.child(crate::controls::menu_separator(palette));
+            }
+            let element = menu_row(id, label, row.hint.to_owned(), true, false);
             list = list.child(match row.plate {
                 Some(plate) => {
                     element.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -636,63 +571,6 @@ impl Shell {
 }
 
 impl Shell {
-    /// One half of a split button: the action, or the chevron that opens its menu.
-    ///
-    /// Qt's `SplitButton` is one pill with a divider and two hit areas. The chevron reports
-    /// its own bounds so the menu lands under it rather than in a corner of the window.
-    pub(super) fn split_half(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        enabled: bool,
-        menu: Option<SplitMenu>,
-        colour: u32,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let palette = Theme::current(cx).palette;
-        let anchor = menu.map(|menu| self.menu_anchor(menu));
-        let open = self.split_menu == menu && menu.is_some();
-        div()
-            .id(id)
-            .flex_none()
-            .h(px(Metrics::ROW_HEIGHT))
-            .px(px(if menu.is_some() { 8.0 } else { 12.0 }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .text_size(px(TypeScale::CAPTION))
-            .text_color(rgb(colour))
-            .when(open, |half| half.bg(rgb(palette.surface_container)))
-            .when(enabled, |half| {
-                half.cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.surface_container)))
-            })
-            .child(label)
-            .when_some(menu, |half, menu| {
-                let report = anchor.clone();
-                half.child(
-                    gpui::canvas(
-                        move |bounds, _window, _cx| {
-                            if let Some(cell) = report.as_ref() {
-                                cell.set(Some(bounds));
-                            }
-                        },
-                        |_bounds, _prepared, _window, _cx| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                    this.file_menu = false;
-                    this.split_menu = chevron_pressed(this.split_menu, menu);
-                    cx.notify();
-                }))
-            })
-    }
-}
-
-impl Shell {
     /// The preset list a click opened, drawn at window level under the row it belongs to.
     ///
     /// `deferred` + `anchored` is GPUI's popover machinery: the list escapes its panel's
@@ -710,57 +588,24 @@ impl Shell {
         };
         let kind = menu.kind;
         let current = menu.current.clone();
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .w(px(300.0))
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_high))
-            .border_1()
-            .border_color(rgb(palette.edge))
-            .py(px(4.0));
+        let mut list = crate::controls::menu_panel(palette, 320.0);
         for name in menu.names {
             let selected = name == current;
             let target = name.clone();
             list = list.child(
-                div()
-                    .id(format!("preset-option-{}-{target}", kind as usize))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(10.0))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if selected {
-                        palette.primary
-                    } else {
-                        palette.text
-                    }))
-                    .bg(rgb(if selected {
-                        palette.surface_container
-                    } else {
-                        palette.surface_high
-                    }))
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(name.clone()),
-                    )
-                    .child(if selected {
-                        icons::icon("check", 16.0, palette.primary).into_any_element()
-                    } else {
-                        div().into_any_element()
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.slice
-                            .update(cx, |slice, cx| slice.choose_preset(kind, &target, cx));
-                        cx.notify();
-                    })),
+                crate::controls::menu_row(
+                    format!("preset-option-{}-{target}", kind as usize),
+                    name.clone(),
+                    String::new(),
+                    true,
+                    selected,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.slice
+                        .update(cx, |slice, cx| slice.choose_preset(kind, &target, cx));
+                    cx.notify();
+                })),
             );
         }
         popup = popup.child(gpui::deferred(
@@ -793,15 +638,7 @@ impl Shell {
         };
         let config = crate::printer::Config::load();
         let chosen = config.page_path.trim().trim_matches('/').to_owned();
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .w(px(260.0))
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_high))
-            .border_1()
-            .border_color(rgb(palette.edge))
-            .py(px(4.0));
+        let mut list = crate::controls::menu_panel(palette, 320.0);
         for front in crate::printer::front_ends(&config) {
             // One row shape for both kinds: label left, where it goes on the right. A page is
             // enabled when there is a printer; a program when the program is on this machine,
@@ -846,37 +683,9 @@ impl Shell {
             };
             let front = front.clone();
             list = list.child(
-                div()
-                    .id(id)
-                    .h(px(Metrics::ROW_HEIGHT))
-                    .px(px(Metrics::CONTROL_PADDING_X))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(Metrics::SPACING))
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if enabled {
-                        palette.text
-                    } else {
-                        palette.text_muted
-                    }))
-                    .when(enabled, |row| {
-                        row.cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.surface_container)))
-                    })
-                    .child(div().flex_none().child(label))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_align(gpui::TextAlign::Right)
-                            .text_size(px(TypeScale::SMALL - 3.0))
-                            .text_color(rgb(palette.text_muted))
-                            .child(hint),
-                    )
-                    .when(enabled, |row| {
+                crate::controls::menu_row(id, label, hint, enabled, false, palette).when(
+                    enabled,
+                    |row| {
                         row.on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.page_menu = false;
                             match &front {
@@ -888,7 +697,8 @@ impl Shell {
                                 }
                             }
                         }))
-                    }),
+                    },
+                ),
             );
         }
         popup = popup.child(gpui::deferred(

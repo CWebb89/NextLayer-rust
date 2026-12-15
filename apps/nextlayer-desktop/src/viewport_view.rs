@@ -140,6 +140,9 @@ pub enum ViewportEvent {
     PlateSelected(PlateId),
     /// One of the chrome buttons lying on a plate was pressed (D83).
     PlateAction(PlateId, PlateAction),
+    /// The active plate's name was pressed: rename it, as clicking the name on the bed has
+    /// always been meant to (D91, D210).
+    PlateRename(PlateId),
     /// The lay-on-face tool laid a facet on the bed (D138), or refused: the shell says which in
     /// the toast, because that is where every other "what just happened" line is written.
     LaidOnFace(nextlayer_core::document::LaidOnFace),
@@ -919,7 +922,9 @@ impl ViewportView {
                 continue;
             }
             let origin = document.plate_offset(plate.id()).unwrap_or((0.0, 0.0));
-            scene.push_stage_at([origin.0, origin.1], bed.width_mm, bed.depth_mm, printed);
+            // Context, not content: a dimmed slab with a faint grid and no bed picture, which
+            // is how Qt's `otherPlateNode` draws the plates beside the active one.
+            scene.push_context_plate_at([origin.0, origin.1], bed.width_mm, bed.depth_mm);
         }
 
         // A preview replaces the models: the beads sit *inside* the mesh, so drawing
@@ -1036,9 +1041,10 @@ impl ViewportView {
                     .as_ref()
                     .and_then(|pictures| pictures.uv(ChromeSlot::Hover))
                 {
-                    // Premultiplied, as the decal pipeline blends.
+                    // Premultiplied, as the decal pipeline blends. A 16 % accent wash is
+                    // visible under a plain accent glyph without drowning it.
                     let ink = rgb_components(palette.primary);
-                    let alpha = 0.30;
+                    let alpha = 0.16;
                     scene.push_decal(
                         centre,
                         size,
@@ -1221,12 +1227,13 @@ impl ViewportView {
                 text: name.clone(),
                 bold: *active,
                 aspect: strip,
-                // Qt's `Rectangle` behind the caption, painted `surfaceContainerHighest` at 82%.
-                strip: painted(palette.surface_high, 0.82),
+                // No strip behind the name: the caption sits straight on the plate, like the
+                // six controls. Active is the accent, the other plates are `textTertiary`.
+                strip: 0x0000_0000,
                 ink: opaque(if *active {
                     palette.primary
                 } else {
-                    palette.text_muted
+                    palette.text_tertiary
                 }),
             });
             slots.push(ChromeSlot::Name(*plate));
@@ -1258,30 +1265,16 @@ impl ViewportView {
                 let can_act = enabled[slot];
                 items.push(crate::chrome_atlas::Item::Button {
                     ligature: action.icon(*locked).to_owned(),
-                    // Qt: `surfaceContainerHighest` at 82%, `viewportBackground` at 55% where
-                    // the button cannot act, and the accent fill under the pointer (which is a
-                    // separate tinted decal, so the picture keeps the resting fill).
-                    fill: if can_act {
-                        painted(palette.surface_high, 0.82)
-                    } else {
-                        painted(palette.background, 0.55)
-                    },
-                    border: if action == PlateAction::Lock && *locked {
-                        opaque(palette.primary)
-                    } else {
-                        painted(palette.edge, 0.9)
-                    },
-                    units: if action == PlateAction::Lock && *locked {
-                        crate::chrome_atlas::LOCKED_BORDER_UNITS
-                    } else {
-                        crate::chrome_atlas::BORDER_UNITS
-                    },
+                    // No pill behind the glyph: the six bed controls sit straight on the plate
+                    // as theme-coloured icons, instead of six dark squares that read as holes
+                    // cut in the bed. The pointer's own accent wash is the separate decal below.
+                    fill: 0x0000_0000,
+                    border: 0x0000_0000,
+                    units: 0.0,
                     ink: if !can_act {
-                        painted(palette.text_dim, 0.4)
-                    } else if action == PlateAction::Lock && *locked {
-                        opaque(palette.primary)
+                        painted(palette.text_muted, 0.45)
                     } else {
-                        opaque(palette.text)
+                        opaque(palette.primary)
                     },
                 });
                 slots.push(ChromeSlot::Icon(*plate, action));
@@ -1450,12 +1443,20 @@ impl ViewportView {
     }
 
     /// Remembers where the canvas is, so a click can be turned into a ray.
-    fn remember_canvas(&mut self, bounds: Bounds<Pixels>) {
+    fn remember_canvas(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let changed = self
             .canvas
             .is_none_or(|(width, height, _)| width != size.0 || height != size.1);
         self.canvas = Some((size.0, size.1, bounds.origin));
+        if changed {
+            // The plate's name and buttons are 2D hit areas placed from the projection, and
+            // before the first frame the canvas has no measured size, so the render that just
+            // ran built them at no spot at all. Notifying here gives the next frame the measure
+            // it needs: without it a window nobody clicks elsewhere had no clickable plate
+            // furniture until something happened to redraw the view (D210).
+            cx.notify();
+        }
         // GPUI paints a frame or two at a bogus size right after a window opens, and a camera
         // framed on that size is framed wrong: the first screenshot after this change showed
         // a plate framed as if the canvas were 300 px wide. Frame *again* when the size the
@@ -1753,10 +1754,37 @@ impl ViewportView {
         // (bubble and capture), and a second look at it must not re-select what the press
         // already decided.
         self.press_consumed = false;
-        let Some(ray) = self.ray_at(event.position) else {
+        let Some((width, height, origin)) = self.canvas else {
             return;
         };
-        let Some((width, height, _)) = self.canvas else {
+        // The plate's name and its six controls are furniture lying on the plate. They are
+        // painted in the scene and given 2D hit areas for hover and tooltips, but the press is
+        // dispatched here, on the canvas's own press path, before any selection or camera drag:
+        // the canvas hitbox is the one a real pointer reliably reaches, and a press on a plate's
+        // name is its rename control (D91, D210).
+        let local = (
+            f32::from(event.position.x - origin.x),
+            f32::from(event.position.y - origin.y),
+        );
+        if let Some(chrome) = self.plate_chrome(cx).into_iter().find(|chrome| {
+            let width = chrome.spot.pixels_per_mm * chrome.size_mm[0];
+            let height = chrome.spot.pixels_per_mm * chrome.size_mm[1];
+            height >= 8.0
+                && (local.0 - chrome.spot.x).abs() <= width * 0.5
+                && (local.1 - chrome.spot.y).abs() <= height * 0.5
+        }) {
+            match chrome.action {
+                Some(action) if chrome.enabled => {
+                    cx.emit(ViewportEvent::PlateAction(chrome.plate, action))
+                }
+                Some(_) => {}
+                None if chrome.active => cx.emit(ViewportEvent::PlateRename(chrome.plate)),
+                None => cx.emit(ViewportEvent::PlateSelected(chrome.plate)),
+            }
+            self.press_consumed = true;
+            return;
+        }
+        let Some(ray) = self.ray_at(event.position) else {
             return;
         };
 
@@ -2613,7 +2641,7 @@ impl Render for ViewportView {
                         move |bounds, window, cx| {
                             let source = weak
                                 .update(cx, |view, cx| {
-                                    view.remember_canvas(bounds);
+                                    view.remember_canvas(bounds, cx);
                                     view.draw(bounds, window, cx)
                                 })
                                 .ok()
@@ -2742,150 +2770,141 @@ impl Render for ViewportView {
                         .child(error),
                 )
             })
-            .children({
-                // The hint's clamp needs the room around each item, which is the viewport's own
-                // width and the projection: both are here, where the furniture is laid out.
-                let tip = self.tooltip.clone();
-                let pinned = self.hover_pinned;
-                let canvas = self.canvas.map(|(width, _, _)| width).unwrap_or(f32::MAX);
-                self.plate_chrome(cx)
-                    .into_iter()
-                    .enumerate()
-                    .map(move |(index, chrome)| {
-                        let palette = palette;
-                        let plate = chrome.plate;
-                        let action = chrome.action;
-                        let label = chrome.label.clone();
-                        // The button's own square is drawn in the scene; this is its glyph
-                        // and its hit area, at the size the scene drew it: the same
-                        // millimetres, through the same projection (D91).
-                        let width = chrome.spot.pixels_per_mm * chrome.size_mm[0];
-                        let height = chrome.spot.pixels_per_mm * chrome.size_mm[1];
-                        // A plate seen from far away is a few pixels of chrome: Qt drops a
-                        // decal that is not worth drawing, and a 2 px glyph is not a control.
-                        if height < 8.0 {
-                            // Same concrete type as the branch below, so the closure can yield
-                            // one or the other.
-                            return div().into_any_element();
-                        }
-                        // The picture of this item is drawn in the bed plane by the decal
-                        // pass, so what is left here is the click target — exactly Qt's split
-                        // between `BedQuad` (what you see) and the `Matrix4x4` item (what you
-                        // hit). The fallback keeps the labels when the atlas could not be
-                        // built at all (D93).
-                        let text = if self.chrome.is_some() {
-                            String::new()
-                        } else {
-                            match (&label, action) {
-                                (Some(text), None) => text.clone(),
-                                (None, Some(action)) => action.icon(chrome.locked).to_string(),
-                                _ => String::new(),
+            // The hit areas live in a deferred layer above the canvas: the 3D canvas owns a
+            // hitbox of its own for selection and orbiting, and a sibling div behind it never
+            // sees the press (D210).
+            .child(
+                gpui::deferred(div().absolute().size_full().children({
+                    // The hint's clamp needs the room around each item, which is the viewport's own
+                    // width and the projection: both are here, where the furniture is laid out.
+                    let tip = self.tooltip.clone();
+                    let pinned = self.hover_pinned;
+                    let canvas = self.canvas.map(|(width, _, _)| width).unwrap_or(f32::MAX);
+                    self.plate_chrome(cx)
+                        .into_iter()
+                        .enumerate()
+                        .map(move |(index, chrome)| {
+                            let palette = palette;
+                            let plate = chrome.plate;
+                            let action = chrome.action;
+                            let label = chrome.label.clone();
+                            // The button's own square is drawn in the scene; this is its glyph
+                            // and its hit area, at the size the scene drew it: the same
+                            // millimetres, through the same projection (D91).
+                            let width = chrome.spot.pixels_per_mm * chrome.size_mm[0];
+                            let height = chrome.spot.pixels_per_mm * chrome.size_mm[1];
+                            // A plate seen from far away is a few pixels of chrome: Qt drops a
+                            // decal that is not worth drawing, and a 2 px glyph is not a control.
+                            if height < 8.0 {
+                                // Same concrete type as the branch below, so the closure can yield
+                                // one or the other.
+                                return div().into_any_element();
                             }
-                        };
-                        let tip_id = chrome_tip_id(plate, action);
-                        let hit_area = div()
-                            .id(gpui::ElementId::Name(
-                                format!("plate-chrome-{index}").into(),
-                            ))
-                            .absolute()
-                            .left(px(chrome.spot.x - width * 0.5))
-                            .top(px(chrome.spot.y - height * 0.5))
-                            .w(px(width))
-                            .h(px(height))
-                            .flex()
-                            .items_center()
-                            .when(action.is_some(), |item| item.justify_center())
-                            .when(action.is_none(), |item| item.justify_start())
-                            .text_size(px(if action.is_some() {
-                                height * 0.7
+                            // The picture of this item is drawn in the bed plane by the decal
+                            // pass, so what is left here is the click target — exactly Qt's split
+                            // between `BedQuad` (what you see) and the `Matrix4x4` item (what you
+                            // hit). The fallback keeps the labels when the atlas could not be
+                            // built at all (D93).
+                            let text = if self.chrome.is_some() {
+                                String::new()
                             } else {
-                                height * 0.8
-                            }))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            // The plate's own name is the accent while it is the active plate,
-                            // and only the lock, while it is locked, is the accent among the
-                            // icons (D91). Matched by the picture's ink above.
-                            .text_color(
-                                if (action.is_none() && chrome.active)
-                                    || (action == Some(PlateAction::Lock) && chrome.locked)
-                                {
-                                    rgb(palette.primary)
-                                } else if chrome.enabled {
-                                    rgb(palette.text)
+                                match (&label, action) {
+                                    (Some(text), None) => text.clone(),
+                                    (None, Some(action)) => action.icon(chrome.locked).to_string(),
+                                    _ => String::new(),
+                                }
+                            };
+                            let tip_id = chrome_tip_id(plate, action);
+                            let hit_area = div()
+                                .id(gpui::ElementId::Name(
+                                    format!("plate-chrome-{index}").into(),
+                                ))
+                                .occlude()
+                                .absolute()
+                                .left(px(chrome.spot.x - width * 0.5))
+                                .top(px(chrome.spot.y - height * 0.5))
+                                .w(px(width))
+                                .h(px(height))
+                                .flex()
+                                .items_center()
+                                .when(action.is_some(), |item| item.justify_center())
+                                .when(action.is_none(), |item| item.justify_start())
+                                .text_size(px(if action.is_some() {
+                                    height * 0.7
                                 } else {
-                                    rgb(palette.text_muted)
-                                },
-                            )
-                            .when(action.is_some(), |item| {
-                                item.font_family(crate::icons::ICON_FAMILY)
-                                    .when(!chrome.enabled, |item| item.opacity(0.4))
-                                    .cursor_pointer()
-                            })
-                            .when(action.is_none(), |item| item.cursor_pointer())
-                            // The pointer's button is filled `accent` at 30% in the plate: Qt
-                            // gets this from the `MouseArea` inside the button's own item,
-                            // and the hit area is the only thing here that sees a pointer
-                            // (D94).
-                            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                                let Some(action) = action else {
-                                    return;
-                                };
-                                if this.hover_pinned {
-                                    return;
-                                }
-                                let now = hovered.then_some((plate, action));
-                                if this.hovered_chrome != now {
-                                    this.hovered_chrome = now;
-                                    this.scene_dirty = true;
-                                    cx.notify();
-                                }
-                            }))
-                            .child(text);
-                        // Qt hangs a `Tooltip` on every piece of the plate's furniture, and this
-                        // is the same hint on the same item — clamped to the viewport, because a
-                        // plate at the right edge of a zoomed-in view would otherwise hang its
-                        // hint off the window (D95).
-                        let hint = crate::tooltip::Hint {
-                            id: &tip_id,
-                            text: &chrome.hint,
-                            size: (width, height),
-                            place: crate::tooltip::Place::above()
-                                .room_left(chrome.spot.x - width * 0.5)
-                                .room_right(canvas - (chrome.spot.x + width * 0.5))
-                                .room_above(chrome.spot.y - height * 0.5),
-                        };
-                        let hit_area = if pinned {
-                            // The control channel is holding the pointer (`hover add`), so no
-                            // hover listener is attached: whatever the real pointer does must not
-                            // take the pinned hint away, exactly as it must not take the fill
-                            // away (`set_hovered_chrome`).
-                            if tip.showing(&tip_id) {
-                                hit_area.child(crate::tooltip::boxed(window, &hint, &palette))
-                            } else {
-                                hit_area
-                            }
-                        } else {
-                            crate::tooltip::attach(hit_area, &hint, &palette, &tip, window, cx)
-                        };
-                        hit_area
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_this, _event, _window, cx| {
-                                    match action {
-                                        Some(action) if chrome.enabled => {
-                                            cx.emit(ViewportEvent::PlateAction(plate, action))
-                                        }
-                                        Some(_) => {}
-                                        // The name is the plate's control: on the active
-                                        // plate it renames, on any other it switches.
-                                        None => cx.emit(ViewportEvent::PlateSelected(plate)),
+                                    height * 0.8
+                                }))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                // The plate's own name is the accent while it is the active plate,
+                                // and only the lock, while it is locked, is the accent among the
+                                // icons (D91). Matched by the picture's ink above.
+                                .text_color(
+                                    if (action.is_none() && chrome.active)
+                                        || (action == Some(PlateAction::Lock) && chrome.locked)
+                                    {
+                                        rgb(palette.primary)
+                                    } else if chrome.enabled {
+                                        rgb(palette.text)
+                                    } else {
+                                        rgb(palette.text_muted)
+                                    },
+                                )
+                                .when(action.is_some(), |item| {
+                                    item.font_family(crate::icons::ICON_FAMILY)
+                                        .when(!chrome.enabled, |item| item.opacity(0.4))
+                                        .cursor_pointer()
+                                })
+                                .when(action.is_none(), |item| item.cursor_pointer())
+                                // The pointer's button is filled `accent` at 30% in the plate: Qt
+                                // gets this from the `MouseArea` inside the button's own item,
+                                // and the hit area is the only thing here that sees a pointer
+                                // (D94).
+                                .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                                    let Some(action) = action else {
+                                        return;
+                                    };
+                                    if this.hover_pinned {
+                                        return;
                                     }
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .into_any_element()
-                    })
-            })
+                                    let now = hovered.then_some((plate, action));
+                                    if this.hovered_chrome != now {
+                                        this.hovered_chrome = now;
+                                        this.scene_dirty = true;
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(text);
+                            // Qt hangs a `Tooltip` on every piece of the plate's furniture, and this
+                            // is the same hint on the same item — clamped to the viewport, because a
+                            // plate at the right edge of a zoomed-in view would otherwise hang its
+                            // hint off the window (D95).
+                            let hint = crate::tooltip::Hint {
+                                id: &tip_id,
+                                text: &chrome.hint,
+                                size: (width, height),
+                                place: crate::tooltip::Place::above()
+                                    .room_left(chrome.spot.x - width * 0.5)
+                                    .room_right(canvas - (chrome.spot.x + width * 0.5))
+                                    .room_above(chrome.spot.y - height * 0.5),
+                            };
+                            let hit_area = if pinned {
+                                // The control channel is holding the pointer (`hover add`), so no
+                                // hover listener is attached: whatever the real pointer does must not
+                                // take the pinned hint away, exactly as it must not take the fill
+                                // away (`set_hovered_chrome`).
+                                if tip.showing(&tip_id) {
+                                    hit_area.child(crate::tooltip::boxed(window, &hint, &palette))
+                                } else {
+                                    hit_area
+                                }
+                            } else {
+                                crate::tooltip::attach(hit_area, &hint, &palette, &tip, window, cx)
+                            };
+                            hit_area.into_any_element()
+                        })
+                }))
+                .priority(1),
+            )
     }
 }
 
@@ -4209,9 +4228,10 @@ mod tests {
 
     #[test]
     fn hovering_a_button_fills_it_in_the_plate() {
-        // The pointer's button is tinted `accent` at 30% *in the bed plane*, as Qt's
-        // `actionMouse.containsMouse` fill is — one more quad over the picture, not a 2D
-        // overlay that would stand up off the plate (D94). No pointer can be placed on this
+        // The pointer's button is tinted `accent` at 16% *in the bed plane* — one more quad
+        // over the glyph, not a 2D overlay that would stand up off the plate (D94, D209). With
+        // the dark pill gone the wash is lighter so the accent glyph stays readable. No pointer
+        // can be placed on this
         // machine, so the tint is driven the way the control channel drives it, and the check
         // is the geometry: one picture's worth of vertices appears with that tint.
         let (_dir, path) = write_corner_cube();
@@ -4232,8 +4252,8 @@ mod tests {
         );
         let tinted = &hovered.decals[hovered.decals.len() - 6];
         assert!(
-            (tinted.color[3] - 0.30).abs() < 0.001,
-            "the fill should be 30% over the picture: {:?}",
+            (tinted.color[3] - 0.16).abs() < 0.001,
+            "the fill should be 16% over the glyph: {:?}",
             tinted.color
         );
         assert!(

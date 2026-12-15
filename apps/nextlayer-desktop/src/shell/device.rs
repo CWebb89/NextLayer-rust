@@ -180,33 +180,9 @@ impl Shell {
         let typing = !field_text.is_empty() && field_text != config.host;
 
         // One control, in Qt's own anatomy: the field is a bordered 38 px cell, the buttons are
-        // the header's chips.
-        let button = |_id: &'static str, label: &'static str, enabled: bool| {
-            div()
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .flex()
-                .items_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(if enabled {
-                    palette.surface_container
-                } else {
-                    palette.surface
-                }))
-                .border_1()
-                .border_color(rgb(palette.edge_strong))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if enabled {
-                    palette.text
-                } else {
-                    palette.text_muted
-                }))
-                .when(enabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                })
-                .child(label)
+        // `Button.qml` itself - plain outline, bold tracked caption.
+        let button = |id: &'static str, label: &'static str, enabled: bool| {
+            crate::controls::action_button(id, label, false, enabled, palette)
         };
 
         // The panel's own body: numbers when the host answered, the error card when it did not,
@@ -292,29 +268,68 @@ impl Shell {
                     let controlling = self.device.controlling;
                     let confirm = self.device_cancel_confirm;
                     let chip = |id: &'static str, label: &str, enabled: bool, danger: bool| {
+                        // Qt's `Button.qml`, with the one danger variant the app needs: the
+                        // second press of Cancel takes the error wash and error ink.
+                        let (border, background, ink) = if !enabled {
+                            (
+                                crate::controls::alpha(palette.edge, 0.5),
+                                crate::controls::alpha(0x0000_0000, 0.0),
+                                rgb(palette.text_muted),
+                            )
+                        } else if danger && confirm {
+                            (
+                                crate::controls::alpha(palette.error, 0.6),
+                                crate::controls::alpha(palette.error, 0.16),
+                                rgb(palette.error),
+                            )
+                        } else if danger {
+                            (
+                                crate::controls::alpha(palette.error, 0.4),
+                                crate::controls::alpha(0x0000_0000, 0.0),
+                                rgb(palette.error),
+                            )
+                        } else {
+                            (
+                                rgb(palette.edge),
+                                crate::controls::alpha(0x0000_0000, 0.0),
+                                rgb(palette.text),
+                            )
+                        };
+                        let hover_background = if danger {
+                            crate::controls::alpha(palette.error, 0.16)
+                        } else {
+                            crate::controls::hover_fill(palette)
+                        };
+                        let hover_border = if danger {
+                            crate::controls::alpha(palette.error, 0.8)
+                        } else {
+                            rgb(palette.edge_strong)
+                        };
                         div()
                             .id(id)
                             .h(px(Metrics::CONTROL_HEIGHT))
                             .px(px(Metrics::CONTROL_PADDING_X))
                             .flex()
                             .items_center()
+                            .justify_center()
                             .rounded(px(Metrics::RADIUS_SMALL))
                             .border_1()
-                            .border_color(rgb(palette.edge_strong))
-                            .bg(rgb(if danger && confirm {
-                                palette.error
-                            } else {
-                                palette.surface_container
-                            }))
+                            .border_color(border)
+                            .bg(background)
                             .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(if !enabled {
-                                palette.text_muted
-                            } else if danger && confirm {
-                                palette.on_primary
-                            } else {
-                                palette.text
-                            }))
-                            .when(enabled, |chip| chip.cursor_pointer())
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .letter_spacing(px(0.8))
+                            .text_color(ink)
+                            .when(enabled, |chip| {
+                                chip.cursor_pointer()
+                                    .hover(move |style| {
+                                        style.bg(hover_background).border_color(hover_border)
+                                    })
+                                    .active(move |style| {
+                                        style.bg(crate::controls::pressed_fill(palette))
+                                    })
+                            })
+                            .when(!enabled, |chip| chip.opacity(0.45))
                             .child(label.to_owned())
                     };
                     let mut row = div()
@@ -413,7 +428,7 @@ impl Shell {
                     .child(crate::icons::icon("cloud_off", 42.0, palette.text_muted))
                     .child(
                         div()
-                            .text_size(px(TypeScale::SMALL))
+                            .text_size(px(TypeScale::BODY))
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(palette.text))
                             .child(format!(
@@ -428,25 +443,23 @@ impl Shell {
                     .child(
                         div()
                             .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_muted))
+                            .text_color(rgb(palette.text_tertiary))
                             .child(reason.clone()),
                     )
                     .child(
-                        div()
-                            .id("device-try-again")
-                            .flex()
-                            .items_center()
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(Metrics::CONTROL_PADDING_X))
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(palette.primary))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.on_primary))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        crate::controls::action_button(
+                            "device-try-again",
+                            "Try again",
+                            true,
+                            true,
+                            palette,
+                        )
+                        .cursor_pointer()
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
                                 this.device_refresh(cx);
-                            }))
-                            .child("Try again"),
+                            },
+                        )),
                     ),
             );
         }
@@ -461,7 +474,7 @@ impl Shell {
                 .justify_between()
                 .pb(px(4.0))
                 .border_b_1()
-                .border_color(rgb(palette.edge))
+                .border_color(crate::controls::separator(palette))
                 .text_size(px(TypeScale::CAPTION))
                 .text_color(rgb(palette.text_muted))
                 .child("Files".to_owned())
@@ -525,9 +538,10 @@ impl Shell {
             .flex()
             .flex_col()
             // Qt's margins: `Metrics.sm` above and below, `Metrics.md` at the sides.
-            .px(px(Metrics::PANEL_PADDING))
-            .py(px(Metrics::SPACING))
-            .gap(px(Metrics::SPACING))
+            // Qt's margins: `Metrics.sm` above and below, `Metrics.md` at the sides.
+            .px(px(Metrics::SPACING))
+            .py(px(6.0))
+            .gap(px(6.0))
             .bg(rgb(palette.background))
             // 1. The address row.
             .child(
@@ -541,7 +555,7 @@ impl Shell {
                             .id("device-address")
                             .flex_1()
                             .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(Metrics::PANEL_PADDING))
+                            .px(px(Metrics::SPACING))
                             .flex()
                             .items_center()
                             .rounded(px(Metrics::RADIUS_SMALL))
@@ -550,7 +564,7 @@ impl Shell {
                             .border_color(rgb(if self.device_focused {
                                 palette.primary
                             } else {
-                                palette.edge_strong
+                                palette.edge
                             }))
                             .text_size(px(TypeScale::SMALL))
                             .text_color(rgb(if device.field.is_empty() {
@@ -577,21 +591,22 @@ impl Shell {
                     )
                     .child({
                         let address = field_text.clone();
-                        div()
-                            .id("device-connect")
+                        button("device-connect", "Connect", true)
+                            .cursor_pointer()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.device_connect(address.clone(), cx);
                             }))
-                            .child(button("device-connect", "Connect", true))
                     })
-                    .child(
-                        div()
-                            .id("device-reload")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.device_refresh(cx);
-                            }))
-                            .child(button("device-reload", "Reload", config.configured())),
-                    )
+                    .child(button("device-reload", "Reload", config.configured()).when(
+                        config.configured(),
+                        |button| {
+                            button.cursor_pointer().on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.device_refresh(cx);
+                                },
+                            ))
+                        },
+                    ))
                     // The third button of Qt's row, which there re-points the embedded browser. It
                     // opens the list of front ends and navigates the page that is already in this tab
                     // — no second window, ever (D171).
@@ -603,68 +618,50 @@ impl Shell {
                     .child({
                         let report = self.page_anchor.clone();
                         let enabled = config.configured();
-                        div()
-                            .id("device-page")
-                            .relative()
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(Metrics::CONTROL_PADDING_X))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(Metrics::SPACING))
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(if enabled {
-                                palette.surface_container
-                            } else {
-                                palette.surface
-                            }))
-                            .border_1()
-                            .border_color(rgb(if self.page_menu {
-                                palette.primary
-                            } else {
-                                palette.edge_strong
-                            }))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(if enabled {
-                                palette.text
-                            } else {
-                                palette.text_muted
-                            }))
-                            .child("Printer's page")
-                            .child(icons::icon("expand_more", 16.0, palette.text_dim))
-                            .child(
-                                gpui::canvas(
-                                    move |bounds, _window, _cx| report.set(Some(bounds)),
-                                    |_bounds, _prepared, _window, _cx| {},
-                                )
-                                .absolute()
-                                .size_full(),
+                        crate::controls::action_button_with_lead(
+                            "device-page",
+                            "Printer's page",
+                            Some(
+                                icons::icon("expand_more", 16.0, palette.text_dim)
+                                    .into_any_element(),
+                            ),
+                            self.page_menu,
+                            enabled,
+                            palette,
+                        )
+                        .relative()
+                        .child(
+                            gpui::canvas(
+                                move |bounds, _window, _cx| report.set(Some(bounds)),
+                                |_bounds, _prepared, _window, _cx| {},
                             )
-                            .when(enabled, |element| {
-                                element
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(rgb(palette.surface_high)))
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                if std::env::var_os("NEXTLAYER_TRACE").is_some() {
-                                    eprintln!("shell trace: printer's page pressed");
-                                }
-                                if !Config::load().configured() {
-                                    this.say(
-                                        "no printer is configured — type its address first"
-                                            .to_owned(),
-                                        cx,
-                                    );
+                            .absolute()
+                            .size_full(),
+                        )
+                        .when(enabled, |element| {
+                            element.cursor_pointer().on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    if std::env::var_os("NEXTLAYER_TRACE").is_some() {
+                                        eprintln!("shell trace: printer's page pressed");
+                                    }
+                                    if !Config::load().configured() {
+                                        this.say(
+                                            "no printer is configured — type its address first"
+                                                .to_owned(),
+                                            cx,
+                                        );
+                                        cx.notify();
+                                        return;
+                                    }
+                                    this.page_menu = !this.page_menu;
+                                    if this.page_menu {
+                                        this.file_menu = false;
+                                        this.split_menu = None;
+                                    }
                                     cx.notify();
-                                    return;
-                                }
-                                this.page_menu = !this.page_menu;
-                                if this.page_menu {
-                                    this.file_menu = false;
-                                    this.split_menu = None;
-                                }
-                                cx.notify();
-                            }))
+                                },
+                            ))
+                        })
                     }),
             )
             // No status row above the page. Qt's Device tab has none: the printer's own page
@@ -675,7 +672,10 @@ impl Shell {
             // 2. The page, or the panel while there is no page to show (D152).
             // The page is drawn from this screen's own texture (D169); a `RenderImage` is only the
             // fallback for the first frames, before that texture exists.
-            .when(self.page.is_some(), |screen| {
+            // Only when the page has a picture to draw: a page that has not painted yet is the
+            // panel's place, and drawing an empty frame above the panel made the Device screen
+            // two screens stacked.
+            .when(self.page.is_some() && has_page_picture, |screen| {
                 let report = self.page_bounds.clone();
                 let scale_report = self.page_scale.clone();
                 let gpu_report = self.page_gpu.clone();
@@ -689,6 +689,7 @@ impl Shell {
                         .w_full()
                         .overflow_hidden()
                         .rounded(px(Metrics::RADIUS_MEDIUM))
+                        .bg(rgb(palette.surface_low))
                         .border_1()
                         .border_color(rgb(palette.edge))
                         .cursor_pointer()
@@ -899,6 +900,7 @@ impl Shell {
                             .w_full()
                             .overflow_hidden()
                             .rounded(px(Metrics::RADIUS_MEDIUM))
+                            .bg(rgb(palette.surface_low))
                             .border_1()
                             .border_color(rgb(palette.edge))
                             .child(page_failure_panel(
@@ -934,7 +936,7 @@ impl Shell {
                         .overflow_y_scroll()
                         .track_scroll(&self.device_scroll)
                         .rounded(px(Metrics::RADIUS_MEDIUM))
-                        .bg(rgb(palette.surface_container))
+                        .bg(rgb(palette.surface_low))
                         .border_1()
                         .border_color(rgb(palette.edge))
                         .child(body)
@@ -997,12 +999,12 @@ fn page_failure_panel(
         .items_center()
         .justify_center()
         .gap(px(Metrics::SPACING))
-        .child(crate::icons::icon("cloud_off", 42.0, palette.text_muted))
+        .child(crate::icons::icon("cloud_off", 38.0, palette.text_muted))
         .child(
             div()
                 .max_w(px(520.0))
                 .text_align(gpui::TextAlign::Center)
-                .text_size(px(TypeScale::SMALL))
+                .text_size(px(TypeScale::BODY))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(rgb(palette.text))
                 .child(headline),
@@ -1012,23 +1014,19 @@ fn page_failure_panel(
                 .max_w(px(520.0))
                 .text_align(gpui::TextAlign::Center)
                 .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(palette.text_muted))
+                .text_color(rgb(palette.text_tertiary))
                 .child(reason),
         )
         .child(
-            div()
-                .id("device-page-try-again")
-                .flex()
-                .items_center()
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .px(px(Metrics::CONTROL_PADDING_X))
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(palette.primary))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(palette.on_primary))
-                .cursor_pointer()
-                .on_click(retry)
-                .child("Try again"),
+            crate::controls::action_button(
+                "device-page-try-again",
+                "Try again",
+                true,
+                true,
+                *palette,
+            )
+            .cursor_pointer()
+            .on_click(retry),
         )
         .into_any_element()
 }
@@ -1098,7 +1096,6 @@ fn upload_page_frame(
         }
     }
     if let Some(held) = texture.borrow().as_ref() {
-        let started = std::time::Instant::now();
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &held.texture,
@@ -1118,10 +1115,6 @@ fn upload_page_frame(
                 depth_or_array_layers: 1,
             },
         );
-        let took = started.elapsed();
-        if took > std::time::Duration::from_millis(10) {
-            eprintln!("page trace: write_texture {width}x{height} took {took:?}");
-        }
     }
     true
 }

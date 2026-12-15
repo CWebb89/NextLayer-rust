@@ -27,17 +27,26 @@ impl Shell {
     }
 }
 
-impl Shell {}
-
 impl Shell {
     pub(super) fn header(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = Theme::current(cx);
         let palette = theme.palette;
-        // Qt's `Button.qml`: an outline, not a filled chip, with a bold tracked caption - see
-        // `controls::action_button` (D195).
-        let chip = |id: &'static str, label: String, accent: bool| {
-            crate::controls::action_button(id, label, accent, true, palette).cursor_pointer()
+        // Qt's `Header.qml`: lockup, divider, `≡ File`, divider, document, then `Save preset`
+        // and the Home | Model | Preview | Device switch at the right. The dividers are 32 px of
+        // `outlineVariant` with 12 px either side, which is what splits the header into groups.
+        let rule = || {
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(Metrics::CONTROL_HEIGHT - 6.0))
+                .bg(crate::controls::separator(palette))
         };
+        let save_preset =
+            crate::controls::action_button("save-preset", "Save preset", false, true, palette)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.save_preset_here(window, cx);
+                }));
         div()
             .h(px(Metrics::HEADER_HEIGHT))
             .flex()
@@ -46,57 +55,72 @@ impl Shell {
             .px(px(Metrics::PANEL_PADDING))
             .bg(rgb(palette.surface))
             .border_b_1()
-            .border_color(rgb(palette.edge))
+            .border_color(crate::controls::separator(palette))
             .child(
                 div()
                     .flex()
+                    .flex_row()
                     .items_center()
-                    .gap(px(Metrics::SPACING * 2.0))
-                    // Qt's lockup is mark, wordmark, version, and one unit of spacing between
-                    // them (\`Header.qml:49-85\`). The mark is the owner's artwork, tinted with the
-                    // palette's accent so it follows the theme — and matugen with it (D183).
-                    .child(
-                        gpui::img(crate::brand::mark(&palette))
-                            .object_fit(gpui::ObjectFit::Contain)
-                            .w(px(crate::brand::MARK_BOX))
-                            .h(px(crate::brand::MARK_BOX)),
-                    )
-                    // Qt's wordmark, character for character: `Type.sizeHeading`, bold, and
-                    // 0.2 px of letter spacing (`Header.qml:67-74`). The weight is the
-                    // difference a person sees first when the two windows are put beside each
-                    // other — the family is the same on both sides (D186).
+                    .min_w(px(0.0))
+                    // Qt's lockup is mark, wordmark, version, spaced 8 px
+                    // (`Header.qml:49-101`), and the mark is the owner's artwork tinted with the
+                    // palette's accent so it follows the theme (D183).
                     .child(
                         div()
-                            .text_size(px(TypeScale::HEADING))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .letter_spacing(px(0.2))
-                            .text_color(rgb(palette.primary))
-                            .child("NextLayer"),
-                    )
-                    // The version chip: Qt tints it with the accent at 14 % and outlines it at
-                    // 55 %, text in the accent (`Header.qml:79-101`).
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .h(px(22.0))
+                            .flex_none()
                             .flex()
+                            .flex_row()
                             .items_center()
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(crate::theme::Palette::hover_tint(&palette, 0.14)))
-                            .border_1()
-                            .border_color(rgb(palette.primary))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.primary))
-                            .child(format!("v{}", env!("CARGO_PKG_VERSION"))),
+                            .gap(px(Metrics::SPACING))
+                            .child(
+                                gpui::img(crate::brand::mark(&palette))
+                                    .object_fit(gpui::ObjectFit::Contain)
+                                    .w(px(crate::brand::MARK_BOX))
+                                    .h(px(crate::brand::MARK_BOX)),
+                            )
+                            // Qt's wordmark, character for character: `Type.sizeHeading`, bold,
+                            // 0.2 px of letter spacing, in `textPrimary` - the accent is on the
+                            // mark and the version chip, not on the name (D186).
+                            .child(
+                                div()
+                                    .text_size(px(TypeScale::HEADING))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .letter_spacing(px(0.2))
+                                    .text_color(rgb(palette.text))
+                                    .child("NextLayer"),
+                            )
+                            // The version chip: accent at 14 % and an accent outline at 55 %,
+                            // the build's own version, as Qt prints `root.version`.
+                            .child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(2.0))
+                                    .flex()
+                                    .items_center()
+                                    .rounded(px(Metrics::RADIUS_SMALL))
+                                    .bg(crate::controls::alpha(palette.primary, 0.14))
+                                    .border_1()
+                                    .border_color(crate::controls::alpha(palette.primary, 0.55))
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .line_height(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.primary))
+                                    .child(env!("CARGO_PKG_VERSION").to_string()),
+                            ),
                     )
+                    .child(div().flex_none().w(px(12.0)))
+                    .child(rule())
+                    .child(div().flex_none().w(px(12.0)))
                     .child(self.file_button(palette, cx))
+                    .child(div().flex_none().w(px(12.0)))
+                    .child(rule())
+                    .child(div().flex_none().w(px(12.0)))
                     .child(
                         div()
                             .min_w(px(0.0))
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .text_size(px(TypeScale::SMALL))
-                            .text_color(rgb(palette.text))
+                            .text_color(rgb(palette.text_dim))
                             .child(self.document_name(cx)),
                     ),
             )
@@ -107,14 +131,7 @@ impl Shell {
                     .flex_row()
                     .items_center()
                     .gap(px(Metrics::SPACING))
-                    .child(
-                        div()
-                            .id("save-preset")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.save_preset_here(window, cx);
-                            }))
-                            .child(chip("save-preset", "Save preset".to_string(), false)),
-                    )
+                    .child(save_preset)
                     .child(self.mode_switch(cx)),
             )
     }
@@ -134,35 +151,57 @@ impl Shell {
 
 impl Shell {
     /// `≡ File`, which opens the menu of things that act on the document.
+    ///
+    /// Qt's header draws this one itself rather than through `Button.qml`: a
+    /// `surfaceContainer` fill, an `outlineVariant` border, an 18 px `≡` in `textSecondary`
+    /// and the word `File` in `sizeBody` - not the bold tracked caption of an action button
+    /// (`Header.qml:92-139`).
     pub(super) fn file_button(
         &self,
         palette: crate::theme::Palette,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let report = self.file_anchor.clone();
-        // Qt's `≡ File` is the same `Button.qml` as every other: an outline, a bold tracked
-        // caption, a glyph in front of it, and the accent border while its menu is open (D195).
-        crate::controls::action_button_with_lead(
-            "file-menu",
-            "File",
-            Some(icons::icon("menu", 18.0, palette.text_dim).into_any_element()),
-            self.file_menu,
-            true,
-            palette,
-        )
-        .cursor_pointer()
-        .child(
-            gpui::canvas(
-                move |bounds, _window, _cx| report.set(Some(bounds)),
-                |_bounds, _prepared, _window, _cx| {},
+        let hovered_fill = crate::controls::hover_fill(palette);
+        gpui::div()
+            .id("file-menu")
+            .relative()
+            .flex_none()
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .px(px(Metrics::SPACING))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .cursor_pointer()
+            .hover(move |style| {
+                style
+                    .bg(hovered_fill)
+                    .border_color(rgb(palette.edge_strong))
+            })
+            .child(icons::icon("menu", 18.0, palette.text_dim))
+            .child(
+                div()
+                    .text_size(px(TypeScale::BODY))
+                    .text_color(rgb(palette.text))
+                    .child("File"),
             )
-            .absolute()
-            .size_full(),
-        )
-        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-            this.file_menu = !this.file_menu;
-            cx.notify();
-        }))
+            .child(
+                gpui::canvas(
+                    move |bounds, _window, _cx| report.set(Some(bounds)),
+                    |_bounds, _prepared, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.file_menu = !this.file_menu;
+                cx.notify();
+            }))
     }
 }
 
@@ -173,94 +212,97 @@ fn mode_wants_switch(showing_preview: bool, target: bool) -> bool {
 }
 
 impl Shell {
-    /// `Home | Model | Preview`: which screen the window shows (D144).
+    /// `Home | Model | Preview | Device`: which screen the window shows (D144).
     ///
-    /// Qt's header carries four chips — `Home`, `Model`, `Preview`, `Device` (`Header.qml`, and the
-    /// reference frame itself). This draws the three whose screens exist. `Device` is Qt's embedded
-    /// browser pointed at the printer's own front end (`DeviceView.qml`, Chromium): there is no web
-    /// engine in this application and no printer host to point one at, so the chip is not drawn
-    /// rather than drawn dead — the tool rail's rule, applied to the header.
+    /// Qt's header puts the four in one `surfaceContainer` capsule with an `outlineVariant`
+    /// border and a 2 px inset; each entry is the same `Button` with `primary` set by the active
+    /// mode, so the active one is the accent wash and accent border - not a solid accent chip
+    /// (`Header.qml:180-227`).
     pub(super) fn mode_switch(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let has_preview = self.preview.read(cx).toolpath().is_some();
         let showing = self.preview.read(cx).show();
         let home = self.home_open;
         let device = self.device_open;
-        // Qt uses the same `Button` for the mode switch, with `primary` set by the active mode
-        // (`Header.qml:200-227`), so the switch is one call to the shared button (D195).
         let chip = |id: &'static str, label: &'static str, active: bool, enabled: bool| {
-            crate::controls::action_button(id, label.to_owned(), active, enabled, palette)
+            crate::controls::action_button_shaped(
+                id,
+                label.to_owned(),
+                None,
+                active,
+                enabled,
+                palette,
+                Metrics::CONTROL_HEIGHT - 4.0,
+            )
         };
 
-        div()
+        gpui::div()
+            .id("mode-switch")
             .flex_none()
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .p(px(2.0))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(Metrics::SPACING))
+            .gap(px(2.0))
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
             // Home is always available: it is where a plate is chosen, not a mode of the plate.
             .child(
-                div()
-                    .id("mode-home")
-                    .flex_none()
+                chip("mode-home", "Home", home, true)
+                    .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.open_home(cx);
-                    }))
-                    .child(chip("mode-home", "Home", home, true)),
+                    })),
             )
             .child(
-                div()
-                    .id("mode-model")
-                    .flex_none()
+                chip("mode-model", "Model", !home && !device && !showing, true)
+                    .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.close_home(cx);
+                        this.close_device(cx);
                         // A switch **sets** the mode; it does not toggle (D137).
                         if mode_wants_switch(this.preview.read(cx).show(), false) {
                             this.viewport
                                 .update(cx, |viewport, cx| viewport.toggle_preview(cx));
                         }
                         cx.notify();
-                    }))
-                    .child(chip(
-                        "mode-model",
-                        "Model",
-                        !home && !device && !showing,
-                        true,
-                    )),
+                    })),
             )
             .child(
-                div()
-                    .id("mode-preview")
-                    .flex_none()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        if this.preview.read(cx).toolpath().is_none() {
-                            return;
-                        }
-                        this.close_home(cx);
-                        this.close_device(cx);
-                        if mode_wants_switch(this.preview.read(cx).show(), true) {
-                            this.viewport
-                                .update(cx, |viewport, cx| viewport.toggle_preview(cx));
-                        }
-                        cx.notify();
-                    }))
-                    .child(chip(
-                        "mode-preview",
-                        "Preview",
-                        !home && !device && has_preview && showing,
-                        has_preview,
-                    )),
+                chip(
+                    "mode-preview",
+                    "Preview",
+                    !home && !device && has_preview && showing,
+                    has_preview,
+                )
+                .when(has_preview, |button| {
+                    button.cursor_pointer().on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
+                            if this.preview.read(cx).toolpath().is_none() {
+                                return;
+                            }
+                            this.close_home(cx);
+                            this.close_device(cx);
+                            if mode_wants_switch(this.preview.read(cx).show(), true) {
+                                this.viewport
+                                    .update(cx, |viewport, cx| viewport.toggle_preview(cx));
+                            }
+                            cx.notify();
+                        },
+                    ))
+                }),
             )
             // Device is always available, as Qt's chip is: with no printer configured it opens
             // on the sentence that says so, not on a dead control.
             .child(
-                div()
-                    .id("mode-device")
-                    .flex_none()
+                chip("mode-device", "Device", device, true)
+                    .cursor_pointer()
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.open_device(cx);
-                    }))
-                    .child(chip("mode-device", "Device", device, true)),
+                    })),
             )
     }
 }

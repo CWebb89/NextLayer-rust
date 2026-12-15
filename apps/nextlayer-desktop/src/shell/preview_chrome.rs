@@ -70,13 +70,21 @@ impl Shell {
     /// options sat in their own group; the five rows moved into this list, so the bound moved with
     /// them, or the rows a person just asked for would start below the fold.
     pub(super) const LEGEND_LIST_HEIGHT: f32 = 560.0;
-    /// How many line types the folded list shows, and how tall that list is: five rows and the
-    /// row that opens the rest, at the reference's own row height (D147).
+    /// How many line types the folded list shows. The two fold rows that follow the list sit
+    /// outside the scrolling area, so the fold can never hide them (D211).
     pub(super) const LEGEND_FOLDED_ROWS: usize = 5;
-    pub(super) const LEGEND_FOLDED_HEIGHT: f32 = 168.0;
+    /// Five 28 px rows with a 4 px gap: the folded list's own bound.
+    pub(super) const LEGEND_FOLDED_HEIGHT: f32 = 156.0;
+    /// The rest of the legend card around its row list — padding, header, column headings, the
+    /// two fold rows and the totals — so the list leaves room for the G-code card below it.
+    pub(super) const LEGEND_CHROME_HEIGHT: f32 = 320.0;
+    /// The G-code card never shrinks below this, as Qt's `max(120, …)` floor does (main.qml).
+    pub(super) const GCODE_MIN_HEIGHT: f32 = 150.0;
+    /// One G-code line's height, for deciding how many of the file's lines fit the card.
+    pub(super) const GCODE_ROW_HEIGHT: f32 = 20.0;
     /// Qt's own time column, 66 px (`PreviewLegend.qml:320`): the same width here, so the
     /// heading and every row under it agree about where the numbers end.
-    pub(super) const TIME_WIDTH: f32 = 66.0;
+    pub(super) const TIME_WIDTH: f32 = 62.0;
 
     /// A length as a legend prints it: `273mm` under a metre, `1.24m` over it.
     pub(super) fn legend_length(mm: f64) -> String {
@@ -106,7 +114,11 @@ impl Shell {
     /// a press hides that role and the viewport rebuilds its beads without it. The totals
     /// are the same numbers the footer's cost line is made from, so the card and the footer
     /// cannot disagree.
-    pub(super) fn preview_legend(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn preview_legend(
+        &self,
+        column_height: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let preview = self.preview.read(cx);
         let slice = self.slice.read(cx);
@@ -129,6 +141,14 @@ impl Shell {
         // own order; open, it is every row including the writer's own moves. A card carrying 21
         // rows over the print is a panel, not a legend, and Qt's own is that size (D147).
         let folded = !self.legend_rows_expanded;
+        // The row list is bounded by what the right column has left after the G-code card's
+        // floor: folded it is the five rows, open it scrolls inside that budget (D211).
+        let list_max = if folded {
+            Self::LEGEND_FOLDED_HEIGHT
+        } else {
+            (column_height - Self::GCODE_MIN_HEIGHT - 8.0 - Self::LEGEND_CHROME_HEIGHT)
+                .clamp(Self::LEGEND_FOLDED_HEIGHT, Self::LEGEND_LIST_HEIGHT)
+        };
         let option_rows = preview.option_rows();
         let row_count = stats.len() + option_rows.len();
         let shown_stats: Vec<_> = if folded {
@@ -162,17 +182,19 @@ impl Shell {
             }
         };
 
+        // Qt's `Card`: radius large, a 2 px `outlineVariant` frame, and `panelPadding` (22 px)
+        // all round. The tighter 12/10 card had the rows running almost to the frame.
         let mut card = div()
             .flex_none()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(4.0))
-            .px(px(12.0))
-            .py(px(10.0))
-            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .gap(px(6.0))
+            .px(px(Metrics::PANEL_PADDING))
+            .py(px(Metrics::PANEL_PADDING))
+            .rounded(px(17.0))
             .bg(rgb(palette.surface_container))
-            .border_1()
+            .border_2()
             .border_color(rgb(palette.edge))
             .text_size(px(TypeScale::CAPTION));
 
@@ -189,36 +211,63 @@ impl Shell {
         card = card.child(
             div()
                 .id("legend-header")
-                .h(px(Metrics::ROW_HEIGHT))
+                .h(px(Metrics::CONTROL_HEIGHT))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
-                .child(caption("</>".to_string(), palette.text_muted, false))
+                .gap(px(6.0))
+                .child(caption("</>".to_string(), palette.text_tertiary, false))
+                // Qt's `ComboBox`: `surfaceContainerHigh` fill, `edge` outline, 16 px label and
+                // a caption chevron - not flat text on the card.
                 .child(
                     div()
                         .id("legend-view")
                         .flex_1()
+                        .min_w(px(0.0))
+                        .h(px(Metrics::CONTROL_HEIGHT))
+                        .px(px(Metrics::SPACING))
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
+                        .rounded(px(Metrics::RADIUS_SMALL))
+                        .bg(rgb(palette.surface_high))
+                        .border_1()
+                        .border_color(rgb(if picker_open {
+                            palette.edge_strong
+                        } else {
+                            palette.edge
+                        }))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.legend_view_open = !this.legend_view_open;
                             cx.notify();
                         }))
-                        .child(caption(view.label().to_string(), palette.text, false))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(TypeScale::SMALL))
+                                .text_color(rgb(palette.text))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(view.label().to_string()),
+                        )
                         .child(caption(
                             if picker_open { "▴" } else { "▾" }.to_string(),
-                            palette.text_muted,
+                            palette.text_tertiary,
                             false,
                         )),
                 )
                 .child(
                     div()
                         .id("legend-collapse")
+                        .flex_none()
+                        .w(px(20.0))
+                        .h(px(Metrics::CONTROL_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.legend_collapsed = !this.legend_collapsed;
@@ -235,46 +284,38 @@ impl Shell {
         if !collapsed && picker_open {
             // Qt's `ComboBox` list. Only the entries this engine can answer are offered; the
             // eleven that need printing values the plan does not carry are HR-5, not rows here.
-            let mut chooser = div().flex().flex_col().gap(px(2.0));
+            // Qt's ComboBox popup: `surfaceContainerHigh`, a 2 px `edgeStrong` frame, radius
+            // medium, 4 px padding, rows as ListRows with the accent selection bar.
+            let mut chooser = div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .p(px(4.0))
+                .rounded(px(Metrics::RADIUS_MEDIUM))
+                .bg(rgb(palette.surface_high))
+                .border_2()
+                .border_color(rgb(palette.edge_strong));
             for entry in LegendValue::ALL {
                 let current = entry == view;
                 chooser = chooser.child(
-                    div()
-                        .id(format!("legend-view-{}", entry.id()))
-                        .h(px(Metrics::ROW_HEIGHT))
-                        .px(px(4.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.0))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    crate::controls::menu_row(
+                        format!("legend-view-{}", entry.id()),
+                        entry.label(),
+                        String::new(),
+                        true,
+                        current,
+                        palette,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
                             this.preview.update(cx, |preview, cx| {
                                 preview.set_legend_view(entry);
                                 cx.notify();
                             });
                             this.legend_view_open = false;
                             cx.notify();
-                        }))
-                        .child(caption(
-                            if current { "✓" } else { " " }.to_string(),
-                            if current {
-                                palette.primary
-                            } else {
-                                palette.text_muted
-                            },
-                            false,
-                        ))
-                        .child(caption(
-                            entry.label().to_string(),
-                            if current {
-                                palette.primary
-                            } else {
-                                palette.text
-                            },
-                            false,
-                        )),
+                        },
+                    )),
                 );
             }
             card = card.child(chooser);
@@ -304,8 +345,9 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .max_h(px(Self::LEGEND_LIST_HEIGHT))
-                .overflow_y_scroll();
+                .max_h(px(list_max))
+                .overflow_y_scroll()
+                .track_scroll(&self.legend_scroll);
             for (label, colour) in preview.legend_rows() {
                 bands = bands.child(
                     div()
@@ -333,7 +375,16 @@ impl Shell {
                         ),
                 );
             }
-            card = card.child(bands);
+            card = card.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .max_h(px(list_max))
+                    .child(bands)
+                    .child(crate::controls::scrollbar(&self.legend_scroll, palette)),
+            );
         } else if !collapsed {
             // Column headings, as Qt prints them: line type, share, usage.
             card = card.child(
@@ -344,10 +395,10 @@ impl Shell {
                     .gap(px(8.0))
                     .pb(px(2.0))
                     .border_b_1()
-                    .border_color(rgb(palette.edge))
+                    .border_color(crate::controls::separator(palette))
                     .child(div().flex_1().child(caption(
                         "Line type".to_string(),
-                        palette.text_muted,
+                        palette.text_tertiary,
                         true,
                     )))
                     // Qt's columns are Time, then %, then Usage (PreviewLegend.qml:320-390),
@@ -359,21 +410,22 @@ impl Shell {
                             .w(px(Self::TIME_WIDTH))
                             .whitespace_nowrap()
                             .text_align(gpui::TextAlign::Right)
-                            .child(caption("Time".to_string(), palette.text_muted, true)),
+                            .child(caption("Time".to_string(), palette.text_tertiary, true)),
                     )
                     .child(
                         div()
                             .w(px(44.0))
                             .text_align(gpui::TextAlign::Right)
-                            .child(caption("%".to_string(), palette.text_muted, true)),
+                            .child(caption("%".to_string(), palette.text_tertiary, true)),
                     )
                     .child(
                         div()
                             .w(px(Self::USAGE_WIDTH))
                             .whitespace_nowrap()
                             .text_align(gpui::TextAlign::Right)
-                            .child(caption("Usage".to_string(), palette.text_muted, true)),
-                    ),
+                            .child(caption("Usage".to_string(), palette.text_tertiary, true)),
+                    )
+                    .child(div().w(px(TypeScale::CAPTION))),
             );
 
             // The rows live in their own list, which scrolls when sixteen line types do not fit
@@ -384,11 +436,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .max_h(px(if folded {
-                    Self::LEGEND_FOLDED_HEIGHT
-                } else {
-                    Self::LEGEND_LIST_HEIGHT
-                }))
+                .max_h(px(list_max))
                 .overflow_y_scroll()
                 .track_scroll(&self.legend_scroll);
             for entry in &shown_stats {
@@ -423,11 +471,14 @@ impl Shell {
                     list.child(
                         div()
                             .id(format!("legend-role-{}", role.index()))
-                            .h(px(Metrics::ROW_HEIGHT))
+                            .flex_none()
+                            .h(px(28.0))
+                            .px(px(4.0))
+                            .rounded(px(Metrics::RADIUS_SMALL))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .cursor_pointer()
                             .opacity(if !used {
                                 0.5
@@ -436,7 +487,7 @@ impl Shell {
                             } else {
                                 0.42
                             })
-                            .hover(|style| style.bg(rgb(palette.surface_high)))
+                            .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 let hidden = !this.preview.read(cx).role_visible(role);
                                 this.preview.update(cx, |preview, cx| {
@@ -485,7 +536,7 @@ impl Shell {
                                     .w(px(44.0))
                                     .whitespace_nowrap()
                                     .text_align(gpui::TextAlign::Right)
-                                    .text_color(rgb(palette.text_muted))
+                                    .text_color(rgb(palette.text_tertiary))
                                     .child(format!("{share:.1}%")),
                             )
                             .child(
@@ -494,7 +545,7 @@ impl Shell {
                                     .w(px(Self::USAGE_WIDTH))
                                     .whitespace_nowrap()
                                     .text_align(gpui::TextAlign::Right)
-                                    .text_color(rgb(palette.text_muted))
+                                    .text_color(rgb(palette.text_tertiary))
                                     .child(usage),
                             )
                             .child(
@@ -511,24 +562,62 @@ impl Shell {
                             ),
                     );
             }
+            // The fold rows sit outside the scrolling list: inside it the folded height cut
+            // both of them off, and a fold nobody can see is a fold nobody has (D211).
+            let mut folds = div().flex().flex_col().gap(px(4.0)).flex_none();
+            // The row that opens the rest: a count, so a person knows what is hidden rather than
+            // pressing to find out.
+            if row_count > Self::LEGEND_FOLDED_ROWS {
+                let label = if folded {
+                    format!("Show all {row_count} \u{25be}")
+                } else {
+                    "Show fewer \u{25b4}".to_string()
+                };
+                folds = folds.child(
+                    div()
+                        .id("legend-rows-toggle")
+                        .flex_none()
+                        .h(px(28.0))
+                        .px(px(4.0))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.legend_rows_expanded = !this.legend_rows_expanded;
+                            cx.notify();
+                        }))
+                        .child(caption(label, palette.primary, false)),
+                );
+            }
             // The writer's own moves are Qt's `Options` fold: a header row with a chevron,
             // and the travel / wipe / retraction / seam rows under it when it is opened
             // (`PreviewLegend.qml`, the `optionsOpen` column). D147 put them inline; the owner
             // asked for the reference's shape, so the fold is back (D182).
             if !option_rows.is_empty() {
                 let open = self.legend_options_open;
-                list = list.child(
+                folds = folds.child(
                     div()
                         .id("legend-options-toggle")
-                        .h(px(Metrics::ROW_HEIGHT))
+                        .flex_none()
+                        .h(px(28.0))
+                        .px(px(4.0))
+                        .rounded(px(Metrics::RADIUS_SMALL))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(6.0))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.legend_options_open = !this.legend_options_open;
+                            if this.legend_options_open {
+                                // The writer's rows live at the end of the scrolling list; opening
+                                // the fold without scrolling left it open on rows still hidden
+                                // below the five-row fold (D211).
+                                this.legend_scroll.scroll_to_bottom();
+                            }
                             cx.notify();
                         }))
                         .child(div().flex_1().child(caption(
@@ -557,13 +646,16 @@ impl Shell {
                     list.child(
                         div()
                             .id(format!("legend-option-{}", kind.id()))
-                            .h(px(Metrics::ROW_HEIGHT))
+                            .flex_none()
+                            .h(px(28.0))
+                            .px(px(4.0))
+                            .rounded(px(Metrics::RADIUS_SMALL))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.surface_high)))
+                            .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.preview.update(cx, |preview, cx| {
                                     preview.set_kind_visible(kind, !visible);
@@ -611,7 +703,7 @@ impl Shell {
                                     .w(px(44.0))
                                     .whitespace_nowrap()
                                     .text_align(gpui::TextAlign::Right)
-                                    .text_color(rgb(palette.text_muted))
+                                    .text_color(rgb(palette.text_tertiary))
                                     .child("—".to_string()),
                             )
                             .child(
@@ -637,31 +729,17 @@ impl Shell {
                             ),
                     );
             }
-            // The row that opens the rest: a count, so a person knows what is hidden rather than
-            // pressing to find out.
-            if row_count > Self::LEGEND_FOLDED_ROWS {
-                let label = if folded {
-                    format!("Show all {row_count} \u{25be}")
-                } else {
-                    "Show fewer \u{25b4}".to_string()
-                };
-                list = list.child(
-                    div()
-                        .id("legend-rows-toggle")
-                        .h(px(Metrics::ROW_HEIGHT))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                            this.legend_rows_expanded = !this.legend_rows_expanded;
-                            cx.notify();
-                        }))
-                        .child(caption(label, palette.primary, false)),
-                );
-            }
-            card = card.child(list);
+            card = card.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .max_h(px(list_max))
+                    .child(list)
+                    .child(crate::controls::scrollbar(&self.legend_scroll, palette)),
+            );
+            card = card.child(folds);
         }
 
         // The totals belong to neither mode: Qt draws them under the row list, whichever list
@@ -671,9 +749,9 @@ impl Shell {
             // for a material; prepare time is the slice's own elapsed time, not a constant.
             card = card.child(
                 div()
-                    .pt(px(4.0))
+                    .pt(px(6.0))
                     .border_t_1()
-                    .border_color(rgb(palette.edge))
+                    .border_color(crate::controls::separator(palette))
                     .child(caption(
                         "Total estimation".to_string(),
                         palette.text_dim,
@@ -728,32 +806,48 @@ impl Shell {
         let layer = self.preview.read(cx).last_layer();
         let marker = slice.layer_line(layer);
         let collapsed = self.gcode_collapsed;
-        // Six lines: the marker and what follows it. A taller window pushed the card into the
-        // camera cluster below, which a capture showed clipping it.
-        let lines = 6;
+        // As many lines as the card's own height holds, the way Qt's GcodeWindow fills the
+        // space its `maxHeight` leaves it (main.qml) instead of sitting at six lines with
+        // the column's lower half empty (D211). One frame of lag, like the settings list.
+        let body_height = self.gcode_body_height.get();
+        let lines = if body_height > 0.0 {
+            ((body_height / Self::GCODE_ROW_HEIGHT).floor() as usize).clamp(1, 60)
+        } else {
+            12
+        };
         let from = marker.map(|line| line.saturating_sub(1)).unwrap_or(0);
         let numbered = slice.gcode_lines(from, lines);
         let total = slice.gcode_line_count();
+        let position = match marker {
+            Some(line) => format!("layer {} · line {} of {total}", layer + 1, line + 1),
+            None => "no layer marker".to_string(),
+        };
         let mut card = div()
             .id("gcode-window")
-            .flex_none()
+            .when(!collapsed, |card| {
+                card.flex_1().min_h(px(Self::GCODE_MIN_HEIGHT))
+            })
+            .when(collapsed, |card| card.flex_none())
             .w_full()
             .flex()
             .flex_col()
-            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .overflow_hidden()
+            // Qt's `GcodeWindow` is a `Card`: radius large, a 2 px `outlineVariant`
+            // frame, `panelPadding` all round and one caption-bold header.
+            .rounded(px(17.0))
             .bg(rgb(palette.surface_container))
-            .border_1()
+            .border_2()
             .border_color(rgb(palette.edge))
-            .py(px(8.0));
+            .px(px(Metrics::PANEL_PADDING))
+            .py(px(Metrics::PANEL_PADDING));
         card = card.child(
             div()
                 .id("gcode-header")
-                .h(px(28.0))
-                .px(px(12.0))
+                .h(px(22.0))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                     this.gcode_collapsed = !this.gcode_collapsed;
@@ -761,17 +855,21 @@ impl Shell {
                 }))
                 .child(
                     div()
-                        .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text_muted))
-                        .child("</>"),
-                )
-                .child(
-                    div()
                         .flex_1()
                         .text_size(px(TypeScale::CAPTION))
                         .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(palette.text))
+                        .text_color(rgb(palette.text_dim))
                         .child("G-code"),
+                )
+                // The layer-line sentence lives in the header, the way the card keeps its
+                // whole body for the file: as a footer row it cost one of the few lines the
+                // column has left for the G-code (D211).
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_tertiary))
+                        .whitespace_nowrap()
+                        .child(position),
                 )
                 .child(
                     div()
@@ -781,53 +879,71 @@ impl Shell {
                 ),
         );
         if !collapsed {
-            card = card.child(div().px(px(12.0)).pt(px(4.0)).flex().flex_col().children(
-                numbered.into_iter().map(|(number, line)| {
-                    let is_marker = marker == Some(number - 1);
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(8.0))
-                        .when(is_marker, |row| {
-                            row.px(px(4.0))
-                                .rounded(px(2.0))
-                                .border_1()
-                                .border_color(rgb(palette.edge_strong))
-                        })
-                        .child(
-                            div()
-                                .w(px(52.0))
-                                .text_align(gpui::TextAlign::Right)
-                                .text_size(px(TypeScale::CAPTION - 2.0))
-                                .text_color(rgb(palette.text_muted))
-                                .child(format!("{number}")),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .text_size(px(TypeScale::CAPTION - 2.0))
-                                .text_color(rgb(if is_marker {
-                                    palette.primary
-                                } else {
-                                    palette.text_dim
-                                }))
-                                .child(line.to_owned()),
-                        )
-                }),
-            ));
+            let measured = self.gcode_body_height.clone();
             card = card.child(
                 div()
-                    .px(px(12.0))
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .overflow_hidden()
                     .pt(px(4.0))
-                    .text_size(px(TypeScale::CAPTION - 3.0))
-                    .text_color(rgb(palette.text_muted))
-                    .child(match marker {
-                        Some(line) => format!("layer {} · line {} of {total}", layer + 1, line + 1),
-                        None => "no layer marker".to_string(),
-                    }),
+                    .child(
+                        gpui::canvas(
+                            move |bounds, _window, _cx| {
+                                measured.set(f32::from(bounds.size.height));
+                            },
+                            |_bounds, _prepared, _window, _cx| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .child(div().flex().flex_col().children(numbered.into_iter().map(
+                        |(number, line)| {
+                            let is_marker = marker == Some(number - 1);
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .h(px(20.0))
+                                // Qt boxes the current line in the accent wash and an accent
+                                // outline, and its number in the accent.
+                                .when(is_marker, |row| {
+                                    row.rounded(px(2.0))
+                                        .bg(crate::controls::alpha(palette.primary, 0.14))
+                                        .border_1()
+                                        .border_color(rgb(palette.primary))
+                                })
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(40.0))
+                                        .text_align(gpui::TextAlign::Right)
+                                        .text_size(px(TypeScale::CAPTION))
+                                        .text_color(rgb(if is_marker {
+                                            palette.primary
+                                        } else {
+                                            palette.text_tertiary
+                                        }))
+                                        .child(format!("{number}")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .text_size(px(TypeScale::CAPTION))
+                                        .text_color(rgb(if is_marker {
+                                            palette.text
+                                        } else {
+                                            palette.text_dim
+                                        }))
+                                        .child(line.to_owned()),
+                                )
+                        },
+                    ))),
             );
         }
         card
@@ -841,6 +957,14 @@ impl Shell {
     /// One column rather than two absolutes: the second card used to be placed against the
     /// window's bottom and disappeared behind the first, which is what a capture showed.
     pub(super) fn preview_right_column(&self, cx: &Context<Self>) -> impl IntoElement {
+        // The column's own height decides how many rows the legend may show and how many lines
+        // the G-code card gets. Measured off the box, as the settings list is; 740 px is the
+        // height it has at a 1022 px window before the first measurement lands.
+        let measured = self.preview_column_height.clone();
+        let column_height = match self.preview_column_height.get() {
+            height if height > 0.0 => height,
+            _ => 740.0,
+        };
         div()
             .absolute()
             // Qt: `Metrics.md + viewport.rightInset`, and the inset is the layer slider's own
@@ -856,7 +980,17 @@ impl Shell {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(self.preview_legend(cx))
+            .child(
+                gpui::canvas(
+                    move |bounds, _window, _cx| {
+                        measured.set(f32::from(bounds.size.height));
+                    },
+                    |_bounds, _prepared, _window, _cx| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(self.preview_legend(column_height, cx))
             .child(self.preview_gcode_window(cx))
     }
 }
@@ -890,10 +1024,8 @@ impl Shell {
         let current = viewport.preset();
         let orthographic = viewport.projection_mode() == Projection::Orthographic;
         // `Metrics.hoverFill` / `selectedFill`: the surface text at 8%.
-        let tinted = |alpha: f32| {
-            let base = crate::theme::Palette::hover_tint(&palette, alpha);
-            rgb(base)
-        };
+        // Qt's washes are alpha over what is under them, not opaque mixes.
+        let tinted = |alpha: f32| crate::controls::alpha(palette.text, alpha);
 
         // Every button on the card hangs its hint the same way: the same size, centred above it,
         // and clamped against the window's right edge — the card is `Metrics::SPACING` from that
@@ -935,6 +1067,7 @@ impl Shell {
                         .items_center()
                         .justify_center()
                         .rounded(px(Metrics::RADIUS_SMALL))
+                        .group("view-button")
                         .when(active, |button| button.bg(tinted(0.08)))
                         .hover(move |button| {
                             if active {
@@ -944,15 +1077,26 @@ impl Shell {
                             }
                         })
                         .cursor_pointer()
-                        .child(crate::icons::icon(
-                            name,
-                            18.0,
-                            if active {
-                                palette.primary
-                            } else {
-                                palette.text
-                            },
-                        ))
+                        // Qt's `ToolButton`: `textSecondary` at rest, `textPrimary` hovered,
+                        // accent when this is the view that is showing.
+                        .child(
+                            crate::icons::icon(
+                                name,
+                                18.0,
+                                if active {
+                                    palette.primary
+                                } else {
+                                    palette.text_dim
+                                },
+                            )
+                            .group_hover("view-button", move |style| {
+                                if active {
+                                    style
+                                } else {
+                                    style.text_color(rgb(palette.text))
+                                }
+                            }),
+                        )
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                             this.viewport
                                 .update(cx, |viewport, cx| viewport.use_preset(preset, cx));
@@ -988,9 +1132,15 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .rounded(px(Metrics::RADIUS_SMALL))
+                    .group("view-button")
                     .hover(|button| button.bg(tinted(0.08)))
                     .cursor_pointer()
-                    .child(crate::icons::icon("restart_alt", 18.0, palette.text))
+                    .child(
+                        crate::icons::icon("restart_alt", 18.0, palette.text_dim)
+                            .group_hover("view-button", move |style| {
+                                style.text_color(rgb(palette.text))
+                            }),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.viewport.update(cx, |viewport, cx| {
                             viewport.use_preset(ViewPreset::Isometric, cx);
@@ -1014,9 +1164,15 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .rounded(px(Metrics::RADIUS_SMALL))
+                    .group("view-button")
                     .hover(|button| button.bg(tinted(0.08)))
                     .cursor_pointer()
-                    .child(crate::icons::icon("zoom_out_map", 18.0, palette.text))
+                    .child(
+                        crate::icons::icon("zoom_out_map", 18.0, palette.text_dim)
+                            .group_hover("view-button", move |style| {
+                                style.text_color(rgb(palette.text))
+                            }),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.viewport
                             .update(cx, |viewport, cx| viewport.frame_all(cx));
@@ -1038,6 +1194,7 @@ impl Shell {
                     .items_center()
                     .justify_center()
                     .rounded(px(Metrics::RADIUS_SMALL))
+                    .group("view-button")
                     .when(orthographic, |button| button.bg(tinted(0.08)))
                     .hover(move |button| {
                         if orthographic {
@@ -1047,15 +1204,24 @@ impl Shell {
                         }
                     })
                     .cursor_pointer()
-                    .child(crate::icons::icon(
-                        "camera",
-                        18.0,
-                        if orthographic {
-                            palette.primary
-                        } else {
-                            palette.text
-                        },
-                    ))
+                    .child(
+                        crate::icons::icon(
+                            "camera",
+                            18.0,
+                            if orthographic {
+                                palette.primary
+                            } else {
+                                palette.text_dim
+                            },
+                        )
+                        .group_hover("view-button", move |style| {
+                            if orthographic {
+                                style
+                            } else {
+                                style.text_color(rgb(palette.text))
+                            }
+                        }),
+                    )
                     .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.viewport
                             .update(cx, |viewport, cx| viewport.flip_projection(cx));
@@ -1090,7 +1256,7 @@ impl Shell {
             .flex_row()
             .items_center()
             .rounded(px(Metrics::RADIUS_SMALL))
-            .bg(rgb(palette.surface_container))
+            .bg(crate::controls::alpha(palette.surface_container, 0.92))
             .border_1()
             .border_color(rgb(palette.edge))
             .child(

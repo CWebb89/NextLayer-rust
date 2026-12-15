@@ -61,6 +61,7 @@ impl Drop for WebView {
             let _ = child.wait();
         }
         let _ = std::fs::remove_file(&self.frame_path);
+        let _ = std::fs::remove_file(self.error_path());
         let _ = std::fs::remove_file(self.frame_path.with_extension("sock"));
     }
 }
@@ -206,6 +207,20 @@ impl WebView {
     ///
     /// Called from the Device screen's ticker, not from `render`: a render method that touches the
     /// filesystem is a frame-time lottery.
+    /// Why the last load failed, in WebKit's own words, from the helper's sidecar file.
+    /// `None` when the page loaded (or has not failed).
+    pub fn load_error(&self) -> Option<String> {
+        let path = self.error_path();
+        let text = std::fs::read_to_string(path).ok()?;
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+
+    /// The sidecar the helper writes a load failure into (D211).
+    fn error_path(&self) -> PathBuf {
+        PathBuf::from(format!("{}.error", self.frame_path.display()))
+    }
+
     pub fn poll(&mut self) -> bool {
         let stamp = std::fs::metadata(&self.frame_path)
             .and_then(|meta| meta.modified().map(|time| (meta.len(), time)))

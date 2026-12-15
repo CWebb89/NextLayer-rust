@@ -49,6 +49,7 @@ pub const BUTTON_RADIUS: f32 = 0.16;
 pub const BUTTON_INSET: f32 = 0.03;
 
 /// Qt's `border.width: 1`, in units of 100 — and 4 for the ring round the lock of a locked plate.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const BORDER_UNITS: f32 = 1.0;
 
 /// The ring a locked plate's lock gets, in the same units.

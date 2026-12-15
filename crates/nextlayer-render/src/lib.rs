@@ -529,20 +529,14 @@ impl Renderer {
                 depth_write_enabled: Some(true),
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
-                // Pulled toward the camera by a fixed number of depth units, the way Qt's
-                // `depthBias: -64` lifts a picture off the plate: two surfaces a few tens of
-                // microns apart cannot be separated by their own depth at 500 mm from a
-                // perspective camera, and whichever wins per pixel changes as the view turns.
-                //
-                // **Constant only** - no slope scale. A slope-scaled bias grows with how
-                // steeply a triangle is seen, so at a grazing angle a line or a quad bleeds
-                // through the surface in front of it, which reads as dark bands and specks
-                // sliding across the bed as the camera turns (D191).
-                bias: wgpu::DepthBiasState {
-                    constant: -64,
-                    slope_scale: 0.0,
-                    clamp: 0.0,
-                },
+                // **No depth bias here.** wgpu validation forbids depth bias on a
+                // `LineList` topology ("Depth bias is not compatible with non-triangle
+                // topology LineList"): with a constant -64 the pipeline was invalid, and the
+                // first frame that drew a line (a generated slab's rim, i.e. the second plate
+                // the moment one was added) had its whole command buffer rejected, leaving the
+                // viewport frozen on its last frame (D210). Lines are lifted geometrically
+                // instead (`RIM_LIFT_MM`), which is what the rim already did.
+                bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState {
                 count: SAMPLE_COUNT,
@@ -1074,6 +1068,10 @@ impl Renderer {
             if self.line_buffer.len > 0 {
                 pass.set_pipeline(&self.line_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
+                // The pipeline layout carries the model group even though the line shader does
+                // not read it; leaving the decal pass's bind group in slot 1 made the whole
+                // command buffer invalid the first time a line was drawn (D210).
+                pass.set_bind_group(1, &self.model_bind_group, &[0]);
                 pass.set_vertex_buffer(0, self.line_buffer.buffer.slice(..));
                 pass.draw(0..self.line_buffer.len, 0..1);
             }
@@ -1082,6 +1080,7 @@ impl Renderer {
             if self.overlay_buffer.len > 0 {
                 pass.set_pipeline(&self.overlay_pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
+                pass.set_bind_group(1, &self.model_bind_group, &[0]);
                 pass.set_vertex_buffer(0, self.overlay_buffer.buffer.slice(..));
                 pass.draw(0..self.overlay_buffer.len, 0..1);
             }

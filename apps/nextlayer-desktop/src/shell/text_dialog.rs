@@ -78,10 +78,20 @@ impl Shell {
         let palette = Theme::current(cx).palette;
         let focused = self.text_dialog.focus_field == field;
         let value = self.text_dialog.value(field).to_owned();
-        let shown = if focused {
-            format!("{value}\u{258f}")
+        // Qt's `TextObjectDialog`: Height and Thickness are `NumberField`s with `decimals: 1`,
+        // so `10` prints `10.0`; the filter carries a placeholder until something is typed
+        // (D211).
+        let (shown, placeholder) = if focused {
+            (format!("{value}\u{258f}"), false)
+        } else if matches!(field, Field::Height | Field::Thickness) {
+            match value.trim().parse::<f32>() {
+                Ok(number) if number.is_finite() => (format!("{number:.1}"), false),
+                _ => (value, false),
+            }
+        } else if field == Field::Filter && value.trim().is_empty() {
+            ("filter by family".to_owned(), true)
         } else {
-            value
+            (value, false)
         };
         let id = match field {
             Field::Text => "text-dialog-text",
@@ -104,7 +114,11 @@ impl Shell {
                 palette.edge
             }))
             .text_size(px(TypeScale::CAPTION))
-            .text_color(rgb(palette.text))
+            .text_color(rgb(if placeholder {
+                palette.text_muted
+            } else {
+                palette.text
+            }))
             .child(shown)
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.text_dialog.set_field(field);
@@ -151,19 +165,21 @@ impl Shell {
                             .child("Text"),
                     )
                     .child(
-                        div()
-                            .id("text-dialog-close")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(Metrics::CONTROL_HEIGHT))
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .cursor_pointer()
-                            .child(crate::icons::icon("close", 18.0, palette.text_dim))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        crate::controls::tool_button(
+                            "text-dialog-close",
+                            "close",
+                            Metrics::CONTROL_HEIGHT,
+                            18.0,
+                            false,
+                            false,
+                            true,
+                            palette,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
                                 this.close_text_dialog(cx);
-                            })),
+                            },
+                        )),
                     ),
             )
             .child(
@@ -202,18 +218,24 @@ impl Shell {
                     .child(self.text_dialog_caption(format!("{count} fonts"), cx))
                     .child(self.text_dialog_field(Field::Filter, cx)),
             )
-            .child(
-                div()
+            .child({
+                let mut list = div()
+                    .id("text-dialog-fonts")
+                    .size_full()
                     .flex()
                     .flex_col()
-                    .h(px(FONT_LIST_HEIGHT))
-                    .px(px(Metrics::PANEL_PADDING))
-                    .pt(px(Metrics::SPACING))
-                    .children(shown.into_iter().take(6).map(|index| {
-                        let font = &self.text_dialog.fonts[index];
-                        let picked = Some(index) == selected;
+                    .gap(px(1.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.font_scroll);
+                for index in shown {
+                    let font = &self.text_dialog.fonts[index];
+                    let picked = Some(index) == selected;
+                    let hover = crate::controls::hover_fill(palette);
+                    list = list.child(
                         div()
                             .id(gpui::SharedString::from(format!("font-{index}")))
+                            .relative()
+                            .flex_none()
                             .h(px(32.0))
                             .px(px(Metrics::SPACING))
                             .flex()
@@ -221,23 +243,43 @@ impl Shell {
                             .rounded(px(Metrics::RADIUS_SMALL))
                             .cursor_pointer()
                             .text_size(px(TypeScale::CAPTION))
-                            .bg(rgb(if picked {
-                                palette.surface_high
-                            } else {
-                                palette.surface_container
-                            }))
+                            .when(picked, |row| {
+                                row.bg(crate::controls::selected_fill(palette))
+                            })
+                            .when(!picked, |row| row.hover(move |style| style.bg(hover)))
                             .text_color(rgb(if picked {
-                                palette.text
+                                palette.primary
                             } else {
-                                palette.text_dim
+                                palette.text
                             }))
+                            .when(picked, |row| {
+                                row.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .top(px(4.0))
+                                        .bottom(px(4.0))
+                                        .w(px(3.0))
+                                        .rounded(px(1.5))
+                                        .bg(rgb(palette.primary)),
+                                )
+                            })
                             .child(font.family.clone())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 this.text_dialog.chosen = index;
                                 cx.notify();
-                            }))
-                    })),
-            )
+                            })),
+                    );
+                }
+                div()
+                    .relative()
+                    .flex_none()
+                    .h(px(FONT_LIST_HEIGHT))
+                    .px(px(Metrics::PANEL_PADDING))
+                    .pt(px(Metrics::SPACING))
+                    .child(list)
+                    .child(crate::controls::scrollbar(&self.font_scroll, palette))
+            })
             .when_some(error, |card, reason| {
                 card.child(
                     div()

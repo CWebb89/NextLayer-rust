@@ -106,7 +106,7 @@ impl ToolpathState {
             show: true,
             first_layer: 0,
             last_layer: 0,
-            layer_mode: LayerMode::All,
+            layer_mode: LayerMode::Range,
             first_move: 0,
             last_move: 0,
             visible_roles: [true; ToolpathRole::ALL.len()],
@@ -120,7 +120,9 @@ impl ToolpathState {
     pub fn set(&mut self, toolpath: Toolpath) {
         self.first_layer = 0;
         self.last_layer = toolpath.layer_count().saturating_sub(1);
-        self.layer_mode = LayerMode::All;
+        // Qt starts the chip on `RANGE` (Toolpath.hpp `m_layerMode = 0`): the two handles cover
+        // the whole print, and the chip names the mode rather than the range's extent (D211).
+        self.layer_mode = LayerMode::Range;
         self.toolpath = Some(Arc::new(toolpath));
         self.reset_move_range();
         self.show = true;
@@ -133,7 +135,7 @@ impl ToolpathState {
         self.toolpath = None;
         self.first_layer = 0;
         self.last_layer = 0;
-        self.layer_mode = LayerMode::All;
+        self.layer_mode = LayerMode::Range;
         self.first_move = 0;
         self.last_move = 0;
     }
@@ -673,7 +675,7 @@ mod tests {
         state.set(toolpath(5));
         assert!(state.show());
         assert_eq!((state.first_layer(), state.last_layer()), (0, 4));
-        assert_eq!(state.layer_mode(), LayerMode::All);
+        assert_eq!(state.layer_mode(), LayerMode::Range);
         assert_eq!(
             state.summary().unwrap(),
             "Toolpath: 5 of 5 layers · 5 beads · 1 roles · shown · top 1.00 mm"
@@ -784,18 +786,21 @@ mod tests {
     fn the_mode_chip_cycles_the_way_qt_s_chip_does() {
         let mut state = ToolpathState::new();
         state.set(toolpath(8));
-        assert_eq!(state.layer_mode().label(), "ALL");
-
-        state.cycle_layer_mode();
-        assert_eq!(state.layer_mode(), LayerMode::One);
-        assert_eq!((state.first_layer(), state.last_layer()), (0, 0));
-
-        state.cycle_layer_mode();
-        assert_eq!(state.layer_mode(), LayerMode::Range);
+        assert_eq!(state.layer_mode().label(), "RANGE");
 
         state.cycle_layer_mode();
         assert_eq!(state.layer_mode(), LayerMode::All);
+        assert_eq!(state.layer_mode().label(), "ALL");
         assert_eq!((state.first_layer(), state.last_layer()), (0, 7));
+
+        state.cycle_layer_mode();
+        assert_eq!(state.layer_mode(), LayerMode::One);
+        assert_eq!(state.layer_mode().label(), "1 LAYER");
+
+        state.cycle_layer_mode();
+        assert_eq!(state.layer_mode(), LayerMode::Range);
+        assert_eq!(state.layer_mode().label(), "RANGE");
+        assert_eq!((state.first_layer(), state.last_layer()), (0, 0));
     }
 
     #[test]

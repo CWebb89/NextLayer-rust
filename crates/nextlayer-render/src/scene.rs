@@ -376,19 +376,38 @@ impl ObjectDraw {
     }
 }
 
-/// The smallest box a mesh's vertices fit in.
-fn mesh_bounds(mesh: &ModelMesh) -> (Vec3, Vec3) {
-    let mut low = Vec3::splat(f32::INFINITY);
-    let mut high = Vec3::splat(f32::NEG_INFINITY);
-    for position in mesh.positions.as_chunks::<3>().0.iter().flatten() {
-        let point = Vec3::from(*position);
-        low = low.min(point);
-        high = high.max(point);
+/// The printer plate mesh's **top face**, as triangles in world coordinates.
+///
+/// The grid and the bed picture both lie on the plate's own top face. Its silhouette is not a
+/// rectangle: the Voron 2.4 plate is a 355 x 355 rounded sheet with a 41 mm handle tab sticking
+/// out of the front, so a rounded rectangle over its bounding box drew grid lines across the
+/// empty canvas either side of the handle. Taking the flat upward triangles of the mesh itself
+/// follows any printer's plate exactly - the tab, notches and corner radii included.
+fn plate_top_triangles(mesh: &ModelMesh, model: Mat4) -> Vec<[Vec3; 3]> {
+    let positions = mesh.positions.as_chunks::<3>().0;
+    let top_z = positions
+        .iter()
+        .flatten()
+        .map(|point| point[2])
+        .fold(f32::NEG_INFINITY, f32::max);
+    if !top_z.is_finite() {
+        return Vec::new();
     }
-    if !low.is_finite() || !high.is_finite() {
-        return (Vec3::ZERO, Vec3::ZERO);
+    let mut triangles = Vec::with_capacity(positions.len());
+    for triangle in positions {
+        if triangle.iter().any(|point| (point[2] - top_z).abs() > 0.05) {
+            continue;
+        }
+        let a = model.transform_point3(Vec3::from(triangle[0]));
+        let b = model.transform_point3(Vec3::from(triangle[1]));
+        let c = model.transform_point3(Vec3::from(triangle[2]));
+        // Only the face seen from above: a flat side or a degenerate sliver is not the top.
+        if (b - a).cross(c - a).z <= 1e-6 {
+            continue;
+        }
+        triangles.push([a, b, c]);
     }
-    (low, high)
+    triangles
 }
 /// Inverse-transpose of a transform's linear part, with identity for a degenerate one.
 ///
@@ -592,11 +611,6 @@ impl Scene {
         printed: bool,
         plate: Option<&ModelMesh>,
     ) {
-        // Where the plate actually reaches. The printer's mesh is often bigger than the
-        // printable area - the Voron plate is 355 x 365 mm round a 350 mm bed - and the grid
-        // has to lie on the *plate*, or it stops short of its edge and its corners hang in the
-        // air past a rounded corner nothing is under (D191).
-        let mut footprint = (origin_mm, width_mm, depth_mm);
         match plate {
             Some(mesh) => {
                 // The mesh is authored around its own origin and centred on the bed; the
@@ -609,43 +623,32 @@ impl Scene {
                 ));
                 let colour = self.colors.plate;
                 self.push_bed_mesh(mesh, model, colour);
-                let (low, high) = mesh_bounds(mesh);
-                let size = high - low;
-                footprint = (
-                    [
-                        origin_mm[0] + width_mm * 0.5 + low.x,
-                        origin_mm[1] + depth_mm * 0.5 + low.y,
-                    ],
-                    size.x,
-                    size.y,
-                );
+                // Both the picture and the grid lie on the plate's own top face rather than on
+                // its bounding box: the Voron plate's handle tab and rounded corners are part of
+                // its shape, and a grid laid over the box hangs in the air either side of the
+                // tab (D208).
+                let top = plate_top_triangles(mesh, model);
+                if printed {
+                    self.push_plate_artwork_triangles(&top, origin_mm, width_mm, depth_mm);
+                }
+                self.push_grid_triangles(&top);
             }
-            None => self.push_bed_at(origin_mm, width_mm, depth_mm),
+            None => {
+                self.push_bed_at(origin_mm, width_mm, depth_mm);
+                if printed {
+                    // The picture keeps the bed's own rectangle for its `uv` - that is where Qt
+                    // puts it, and moving it would move the logo - but it is clipped to the
+                    // plate's outline so no corner of it hangs over the canvas (D194).
+                    self.push_plate_artwork_over(
+                        width_mm, depth_mm, origin_mm, origin_mm, width_mm, depth_mm,
+                    );
+                }
+                // Qt draws its grid whether or not the plate carries a printed picture
+                // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the
+                // artwork).
+                self.push_grid_rect(origin_mm, width_mm, depth_mm, GRID_MM, PLATE_CORNER_MM);
+            }
         }
-        if printed {
-            // The picture keeps the bed's own rectangle for its `uv` - that is where Qt puts it,
-            // and moving it would move the logo - but it is clipped to the plate's outline so no
-            // corner of it hangs over the canvas as the camera turns (D194).
-            let (plate_origin, plate_width, plate_depth) = footprint;
-            self.push_plate_artwork_over(
-                plate_width,
-                plate_depth,
-                plate_origin,
-                origin_mm,
-                width_mm,
-                depth_mm,
-            );
-        }
-        // Qt draws its grid whether or not the plate carries a printed picture
-        // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the artwork).
-        let (grid_origin, grid_width, grid_depth) = footprint;
-        self.push_grid_rect(
-            grid_origin,
-            grid_width,
-            grid_depth,
-            GRID_MM,
-            PLATE_CORNER_MM,
-        );
     }
 
     /// Adds one plate's bed (and its grid, unless the bed is a printed artwork) to a scene.
@@ -657,6 +660,31 @@ impl Scene {
         printed: bool,
     ) {
         self.push_plate_at(origin_mm, width_mm, depth_mm, printed, None);
+    }
+
+    /// Another plate in a multi-plate view, as Qt's `otherPlateNode` draws it: a generated
+    /// slab dimmed to 1/1.45 of the active plate's tone, a faint grid (0.16 minor / 0.30 major
+    /// against the active plate's 0.55 / 1.0), and no bed picture or printer plate mesh.
+    ///
+    /// A plate you are not on is context, not content (D80, D210).
+    pub fn push_context_plate_at(&mut self, origin_mm: [f32; 2], width_mm: f32, depth_mm: f32) {
+        let saved = self.colors;
+        let dim = |colour: [f32; 3]| [colour[0] / 1.45, colour[1] / 1.45, colour[2] / 1.45];
+        self.colors.plate = dim(saved.plate);
+        self.colors.plate_side = dim(saved.plate_side);
+        self.colors.bed = dim(saved.bed);
+        self.push_bed_at(origin_mm, width_mm, depth_mm);
+        self.colors = saved;
+        // 0.16 / 0.55 and 0.30 / 1.0 are both about 0.29: the shader multiplies its minor and
+        // major coverage by this vertex alpha.
+        self.push_grid_rect_alpha(
+            origin_mm,
+            width_mm,
+            depth_mm,
+            GRID_MM,
+            PLATE_CORNER_MM,
+            0.29,
+        );
     }
 
     /// Bed outline, grid, world axes and the test cube (shown until a model loads).
@@ -1401,6 +1429,59 @@ impl Scene {
             push(&mut self.artwork, [b.x + px, b.y + py, z]);
         }
     }
+
+    /// The bed picture over the plate mesh's own top face, so the picture follows the same
+    /// shape the plate has (the handle tab included) rather than its bounding rectangle.
+    ///
+    /// `uv` maps the bed's print rectangle, the way `push_plate_artwork_over` does; the
+    /// triangles come from the mesh, so nothing can hang over the canvas.
+    fn push_plate_artwork_triangles(
+        &mut self,
+        triangles: &[[Vec3; 3]],
+        bed_origin_mm: [f32; 2],
+        bed_width_mm: f32,
+        bed_depth_mm: f32,
+    ) {
+        let z = PLATE_TOP_MM + 0.01;
+        let [bx, by] = bed_origin_mm;
+        let uv_of = |x: f32, y: f32| {
+            [
+                ((x - bx) / bed_width_mm.max(1.0e-3)).clamp(0.0, 1.0),
+                1.0 - ((y - by) / bed_depth_mm.max(1.0e-3)).clamp(0.0, 1.0),
+            ]
+        };
+        for triangle in triangles {
+            for point in triangle {
+                self.artwork.push(DecalVertex {
+                    position: [point.x, point.y, z],
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    uv: uv_of(point.x, point.y),
+                });
+            }
+        }
+    }
+
+    /// The grid over the plate mesh's own top face: one triangle per top-face triangle, with
+    /// `uv` carrying plate millimetres so the distance-field shader is anchored on the print
+    /// origin.
+    ///
+    /// The fan `push_grid_rect` draws for a generated slab is a rounded rectangle; a printer's
+    /// plate is not one (the Voron has a front handle tab), so the mesh path uses the mesh's own
+    /// triangles and the lines stop exactly where the plate stops (D208).
+    fn push_grid_triangles(&mut self, triangles: &[[Vec3; 3]]) {
+        let z = GRID_LIFT_MM;
+        let colour = self.colors.grid;
+        for triangle in triangles {
+            for point in triangle {
+                self.grid.push(DecalVertex {
+                    position: [point.x, point.y, z],
+                    color: [colour[0], colour[1], colour[2], 1.0],
+                    uv: [point.x, point.y],
+                });
+            }
+        }
+    }
+
     /// The build plate: a rounded, chamfered slab whose top face is the print surface.
     ///
     /// The Qt application's plate is a real printed plate from the printer profile — a rounded
@@ -1593,6 +1674,21 @@ impl Scene {
         step_mm: f32,
         corner_mm: f32,
     ) {
+        self.push_grid_rect_alpha(origin_mm, width_mm, depth_mm, step_mm, corner_mm, 1.0);
+    }
+
+    /// The same fan with an overall alpha for a plate that is not the active one: the grid
+    /// shader multiplies both its minor and major coverage by this, which is how Qt's
+    /// `otherPlateNode` dims a background plate's grid (0.16 / 0.30 against 0.55 / 1.0).
+    pub fn push_grid_rect_alpha(
+        &mut self,
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        step_mm: f32,
+        corner_mm: f32,
+        alpha: f32,
+    ) {
         if !step_mm.is_finite() || step_mm <= 0.0 || width_mm <= 0.0 || depth_mm <= 0.0 {
             return;
         }
@@ -1605,9 +1701,7 @@ impl Scene {
             let world = [position[0] + ox, position[1] + oy, position[2]];
             self.grid.push(DecalVertex {
                 position: world,
-                // The shader applies its own coverage; the alpha here is the one the
-                // reference gives a major line.
-                color: [colour[0], colour[1], colour[2], 1.0],
+                color: [colour[0], colour[1], colour[2], alpha],
                 uv: [world[0], world[1]],
             });
         };
@@ -2247,6 +2341,60 @@ mod tests {
         assert_eq!(max_x, 200.0);
         assert_eq!(min_x, 0.0);
     }
+
+    #[test]
+    fn the_grid_follows_a_plate_mesh_including_its_front_tab() {
+        // The Voron plate is a sheet with a handle tab at the front, not a rectangle. The grid
+        // and the bed picture are taken from the mesh's own top face, so neither can hang out in
+        // the empty corners either side of the tab.
+        let mut positions: Vec<[f32; 3]> = Vec::new();
+        let mut normals: Vec<[f32; 3]> = Vec::new();
+        let mut top = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+            positions.extend([a, b, c]);
+            normals.extend([[0.0, 0.0, 1.0]; 3]);
+        };
+        // Body: local x -50..50, y -50..50. Tab: x -10..10, y -60..-50.
+        top([-50.0, -50.0, 0.0], [50.0, -50.0, 0.0], [50.0, 50.0, 0.0]);
+        top([-50.0, -50.0, 0.0], [50.0, 50.0, 0.0], [-50.0, 50.0, 0.0]);
+        top([-10.0, -60.0, 0.0], [10.0, -60.0, 0.0], [10.0, -50.0, 0.0]);
+        top([-10.0, -60.0, 0.0], [10.0, -50.0, 0.0], [-10.0, -50.0, 0.0]);
+        let mesh = ModelMesh {
+            positions,
+            normals,
+            min_mm: [-50.0, -60.0, 0.0],
+            max_mm: [50.0, 50.0, 0.0],
+        };
+        let scene = Scene::stage_full(
+            [0.0, 0.0],
+            100.0,
+            100.0,
+            StageColors::DARK,
+            true,
+            Some(&mesh),
+        );
+        // Four top-face triangles: three vertices each, for the grid and the picture alike.
+        assert_eq!(scene.grid.len(), 12, "the grid is the 4 top-face triangles");
+        assert_eq!(
+            scene.artwork.len(),
+            12,
+            "the picture is clipped to the same face"
+        );
+        for vertex in &scene.grid {
+            let (x, y) = (vertex.position[0], vertex.position[1]);
+            let on_body = (0.0..=100.0).contains(&x) && (0.0..=100.0).contains(&y);
+            let on_tab = (40.0..=60.0).contains(&x) && (-10.0..0.0).contains(&y);
+            assert!(
+                on_body || on_tab,
+                "the grid left the plate at ({x}, {y}): the empty corners beside the tab are not bed"
+            );
+        }
+        // The tab really is covered: the grid is not simply the 100 x 100 body.
+        assert!(
+            scene.grid.iter().any(|v| v.position[1] < -1.0),
+            "the grid did not reach the plate's handle tab"
+        );
+    }
+
     #[test]
     fn a_zero_step_grid_draws_nothing_instead_of_looping_forever() {
         let mut scene = Scene::default();

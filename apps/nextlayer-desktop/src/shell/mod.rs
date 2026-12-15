@@ -235,6 +235,11 @@ pub struct Shell {
     /// and there is no undo (PresetEditorDialog.qml, `confirmingDelete`). A bool here, in the
     /// shell, because the dialog is redrawn from it and nothing else holds the press.
     preset_delete_confirm: bool,
+    /// The preset dialog's always-visible name field (Qt's `nameField`): the copy name it
+    /// starts with, and what Save as and Rename write (D211).
+    preset_name: crate::text_field::TextField,
+    preset_name_focus: gpui::FocusHandle,
+    preset_name_focused: bool,
     preset_file: Option<preset_files::FileState>,
     preset_diff: Option<preset_diff::Dialog>,
     add_printer: Option<preset_machine::Form>,
@@ -340,6 +345,11 @@ pub struct Shell {
     /// The moves slider's track, for the same reason the layer track is measured (D77).
     moves_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     moves_drag: Option<SliderHandle>,
+    /// The preview's right column height: the legend's list and the G-code card share it the
+    /// way Qt's `rightStack` does (D211).
+    preview_column_height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Height of the G-code card's line area, measured so the card shows as many lines as fit.
+    gcode_body_height: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether the preview's G-code window is folded away (D78).
     gcode_collapsed: bool,
     /// Whether Qt's object drawer is open (D98), the row being renamed, and the drawer's own
@@ -349,10 +359,18 @@ pub struct Shell {
     object_list_scroll: gpui::ScrollHandle,
     /// The legend's row list, which scrolls when every line type does not fit the viewport.
     legend_scroll: gpui::ScrollHandle,
+    /// The text dialog's font list, which scrolls through every family this machine has (D211).
+    font_scroll: gpui::ScrollHandle,
     /// Whether the pointer is on the legend card, which holds the wheel for its own list (D147).
     legend_hover: std::rc::Rc<std::cell::Cell<bool>>,
     /// The Home screen's own scroll, which is the page rather than one list in it (D145).
     home_scroll: gpui::ScrollHandle,
+    /// The Home screen's right-hand column scroll (D211).
+    home_aside_scroll: gpui::ScrollHandle,
+    /// The object settings dialog's setting list scroll (D211).
+    object_settings_scroll: gpui::ScrollHandle,
+    /// The machine catalogue's list scroll (D211).
+    catalogue_scroll: gpui::ScrollHandle,
     /// Qt's `ObjectSettingsDialog` (D99): what the selected object prints differently from the
     /// plate. Held by the shell because it is a few fields over the document, not a model.
     object_settings: object_settings::ObjectSettingsState,
@@ -379,7 +397,7 @@ pub struct Shell {
 /// card at 12 - which is where the transform card and the measure card were - is drawn *on* the
 /// rail, covering the button it belongs to. Qt puts its rail inside the viewport and its cards
 /// beside it (`Viewport.qml`, the tool column and the transform panel), so this does too (D199).
-const CARD_BESIDE_RAIL: f32 = 12.0 + 40.0 + 8.0 + 8.0;
+const CARD_BESIDE_RAIL: f32 = 12.0 + 52.0 + 8.0;
 
 impl Shell {
     /// This window's X11 id, when it has one (D153).
@@ -418,6 +436,14 @@ impl Shell {
         let viewport_events = cx.subscribe(&viewport, |shell, _viewport, event, cx| match event {
             ViewportEvent::PlateSelected(id) => {
                 shell.select_plate(*id, cx);
+            }
+            ViewportEvent::PlateRename(id) => {
+                // The active plate's name on the bed is its rename control (Qt's
+                // `plateRenameRequested`): select it first so a prompt opened from a stale
+                // frame still names the right plate, then open the same prompt the menu row
+                // opens.
+                shell.select_plate(*id, cx);
+                shell.open_rename_prompt(cx);
             }
             ViewportEvent::PlateAction(id, action) => {
                 shell.plate_action(*id, *action, cx);
@@ -559,6 +585,9 @@ impl Shell {
             preset_card_open: false,
             preset_editor: None,
             preset_delete_confirm: false,
+            preset_name: crate::text_field::TextField::default(),
+            preset_name_focus: cx.focus_handle(),
+            preset_name_focused: false,
             preset_file: None,
             preset_diff: None,
             add_printer: None,
@@ -627,6 +656,8 @@ impl Shell {
             layer_track: Default::default(),
             layer_drag: None,
             moves_track: Default::default(),
+            preview_column_height: Default::default(),
+            gcode_body_height: Default::default(),
             moves_drag: None,
             gcode_collapsed: false,
             close_guard_open: false,
@@ -651,8 +682,12 @@ impl Shell {
             renaming: None,
             object_list_scroll: gpui::ScrollHandle::new(),
             legend_scroll: gpui::ScrollHandle::new(),
+            font_scroll: gpui::ScrollHandle::new(),
             legend_hover,
             home_scroll: gpui::ScrollHandle::new(),
+            home_aside_scroll: gpui::ScrollHandle::new(),
+            object_settings_scroll: gpui::ScrollHandle::new(),
+            catalogue_scroll: gpui::ScrollHandle::new(),
             object_settings: object_settings::ObjectSettingsState::default(),
             tooltip: crate::tooltip::Tooltip::new(),
             control: None,
@@ -936,6 +971,7 @@ impl Shell {
         let typing = self.name_prompt_open
             || self.text_dialog_open
             || self.preset_card_open
+            || self.preset_name_focused
             || self.device_focused;
         let Some(action) = keymap::action_for(&event.keystroke) else {
             return false;
@@ -1052,7 +1088,7 @@ impl Shell {
     /// of the same control.
     /// Width of the legend's usage column: `874mm 121.10g` has to fit on one line, or the
     /// row wraps and the table stops lining up.
-    const USAGE_WIDTH: f32 = 124.0;
+    const USAGE_WIDTH: f32 = 104.0;
 
     /// Width of the layer slider, and of its knob: Qt's `gaugeTrack` 5 and `gaugeKnob` 19 in a
     /// 132 px column, with 16 px of padding at each end of the travel.
@@ -1603,7 +1639,7 @@ impl Shell {
             .child(
                 div()
                     .flex()
-                    .justify_end()
+                    .justify_center()
                     .text_size(px(TypeScale::CAPTION))
                     .text_color(rgb(palette.text_dim))
                     .child(label),
@@ -1614,19 +1650,6 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open("/dev/shm/render.txt")
-        {
-            use std::io::Write as _;
-            let _ = writeln!(
-                file,
-                "render page={:?} frame={:?}",
-                self.page.is_some(),
-                self.page_frame.is_some()
-            );
-        }
         self.apply_pending(cx);
         self.start_control(cx);
         // Qt's `CloseGuard` event filter (`src/main.cpp`): the platform asks before the window
@@ -1729,8 +1752,13 @@ impl Render for Shell {
                         row.flex_row_reverse().child(self.sidebar(cx))
                     })
                     // The grip is drawn in a later layer than the viewport it straddles, or the
-                    // 3D panel - which fills its column - would swallow the presses.
-                    .child(gpui::deferred(self.panel_grip(cx)).priority(1))
+                    // 3D panel - which fills its column - would swallow the presses. It is not
+                    // drawn while a screen covers the workspace: a resize grip with nothing to
+                    // resize was a loose hairline down the Home and Device screens.
+                    .when(
+                        self.settings_open && !self.home_open && !self.device_open,
+                        |row| row.child(gpui::deferred(self.panel_grip(cx)).priority(1)),
+                    )
                     // While the grip is held the whole row takes the pointer. The grip moves
                     // *with* the boundary it is dragging, so a quick drag slides it out from
                     // under the pointer and the move events stop arriving - which is exactly
@@ -1781,7 +1809,6 @@ impl Render for Shell {
                             // the drawer's `z: 4` (`main.qml:1585` against 1513). The two share
                             // the viewport's bottom-left corner by design (D98).
                             .child(self.object_card(cx))
-                            .child(self.status_toast(cx))
                             .child(self.measure_card(cx))
                             .when(self.preview.read(cx).show(), |area| {
                                 area.child(self.preview_layer_slider(cx))
@@ -3054,6 +3081,9 @@ impl Shell {
                     }
                 };
                 self.legend_options_open = open;
+                if open {
+                    self.legend_scroll.scroll_to_bottom();
+                }
                 cx.notify();
                 format!("ok legend-options {}", if open { "open" } else { "shut" })
             }
@@ -3096,7 +3126,9 @@ impl Shell {
             Command::Mode(preview) => {
                 self.home_open = false;
                 self.close_device(cx);
-                if self.preview.read(cx).toolpath().is_none() {
+                // Only the preview needs something sliced; switching back to the model (or
+                // leaving Home before the first slice) is always allowed (D211).
+                if preview && self.preview.read(cx).toolpath().is_none() {
                     return "error nothing sliced yet".to_owned();
                 }
                 if self.preview.read(cx).show() != preview {
@@ -3566,6 +3598,26 @@ impl Shell {
         self.preset_file = None;
         self.preset_diff = None;
         self.add_printer = None;
+        // Qt's `openOn`: a preset this application wrote opens on its own name; one that
+        // ships with the store opens on a free copy name, so saving needs no second dialog.
+        self.preset_name_focused = false;
+        let initial = {
+            let slice = self.slice.read(cx);
+            let current = slice.preset_name(kind).to_owned();
+            if slice.preset_is_own(kind) {
+                current
+            } else {
+                let taken = slice.preset_names_for(kind);
+                let mut candidate = format!("{current} copy");
+                let mut suffix = 2;
+                while taken.iter().any(|name| name == &candidate) {
+                    candidate = format!("{current} copy {suffix}");
+                    suffix += 1;
+                }
+                candidate
+            }
+        };
+        self.preset_name = crate::text_field::TextField::starting_from(initial);
         match self.preset_editor.clone() {
             Some(page) => page.update(cx, |page, cx| page.as_compact(&location, cx)),
             None => {
@@ -3584,6 +3636,7 @@ impl Shell {
 
     /// Closes the preset dialog.
     pub fn close_preset_editor(&mut self, cx: &mut Context<Self>) {
+        self.preset_name_focused = false;
         self.preset_file = None;
         self.preset_diff = None;
         self.add_printer = None;
@@ -3718,6 +3771,41 @@ mod tests {
             app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
         window.draw();
         (app, window)
+    }
+
+    #[test]
+    fn the_model_screen_can_be_shown_before_anything_is_sliced() {
+        // Only the preview needs a slice: leaving Home for the model before the first slice
+        // used to answer "nothing sliced yet" and stay on Home (D211).
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.home_open = true;
+            assert_eq!(shell.execute(Command::Mode(false), cx), "ok model shown");
+            assert!(!shell.home_open);
+            assert!(
+                shell
+                    .execute(Command::Mode(true), cx)
+                    .starts_with("error nothing sliced yet")
+            );
+        });
+    }
+
+    #[test]
+    fn the_settings_strips_list_glyph_opens_the_object_drawer() {
+        // Qt's third tail button on the settings strip is the object drawer (D211).
+        let (_app, mut window) = open_shell();
+        let emit = |window: &mut gpui::TestAppWindow<Shell>| {
+            window.update(|shell, _window, cx| {
+                let page = shell.settings.clone();
+                page.update(cx, |_, cx| cx.emit(crate::settings_page::ShowObjects));
+            });
+            window.draw();
+        };
+        assert!(!window.read(|shell, _| shell.object_list_is_open()));
+        emit(&mut window);
+        assert!(window.read(|shell, _| shell.object_list_is_open()));
+        emit(&mut window);
+        assert!(!window.read(|shell, _| shell.object_list_is_open()));
     }
 
     #[test]
@@ -4371,6 +4459,66 @@ mod tests {
             let document = shell.document.read(cx);
             assert_eq!(document.plates().len(), 1);
             assert_eq!(document.plate_name(), "Voron intake");
+        });
+    }
+
+    #[test]
+    fn clicking_the_active_plates_name_on_the_bed_opens_the_rename_prompt() {
+        // The name on the plate is its rename control, as Qt's `plateRenameRequested` is: a
+        // click on the active plate's name opens the rename prompt, while another plate's name
+        // switches to it (D210).
+        let (_app, mut window) = open_shell();
+        window.draw();
+        window.draw();
+        let (x, y) = window.read(|shell, cx| {
+            shell
+                .viewport
+                .read(cx)
+                .plate_chrome_for_test(cx)
+                .into_iter()
+                .find(|(_, action, _, _, active)| action.is_none() && *active)
+                .map(|(_, _, x, y, _)| (x, y))
+                .expect("the active plate has a name on the bed")
+        });
+        // The viewport starts under the 56 px header and fills the left of the window.
+        let at = gpui::point(px(x), px(y + Metrics::HEADER_HEIGHT));
+        window.simulate_mouse_move(at);
+        window.draw();
+        window.draw();
+        window.simulate_mouse_down(at, MouseButton::Left);
+        window.simulate_mouse_up(at, MouseButton::Left);
+        assert!(
+            window.read(|shell, _| shell.name_prompt_open()),
+            "clicking the plate name did not open the rename prompt"
+        );
+    }
+
+    #[test]
+    fn clicking_a_bed_control_acts_on_the_plate() {
+        // The six controls painted on the plate are clicked through the viewport's press path
+        // (D210): Add is the last one down the column.
+        let (_app, mut window) = open_shell();
+        window.draw();
+        window.draw();
+        let (x, y) = window.read(|shell, cx| {
+            shell
+                .viewport
+                .read(cx)
+                .plate_chrome_for_test(cx)
+                .into_iter()
+                .find(|(_, action, _, _, _)| *action == Some(PlateAction::Add))
+                .map(|(_, _, x, y, _)| (x, y))
+                .expect("the plate has its Add button on the bed")
+        });
+        let at = gpui::point(px(x), px(y + Metrics::HEADER_HEIGHT));
+        window.simulate_mouse_down(at, MouseButton::Left);
+        window.simulate_mouse_up(at, MouseButton::Left);
+        window.read(|shell, cx| {
+            assert_eq!(
+                shell.document.read(cx).plates().len(),
+                2,
+                "the bed's Add button did not add a plate"
+            );
         });
     }
 
@@ -5213,11 +5361,10 @@ mod tests {
     }
 
     #[test]
-    fn the_preset_dialog_offers_save_as_on_a_shipped_preset_and_rename_does_nothing() {
-        // Qt offers Save as for a preset that ships (PresetEditorDialog.qml, enabled when
-        // currentIsUser || modified > 0) and gates only Save, Rename and Delete on
-        // currentIsUser (D177). The dialog's Save-as press used to carry Save's gate, so a
-        // shipped preset - the one a person starts from - opened no card at all (D204).
+    fn the_preset_dialog_saves_a_shipped_preset_as_a_copy_and_leaves_rename_off() {
+        // Qt's dialog reads its always-visible Name field: Save as writes the copy under that
+        // name (which opens on a free copy name for a shipped preset) and Rename does nothing
+        // for a preset this application did not write (D204, D211).
         let dir = crate::slice_panel::scratch_store("shell-dialog-save-as");
         let mut app = TestApp::new();
         let library = dir.clone();
@@ -5229,26 +5376,44 @@ mod tests {
                 shell.execute(Command::PresetEditor("process".to_owned()), cx),
                 "ok preset editor open for process"
             );
+            let original = shell
+                .slice
+                .read(cx)
+                .preset_name(PresetKind::Process)
+                .to_owned();
             assert!(
                 !shell.slice.read(cx).preset_is_own(PresetKind::Process),
                 "the fixture's presets ship with the store"
             );
+            assert_eq!(
+                shell.preset_name.text(),
+                format!("{original} copy"),
+                "a shipped preset opens on a free copy name"
+            );
             // Rename is one of the three gated verbs: a press does nothing.
             shell.preset_dialog_rename(PresetKind::Process, window, cx);
-            assert!(
-                !shell.preset_card_open(),
-                "Rename opened a card for a shipped preset"
-            );
-            // Save as is not gated: it opens the card on the scope it was pressed for.
+            assert!(!shell.slice.read(cx).preset_is_own(PresetKind::Process));
+            // Save as writes the copy under the Name field's text and selects it.
             shell.preset_dialog_save_as(PresetKind::Process, window, cx);
             assert!(
-                shell.preset_card_open(),
-                "Save as opened no card for a shipped preset"
+                shell.slice.read(cx).preset_is_own(PresetKind::Process),
+                "Save as did not write a preset of its own"
             );
             assert_eq!(
-                shell.preset_card.read(cx).kind(),
-                PresetKind::Process,
-                "Save as opened the card on the wrong scope"
+                shell.slice.read(cx).preset_name(PresetKind::Process),
+                format!("{original} copy")
+            );
+            assert!(
+                shell.notice.clone().unwrap_or_default().contains("saved"),
+                "the save said nothing"
+            );
+            // Now it is own: Rename takes the name field's text.
+            shell.preset_name =
+                crate::text_field::TextField::starting_from("Benchy 0.2".to_owned());
+            shell.preset_dialog_rename(PresetKind::Process, window, cx);
+            assert_eq!(
+                shell.slice.read(cx).preset_name(PresetKind::Process),
+                "Benchy 0.2"
             );
         });
         let _ = std::fs::remove_dir_all(&dir);

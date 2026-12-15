@@ -78,6 +78,10 @@ pub fn fonts() -> &'static [TextFont] {
             }
         }
         out.sort_by(|a, b| a.family.cmp(&b.family).then_with(|| a.path.cmp(&b.path)));
+        // One row per family: a face is what draws the glyphs, but the dialog lists
+        // families, and four weights of "Adwaita Mono" were four identical rows (Qt's font
+        // database enumerates families too). The first path of each family is kept.
+        out.dedup_by(|a, b| a.family == b.family);
         out
     })
 }

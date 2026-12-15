@@ -696,7 +696,7 @@ impl Render for TransformPanel {
                         .justify_center()
                         .rounded(px(Metrics::RADIUS_SMALL))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                         .child(crate::icons::icon("close", 18.0, palette.text_dim))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.set_tool(Tool::None, cx);
@@ -752,20 +752,16 @@ impl Render for TransformPanel {
                 .pt(px(Metrics::SPACING));
             if self.tool.has_centre() {
                 row = row.child(
-                    div()
-                        .id("transform-centre")
-                        .h(px(Metrics::CONTROL_HEIGHT))
-                        .px(px(Metrics::SPACING * 1.5))
-                        .flex()
-                        .items_center()
-                        .rounded(px(Metrics::RADIUS_SMALL))
-                        .cursor_pointer()
-                        .bg(rgb(palette.surface_high))
-                        .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text))
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                        .child("centre")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    crate::controls::action_button(
+                        "transform-centre",
+                        "centre",
+                        false,
+                        true,
+                        palette,
+                    )
+                    .cursor_pointer()
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
                             let moved = this.document.update(cx, |document, cx| {
                                 let moved = document.centre_selection();
                                 if moved {
@@ -779,24 +775,14 @@ impl Render for TransformPanel {
                                 "nothing to centre".to_string()
                             });
                             cx.notify();
-                        })),
+                        },
+                    )),
                 );
             }
             if self.tool.has_drop() {
                 row = row.child(
-                    div()
-                        .id("transform-drop")
-                        .h(px(Metrics::CONTROL_HEIGHT))
-                        .px(px(Metrics::SPACING * 1.5))
-                        .flex()
-                        .items_center()
-                        .rounded(px(Metrics::RADIUS_SMALL))
+                    crate::controls::action_button("transform-drop", "drop", false, true, palette)
                         .cursor_pointer()
-                        .bg(rgb(palette.surface_high))
-                        .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text))
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                        .child("drop")
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             let dropped = this.document.update(cx, |document, cx| {
                                 // Qt's `dropToBed`: the selection's lowest point onto z = 0,

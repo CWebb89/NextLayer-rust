@@ -61,15 +61,14 @@ pub fn rail_button<T: 'static>(
     tip: &Tooltip,
     window: &Window,
     cx: &Context<T>,
-) -> impl gpui::IntoElement {
-    let (surface, accent, on_accent, text) = (
-        palette.surface_high,
-        palette.primary,
-        palette.on_primary,
-        palette.text_dim,
-    );
+) -> gpui::Stateful<gpui::Div> {
+    // Qt's `ToolButton`: active is a `selectedFill` wash with the accent for its glyph, never a
+    // solid accent chip; hover adds `hoverFill` and brightens the glyph to `textPrimary`.
+    let accent = palette.primary;
+    let text = palette.text_dim;
     let button = div()
         .id(id.to_string())
+        .group("rail-button")
         .w(px(RAIL_BUTTON))
         .h(px(RAIL_BUTTON))
         .flex()
@@ -77,15 +76,28 @@ pub fn rail_button<T: 'static>(
         .justify_center()
         .rounded(px(8.0))
         .cursor_pointer()
-        .when(active, |button| button.bg(rgb(accent)))
+        .when(active, |button| {
+            button.bg(crate::controls::selected_fill(*palette))
+        })
         .hover(move |button| {
             if active {
                 button
             } else {
-                button.bg(rgb(surface))
+                button.bg(crate::controls::hover_fill(*palette))
             }
         })
-        .child(icon(name, 20.0, if active { on_accent } else { text }));
+        .child(
+            icon(name, 18.0, if active { accent } else { text }).group_hover(
+                "rail-button",
+                move |style| {
+                    if active {
+                        style
+                    } else {
+                        style.text_color(rgb(palette.text))
+                    }
+                },
+            ),
+        );
     crate::tooltip::attach(
         button,
         &crate::tooltip::Hint {
@@ -101,8 +113,8 @@ pub fn rail_button<T: 'static>(
     )
 }
 
-/// The rail button's square, in pixels.
-const RAIL_BUTTON: f32 = 34.0;
+/// The rail button's square, in pixels: Qt's `Metrics.rowHeight`.
+const RAIL_BUTTON: f32 = 40.0;
 
 /// Whether the icon font is installed, for the startup line.
 ///

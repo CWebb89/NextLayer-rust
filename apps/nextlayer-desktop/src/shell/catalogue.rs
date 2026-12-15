@@ -50,24 +50,43 @@ impl Shell {
             .id("catalogue-list")
             .flex()
             .flex_col()
+            .flex_none()
             .gap(px(2.0))
             .max_h(px(420.0))
-            .overflow_y_scroll();
+            .overflow_y_scroll()
+            .track_scroll(&self.catalogue_scroll);
         for name in machines {
             let picked = name == current;
+            let hover = crate::controls::hover_fill(palette);
             list = list.child(
                 div()
                     .id(format!("catalogue-{name}"))
+                    .relative()
                     .h(px(Metrics::ROW_HEIGHT))
                     .flex_none()
-                    .px(px(10.0))
+                    .px(px(Metrics::SPACING))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
                     .rounded(px(Metrics::RADIUS_SMALL))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.surface_high)))
+                    .when(picked, |row| {
+                        row.bg(crate::controls::selected_fill(palette))
+                    })
+                    .when(!picked, |row| row.hover(move |style| style.bg(hover)))
+                    .when(picked, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(4.0))
+                                .bottom(px(4.0))
+                                .w(px(3.0))
+                                .rounded(px(1.5))
+                                .bg(rgb(palette.primary)),
+                        )
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -122,7 +141,7 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(Metrics::SPACING))
-                    .p(px(16.0))
+                    .p(px(Metrics::PANEL_PADDING))
                     .rounded(px(Metrics::RADIUS_MEDIUM))
                     .bg(rgb(palette.surface_low))
                     .border_1()
@@ -142,20 +161,21 @@ impl Shell {
                                     .child("Machines"),
                             )
                             .child(
-                                div()
-                                    .id("catalogue-close")
-                                    .w(px(Metrics::ROW_HEIGHT))
-                                    .h(px(Metrics::ROW_HEIGHT))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(rgb(palette.surface_high)))
-                                    .child(icons::icon("close", 18.0, palette.text_dim))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                crate::controls::tool_button(
+                                    "catalogue-close",
+                                    "close",
+                                    Metrics::CONTROL_HEIGHT,
+                                    18.0,
+                                    false,
+                                    false,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
                                         this.close_catalogue(cx);
-                                    })),
+                                    },
+                                )),
                             ),
                     )
                     .child(
@@ -168,12 +188,19 @@ impl Shell {
                                 format!("{count} machines")
                             }),
                     )
-                    .child(list)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .max_h(px(420.0))
+                            .child(list)
+                            .child(crate::controls::scrollbar(&self.catalogue_scroll, palette)),
+                    )
                     .child(
                         div()
                             .pt(px(Metrics::SPACING))
                             .border_t_1()
-                            .border_color(rgb(palette.edge))
+                            .border_color(crate::controls::separator(palette))
                             .text_size(px(TypeScale::CAPTION))
                             .text_color(rgb(palette.text_muted))
                             .child(match source {

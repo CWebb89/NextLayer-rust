@@ -17,6 +17,10 @@ impl Shell {
         let mut panel = div()
             .w(px(520.0))
             .max_w(relative(0.9))
+            // A definite height, so the list is what scrolls inside it: with a content-sized
+            // panel the last row was clipped by the panel's own `overflow_hidden` and no
+            // scroll could reach it (D211).
+            .h(px(900.0))
             .max_h(relative(0.96))
             .min_h(px(0.0))
             .flex()
@@ -54,7 +58,7 @@ impl Shell {
                         .justify_center()
                         .rounded(px(Metrics::RADIUS_SMALL))
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                         .child(icons::icon("close", 18.0, palette.text_dim))
                         .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
                             this.close_shortcuts(cx);
@@ -67,10 +71,9 @@ impl Shell {
         let mut list = div()
             .id("shortcuts-list")
             .relative()
-            .flex_1()
+            .size_full()
             .flex()
             .flex_col()
-            .min_h(px(0.0))
             // A window shorter than the table scrolls rather than hiding its last rows.
             .overflow_y_scroll()
             .track_scroll(&self.shortcuts_scroll)
@@ -120,7 +123,16 @@ impl Shell {
         for (gesture, label) in keymap::GESTURES {
             list = list.child(row((*gesture).to_owned(), label));
         }
-        panel = panel.child(list);
+        panel = panel.child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .child(list)
+                .child(crate::controls::scrollbar(&self.shortcuts_scroll, palette)),
+        );
         div()
             .absolute()
             .left(px(0.0))

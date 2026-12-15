@@ -60,6 +60,8 @@ pub struct PresetCard {
     /// The name being typed, starting as "<preset> (mine)".
     field: TextField,
     focus_handle: FocusHandle,
+    /// The written-settings list's scroll, for the themed scrollbar (D211).
+    scroll: gpui::ScrollHandle,
     /// Why the last save did not happen, until the next attempt.
     error: Option<String>,
 }
@@ -74,6 +76,7 @@ impl PresetCard {
             mode: CardMode::SaveAs,
             field: TextField::default(),
             focus_handle: cx.focus_handle(),
+            scroll: gpui::ScrollHandle::new(),
             error: None,
         }
     }
@@ -90,8 +93,9 @@ impl PresetCard {
 
     /// Points the card at renaming the preset in force, prefilled with its own name.
     ///
-    /// The reference does the same: Rename reads the name field, which holds the preset
-    /// being renamed (PresetEditorDialog.qml, root.nameField).
+    /// The dialog's Rename now reads its Name field (D211), so this door is kept only for the
+    /// card's own rename verb.
+    #[allow(dead_code)]
     pub fn open_rename(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
         self.kind = kind;
         self.mode = CardMode::Rename;
@@ -197,27 +201,9 @@ impl PresetCard {
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        div()
-            .id(id)
-            .h(px(Metrics::CONTROL_HEIGHT))
-            .px(px(Metrics::CONTROL_PADDING_X))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(Metrics::RADIUS_SMALL))
-            .bg(rgb(if accent {
-                palette.primary
-            } else {
-                palette.surface_high
-            }))
-            .text_size(px(TypeScale::CAPTION))
-            .text_color(rgb(if accent {
-                palette.on_primary
-            } else {
-                palette.text
-            }))
+        // Qt's `Button.qml`: Save primary, Cancel a plain outline - not two filled chips.
+        crate::controls::action_button(id, label.to_owned(), accent, true, palette)
             .cursor_pointer()
-            .child(label.to_string())
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_click(this, cx);
             }))
@@ -238,10 +224,17 @@ impl Render for PresetCard {
             .iter()
             .filter(|row| values.contains_key(&row.name))
             .map(|row| {
-                (
-                    row.label(),
-                    values.get(&row.name).cloned().unwrap_or_default(),
-                )
+                let raw = values.get(&row.name).cloned().unwrap_or_default();
+                let value = crate::settings_page::display_text(row, &raw);
+                // A quantity carries the same suffix the settings row prints (`mm or %` for a
+                // float-or-percentage); a share already ends in `%`, and a word is a word.
+                let suffix = crate::settings_page::unit_suffix(row);
+                let value = if suffix.is_empty() || value.ends_with('%') {
+                    value
+                } else {
+                    format!("{value} {suffix}")
+                };
+                (row.label(), value)
             })
             .collect();
         let error = self.error.clone();
@@ -252,6 +245,7 @@ impl Render for PresetCard {
             .flex_col()
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .px(px(Metrics::PANEL_PADDING));
         for (label, value) in labels {
             list = list.child(
@@ -288,7 +282,8 @@ impl Render for PresetCard {
             .font_family(FONT_FAMILY)
             .w(px(360.0))
             .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_container))
+            // Qt's card: `surfaceContainerLow` with an `outlineVariant` outline.
+            .bg(rgb(palette.surface_low))
             .border_1()
             .border_color(rgb(palette.edge))
             .track_focus(&self.focus_handle)
@@ -324,7 +319,7 @@ impl Render for PresetCard {
                     .child(
                         div()
                             .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(10.0))
+                            .px(px(Metrics::SPACING))
                             .flex()
                             .items_center()
                             .rounded(px(Metrics::RADIUS_SMALL))
@@ -345,7 +340,14 @@ impl Render for PresetCard {
                     .text_color(rgb(palette.text_muted))
                     .child("will be written"),
             )
-            .child(list)
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .max_h(px(LIST_MAX_HEIGHT))
+                    .child(list)
+                    .child(crate::controls::scrollbar(&self.scroll, palette)),
+            )
             .when(!dir.is_empty(), |card| {
                 card.child(
                     div()

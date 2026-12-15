@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The footer strip Qt draws under the workspace, and the toast above it.
+//! The footer strip Qt draws under the workspace.
 
 use super::*;
 
@@ -20,13 +20,17 @@ impl Shell {
     pub(super) fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let (slice_text, error) = self.slice.read(cx).footer_line(cx);
-        // A file on its way to the printer outranks the last slice's cost: it is happening now,
-        // and it is the only thing in the window that can fail on another machine (D150).
+        // A transient notice outranks the last slice's cost, as Qt's `FooterBar.statusText`
+        // does; a file on its way to the printer comes next: it is happening now, and it is the
+        // only thing in the window that can fail on another machine (D150). The notice used to
+        // float in the viewport's corner over the selection card (D211).
+        let notice = self.toast_text();
         let upload = self.upload_line();
         let fraction = self.upload_fraction();
-        let (text, error) = match upload {
-            Some(upload) => (upload, false),
-            None => (slice_text, error),
+        let (text, error) = match (notice, upload) {
+            (Some(notice), _) => (notice, false),
+            (None, Some(upload)) => (upload, false),
+            (None, None) => (slice_text, error),
         };
         let layer_z = self.preview.read(cx).top_layer_z();
         div()
@@ -88,47 +92,5 @@ impl Shell {
                     // `0.00 mm Z` does.
                     .when_some(layer_z, |cell, z| cell.child(format!("{z:.2} mm Z"))),
             )
-    }
-}
-
-impl Shell {
-    /// What the last action did, in the corner the rail lives in.
-    ///
-    /// Transient messages only. The last *result* belongs in the footer, which is where a
-    /// person looks for it after a slice — and showing the same cost line in both places is
-    /// the duplication stage 9b exists to remove.
-    pub(super) fn status_toast(&self, cx: &Context<Self>) -> impl IntoElement {
-        let palette = Theme::current(cx).palette;
-        let text = self.toast_text();
-        let _ = cx;
-        div()
-            .absolute()
-            .left(px(12.0))
-            .bottom(px(96.0))
-            .when_some(text, |toast, text| {
-                toast
-                    .px(px(Metrics::CONTROL_PADDING_X))
-                    .h(px(Metrics::ROW_HEIGHT))
-                    // Wide enough for the batch sentence Qt puts in its footer
-                    // (`Sliced all 2 plates: 322 layers, 108386 moves, 17.7 g`), which came
-                    // out elided at 460 and read as a truncated number.
-                    .max_w(px(560.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .bg(rgb(palette.surface_low))
-                    .border_1()
-                    .border_color(rgb(palette.edge))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.text_dim))
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(text),
-                    )
-            })
     }
 }

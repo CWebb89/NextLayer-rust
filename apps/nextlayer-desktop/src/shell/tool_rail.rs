@@ -51,108 +51,125 @@ impl Shell {
     /// every button says what it did in the toast below it.
     pub(super) fn tool_rail(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
-        // Four buttons, and the hints are Qt's own strings for the same four (main.qml:399-406).
-        // The rail carries nothing else: what used to be here was a second copy of controls the
-        // strip, the drawer and the camera card already draw, and two trash cans in one viewport
-        // is what that looked like (D181).
-
         let button = |id: &'static str, name: &'static str, hint: &str, active: bool| {
             icons::rail_button(id, name, hint, active, &palette, &self.tooltip, window, cx)
-                .into_any_element()
         };
-
+        let rule = || {
+            div()
+                .flex_none()
+                .w(px(Metrics::ROW_HEIGHT - Metrics::SPACING))
+                .h(px(1.0))
+                .bg(rgb(palette.edge))
+        };
         div()
             .absolute()
             .left(px(12.0))
             .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .p(px(4.0))
+            .items_center()
+            .gap(px(0.0))
+            .p(px(6.0))
             .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_low))
+            // Qt's `ToolRail`: `surfaceContainer` at 92 %, radius medium, an `edge` outline.
+            .bg(crate::controls::alpha(palette.surface_container, 0.92))
             .border_1()
             .border_color(rgb(palette.edge))
-            // Qt's first group: `move`, `rotate`, `scale`, `face` (`main.qml:399-404`, icons and
-            // hints copied from it). `face` is not built (D100). One armed tool at a time, and
-            // pressing the armed one puts it away, as Qt's `arming = activeTool !== id` does.
-            .child({
-                let mut group = div().flex().flex_col().gap(px(2.0));
-                for (id, icon, hint, tool) in [
-                    ("rail-move", "open_with", TRANSFORM_HINTS[0], Tool::Move),
-                    (
-                        "rail-rotate",
-                        "rotate_right",
-                        TRANSFORM_HINTS[1],
-                        Tool::Rotate,
-                    ),
-                    (
-                        "rail-scale",
-                        "open_in_full",
-                        TRANSFORM_HINTS[2],
-                        Tool::Scale,
-                    ),
-                    // Qt's icon for the tool is `layers` (`main.qml:405`).
-                    ("rail-face", "layers", TRANSFORM_HINTS[3], Tool::Face),
-                    // Qt's second group is `cut, measure` (`main.qml:407-410`), and both are
-                    // here: the cut takes a Z plane, the ruler two clicks.
-                    ("rail-cut", "content_cut", TRANSFORM_HINTS[5], Tool::Cut),
-                    // can drive, and Qt's own icon for it is `straighten` (`main.qml:407-410`).
-                    (
-                        "rail-measure",
-                        "straighten",
-                        TRANSFORM_HINTS[4],
-                        Tool::Measure,
-                    ),
-                ] {
-                    let armed = self.tool == tool;
-                    group = group.child(
-                        div()
-                            .id(id)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.arm_tool(tool, cx);
-                            }))
-                            .child(button(id, icon, hint, armed)),
-                    );
-                }
-                group
-            })
+            // Qt's first group: `move, rotate, scale, face` (`main.qml:399-404`, icons and
+            // hints copied from it). One armed tool at a time, and pressing the armed one puts
+            // it away, as Qt's `arming = activeTool !== id` does.
+            .child(
+                button(
+                    "rail-move",
+                    "open_with",
+                    TRANSFORM_HINTS[0],
+                    self.tool == Tool::Move,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Move, cx);
+                })),
+            )
+            .child(
+                button(
+                    "rail-rotate",
+                    "rotate_right",
+                    TRANSFORM_HINTS[1],
+                    self.tool == Tool::Rotate,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Rotate, cx);
+                })),
+            )
+            .child(
+                button(
+                    "rail-scale",
+                    "open_in_full",
+                    TRANSFORM_HINTS[2],
+                    self.tool == Tool::Scale,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Scale, cx);
+                })),
+            )
+            .child(
+                button(
+                    "rail-face",
+                    "layers",
+                    TRANSFORM_HINTS[3],
+                    self.tool == Tool::Face,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Face, cx);
+                })),
+            )
+            .child(rule())
+            // Qt's second group is `cut, measure` (`main.qml:407-410`).
+            .child(
+                button(
+                    "rail-cut",
+                    "content_cut",
+                    TRANSFORM_HINTS[5],
+                    self.tool == Tool::Cut,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Cut, cx);
+                })),
+            )
+            .child(
+                button(
+                    "rail-measure",
+                    "straighten",
+                    TRANSFORM_HINTS[4],
+                    self.tool == Tool::Measure,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.arm_tool(Tool::Measure, cx);
+                })),
+            )
+            .child(rule())
             // Qt's third group is `text, fuzzy`; fuzzy is a door into the settings page
             // rather than a tool with a card, so it is not in the armed-tool table (D199).
-            .child(div().w_full().h(px(1.0)).bg(rgb(palette.edge)))
             .child(
-                div()
-                    .id("rail-text")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.open_text_dialog(cx);
-                    }))
-                    .child(button(
-                        "rail-text",
-                        "title",
-                        "Text — a line of glyphs as an object",
-                        false,
-                    )),
+                button(
+                    "rail-text",
+                    "text_fields",
+                    "Text — a line of glyphs as an object",
+                    false,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.open_text_dialog(cx);
+                })),
             )
             .child(
-                div()
-                    .id("rail-fuzzy")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.open_fuzzy_skin(cx);
-                    }))
-                    .child(button(
-                        "rail-fuzzy",
-                        "grain",
-                        "Fuzzy skin — its settings live in the settings page",
-                        false,
-                    )),
+                button(
+                    "rail-fuzzy",
+                    "grain",
+                    "Fuzzy skin — its settings live in the settings page",
+                    false,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    this.open_fuzzy_skin(cx);
+                })),
             )
-        // Nothing else lives here. Qt's rail is its tool groups and only those,
-        // (main.qml:399-427, 432-458): the four transforms this application has built.
-        // Everything the rail used to carry as well had a Qt home of its own, and drawing
-        // it twice is what put two trash cans beside each other (D181): drop, duplicate
-        // and delete are the object drawer's footer row (main.qml:1585), centre is
-        // there too, arrange and auto-orient are the strip's action buttons
-        // (ViewportToolbar.qml:207-222), fit is the camera card (Viewport.qml:1440-1449)
-        // and Preview is a place the header already takes you (D55).
     }
 }

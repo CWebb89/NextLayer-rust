@@ -241,7 +241,7 @@ impl Page {
     /// Why the page's last load failed, in the engine's words.
     pub fn load_error(&self) -> Option<String> {
         match self {
-            Page::Bridge(_) => None,
+            Page::Bridge(view) => view.load_error(),
             #[cfg(feature = "cef")]
             Page::Chromium(chromium) => chromium
                 .surface

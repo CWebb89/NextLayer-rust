@@ -69,7 +69,12 @@ impl Shell {
                     .text_color(rgb(palette.text_dim))
                     .child(text),
             )
-            .child(div().flex_1().h(px(1.0)).bg(rgb(palette.edge)))
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(1.0))
+                    .bg(crate::controls::separator(palette)),
+            )
     }
 }
 
@@ -110,7 +115,7 @@ impl Shell {
             |icon: &'static str, title: &'static str, subtitle: &'static str, accent: bool| {
                 div()
                     .flex_none()
-                    .h(px(70.0))
+                    .h(px(72.0))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -119,24 +124,55 @@ impl Shell {
                     .rounded(px(Metrics::RADIUS_MEDIUM))
                     .bg(rgb(palette.surface_container))
                     .border_1()
-                    .border_color(rgb(if accent {
-                        palette.edge_strong
+                    .border_color(if accent {
+                        crate::controls::alpha(palette.primary, 0.35)
                     } else {
-                        palette.edge
-                    }))
+                        rgb(palette.edge)
+                    })
+                    .group("action-card")
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.surface_high)))
+                    .hover(move |style| {
+                        style
+                            .bg(rgb(palette.surface_high))
+                            .border_color(crate::controls::alpha(palette.primary, 0.75))
+                    })
+                    // Qt's ActionCard: the glyph tile takes the accent wash and accent glyph
+                    // when the card is the accent one *or* under the pointer.
                     .child(
                         div()
                             .flex_none()
-                            .w(px(44.0))
-                            .h(px(44.0))
+                            .w(px(46.0))
+                            .h(px(46.0))
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(palette.surface_high))
-                            .child(icons::icon(icon, 22.0, palette.text_dim)),
+                            .bg(if accent {
+                                crate::controls::alpha(palette.primary, 0.16)
+                            } else {
+                                rgb(palette.surface_high)
+                            })
+                            .when(!accent, |well| {
+                                well.group_hover("action-card", move |style| {
+                                    style.bg(crate::controls::alpha(palette.primary, 0.16))
+                                })
+                            })
+                            .child(
+                                icons::icon(
+                                    icon,
+                                    22.0,
+                                    if accent {
+                                        palette.primary
+                                    } else {
+                                        palette.text_tertiary
+                                    },
+                                )
+                                .when(!accent, |glyph| {
+                                    glyph.group_hover("action-card", move |style| {
+                                        style.text_color(rgb(palette.primary))
+                                    })
+                                }),
+                            ),
                     )
                     .child(
                         div()
@@ -144,21 +180,31 @@ impl Shell {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
+                            .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(TypeScale::SMALL))
+                                    .text_size(px(TypeScale::BODY))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(rgb(palette.text))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .child(title),
                             )
                             .child(
                                 div()
                                     .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.text_dim))
+                                    .text_color(rgb(palette.text_muted))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .child(subtitle),
                             ),
                     )
-                    .child(icons::icon("chevron_right", 18.0, palette.text_muted))
+                    .child(
+                        icons::icon("chevron_right", 18.0, palette.text_muted)
+                            .group_hover("action-card", move |style| {
+                                style.text_color(rgb(palette.primary))
+                            }),
+                    )
             };
 
         // The pitch. Qt's HomeIntro: eyebrow in the accent, headline in the display size, body at
@@ -217,7 +263,7 @@ impl Shell {
                     .gap(px(10.0))
                     .rounded(px(Metrics::RADIUS_SMALL))
                     .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.surface_high)))
+                    .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                     .child(icons::icon("deployed_code", 18.0, palette.text_dim))
                     .child(
                         div()
@@ -236,6 +282,8 @@ impl Shell {
                                 div()
                                     .text_size(px(TypeScale::CAPTION))
                                     .text_color(rgb(palette.text_muted))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
                                     .child(format!("{kind} · {shown}")),
                             ),
                     )
@@ -329,7 +377,12 @@ impl Shell {
             "{printers} printers · {processes} processes · {filaments} filaments available, from the engine's bundle and your own presets"
         );
         machine_rows = machine_rows
-            .child(div().h(px(1.0)).w_full().bg(rgb(palette.edge)))
+            .child(
+                div()
+                    .h(px(1.0))
+                    .w_full()
+                    .bg(crate::controls::separator(palette)),
+            )
             .child(
                 div()
                     .text_size(px(TypeScale::CAPTION))
@@ -337,11 +390,9 @@ impl Shell {
                     .child(available),
             );
 
-        let left = div()
+        let left_list = div()
             .id("home-left")
-            .flex_none()
-            .w(px(LEFT_WIDTH))
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(Metrics::SPACING * 2.0))
@@ -401,32 +452,24 @@ impl Shell {
                             .child(Self::section_title("Recently opened", palette)),
                     )
                     .child(
-                        div()
-                            .id("home-clear")
-                            .px(px(10.0))
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .border_1()
-                            .border_color(rgb(palette.edge_strong))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(if self.recents.is_empty() {
-                                palette.text_muted
-                            } else {
-                                palette.text_dim
-                            }))
-                            .when(!self.recents.is_empty(), |button| {
-                                button
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(rgb(palette.surface_high)))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.recents.clear();
-                                        let _ = this.recents.save();
-                                        cx.notify();
-                                    }))
-                            })
-                            .child("Clear all"),
+                        // Qt's `Button`: the same 38 px outline as every other action, disabled
+                        // with nothing in the list.
+                        crate::controls::action_button(
+                            "home-clear",
+                            "Clear all",
+                            false,
+                            !self.recents.is_empty(),
+                            palette,
+                        )
+                        .when(!self.recents.is_empty(), |button| {
+                            button.cursor_pointer().on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    this.recents.clear();
+                                    let _ = this.recents.save();
+                                    cx.notify();
+                                },
+                            ))
+                        }),
                     ),
             )
             .child(rows)
@@ -452,6 +495,13 @@ impl Shell {
                     .child("·")
                     .child("AGPL-3.0 · slicing engine HFW"),
             );
+        let left = div()
+            .relative()
+            .flex_none()
+            .w(px(LEFT_WIDTH))
+            .h_full()
+            .child(left_list)
+            .child(crate::controls::scrollbar(&self.home_scroll, palette));
 
         // A product card in "The rest of the stack": icon and name, a paragraph, and the tags.
         let stack_card = |icon: &'static str,
@@ -502,20 +552,15 @@ impl Shell {
         // The aside: the artwork, the pitch and the stack, framed as one card. Qt draws it only in
         // its wide form, which is the form this always draws — the artwork exists, so the narrow
         // fallback its QML keeps is not needed here.
-        let aside = div()
+        let aside_list = div()
             .id("home-aside")
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(Metrics::SPACING * 2.0))
             .p(px(Metrics::PANEL_PADDING))
-            .rounded(px(Metrics::RADIUS_MEDIUM))
-            .bg(rgb(palette.surface_container))
-            .border_1()
-            .border_color(rgb(palette.edge))
             .overflow_y_scroll()
+            .track_scroll(&self.home_aside_scroll)
             .child(
                 div()
                     .flex_none()
@@ -532,7 +577,7 @@ impl Shell {
                     ),
             )
             .child(intro)
-            .child(div().h(px(1.0)).w_full().bg(rgb(palette.edge)))
+            .child(div().h(px(1.0)).w_full().bg(crate::controls::separator(palette)))
             .child(Self::section_title("The rest of the stack", palette))
             .child(
                 div()
@@ -578,6 +623,18 @@ impl Shell {
                             )),
                     ),
             );
+        let aside = div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .rounded(px(Metrics::RADIUS_MEDIUM))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(palette.edge))
+            .overflow_hidden()
+            .child(aside_list)
+            .child(crate::controls::scrollbar(&self.home_aside_scroll, palette));
 
         // Two columns, as Qt's wide form: the plate of actions on the left, the pitch framed on
         // the right.

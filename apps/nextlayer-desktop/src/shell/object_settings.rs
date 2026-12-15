@@ -437,20 +437,21 @@ impl Shell {
                         }),
                 )
                 .child(
-                    div()
-                        .id("object-settings-close")
-                        .w(px(Metrics::CONTROL_HEIGHT))
-                        .h(px(Metrics::CONTROL_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(Metrics::RADIUS_SMALL))
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                        .child(crate::icons::icon("close", 18.0, palette.text_dim))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    crate::controls::tool_button(
+                        "object-settings-close",
+                        "close",
+                        Metrics::CONTROL_HEIGHT,
+                        18.0,
+                        false,
+                        false,
+                        true,
+                        palette,
+                    )
+                    .on_click(cx.listener(
+                        |this, _: &ClickEvent, _window, cx| {
                             this.close_object_settings(cx);
-                        })),
+                        },
+                    )),
                 ),
         );
 
@@ -470,75 +471,47 @@ impl Shell {
         ] {
             let selected = tab == which;
             tabs = tabs.child(
-                div()
-                    .id(match which {
+                // Qt's TabStrip: flat caption, bold + 2 px accent underline when active.
+                crate::controls::tab_button(
+                    match which {
                         ObjectSettingsTab::Settings => "object-settings-tab",
                         ObjectSettingsTab::LayerHeight => "object-layers-tab",
-                    })
-                    .h(px(Metrics::CONTROL_HEIGHT))
-                    .px(px(Metrics::SPACING * 1.5))
-                    .flex()
-                    .items_center()
-                    .rounded(px(Metrics::RADIUS_SMALL))
-                    .cursor_pointer()
-                    .text_size(px(TypeScale::CAPTION))
-                    .text_color(rgb(if selected {
-                        palette.on_primary
-                    } else {
-                        palette.text
-                    }))
-                    .bg(rgb(if selected {
-                        palette.primary
-                    } else {
-                        palette.surface_high
-                    }))
-                    .hover(|style| {
-                        style.bg(rgb(if selected {
-                            palette.primary
-                        } else {
-                            palette.surface_high
-                        }))
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.object_settings.tab = Some(which);
-                        this.object_settings.editing = None;
-                        cx.notify();
-                    })),
+                    },
+                    label,
+                    selected,
+                    false,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.object_settings.tab = Some(which);
+                    this.object_settings.editing = None;
+                    cx.notify();
+                })),
             );
         }
         let can_drop = overrides > 0;
         tabs = tabs.child(div().flex_1()).child(
-            div()
-                .id("object-settings-drop")
-                .h(px(Metrics::CONTROL_HEIGHT))
-                .px(px(Metrics::SPACING * 1.5))
-                .flex()
-                .items_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if can_drop {
-                    palette.text
-                } else {
-                    palette.text_muted
-                }))
-                .when(can_drop, |button| {
-                    button
-                        .cursor_pointer()
-                        .bg(rgb(palette.surface_high))
-                        .hover(|style| style.bg(rgb(palette.surface_high)))
-                })
-                .child("Drop every override")
-                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                    if this
-                        .object_settings
-                        .object
-                        .and_then(|id| this.document.read(cx).object_settings(id))
-                        .is_some_and(|settings| !settings.overrides.is_empty())
-                    {
-                        this.drop_object_overrides(cx);
-                    }
-                })),
+            crate::controls::action_button(
+                "object-settings-drop",
+                "Drop every override",
+                false,
+                can_drop,
+                palette,
+            )
+            .when(can_drop, |button| {
+                button.cursor_pointer().on_click(cx.listener(
+                    |this, _: &ClickEvent, _window, cx| {
+                        if this
+                            .object_settings
+                            .object
+                            .and_then(|id| this.document.read(cx).object_settings(id))
+                            .is_some_and(|settings| !settings.overrides.is_empty())
+                        {
+                            this.drop_object_overrides(cx);
+                        }
+                    },
+                ))
+            }),
         );
         // The dialog holds the keyboard while it is up: a field's characters and `Escape` are its
         // business, not the viewport's (`shortcuts_needs_focus` does the same for the `?` window).
@@ -590,9 +563,9 @@ impl Shell {
         let state = &self.object_settings;
         let mut list = div()
             .id("object-settings-list")
-            .flex_1()
-            .min_h(px(0.0))
+            .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.object_settings_scroll)
             .p(px(Metrics::SPACING))
             .flex()
             .flex_col()
@@ -655,29 +628,7 @@ impl Shell {
             // Qt's `Toggle`: on means this object alone.
             let toggle_key = key.clone();
             line = line.child(
-                div()
-                    .id(format!("object-toggle-{}", key))
-                    .w(px(20.0))
-                    .h(px(20.0))
-                    .rounded(px(2.0))
-                    .border_1()
-                    .border_color(rgb(if overridden {
-                        palette.primary
-                    } else {
-                        palette.edge_strong
-                    }))
-                    .bg(rgb(if overridden {
-                        palette.primary
-                    } else {
-                        palette.surface_high
-                    }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(overridden, |box_| {
-                        box_.child(crate::icons::icon("check", 14.0, palette.on_primary))
-                    })
+                crate::controls::checkbox(format!("object-toggle-{}", key), overridden, palette)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
                         this.toggle_object_setting(&toggle_key, cx);
@@ -691,18 +642,22 @@ impl Shell {
                 .px(px(6.0))
                 .py(px(4.0))
                 .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(if overridden {
-                    palette.surface_container
+                // Qt tints an overridden row with the accent at 10 %.
+                .bg(if overridden {
+                    crate::controls::alpha(palette.primary, 0.10)
                 } else {
-                    palette.surface_low
-                }))
+                    rgb(palette.surface_container)
+                })
                 .child(line);
 
             // Qt draws the editor only once the row is this object's (its row grows from 44 to
             // 76 px). The value is what a click edits.
             if overridden {
                 let editing_now = editing.is_some();
-                let text = editing.unwrap_or(shown);
+                let text = match editing {
+                    Some(text) => text,
+                    None => crate::settings_page::display_text(row, &shown),
+                };
                 let edit_key = key.clone();
                 let field = div()
                     .id(format!("object-value-{}", key))
@@ -794,7 +749,16 @@ impl Shell {
             }
             list = list.child(kept);
         }
-        list.into_any_element()
+        div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(list)
+            .child(crate::controls::scrollbar(
+                &self.object_settings_scroll,
+                palette,
+            ))
+            .into_any_element()
     }
 
     /// The layer-height page: the profile's count, the band, and back to uniform.
@@ -928,54 +892,43 @@ impl Shell {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        div()
-                            .id("object-band-apply")
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(Metrics::SPACING * 1.5))
-                            .flex()
-                            .items_center()
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .cursor_pointer()
-                            .bg(rgb(palette.primary))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(palette.on_primary))
-                            .child("Apply to the band")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        crate::controls::action_button(
+                            "object-band-apply",
+                            "Apply to the band",
+                            true,
+                            true,
+                            palette,
+                        )
+                        .cursor_pointer()
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
                                 this.apply_object_band(cx);
-                            })),
+                            },
+                        )),
                     )
                     .child({
                         let enabled = bands > 0;
-                        div()
-                            .id("object-band-uniform")
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(Metrics::SPACING * 1.5))
-                            .flex()
-                            .items_center()
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .text_size(px(TypeScale::CAPTION))
-                            .text_color(rgb(if enabled {
-                                palette.text
-                            } else {
-                                palette.text_muted
-                            }))
-                            .when(enabled, |button| {
-                                button
-                                    .cursor_pointer()
-                                    .bg(rgb(palette.surface_high))
-                                    .hover(|style| style.bg(rgb(palette.surface_high)))
-                            })
-                            .child("Back to uniform")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                if this
-                                    .object_settings
-                                    .object
-                                    .and_then(|id| this.document.read(cx).object_settings(id))
-                                    .is_some_and(|settings| !settings.layer_heights.is_empty())
-                                {
-                                    this.clear_object_layer_heights(cx);
-                                }
-                            }))
+                        crate::controls::action_button(
+                            "object-band-uniform",
+                            "Back to uniform",
+                            false,
+                            enabled,
+                            palette,
+                        )
+                        .when(enabled, |button| {
+                            button.cursor_pointer().on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
+                                    if this
+                                        .object_settings
+                                        .object
+                                        .and_then(|id| this.document.read(cx).object_settings(id))
+                                        .is_some_and(|settings| !settings.layer_heights.is_empty())
+                                    {
+                                        this.clear_object_layer_heights(cx);
+                                    }
+                                },
+                            ))
+                        })
                     }),
             )
             .child(

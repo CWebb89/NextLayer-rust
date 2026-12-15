@@ -189,6 +189,13 @@ impl Shell {
             shell.show_changes(page, cx)
         })
         .detach();
+        cx.subscribe(
+            page,
+            |shell, _page, _: &crate::settings_page::ShowObjects, cx| {
+                shell.toggle_object_list(cx);
+            },
+        )
+        .detach();
     }
 
     pub(super) fn show_changes(&mut self, page: Entity<SettingsPage>, cx: &mut Context<Self>) {
@@ -366,23 +373,18 @@ impl Shell {
                         )
                         .when(comparison.is_none(), |header| {
                             header.child(
-                                div()
-                                    .id("diff-reset-all")
-                                    .flex()
-                                    .items_center()
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(16.))
-                                    .bg(rgb(palette.surface_high))
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .child("Reset all")
-                                    .when(count > 0, |button| {
-                                        button.cursor_pointer().on_click(
-                                            cx.listener(|this, _, _, cx| this.reset_diff(None, cx)),
-                                        )
-                                    })
-                                    .when(count == 0, |button| {
-                                        button.text_color(rgb(palette.text_muted))
-                                    }),
+                                crate::controls::action_button(
+                                    "diff-reset-all",
+                                    "Reset all",
+                                    false,
+                                    count > 0,
+                                    palette,
+                                )
+                                .when(count > 0, |button| {
+                                    button.cursor_pointer().on_click(
+                                        cx.listener(|this, _, _, cx| this.reset_diff(None, cx)),
+                                    )
+                                }),
                             )
                         })
                         .child(icon_button("diff-close", "close", palette).on_click(
@@ -538,41 +540,49 @@ impl Shell {
             )
             .child(
                 div()
-                    .id("diff-options")
+                    .relative()
                     .h(px(Metrics::ROW_HEIGHT * names.len().min(8) as f32))
-                    .track_scroll(&picker.scroll)
-                    .overflow_y_scroll()
-                    .children(names.into_iter().enumerate().map(|(i, name)| {
-                        let selected = *name == saved.pair[picker.side];
-                        let target = name.clone();
+                    .child(
                         div()
-                            .id(("diff-option", i))
-                            .flex()
-                            .items_center()
-                            .h(px(Metrics::ROW_HEIGHT))
-                            .px(px(8.))
-                            .when(i == picker.cursor, |row| {
-                                row.bg(rgb(palette.surface_container))
-                            })
-                            .text_color(rgb(if selected {
-                                palette.primary
-                            } else {
-                                palette.text
-                            }))
-                            .child(div().flex_1().min_w(px(0.)).truncate().child(name.clone()))
-                            .when(selected, |row| {
-                                row.child(icons::icon("check", 16., palette.primary))
-                            })
-                            .hover(|style| style.bg(rgb(palette.surface_low)))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let slice = this.slice.clone();
-                                if let Some(saved) = this.comparison_mut() {
-                                    saved.select(target.clone(), slice.read(cx));
-                                }
-                                cx.notify();
-                            }))
-                    })),
+                            .id("diff-options")
+                            .size_full()
+                            .track_scroll(&picker.scroll)
+                            .overflow_y_scroll()
+                            .children(names.into_iter().enumerate().map(|(i, name)| {
+                                let selected = *name == saved.pair[picker.side];
+                                let target = name.clone();
+                                div()
+                                    .id(("diff-option", i))
+                                    .flex()
+                                    .items_center()
+                                    .h(px(Metrics::ROW_HEIGHT))
+                                    .px(px(8.))
+                                    .when(i == picker.cursor, |row| {
+                                        row.bg(rgb(palette.surface_container))
+                                    })
+                                    .text_color(rgb(if selected {
+                                        palette.primary
+                                    } else {
+                                        palette.text
+                                    }))
+                                    .child(
+                                        div().flex_1().min_w(px(0.)).truncate().child(name.clone()),
+                                    )
+                                    .when(selected, |row| {
+                                        row.child(icons::icon("check", 16., palette.primary))
+                                    })
+                                    .hover(|style| style.bg(rgb(palette.surface_low)))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let slice = this.slice.clone();
+                                        if let Some(saved) = this.comparison_mut() {
+                                            saved.select(target.clone(), slice.read(cx));
+                                        }
+                                        cx.notify();
+                                    }))
+                            })),
+                    )
+                    .child(crate::controls::scrollbar(&picker.scroll, palette)),
             )
     }
 
@@ -635,7 +645,7 @@ fn icon_button(
         .items_center()
         .justify_center()
         .rounded(px(Metrics::RADIUS_SMALL))
-        .hover(|style| style.bg(rgb(palette.surface_high)))
+        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
         .cursor_pointer()
         .child(icons::icon(icon, 18., palette.text_dim))
 }

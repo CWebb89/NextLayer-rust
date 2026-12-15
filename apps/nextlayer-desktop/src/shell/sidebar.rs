@@ -4,39 +4,160 @@
 use super::*;
 
 impl Shell {
-    /// The preset dialog's `Save as preset` press.
-    ///
-    /// Qt's Save as is offered for any preset, a shipped one included (the button is enabled
-    /// when `currentIsUser || modified > 0`); only Save, Rename and Delete are gated on
-    /// `currentIsUser` (D177). This press carried the same gate as Save, so on the shipped
-    /// preset a person starts with it opened no card at all (D204).
+    /// Qt's `PresetEditorDialog.saveAs()`: the Name field's text names the new preset; a name
+    /// other than the one in force writes the whole scope as a new preset and selects it, while
+    /// the preset's own name writes its changes in place (D211).
     pub fn preset_dialog_save_as(
         &mut self,
         kind: PresetKind,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_preset_card(kind, cx);
-        self.preset_card
-            .update(cx, |card, cx| card.focus(window, cx));
+        let name = self.preset_name.text().trim().to_owned();
+        if name.is_empty() {
+            self.say("give the preset a name first", cx);
+            return;
+        }
+        let (current, own, exists) = {
+            let slice = self.slice.read(cx);
+            (
+                slice.preset_name(kind).to_owned(),
+                slice.preset_is_own(kind),
+                slice
+                    .preset_names_for(kind)
+                    .iter()
+                    .any(|entry| entry == &name),
+            )
+        };
+        let copy = name != current;
+        if !copy && !own {
+            self.say(
+                "this preset ships with the engine, so a copy needs a name of its own",
+                cx,
+            );
+            return;
+        }
+        if copy && exists {
+            self.say(format!("a preset named {name} already exists"), cx);
+            return;
+        }
+        let result = self.slice.update(cx, |slice, cx| {
+            if copy {
+                slice.save_preset_as(kind, &name, cx)
+            } else {
+                slice.save_preset(kind, cx)
+            }
+        });
+        match result {
+            Ok(path) => {
+                let saved = self.slice.read(cx).preset_name(kind).to_owned();
+                self.preset_name = crate::text_field::TextField::starting_from(saved);
+                self.say(format!("saved {}", path.display()), cx);
+            }
+            Err(reason) => self.say(reason, cx),
+        }
     }
 
-    /// The preset dialog's `Rename` press: does nothing for a preset this application did not
-    /// write, as Qt disables it (`currentIsUser`; D177).
+    /// Qt's `PresetEditorDialog.rename()`: the Name field's text is the new name, and a preset
+    /// this application did not write cannot be renamed (D177, D211).
     pub fn preset_dialog_rename(
         &mut self,
         kind: PresetKind,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.slice.read(cx).preset_is_own(kind) {
             return;
         }
-        self.open_preset_card(kind, cx);
-        self.preset_card.update(cx, |card, cx| {
-            card.open_rename(kind, cx);
-            card.focus(window, cx);
-        });
+        let name = self.preset_name.text().trim().to_owned();
+        let current = self.slice.read(cx).preset_name(kind).to_owned();
+        if name.is_empty() || name == current {
+            self.say("rename needs a new name in the Name field", cx);
+            return;
+        }
+        match self
+            .slice
+            .update(cx, |slice, cx| slice.rename_preset(kind, &name, cx))
+        {
+            Ok(path) => {
+                self.preset_name = crate::text_field::TextField::starting_from(name);
+                self.say(format!("renamed to {}", path.display()), cx);
+            }
+            Err(reason) => self.say(reason, cx),
+        }
+    }
+
+    /// The dialog's name field: typing, Backspace, Enter to commit, Escape to stop editing.
+    pub(super) fn preset_name_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if !self.preset_name_focused {
+            return;
+        }
+        match crate::text_field::typed(event) {
+            crate::text_field::Typed::Character(character) => {
+                self.preset_name.push(character, |c| !c.is_control());
+            }
+            crate::text_field::Typed::Backspace => {
+                self.preset_name.backspace();
+            }
+            crate::text_field::Typed::Accept | crate::text_field::Typed::Cancel => {
+                self.preset_name_focused = false;
+            }
+            crate::text_field::Typed::Other => {}
+        }
+        cx.notify();
+    }
+
+    /// The dialog's Name field, in Qt's anatomy: 200 x 38, `surfaceContainer` fill,
+    /// `outlineVariant` edge, accent while focused, placeholder `preset name`.
+    fn preset_name_field(
+        &self,
+        palette: crate::theme::Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.preset_name_focused;
+        let text = self.preset_name.text().to_owned();
+        div()
+            .id("preset-dialog-name")
+            .w(px(200.0))
+            .h(px(Metrics::CONTROL_HEIGHT))
+            .px(px(10.0))
+            .flex()
+            .items_center()
+            .rounded(px(Metrics::RADIUS_SMALL))
+            .bg(rgb(palette.surface_container))
+            .border_1()
+            .border_color(rgb(if focused {
+                palette.primary
+            } else {
+                palette.edge
+            }))
+            .text_size(px(TypeScale::SMALL))
+            .text_color(rgb(if text.trim().is_empty() {
+                palette.text_muted
+            } else {
+                palette.text
+            }))
+            .cursor_text()
+            .track_focus(&self.preset_name_focus)
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.preset_name_focused = true;
+                window.focus(&this.preset_name_focus, cx);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                this.preset_name_key(event, cx);
+            }))
+            .child(if text.trim().is_empty() {
+                if focused {
+                    "\u{258f}".to_owned()
+                } else {
+                    "preset name".to_owned()
+                }
+            } else if focused {
+                format!("{text}\u{258f}")
+            } else {
+                text
+            })
     }
 
     /// The docked settings sidebar: the three presets at the top, then HFW's settings surface.
@@ -106,13 +227,18 @@ impl Shell {
                     .items_center()
                     .gap(px(Metrics::SPACING))
                     .child(
+                        // Qt's preset label: 66 px wide, caption bold, `textSecondary`.
                         div()
-                            .w(px(70.0))
+                            .flex_none()
+                            .w(px(66.0))
                             .text_size(px(TypeScale::CAPTION))
+                            .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(palette.text_dim))
                             .child(kind.label()),
                     )
                     .child(
+                        // Qt's `ComboBox`: `surfaceContainerHigh` fill, `edge` outline (stronger
+                        // while its list is open), 16 px label and a caption chevron.
                         div()
                             .id(("sidebar-preset", kind as usize))
                             .relative()
@@ -123,11 +249,15 @@ impl Shell {
                             .flex_1()
                             .min_w(px(0.0))
                             .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(10.0))
+                            .px(px(Metrics::SPACING))
                             .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(palette.surface_container))
+                            .bg(rgb(palette.surface_high))
                             .border_1()
-                            .border_color(rgb(if open { palette.primary } else { palette.edge }))
+                            .border_color(rgb(if open {
+                                palette.edge_strong
+                            } else {
+                                palette.edge
+                            }))
                             .cursor_pointer()
                             .child(
                                 div()
@@ -135,7 +265,7 @@ impl Shell {
                                     .min_w(px(0.0))
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_size(px(TypeScale::SMALL))
                                     .text_color(rgb(if available {
                                         palette.text
                                     } else {
@@ -143,7 +273,17 @@ impl Shell {
                                     }))
                                     .child(name),
                             )
-                            .child(icons::icon("arrow_drop_down", 20.0, palette.text_muted))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(if open {
+                                        palette.primary
+                                    } else {
+                                        palette.text_tertiary
+                                    }))
+                                    .child("▾"),
+                            )
                             .child(
                                 gpui::canvas(
                                     move |bounds, _window, _cx| report.set(Some(bounds)),
@@ -164,40 +304,42 @@ impl Shell {
                     // The other two rows have one button each, which is what Qt draws.
                     .when(kind == PresetKind::Machine, |row| {
                         row.child(
-                            div()
-                                .id("sidebar-machines")
-                                .w(px(Metrics::CONTROL_HEIGHT))
-                                .h(px(Metrics::CONTROL_HEIGHT))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(Metrics::RADIUS_SMALL))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(rgb(palette.surface_container)))
-                                .child(icons::icon("grid_view", 18.0, palette.text_dim))
-                                .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            crate::controls::tool_button(
+                                "sidebar-machines",
+                                "grid_view",
+                                Metrics::CONTROL_HEIGHT,
+                                18.0,
+                                false,
+                                false,
+                                true,
+                                palette,
+                            )
+                            .on_click(cx.listener(
+                                |this, _: &ClickEvent, _window, cx| {
                                     this.open_catalogue(cx);
-                                })),
+                                },
+                            )),
                         )
                     })
                     .child(
                         // The gear beside a row opens the settings *behind that preset*: the
                         // Qt application's behaviour, and the reason a location is showing at
                         // all.
-                        div()
-                            .id(("sidebar-gear", kind as usize))
-                            .w(px(Metrics::CONTROL_HEIGHT))
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(palette.surface_container)))
-                            .child(icons::icon("settings", 18.0, palette.text_dim))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        crate::controls::tool_button(
+                            gpui::SharedString::from(format!("sidebar-gear-{}", kind.label())),
+                            "settings",
+                            Metrics::CONTROL_HEIGHT,
+                            18.0,
+                            false,
+                            false,
+                            true,
+                            palette,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _window, cx| {
                                 this.open_preset_editor(kind, cx);
-                            })),
+                            },
+                        )),
                     ),
             );
         }
@@ -223,6 +365,12 @@ impl Shell {
     /// for the drawer rather than the drawer.
     pub(super) fn object_card(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
+        // Qt's `SelectionCard` is a model-mode control (`visible: root.mode === modelMode`), and
+        // while the object drawer is open it lists and selects the same objects; the card only
+        // covered the drawer's own footer there (D211).
+        if self.preview.read(cx).show() || self.object_list_open {
+            return div().into_any_element();
+        }
         let (object, selected_count) = {
             let document = self.document.read(cx);
             let selected = document.selected().map(|object| {
@@ -238,6 +386,8 @@ impl Shell {
             // over the plate that says nothing.
             return div().into_any_element();
         };
+        // `-0.0` is what a centred-from-min placement prints in Rust; a person writes `0.0`.
+        let clean = |value: f32| if value == 0.0 { 0.0 } else { value };
         let line = |text: String, color: u32| {
             div()
                 .text_size(px(TypeScale::CAPTION))
@@ -256,7 +406,7 @@ impl Shell {
             .gap(px(4.0))
             .w(px(300.0))
             .px(px(16.0))
-            .py(px(Metrics::SPACING))
+            .py(px(12.0))
             .rounded(px(Metrics::RADIUS_MEDIUM))
             .bg(rgb(palette.surface_container))
             .border_1()
@@ -272,7 +422,8 @@ impl Shell {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_size(px(TypeScale::SMALL))
+                            // Qt's SelectionCard names the object at `sizeBody`.
+                            .text_size(px(TypeScale::BODY))
                             .text_color(rgb(palette.text))
                             .text_ellipsis()
                             .whitespace_nowrap()
@@ -295,11 +446,21 @@ impl Shell {
                     }),
             )
             .child(line(
-                format!("{:.1} × {:.1} × {:.1} mm", size.x, size.y, size.z),
+                format!(
+                    "{:.1} × {:.1} × {:.1} mm",
+                    clean(size.x),
+                    clean(size.y),
+                    clean(size.z)
+                ),
                 palette.text_dim,
             ))
             .child(line(
-                format!("x {:.1}   y {:.1}   z {:.1}", at.x, at.y, at.z),
+                format!(
+                    "x {:.1}   y {:.1}   z {:.1}",
+                    clean(at.x),
+                    clean(at.y),
+                    clean(at.z)
+                ),
                 palette.text_muted,
             ));
         // Kept: a press on the card clears the selection, which the tests and the control
@@ -316,8 +477,9 @@ impl Shell {
 }
 
 impl Shell {
-    /// The dialog's frame: a header naming the scope and the preset, the editors, and the two
-    /// actions that matter — save these numbers as a preset, or close.
+    /// The dialog's frame: Qt's `PresetEditorDialog`. A header naming the kind, with the change
+    /// count and revert on the right; the always-visible Name row; the preset actions; then the
+    /// category strip, an inline search and the settings body (D211).
     pub(super) fn preset_dialog(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let Some(page) = self.preset_editor.clone() else {
@@ -326,25 +488,48 @@ impl Shell {
         let slice = self.slice.read(cx);
         let location = page.read(cx).location().to_owned();
         let kind = PresetKind::from_location(&location).unwrap_or(PresetKind::Process);
-        let name = slice.preset_name(kind).to_owned();
-        // Save, Rename and Delete are for a preset this application wrote, exactly as the
-        // reference gates them on currentIsUser, and the delete asks twice because the file
-        // leaves the disk.
         let own = slice.preset_is_own(kind);
+        let changed = page.read(cx).changed_count(cx);
         let confirming = self.preset_delete_confirm;
+        // Qt: `Math.min(1180, window.width - 96)` by `Math.min(880, window.height - 96)`.
+        let viewport = window.viewport_size();
+        let width = (f32::from(viewport.width) - 96.0).clamp(400.0, 1180.0);
+        let height = (f32::from(viewport.height) - 96.0).clamp(320.0, 880.0);
+        let glyph = |id: &'static str, text: &'static str, enabled: bool| {
+            div()
+                .id(id)
+                .w(px(22.0))
+                .h(px(22.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if enabled {
+                    palette.text_dim
+                } else {
+                    palette.text_muted
+                }))
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
+                })
+                .child(text)
+        };
         div()
             .absolute()
-            .left(px(0.0))
-            .top(px(Metrics::ROW_HEIGHT + Metrics::SPACING * 3.0))
-            .bottom(px(0.0))
-            .right(px(0.0))
+            .inset_0()
             .flex()
             .items_center()
             .justify_center()
+            .bg(gpui::hsla(0., 0., 0., 0.45))
+            .occlude()
             .child(
                 div()
-                    .w(px(900.0))
-                    .h(px(680.0))
+                    .w(px(width))
+                    .h(px(height))
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -352,6 +537,7 @@ impl Shell {
                     .bg(rgb(palette.surface_container))
                     .border_1()
                     .border_color(rgb(palette.edge_strong))
+                    // The header: title, `N changed`, revert, close.
                     .child(
                         div()
                             .flex_none()
@@ -365,88 +551,120 @@ impl Shell {
                             .border_color(rgb(palette.edge))
                             .child(
                                 div()
-                                    .text_size(px(TypeScale::SMALL))
+                                    .text_size(px(TypeScale::BODY))
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(rgb(palette.text))
-                                    .child(format!("{} preset", kind.label())),
+                                    .child(kind.settings_title()),
+                            )
+                            .child(div().flex_1())
+                            .when(changed > 0, |row| {
+                                row.child(
+                                    div()
+                                        .id("preset-dialog-changed")
+                                        .text_size(px(TypeScale::CAPTION))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(palette.primary))
+                                        .cursor_pointer()
+                                        .child(format!("{changed} changed"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if let Some(page) = this.preset_editor.clone() {
+                                                page.update(cx, |_, cx| {
+                                                    cx.emit(crate::settings_page::ShowChanges);
+                                                });
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(
+                                glyph("preset-dialog-revert", "\u{27f2}", changed > 0).on_click(
+                                    cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        if let Some(page) = this.preset_editor.clone() {
+                                            page.update(cx, |page, cx| page.reset_current_tab(cx));
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
                             )
                             .child(
-                                div()
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.primary))
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .child(name),
-                            )
+                                crate::controls::tool_button(
+                                    "preset-dialog-close",
+                                    "close",
+                                    Metrics::CONTROL_HEIGHT,
+                                    18.0,
+                                    false,
+                                    false,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.close_preset_editor(cx);
+                                    },
+                                )),
+                            ),
+                    )
+                    // The Name row: always visible, and what Save as and Rename read.
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(Metrics::SPACING))
+                            .px(px(Metrics::PANEL_PADDING))
+                            .py(px(6.0))
                             .child(div().flex_1())
                             .child(
                                 div()
-                                    .id("preset-dialog-save-as")
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(Metrics::CONTROL_PADDING_X))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .bg(rgb(palette.primary))
                                     .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.on_primary))
-                                    .cursor_pointer()
-                                    .child("Save as preset")
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            this.preset_dialog_save_as(kind, window, cx);
-                                        },
-                                    )),
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("Name"),
                             )
-                            .child(
-                                div()
-                                    .id("preset-dialog-save")
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(Metrics::CONTROL_PADDING_X))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .bg(rgb(palette.surface_high))
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(if own {
-                                        palette.text
-                                    } else {
-                                        palette.text_dim
-                                    }))
-                                    .cursor_pointer()
-                                    .child("Save")
+                            .child(self.preset_name_field(palette, cx))
+                            .when(own, |row| {
+                                row.child(
+                                    crate::controls::action_button(
+                                        "preset-dialog-save",
+                                        "Save",
+                                        true,
+                                        changed > 0,
+                                        palette,
+                                    )
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, _window, cx| {
-                                            // Qt disables these three for a preset that ships
-                                            // with the store (PresetEditorDialog.qml: enabled is
-                                            // currentIsUser), and a press whose only outcome is a
-                                            // refusal is worse than one that does nothing.
                                             if !this.slice.read(cx).preset_is_own(kind) {
                                                 return;
                                             }
-                                            let _ = this.slice.update(cx, |slice, cx| {
-                                                slice.save_preset(kind, cx)
-                                            });
+                                            match this
+                                                .slice
+                                                .update(cx, |slice, cx| slice.save_preset(kind, cx))
+                                            {
+                                                Ok(path) => this
+                                                    .say(format!("saved {}", path.display()), cx),
+                                                Err(reason) => this.say(reason, cx),
+                                            }
                                         },
                                     )),
-                            )
+                                )
+                            })
                             .child(
-                                div()
-                                    .id("preset-dialog-close")
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(Metrics::CONTROL_PADDING_X))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .bg(rgb(palette.surface_high))
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(palette.text))
-                                    .cursor_pointer()
-                                    .child("Close")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        this.close_preset_editor(cx);
-                                    })),
+                                crate::controls::action_button(
+                                    "preset-dialog-save-as",
+                                    if own { "Save as" } else { "Save as my preset" },
+                                    !own,
+                                    own || changed > 0,
+                                    palette,
+                                )
+                                .cursor_pointer()
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, window, cx| {
+                                        this.preset_dialog_save_as(kind, window, cx);
+                                    },
+                                )),
                             ),
                     )
+                    // The actions on the preset in force.
                     .child(
                         div()
                             .flex_none()
@@ -457,27 +675,18 @@ impl Shell {
                             .px(px(12.0))
                             .py(px(6.0))
                             .child(
-                                div()
-                                    .id("preset-dialog-rename")
-                                    .h(px(Metrics::CONTROL_HEIGHT))
-                                    .px(px(Metrics::CONTROL_PADDING_X))
-                                    .flex()
-                                    .items_center()
-                                    .rounded(px(Metrics::RADIUS_SMALL))
-                                    .bg(rgb(palette.surface_high))
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(if own {
-                                        palette.text
-                                    } else {
-                                        palette.text_dim
-                                    }))
-                                    .cursor_pointer()
-                                    .child("Rename")
-                                    .on_click(cx.listener(
-                                        move |this, _: &ClickEvent, window, cx| {
-                                            this.preset_dialog_rename(kind, window, cx);
-                                        },
-                                    )),
+                                crate::controls::action_button(
+                                    "preset-dialog-rename",
+                                    "Rename",
+                                    false,
+                                    own,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, window, cx| {
+                                        this.preset_dialog_rename(kind, window, cx);
+                                    },
+                                )),
                             )
                             .child(
                                 div()

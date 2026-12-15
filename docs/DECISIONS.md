@@ -8134,3 +8134,213 @@ store, simulated button presses and keyboard input, including a later Save. With
 Voron dimensions (350.00 × 350.00 × 325.00) and Create machine. Switching with
 `cmd preset-editor process` removed both the button and row. No live Qt comparison
 or physical pointer check was made.
+
+## D208 — Buttons, tabs and every highlight are Qt's components over the whole window
+
+**Changed.** The look pass after the message that the buttons were not as good as
+Qt's, and that highlighting was off. One set of primitives in `controls.rs`
+now carries Qt's own anatomy and the surfaces use them instead of hand-rolled
+chips:
+
+- **Buttons.** `action_button` now alpha-blends the accent border at 40 %
+  (80 % hovered) and the 8 % / 22 % washes, as `Button.qml` does; a plain button
+  is transparent with an `edge` outline. `split_button` is `SplitButton.qml`:
+  `Slice plate` is the accent wash with an accent border and accent ink, never the
+  solid accent fill it had, and `Export G-code` is the plain pill. The header's
+  `File` is the one button Qt draws itself (a `surfaceContainer` fill, 18 px
+  `≡`, body-size word) and the mode switch is one segmented capsule holding
+  four 34 px buttons. Every modal (preset editor, Save-as card, Close guard,
+  Preferences, Rename prompt, Object settings, Device, Home, preset file
+  actions, the transform card) uses the same components.
+- **Highlights.** `tool_button` is `ToolButton.qml`: selected is a `selectedFill`
+  wash with the accent glyph, hover is `hoverFill` with a brighter glyph, danger
+  turns the glyph `error`. The tool rail and the camera card had solid accent
+  chips; the rail is now Qt's 52 px `surfaceContainer` at 92 % with 40 px buttons
+  and the three groups separated. The plate toolbar's icon buttons, the settings
+  gear buttons, the object drawer and the catalogue share that component. Row
+  hovers use `hoverFill` alpha rather than an opaque step, selected rows in the
+  object drawer, font list and machine catalogue carry `selectedFill` and a 3 px
+  accent bar, and the Preferences theme list tints its chosen scheme.
+- **Tabs.** The settings page's category strip was filled chips at 12 px. It is
+  now `TabStrip.qml`: flat 14 px captions 12 px apart, the active one bold in
+  `textPrimary` with a 2 px accent underline, a 4 px accent dot when modified,
+  hover in `textSecondary`. The object-settings tabs use the same builder.
+- **Settings rows.** `Toggle.qml`'s 18 px checkbox replaces the 20 px bespoke
+  square; `NumberField.qml`'s bold 18 px steppers sit on the cell edges in
+  `textSecondary`; the revert arrow is `textTertiary` `⟲`; section headings use
+  the 12 % text separator. The preset rows use Qt's `ComboBox` (`surfaceContainerHigh`,
+  16 px label, caption chevron). `File`, `preferences` and `slice` rows follow.
+- **Preview.** The legend and G-code cards are Qt's `Card` (radius 17, 2 px frame,
+  `panelPadding` 22); the legend header is the `ComboBox` over a popup-styled list;
+  legend rows are 28 px with Qt's column widths; the G-code window highlights the
+  layer's line in the accent wash and outline. The camera bar is 34 px buttons at
+  92 % with `textSecondary` glyphs. The Home action cards take the accent card
+  variant and hover treatment from `ActionCard.qml`, and `Clear all` is a normal
+  button.
+- **Device.** The page frame and the panel no longer draw at once while a page has
+  not painted (two screens were stacked); margins, the address field, the failure
+  panel typography and the buttons are `DeviceView.qml`'s. The resize grip is not
+  drawn over Home or Device.
+
+**Differences.** GPUI has no scale transform on a div, so the press is the 22 %
+fill without Qt's 0.96 scale or its 90–100 ms colour animation. Button 40 % / 80 %
+borders are alpha over the surface, which is what Qt's `Qt.rgba` does; the
+plain-button rest fill is transparent rather than `surface`. `Printer's page`
+keeps a chevron because its list is this application's; `add_box` and the
+object-settings row menu remain unbuilt (D99). The legend still boxes the layer
+marker rather than the current move (HFW carries no move→line table).
+
+**Checked.** The gate: `tools/nl-build gate` — fmt, clippy `-D warnings`, and
+the nextest suite plus doc tests. Captures at 1902 × 1022 after
+`tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`: the model screen with
+the settings sidebar, `cmd mode preview` after a Benchy slice, `cmd home`,
+`cmd device`, `cmd object-settings open`, `cmd preferences open`, `cmd shortcuts`,
+`cmd preset-card process`, `cmd catalogue open`, `cmd text`, and `cmd menu file`;
+the Qt references `--smoke --shot` frames from `~/dev/NextLayer/upstream` were
+compared beside them. No live Qt window capture was made.
+
+## D209 — The bed controls lose their dark pills, and the grid follows the plate's own shape
+
+**Changed.**
+
+- **Bed plate buttons.** The six controls on a plate were `chrome_atlas` `Button`
+  pictures with a `surfaceContainerHighest` 82 % pill, an `edge` ring and `textPrimary`
+  ink, which rendered as six near-black squares. The pill and ring are gone and the glyph
+  is painted in the palette's accent (`primary`); a disabled control keeps its muted ink.
+  The pointer's hover decal is the accent at 16 % instead of 30 %, so a plain accent glyph
+  stays readable over it. This is a deliberate departure from Qt's `Viewport.qml`
+  `actionContent`, whose dark pill the owner rejected.
+- **The grid follows the plate.** The grid and the bed picture were a rounded rectangle
+  over the plate mesh's *bounding box* (355 × 365 mm for the Voron 2.4 plate). The Voron
+  plate is a 355 mm rounded sheet with a 41 mm handle tab at the front; the bounding box
+  covers the empty canvas either side of that tab, so grid lines ran off the plate there.
+  `plate_top_triangles` now takes the flat upward triangles of the printer plate mesh
+  itself, and both the grid fan and the clipped bed picture are built from those triangles
+  (`push_grid_triangles`, `push_plate_artwork_triangles`). A generated slab, which really
+  is a rounded rectangle, keeps the existing fan. A unit test with a tabbed sheet pins
+  that no grid vertex lands in the empty corners and that the tab is covered.
+- **Plate tone and grain.** The plate was rendered at a mean several levels above its base
+  colour because the bed grain was ±15 % over half-millimetre cells, which aliased into a
+  visible lattice, and the grid lines lifted the region mean further. `ORCA_PLATE` is now
+  `0x2f2f35` (one step below the sampled `0x35353b`, noted in `theme.rs`), and the grain
+  is 12 % over 0.75 mm / 2.5 mm cells. Measured on a clean plate patch of the
+  `3DBenchy.stl` capture (520,470 160 × 120): median **49, 48, 54** against the sampled
+  Orca face **53, 53, 59**. The canvas stays `0x54545a` (84, 84, 90).
+
+**Differences.** The generated-slab fallback still draws a rounded rectangle (6 mm corners)
+because that is the shape it generates. The accent glyphs cannot turn `error` under the
+pointer while hovered, because the glyph is baked into the chrome picture; only the wash
+changes on hover. The plate name strip keeps its `surfaceContainerHighest` 82 % background,
+which was not part of the complaint.
+
+**Checked.** `tools/nl-build gate` — fmt, clippy `-D warnings`, nextest + doc tests
+(570 tests, **570 passed, 17 skipped**). Captured `tools/nl-cockpit start --file
+~/downloads/3DBenchy.stl` at 1902 × 1022; the plate's front handle tab, the grid stopping
+at the plate edge and the six accent glyphs with no pill are visible in the capture and its
+crops. No OrcaSlicer window was captured in this pass; the reference face value is D192's.
+
+## D210 — Plates appear beside each other, and the plate's name is a bare clickable caption
+
+**Changed.**
+
+- **Plates beside each other.** Adding a plate did nothing visible: two wgpu validation
+  errors had been waiting for the first frame that drew a line. The line pipeline asked for
+  `bias: -64` with a `LineList` topology, which wgpu rejects ("Depth bias is not
+  compatible with non-triangle topology"), so the pipeline was invalid from creation; and the
+  line and overlay draws bound their pipeline without setting bind group 1, so the stale
+  decal bind group made the command buffer invalid. A Voron plate (mesh, no rim line) never
+  touched the line pass; the first generated slab — the second plate, or the fallback bed —
+  did, and the rejected frame left the viewport frozen. Bias is now default (lines are lifted
+  geometrically by `RIM_LIFT_MM` as before) and both line draws set the model bind group.
+  Other plates are drawn as Qt's `otherPlateNode` draws them: a dimmed generated slab
+  (1/1.45 tone), a faint grid (vertex alpha 0.29 ≈ 0.16 minor / 0.30 major) and no bed
+  picture, while the active plate keeps its plate mesh, artwork and full grid
+  (`Scene::push_context_plate_at`, `push_grid_rect_alpha`).
+- **The plate name has no strip.** The chrome atlas painted a `surfaceContainerHighest`
+  82 % pill behind the name; it is now transparent, accent ink on the active plate and
+  `textTertiary` on the others.
+- **The name is a control that renames.** A press on any chrome piece now goes through the
+  viewport's press path (`begin_left_press`): the canvas hitbox is the one a real pointer
+  reliably reaches, and the 2D hit areas are only for hover and tooltips. On the active plate
+  the name emits `ViewportEvent::PlateRename`, which the window turns into the same rename
+  prompt the menu row opens; on another plate it still switches. `remember_canvas` now
+  notifies when the canvas is first measured, so the furniture's 2D spots exist on the second
+  frame rather than waiting for some other redraw. `clicking_the_active_plates_name_on_the_bed_opens_the_rename_prompt`
+  and `clicking_a_bed_control_acts_on_the_plate` pin both paths.
+
+**Differences.** Another plate has no printer plate mesh or bed picture (Qt's pointer is a
+`#Cube` slab too). Locked non-active plates are not tinted with the error colour. The
+inactive number badge keeps its dark badge; only the plate's name and six controls are bare.
+
+**Checked.** `tools/nl-build gate` — fmt, clippy `-D warnings`, nextest + doc tests
+(572 tests, **572 passed, 17 skipped**). Captures at 1902 × 1022 after
+`tools/nl-cockpit start --file ~/downloads/3DBenchy.stl`, `cmd theme nextlayer`,
+`cmd plate add`, `cmd plate 1`: two plates side by side (the active one with its Voron
+plate and logo, the other a dimmer slab with a faint grid, the Benchy on it), no background
+behind either plate's name, and the active plate's number badge in the accent.
+
+## D211 — The preview cards share the column, the legend's folds show, and the numbers print at Qt's decimals
+
+**Changed.**
+
+- **Preview cards.** The legend's fold rows sit outside the scrolling list, so the folded
+  legend shows five line types, `Show all 21 ▾` and `Options ▸`; opening Options scrolls the
+  writer's rows into view. The row list is bounded by the right column's measured height
+  (`LEGEND_FOLDED_HEIGHT` 168 → 156, five 28 px rows with 4 px gaps, and the rest of the card
+  estimated in `LEGEND_CHROME_HEIGHT`): folded it is the five rows, expanded and range views
+  scroll, and the G-code card takes the remaining height (never below 150 px) and draws as
+  many 20 px lines as its measured body holds instead of a fixed six. Its header carries the
+  layer/line sentence so the body keeps the space.
+- **Legend chip and moves label.** A new preview starts in `RANGE`, as Qt's `m_layerMode = 0`
+  does; the moves label is centred over its track.
+- **Viewport hint and cards.** A transient notice is the footer's left sentence, after Qt's
+  `FooterBar.statusText`, instead of a toast box drawn over the selection card. The selection
+  card is hidden in Preview and while the object drawer is open (Qt's `visible:` is model
+  mode only), the drawer's row subtitle is ellipsized inside the panel, and the card prints
+  `0.0` instead of `-0.0`.
+- **Numbers.** Settings rows, the preset card, the text dialog and object settings print
+  through `settings_page::display_text`: integers with none, quantities with two decimals
+  (`0.30`, `0.00`), and shares with trailing zeros trimmed (`15%`), as `NumberField.qml`
+  formats them. The preset card carries the row's unit suffix. The text dialog's Height and
+  Thickness print one decimal, its filter field has the `filter by family` placeholder, and
+  its font list scrolls every family instead of the first six.
+- **Themed scrollbar.** `controls::scrollbar` draws `ThemedScrollBar.qml`'s 6 px rounded
+  handle (8 % minimum, no track, separator colour) from the scroll handle's own bounds at
+  paint time — a div built from the previous frame's values stayed hidden until the first
+  scroll. Wired into the settings rows, both legend lists, the font list, Home's two columns,
+  shortcuts, the object drawer, catalogue, object settings, the preset card and the compare
+  picker. The shortcuts window is a definite 900 px so the list is what scrolls inside it.
+- **Preset dialog.** `min(1180, w−96)` by `min(880, h−96)`, centred over the window with a
+  scrim; titled `Print settings` / `Filament settings` / `Printer settings`; header carries
+  `N changed`, the revert glyph and a close icon; an always-visible 200 px Name field (opening
+  on `<name> copy` for a shipped preset, as `freeCopyName` does) drives Save as and Rename;
+  the category strip has an always-visible 220 px `search every page` field; `Save` appears
+  only for a preset this application wrote, and `Save as my preset` / `Save as` is gated on
+  own or changed.
+- **Settings strip and rail.** The strip's tail gains Qt's `list` button (opens the object
+  drawer through a `ShowObjects` event) and keeps the revert glyph dimmed at zero changes.
+  The rail's text tool uses Material's `text_fields` (TT).
+- **Device fallback.** The WebKit helper writes a `<frame>.error` sidecar and hides its GTK
+  window when a load fails, suppressing WebKit's own error page; `Page::load_error` reads the
+  sidecar so the screen draws its `cloud_off` panel. Removed the per-frame `/dev/shm/render.txt`
+  write and the unconditional texture-timing log.
+- **Control command.** `mode model` no longer answers `nothing sliced yet`; only switching to
+  the preview needs a slice.
+
+**Differences.** The preset dialog has no in-dialog `Preset` combo box yet, so choosing
+another preset still goes through the sidebar or the control command; the per-tool filament
+row and the editor resize grip remain unbuilt. The scroll handle does not change colour on
+hover or press (Qt's turns accent under the pointer), and the device panel and preset-file
+report scrollers have no handle. The 1180 px dialog needs a window wider than 1290 px to reach
+its full Qt width. The WebKit fallback's load-failure path was compiled but not photographed
+here, because it needs a printer address to refuse.
+
+**Checked.** `cargo fmt --check`, `tools/nl-build clippy` (`-D warnings`, desktop and the
+WebKit helper), and the offline filtered run `tools/nl-build test -E 'not (test(printer::) or
+test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'` with
+`CARGO_NET_OFFLINE=true` → **545 passed, 47 skipped**, doc tests clean. Captures at 1902 × 1022
+after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl --features gpui/default`: the
+model screen's decimals and strip tail, Preview folded (`Show all 21 ▾`, `Options ▸`, chip
+`RANGE`, seven G-code lines), expanded legend, range legend, the Options fold scrolled to its
+rows, the preset dialog, the text dialog, Home, the object drawer, shortcuts, the catalogue
+and the preset card; Qt reference frames from `~/dev/NextLayer/upstream` compared beside them.

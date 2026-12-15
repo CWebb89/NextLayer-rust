@@ -67,6 +67,16 @@ impl PresetKind {
         }
     }
 
+    /// The preset dialog's title, as Qt's `PresetEditorDialog.title()` prints it: the two
+    /// gear windows say Print and Filament settings, while the machine's says Printer settings.
+    pub fn settings_title(self) -> &'static str {
+        match self {
+            PresetKind::Process => "Print settings",
+            PresetKind::Filament => "Filament settings",
+            PresetKind::Machine => "Printer settings",
+        }
+    }
+
     /// The library's own word for this kind of preset.
     pub fn library_kind(self) -> nextlayer_hfw::library::Kind {
         match self {

@@ -45,8 +45,6 @@ const FIELD_HEIGHT: f32 = 38.0;
 /// Checked with `fc-list ":charset=f0349"`: the plain `U+26B2` a first draft used is not
 /// in JetBrainsMono Nerd Font Mono and drew as an empty box.
 const ICON_SEARCH: &str = "\u{f0349}";
-/// Material Design's restore arrow, for putting a setting back.
-const ICON_REVERT: &str = "\u{f006f}";
 
 /// What the keyboard is talking to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +113,10 @@ fn zero_offset() -> gpui::Point<gpui::Pixels> {
 
 pub struct ShowChanges;
 impl gpui::EventEmitter<ShowChanges> for SettingsPage {}
+
+/// A press on the strip's `list` glyph: Qt opens its object drawer there.
+pub struct ShowObjects;
+impl gpui::EventEmitter<ShowObjects> for SettingsPage {}
 
 impl SettingsPage {
     pub fn new(cx: &mut Context<Self>, slice: Entity<SlicePanel>) -> Self {
@@ -380,6 +382,11 @@ impl SettingsPage {
     /// Resetting by location would be a different set — ten engine-located settings are drawn
     /// on process pages — and resetting *everything* would silently undo a filament change
     /// made in the gear window.
+    /// Qt's header `restart_alt`: revert every change on the page in view.
+    pub fn reset_current_tab(&mut self, cx: &mut Context<Self>) {
+        self.revert_tab(cx);
+    }
+
     pub fn revert_tab(&mut self, cx: &mut Context<Self>) {
         let names = self.changed_in_tab(cx);
         if names.is_empty() {
@@ -563,49 +570,28 @@ impl SettingsPage {
                 (page.key, page.title, changed)
             })
             .collect();
+        // Qt's `TabStrip`: flat captions 12 px apart, the active one bold with a 2 px accent
+        // underline, a 4 px accent dot when something in it has changed. No chips, no wash: the
+        // underline is the whole highlight, which is what the settings page was missing.
         let mut strip = div()
             .id("settings-pages")
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(12.0))
             .flex_1()
             .min_w(px(0.0));
         for (index, (key, title, changed)) in entries.into_iter().enumerate() {
             let is_current = current == Some(key);
-            let style = div()
-                .id(format!("page-{index}"))
-                .flex_none()
-                .h(px(22.0))
-                .px(px(6.0))
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .bg(rgb(if is_current {
-                    palette.surface_high
-                } else {
-                    palette.surface_container
-                }))
-                .text_size(px(TypeScale::CAPTION - 2.0))
-                .text_color(rgb(if changed {
-                    palette.primary
-                } else {
-                    palette.text_dim
-                }))
-                .cursor_pointer()
-                .child(title)
-                .when(changed, |chip| {
-                    chip.child(
-                        div()
-                            .w(px(4.0))
-                            .h(px(4.0))
-                            .rounded(px(2.0))
-                            .bg(rgb(palette.primary)),
-                    )
-                });
-            strip = strip.child(style.on_click(cx.listener(
+            let tab = crate::controls::tab_button(
+                format!("page-{index}"),
+                title.to_owned(),
+                is_current,
+                changed,
+                palette,
+            );
+            strip = strip.child(tab.on_click(cx.listener(
                 move |this, _: &ClickEvent, _window, cx| {
                     this.select_page(key, cx);
                 },
@@ -618,9 +604,29 @@ impl SettingsPage {
     ///
     /// The strip occupies the row; the magnifier swaps the search field into the same space
     /// instead of giving the panel a permanent extra line, and the tail carries the change
-    /// count and the revert glyph. Qt's third tail button opens the object drawer, which this
-    /// application has not built, so it is left out rather than drawn doing nothing.
+    /// count, the revert glyph and Qt's `list` button for the object drawer. In the preset
+    /// dialog the row is Qt's: the strip and an always-visible search box, with the change
+    /// count and revert moved to the header (D211).
     fn top_row(&self, cx: &Context<Self>, palette: crate::theme::Palette) -> impl IntoElement {
+        if self.compact {
+            return div()
+                .id("settings-top-row")
+                .flex_none()
+                .w_full()
+                .min_h(px(Metrics::ROW_HEIGHT))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(Metrics::PANEL_PADDING))
+                .pt(px(Metrics::SPACING))
+                .child(self.page_strip(cx, palette))
+                .child(div().flex_none().w(px(220.0)).child(self.search_field(
+                    "search every page",
+                    cx,
+                    palette,
+                )));
+        }
         let changed = self.changed_count(cx);
         let glyph = |id: &'static str,
                      text: &'static str,
@@ -644,7 +650,7 @@ impl SettingsPage {
                 .when(enabled, |button| {
                     button
                         .cursor_pointer()
-                        .hover(|style| style.bg(rgb(palette.surface_container)))
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
                 })
                 .child(text)
         };
@@ -668,10 +674,14 @@ impl SettingsPage {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowChanges))),
                 )
             })
+            // Qt keeps the revert glyph on screen and dims it at zero changes, so the
+            // affordance does not appear and vanish with the count.
             .child(
-                glyph("settings-revert", ICON_REVERT, changed > 0, palette).on_click(cx.listener(
+                glyph("settings-revert", "⟲", changed > 0, palette).on_click(cx.listener(
                     |this, _: &ClickEvent, _window, cx| {
-                        this.revert_tab(cx);
+                        if this.changed_count(cx) > 0 {
+                            this.revert_tab(cx);
+                        }
                     },
                 )),
             )
@@ -681,6 +691,25 @@ impl SettingsPage {
                         this.toggle_search(cx);
                     },
                 )),
+            )
+            // Qt's third tail button opens the object drawer (`list`). The panel comment here
+            // used to say the drawer was unbuilt; it exists now, so the button does too (D211).
+            .child(
+                div()
+                    .id("settings-objects-toggle")
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
+                    .child(crate::icons::icon("list", 16.0, palette.text_dim))
+                    .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| {
+                        cx.emit(ShowObjects);
+                    })),
             );
         div()
             .id("settings-top-row")
@@ -694,18 +723,25 @@ impl SettingsPage {
             .px(px(Metrics::PANEL_PADDING))
             .pt(px(Metrics::SPACING))
             .child(if self.searching {
-                self.search_field(cx, palette).into_any_element()
+                self.search_field("search settings", cx, palette)
+                    .into_any_element()
             } else {
                 self.page_strip(cx, palette).into_any_element()
             })
             .child(tail)
     }
 
-    /// The search field, in the page row while searching.
-    fn search_field(&self, cx: &Context<Self>, palette: crate::theme::Palette) -> impl IntoElement {
+    /// The search field, in the page row while searching — or always in the preset dialog's
+    /// row, where Qt keeps it beside the category strip.
+    fn search_field(
+        &self,
+        placeholder: &'static str,
+        cx: &Context<Self>,
+        palette: crate::theme::Palette,
+    ) -> impl IntoElement {
         let active = self.focus == Focus::Search;
         let display = if self.search.text().is_empty() {
-            "search settings".to_string()
+            placeholder.to_string()
         } else {
             self.search.text().to_owned()
         };
@@ -783,7 +819,8 @@ impl SettingsPage {
                 .flex_row()
                 .items_center()
                 .gap(px(4.0))
-                .px(px(8.0))
+                // Qt's NumberField draws its steppers against the cell's own edges.
+                .px(px(0.0))
                 .rounded(px(Metrics::RADIUS_SMALL))
                 .text_size(px(TypeScale::SMALL))
                 .bg(rgb(palette.surface_high))
@@ -814,12 +851,13 @@ impl SettingsPage {
                 None => {
                     let slice = self.slice.read(cx);
                     // Show the same value as the right side of Changed settings.
-                    slice
+                    let raw = slice
                         .overrides()
                         .get(&row.name)
                         .or_else(|| slice.preset_value(&row.name))
                         .map(str::to_owned)
-                        .unwrap_or_else(|| default_text(&row.default))
+                        .unwrap_or_else(|| default_text(&row.default));
+                    display_text(row, &raw)
                 }
             };
             // Qt's tone for a value: the accent once it differs from the preset, otherwise
@@ -845,35 +883,14 @@ impl SettingsPage {
                     "1" | "true" | "on"
                 );
                 let name = row.name.clone();
-                let checkbox = div()
-                    .id(format!("toggle-{}", row.name))
-                    .w(px(20.0))
-                    .h(px(20.0))
-                    .rounded(px(2.0))
-                    .border_1()
-                    .border_color(rgb(if checked {
-                        palette.primary
-                    } else {
-                        palette.edge_strong
-                    }))
-                    .bg(rgb(if checked {
-                        palette.primary
-                    } else {
-                        palette.surface_high
-                    }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(checked, |box_| {
-                        box_.child(crate::icons::icon("check", 14.0, palette.on_primary))
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        // The press belongs to the checkbox, not to the row's text editor.
-                        cx.stop_propagation();
-                        window.focus(&this.focus_handle, cx);
-                        this.toggle(&name, cx);
-                    }));
+                let checkbox =
+                    crate::controls::checkbox(format!("toggle-{}", row.name), checked, palette)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            // The press belongs to the checkbox, not to the row's text editor.
+                            cx.stop_propagation();
+                            window.focus(&this.focus_handle, cx);
+                            this.toggle(&name, cx);
+                        }));
                 return row_frame(
                     row,
                     overrides_changed,
@@ -911,6 +928,7 @@ impl SettingsPage {
             let mut value = div()
                 .flex_1()
                 .min_w(px(0.0))
+                .px(px(4.0))
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .text_color(rgb(colour));
@@ -923,9 +941,8 @@ impl SettingsPage {
                 cell = cell.child(
                     div()
                         .flex_none()
-                        .pl(px(4.0))
                         .text_size(px(TypeScale::CAPTION))
-                        .text_color(rgb(palette.text_muted))
+                        .text_color(rgb(palette.text_tertiary))
                         .child(unit),
                 );
             }
@@ -965,6 +982,42 @@ impl SettingsPage {
             }))
             .into_any_element()
     }
+}
+
+/// What to show as a row's value, in Qt's `NumberField` decimals.
+///
+/// `NumberField.qml` renders an integer with none and any other number with two places;
+/// a share drops trailing zeros (`Number(v).toFixed(2)` then parsed back, so `15%`, not
+/// `15.00%`). The preset store keeps `0.3` and `0`, which printed `0.3 mm` and `0 mm` beside
+/// the reference's `0.30 mm` and `0.00 mm` (D211). Values that are not numbers are left as
+/// the store spells them.
+pub fn display_text(row: &SettingRow, raw: &str) -> String {
+    let text = raw.trim();
+    if !matches!(
+        row.kind,
+        Kind::Integer | Kind::Number | Kind::NumberOrPercent
+    ) {
+        return text.to_owned();
+    }
+    let (number, percent_sign) = match text.strip_suffix('%') {
+        Some(number) => (number.trim(), true),
+        None => (text, false),
+    };
+    let Ok(value) = number.parse::<f64>() else {
+        return text.to_owned();
+    };
+    if !value.is_finite() {
+        return text.to_owned();
+    }
+    if row.kind == Kind::Integer && !percent_sign {
+        return format!("{value:.0}");
+    }
+    if percent_sign || row.unit == "%" {
+        let body = format!("{value:.2}");
+        let body = body.trim_end_matches('0').trim_end_matches('.');
+        return format!("{body}%");
+    }
+    format!("{value:.2}")
 }
 
 /// What to show as a row's value when nothing has set it.
@@ -1063,8 +1116,10 @@ fn step_button(
         .items_center()
         .justify_center()
         .rounded(px(Metrics::RADIUS_SMALL))
-        .text_size(px(TypeScale::SMALL))
-        .text_color(rgb(palette.text_muted))
+        .text_size(px(TypeScale::BODY))
+        .font_weight(gpui::FontWeight::BOLD)
+        // Qt's `NumberField`: `textSecondary`, accent under the pointer.
+        .text_color(rgb(palette.text_dim))
         .cursor_pointer()
         .hover(move |style| style.text_color(rgb(palette.primary)))
         .child(glyph)
@@ -1091,7 +1146,7 @@ const _: () = assert!(FIELD_HEIGHT < LINE_HEIGHT);
 /// A setting the engine holds either as a quantity or as a share says both — `mm or %`, the
 /// way `NumberField.qml` prints its `unitPair` — because typing `120%` is how the reference
 /// slicers switch units. Everything else names its one unit, and a row with none says nothing.
-fn unit_suffix(row: &SettingRow) -> String {
+pub fn unit_suffix(row: &SettingRow) -> String {
     match row.kind {
         Kind::NumberOrPercent => {
             if row.unit.is_empty() {
@@ -1172,6 +1227,7 @@ fn row_frame(
     cx: &Context<SettingsPage>,
 ) -> gpui::AnyElement {
     let palette = Theme::current(cx).palette;
+    let hover_fill = crate::controls::hover_fill(palette);
     let mut line = div()
         .flex()
         .flex_row()
@@ -1180,12 +1236,13 @@ fn row_frame(
         .h(px(LINE_HEIGHT))
         .px(px(6.0))
         .rounded(px(Metrics::RADIUS_SMALL))
-        .hover(|style| style.bg(rgb(palette.surface_container)))
+        // Qt's settings row hover is `Colors.hoverFill`, the text at 8 %, not an opaque step.
+        .hover(move |style| style.bg(hover_fill))
         .child(
             div()
-                .w(px(6.0))
-                .h(px(6.0))
-                .rounded(px(3.0))
+                .w(px(4.0))
+                .h(px(4.0))
+                .rounded_full()
                 .bg(rgb(palette.primary))
                 .opacity(if overridden { 1.0 } else { 0.0 }),
         )
@@ -1225,19 +1282,21 @@ fn row_frame(
         );
     }
     if let Some(name) = revert {
+        // Qt draws the revert arrow ahead of the editor in `textTertiary`, turning accent
+        // under the pointer: a quiet signpost, not a coloured badge.
         line = line.child(
             div()
                 .id(format!("revert-{name}"))
-                .w(px(20.0))
+                .w(px(16.0))
                 .h(px(FIELD_HEIGHT))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(Metrics::RADIUS_SMALL))
-                .text_size(px(TypeScale::SMALL))
-                .text_color(rgb(palette.primary))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(palette.text_tertiary))
                 .cursor_pointer()
-                .child(ICON_REVERT)
+                .hover(move |style| style.text_color(rgb(palette.primary)))
+                .child("⟲")
                 .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                     this.revert(&name, cx);
                 })),
@@ -1282,7 +1341,7 @@ impl Render for SettingsPage {
             .relative()
             .flex()
             .flex_col()
-            .flex_1()
+            .size_full()
             .min_h(px(0.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -1302,7 +1361,7 @@ impl Render for SettingsPage {
                     .items_end()
                     .pb(px(4.0))
                     .border_b_1()
-                    .border_color(rgb(palette.edge))
+                    .border_color(crate::controls::separator(palette))
                     .text_size(px(TypeScale::CAPTION))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(palette.text_dim))
@@ -1371,7 +1430,15 @@ impl Render for SettingsPage {
             // of the dialog made 219 process settings one undifferentiated scroll.
             .child(self.top_row(cx, palette))
             .child(div().h(px(Metrics::SPACING)).flex_none())
-            .child(list)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .child(list)
+                    .child(crate::controls::scrollbar(&self.scroll, palette)),
+            )
     }
 }
 
@@ -1593,6 +1660,22 @@ mod tests {
         assert_eq!(suffix("brim_width"), "mm");
         assert_eq!(suffix("fill_density"), "%");
         assert_eq!(suffix("skirts"), "");
+    }
+
+    #[test]
+    fn a_number_shows_the_decimals_the_reference_shows() {
+        let row = |name: &str| settings::row(name).expect("a setting");
+        // Two places for a quantity, none for a whole number, and a share with its zeros
+        // trimmed, as `NumberField.qml`'s `format` does (D211).
+        assert_eq!(display_text(row("layer_height"), "0.3"), "0.30");
+        assert_eq!(
+            display_text(row("first_layer_extrusion_width"), "0.4"),
+            "0.40"
+        );
+        assert_eq!(display_text(row("skirts"), "0"), "0");
+        assert_eq!(display_text(row("fill_density"), "15"), "15%");
+        assert_eq!(display_text(row("fill_density"), "15.5"), "15.5%");
+        assert_eq!(display_text(row("brim_width"), "5"), "5.00");
     }
 
     #[test]
