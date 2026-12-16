@@ -934,7 +934,27 @@ impl ViewportView {
         let document = self.document.read(cx);
         let bed = document.bed();
         let stage = stage_colors(cx);
-        let printed = self.plate_artwork().is_some();
+        // The bed directory holds one machine's plate mesh and picture (a Voron 2.4 350 here).
+        // Using that 355 x 365 mm mesh on a smaller machine puts its corners outside the bed:
+        // the axes stay at the bed origin while the plate's corner is somewhere else, and the
+        // plate furniture follows the bed rectangle while the mesh does not. Use the mesh and
+        // its picture only when the mesh footprint actually matches this machine's bed; a
+        // mismatch falls back to the generated slab with the axes, grid, chrome and outline
+        // all on the same rectangle.
+        let mesh_matches = self.plate_mesh.as_deref().is_none_or(|mesh| {
+            plate_matches_bed(
+                mesh.max_mm[0] - mesh.min_mm[0],
+                mesh.max_mm[1] - mesh.min_mm[1],
+                bed.width_mm,
+                bed.depth_mm,
+            )
+        });
+        let plate_mesh = if mesh_matches {
+            self.plate_mesh.as_deref()
+        } else {
+            None
+        };
+        let printed = self.plate_artwork().is_some() && mesh_matches;
         // Every plate is drawn, laid out as Qt lays them out: four to a row, the active one
         // at the origin, a bed-plus-40 mm step (D80). A window with one plate is the same
         // picture it always was.
@@ -947,7 +967,7 @@ impl ViewportView {
             bed.depth_mm,
             stage,
             printed,
-            self.plate_mesh.as_deref(),
+            plate_mesh,
         );
         for plate in document.plates() {
             if plate.id() == document.plate_id() {
@@ -3241,6 +3261,18 @@ fn push_measure_point(scene: &mut Scene, point: glam::Vec3, colour: [f32; 3]) {
     }
 }
 
+/// Whether a printer's plate mesh (with its rim and front tab) can stand for a bed this size.
+///
+/// A Voron 2.4 350 plate is 355 x 365 mm for a 350 mm bed (a 2.5 mm rim and a 10 mm front tab),
+/// so a little larger than the print area is normal; a 355 mm mesh on a 250 x 210 Voron 1.8 is
+/// not the same machine and must not be stretched or centred over it.
+fn plate_matches_bed(mesh_width: f32, mesh_depth: f32, bed_width: f32, bed_depth: f32) -> bool {
+    let fits = |mesh: f32, bed: f32| {
+        mesh.is_finite() && bed > 0.0 && mesh >= bed * 0.9 && mesh <= bed * 1.15
+    };
+    fits(mesh_width, bed_width) && fits(mesh_depth, bed_depth)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5483,5 +5515,15 @@ mod tests {
             "the off-bed object kept its normal colour"
         );
         window.read(|_, cx| assert!(!document.read(cx).objects_off_bed().is_empty()));
+    }
+
+    #[test]
+    fn the_printer_plate_mesh_is_used_only_on_the_bed_it_was_authored_for() {
+        // The owner's Voron 2.4 350 plate mesh measures 355 x 365 mm (rim + front tab).
+        assert!(plate_matches_bed(355.0, 365.0, 350.0, 350.0));
+        // Voron 1.8's 250 x 210 mm bed is not that plate: centring the 355 mm mesh on it left
+        // the origin axes off the plate corner and the chrome inside the mesh.
+        assert!(!plate_matches_bed(355.0, 365.0, 250.0, 210.0));
+        assert!(!plate_matches_bed(355.0, 365.0, 120.0, 120.0));
     }
 }

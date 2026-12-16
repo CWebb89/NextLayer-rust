@@ -827,6 +827,13 @@ impl Shell {
         self.split_menu = None;
         self.legend_view_open = false;
         self.preset_card_open = false;
+        // The sidebar's preset list, the preset dialog and its combo box are window-level
+        // layers too: a screen switch must not leave any of them floating over Device or Home.
+        self.slice
+            .update(cx, |slice, cx| slice.close_preset_menu(cx));
+        self.preset_combo.reset();
+        self.preset_name_focused = false;
+        self.close_preset_editor(cx);
         // A menu that was dragged off its control opens under that control again next time
         // rather than where it was abandoned (D196).
         for id in [
@@ -1820,6 +1827,25 @@ impl Render for Shell {
                     cx.notify();
                 }
             }))
+            // A popup drag begins as a pending press: only real pointer movement turns it into
+            // a drag (and draws the shield above the menu). Without this a press on a menu row
+            // briefly put the shield over the row, stole the mouse-up and no row could be
+            // clicked (D227).
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
+                if event.pressed_button == Some(MouseButton::Left)
+                    && this.floating.pointer_moved(event.position)
+                {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                    if this.floating.release() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.header(cx))
             .child(
                 div()
@@ -4462,8 +4488,8 @@ mod tests {
         let inside = gpui::point(anchor.left() + px(10.0), anchor.bottom() + px(40.0));
         window.simulate_mouse_down(inside, MouseButton::Left);
         assert!(
-            window.read(|shell, _| shell.floating.dragging()),
-            "the press did not start a popup drag"
+            !window.read(|shell, _| shell.floating.dragging()),
+            "a press without movement is still a click, not a drag"
         );
         window.draw();
 
@@ -4473,6 +4499,10 @@ mod tests {
             pressed_button: Some(MouseButton::Left),
             modifiers: gpui::Modifiers::default(),
         });
+        assert!(
+            window.read(|shell, _| shell.floating.dragging()),
+            "pointer movement did not start the popup drag"
+        );
         let offset =
             window.read(|shell, _| shell.floating.offset(crate::floating::PopupId::FileMenu));
         assert!(
@@ -6344,6 +6374,93 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_printer_list_selects_a_machine_and_screen_switches_put_it_away() {
+        // The owner opened the Printer list, switched to Device, and the list stayed floating
+        // over the Device screen, blocking its menus. The list must choose through a press
+        // and a screen switch must close it (and the preset dialog's own combo popup).
+        let (_app, mut window) = open_shell();
+        window.draw();
+        let (anchor, names, original) = window.update(|shell, _window, cx| {
+            let slice = shell.slice.read(cx);
+            (
+                slice
+                    .row_anchor(PresetKind::Machine)
+                    .get()
+                    .expect("the Printer row reports its bounds"),
+                slice.preset_names_for(PresetKind::Machine),
+                slice.preset_name(PresetKind::Machine).to_owned(),
+            )
+        });
+        let target = names
+            .iter()
+            .find(|name| **name != original)
+            .expect("the fixture offers a second machine")
+            .clone();
+        let row_press = gpui::point(anchor.left() + px(40.0), anchor.top() + px(19.0));
+        window.simulate_click(row_press, MouseButton::Left);
+        window.draw();
+        assert!(
+            window.read(|shell, cx| shell.slice.read(cx).preset_menu_open()),
+            "the Printer row did not open its list"
+        );
+        let row_index = names.iter().position(|name| *name == target).unwrap();
+        let option = gpui::point(
+            anchor.left() + px(60.0),
+            anchor.bottom() + px(4.0) + px(6.0 + 32.0 * row_index as f32 + 16.0),
+        );
+        // Real pointer input waits a frame between press and release; a press must stay a
+        // click, not put the drag shield over the row before the release arrives (D227).
+        window.simulate_mouse_down(option, MouseButton::Left);
+        window.draw();
+        assert!(
+            !window.read(|shell, _| shell.floating.dragging()),
+            "pressing a menu row started a drag shield over it"
+        );
+        window.simulate_mouse_up(option, MouseButton::Left);
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.slice.read(cx).preset_name(PresetKind::Machine),
+                target
+            );
+            assert!(
+                !shell.slice.read(cx).preset_menu_open(),
+                "choosing a printer left its list open"
+            );
+        });
+
+        // Open the list again, then switch screens: no popup may survive over Device or Home.
+        window.simulate_click(row_press, MouseButton::Left);
+        window.draw();
+        window.update(|shell, _window, cx| {
+            assert!(shell.slice.read(cx).preset_menu_open());
+            shell.open_device(cx);
+        });
+        assert!(
+            !window.read(|shell, cx| shell.slice.read(cx).preset_menu_open()),
+            "the printer list survived the switch to Device"
+        );
+        window.update(|shell, _window, cx| {
+            shell.open_home(cx);
+            shell.open_preset_editor(PresetKind::Machine, cx);
+            shell.open_preset_combo(cx);
+        });
+        window.draw();
+        assert!(window.read(|shell, _| shell.preset_editor_open() && shell.preset_combo.open));
+        window.update(|shell, _window, cx| shell.open_device(cx));
+        window.update(|shell, _window, _| {
+            assert!(
+                !shell.preset_editor_open(),
+                "the preset dialog survived the switch to Device"
+            );
+            assert!(
+                !shell.preset_combo.open,
+                "the preset combo popup survived the switch to Device"
+            );
+        });
+    }
+
+    #[test]
     fn the_device_screen_is_a_mode_and_the_channel_owns_it() {
         // Device is a screen over the plate, as Home is: one replaces the other, and the channel
         // can open and close it without a pointer (D148).
@@ -6641,6 +6758,11 @@ impl Shell {
                         this.page_menu = false;
                         closed = true;
                     }
+                    if this.slice.read(cx).preset_menu_open() {
+                        this.slice
+                            .update(cx, |slice, cx| slice.close_preset_menu(cx));
+                        closed = true;
+                    }
                     if closed {
                         cx.notify();
                     }
@@ -6653,9 +6775,9 @@ impl Shell {
     /// Whether anything floating is up that a click must not pass through.
     fn overlay_is_modal(&self, cx: &Context<Self>) -> bool {
         // The preset list lives in the slice panel, so it has to be asked rather than read.
-        let preset_menu = false;
-        let _ = (preset_menu, cx);
-        self.file_menu
+        let preset_menu = self.slice.read(cx).preset_menu_open();
+        preset_menu
+            || self.file_menu
             || self.split_menu.is_some()
             || self.page_menu
             || self.shortcuts_open

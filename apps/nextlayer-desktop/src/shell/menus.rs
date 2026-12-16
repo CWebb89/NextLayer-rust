@@ -302,6 +302,26 @@ impl Shell {
                     this.floating.grab_move(id, event.position);
                     cx.notify();
                 }),
+            )
+            // A press only becomes a drag once the pointer actually moves; the same hitbox
+            // that occludes the popup receives that move. Without this a press on a row left
+            // the pending drag behind and a move inside the menu did nothing (D227).
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, _window, cx| {
+                    if event.pressed_button == Some(gpui::MouseButton::Left)
+                        && this.floating.pointer_moved(event.position)
+                    {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseUpEvent, _window, cx| {
+                    if this.floating.release() {
+                        cx.notify();
+                    }
+                }),
             );
         if let Some((width, height)) = self.floating.size(id) {
             popup = popup.w(px(width)).h(px(height));

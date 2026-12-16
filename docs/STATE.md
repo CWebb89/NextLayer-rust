@@ -57,8 +57,9 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **572 passed, 47 skipped**, doc tests clean (D226 and D225; D224
-recorded 571 before the host-fallback test). This is a filtered run, not a full gate. Do not run
+with `CARGO_NET_OFFLINE=true` → **574 passed, 47 skipped**, doc tests clean (D227 added the
+popup-click and plate-match tests; D226 and D225 had 572; D224 recorded 571 before the
+host-fallback test). This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
@@ -299,6 +300,13 @@ e. **The printer's own page inside this window — in progress, and it is what t
    launcher on PATH (D226), so a fresh clone needs no machine-specific config path. There is no
    separate-window fallback: when the host is missing the Layer row is disabled with the reason,
    and a Device tab set to Layer shows the `Layer could not open` panel with `Try again` (D226).
+   The sidebar's Printer list, the preset dialog and its combo box are closed by a screen
+   switch, and a press in any floating popup is a click until the pointer actually moves: the
+   drag shield no longer appears on mouse-down over a row, so menu rows (the Printer list and
+   `Printer's page`'s Layer) work again (D227). A stored plate mesh/picture is used only when
+   its footprint matches the selected bed: a smaller machine (Voron 1.8, 250x210) gets the
+   generated slab with axes, chrome and outline on the same corners instead of the Voron 2.4
+   350 mesh centred over it (D227).
    Clicking a front-end row no longer reaches the button behind the menu: menu panels occlude the
    pointer and the drag shield is a priority-1 deferred layer above
    them (D225). The status row of Qt's Device tab is drawn again (D224): a dot, the printer's

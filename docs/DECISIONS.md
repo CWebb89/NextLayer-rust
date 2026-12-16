@@ -9052,3 +9052,53 @@ updates cap at 25 fps even when the host writes faster. Layer's `tools/verify.sh
 qmllint, shell syntax, gcode parser, settings logic and transport passed; the icon-glyph check
 failed because the Nerd Font file at `~/.local/share/fonts/JetBrainsMonoNerdFont-Regular.ttf` is
 absent on this machine (pre-existing, unrelated to these edits).
+
+## D227 — Menu rows click again, popups close on a screen switch, and a plate mesh must match its bed
+
+**What the owner reported.** Starting on Voron 1.8 left the bed's plate buttons and the origin
+axes off the plate corners; the Printer list was floating over the Device screen; a different
+printer could not be selected; Layer could not be selected from `Printer's page`; and the
+JetBrains Nerd Font was missing from the path Layer's checker reads.
+
+**Causes and fixes.**
+
+- **Rows were not clickable after D225.** `floating_popup` called `grab_move` on mouse-down, so
+  the root drag shield (moved above the menus in D225) was drawn before the mouse-up and stole
+  it; `menu_row.on_click` never fired. `Floating` now keeps a pending press (`moved: false`)
+  and `dragging()` stays false until `pointer_moved()` sees actual movement; the popup's own
+  hitbox receives that move (the root is occluded by the popup) and only then draws the shield.
+  A press with no movement stays a click, as D196 always claimed. Tests:
+  `a_menu_can_be_dragged_off_its_button` (now asserts a pending press is not a drag) and
+  `the_sidebar_printer_list_selects_a_machine_and_screen_switches_put_it_away` (press, draw,
+  release a row to choose Demo Orca 350).
+- **Popups survived a screen switch.** `close_popups` did not close the sidebar's preset list,
+  the preset dialog or its combo popup; `open_home` did not call `close_popups` at all, and
+  `overlay_is_modal` had a hard-coded `false` for the preset list. The Device/Home screens are
+  drawn over the preset dialog in the layer tree, so the dialog's combo could float over a
+  screen with no dialog behind it. `close_popups` now closes the preset list, dialog and combo;
+  `open_home` calls it; `overlay_is_modal` asks `SlicePanel::preset_menu_open()` and the
+  shield closes the printer list like any other menu. The same test opens the list, switches to
+  Device and Home, and asserts no popup survives.
+- **Voron 1.8 used the Voron 2.4 350 plate mesh.** `~/.local/share/nextlayer-rust/bed` holds
+  `voron24_350_plate.stl` (355 x 365 mm with rim and front tab) and its 2048 px picture.
+  `viewport_view::build_scene` passed that mesh to `Scene::stage_full` for every machine, so on
+  Voron 1.8's 250 x 210 bed the mesh was centred at the bed's middle and extended far past its
+  edges while the axes stayed at (0, 0) and the chrome followed the 250 x 210 rectangle — the
+  corner problem. `plate_matches_bed` now accepts a mesh within 90–115 % of the bed's width and
+  depth; a mismatch uses the generated slab and omits the paired picture, so the outline, grid,
+  axes and plate furniture all land on the same rectangle. Test:
+  `the_printer_plate_mesh_is_used_only_on_the_bed_it_was_authored_for`. The stored
+  `ui.conf` machine was restored to `Voron 2.4 350` (its process `2.4` and filament
+  `2.4 ABS` unchanged); captures `/tmp/fix-model-2-4.png` and `/tmp/fix-model-1-8.png`
+  show both machines' axes and buttons on the plate corners.
+- **Font.** The JetBrains Mono Nerd Font files were already system-installed under
+  `/usr/share/fonts/TTF`; Layer's `tools/check-icons.py` looks in
+  `~/.local/share/fonts/JetBrainsMonoNerdFont-Regular.ttf`, which did not exist. Symlinked that
+  file (plus Bold, SemiBold and Nerd Font Mono Regular) into `~/.local/share/fonts` and ran
+  `fc-cache`; `python3 tools/check-icons.py` now prints `checked 63 icons, 0 problem(s)` and
+  Layer's full `./tools/verify.sh` passes.
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy`, filtered
+offline run **574 passed, 47 skipped**, doc tests clean, CEF clippy line clean, Layer
+`tools/verify.sh` OK, `tools/docs-index --check` up to date. Captures use the restored
+Voron 2.4 350 default and a separate Voron 1.8 check; no network or loopback probe ran.

@@ -64,6 +64,10 @@ struct Active {
     /// A popup-specific ceiling found when the drag began (the preset dialog clamps to the
     /// window it sits in, less Qt's ResizeGrip margin).
     max: Option<(f32, f32)>,
+    /// True once the pointer has actually moved while held. A press that never moves must stay
+    /// a click on the row under it, not start a drag that puts a full-window shield over the
+    /// menu and swallows the mouse-up (D227).
+    moved: bool,
 }
 
 /// The smallest a popup may be dragged down to, and the largest it may grow.
@@ -116,6 +120,7 @@ impl Floating {
             kind: Grab::Move,
             pointer,
             max: None,
+            moved: false,
         });
     }
 
@@ -128,6 +133,7 @@ impl Floating {
             kind: Grab::Resize,
             pointer,
             max: None,
+            moved: true,
         });
     }
 
@@ -151,6 +157,7 @@ impl Floating {
             kind: Grab::Resize,
             pointer,
             max: Some(max),
+            moved: true,
         });
     }
 
@@ -184,7 +191,11 @@ impl Floating {
                 ));
             }
         }
-        self.active = Some(Active { pointer, ..active });
+        self.active = Some(Active {
+            pointer,
+            moved: true,
+            ..active
+        });
         true
     }
 
@@ -195,9 +206,20 @@ impl Floating {
         was
     }
 
-    /// Whether a popup is being dragged or resized right now.
+    /// Whether a popup is actually being dragged or resized right now. A press that has not
+    /// moved yet is pending: it may still become a click on a row.
     pub fn dragging(&self) -> bool {
-        self.active.is_some()
+        matches!(
+            self.active,
+            Some(Active {
+                kind: Grab::Move,
+                moved: true,
+                ..
+            }) | Some(Active {
+                kind: Grab::Resize,
+                ..
+            })
+        )
     }
 
     /// Whether this particular popup is being resized right now.
