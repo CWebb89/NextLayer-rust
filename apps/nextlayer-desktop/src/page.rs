@@ -98,6 +98,13 @@ impl Page {
         }
     }
 
+    /// Open Layer inside the frame bridge: its configured host binary renders the Layer
+    /// checkout into a frame file and accepts input over a socket, the same protocol the
+    /// WebKit fallback uses (D225). It needs no printer URL and is never X11-embedded.
+    pub fn open_layer(command: &str, size: (u32, u32)) -> (Self, Option<(i32, i32, u32, u32)>) {
+        (Page::Bridge(WebView::open_layer(command, size)), None)
+    }
+
     /// A new frame as raw RGBA pixels, if the engine painted one since the last call.
     ///
     /// The Device screen uploads these into one GPU texture of its own rather than wrapping them in a
@@ -241,7 +248,7 @@ impl Page {
     /// Why the page's last load failed, in the engine's words — or why it never opened at all.
     pub fn load_error(&self) -> Option<String> {
         match self {
-            Page::Bridge(view) => view.load_error(),
+            Page::Bridge(view) => view.failure.clone().or_else(|| view.load_error()),
             #[cfg(feature = "cef")]
             Page::Chromium(chromium) => chromium.failure.clone().or_else(|| {
                 chromium

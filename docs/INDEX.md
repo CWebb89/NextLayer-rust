@@ -225,6 +225,7 @@ D221 | Support and seam painting, with the variable layer height rail tool | 870
 D222 | Home's recent rows have icons, not thumbnails; the row tokens now match | 8787
 D223 | A second window says Chromium's profile is in use, and the WebKit fallback's failure panel is photographed | 8831
 D224 | The Device screen switches between Mainsail, Fluid and Layer, and matches Qt's chrome | 8882
+D225 | Layer opens inside the Device tab through its own offscreen compositor host | 8931
 
 ## `docs/STATE.md`
 
@@ -233,9 +234,9 @@ STATE:43 | Run it, gate it, look at it
 STATE:83 | What works, and what proves it
 STATE:123 | What is broken, or differs and is not yet closed
 STATE:203 | The Device screen: landed, and what it cost to get right
-STATE:336 | Then, in order (biggest visible difference per hour)
-STATE:359 | Rules for the next session
-STATE:370 | Where the history went
+STATE:342 | Then, in order (biggest visible difference per hour)
+STATE:365 | Rules for the next session
+STATE:376 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

@@ -647,7 +647,9 @@ impl Shell {
                     // so its press region landed on whatever was behind it (D172).
                     .child({
                         let report = self.page_anchor.clone();
-                        let enabled = config.configured();
+                        let layer_ready = printer::command_on_path(&config.layer_embed_command())
+                            || printer::command_on_path(&config.layer_command());
+                        let enabled = config.configured() || layer_ready;
                         crate::controls::action_button_with_lead(
                             "device-page",
                             "Printer's page",
@@ -674,7 +676,11 @@ impl Shell {
                                     if std::env::var_os("NEXTLAYER_TRACE").is_some() {
                                         eprintln!("shell trace: printer's page pressed");
                                     }
-                                    if !Config::load().configured() {
+                                    let now = Config::load();
+                                    let has_layer =
+                                        printer::command_on_path(&now.layer_embed_command())
+                                            || printer::command_on_path(&now.layer_command());
+                                    if !now.configured() && !has_layer {
                                         this.say(
                                             "no printer is configured — type its address first"
                                                 .to_owned(),
@@ -1222,14 +1228,40 @@ impl Shell {
         self.say(format!("page zoom {:.0} %", zoom * 100.0), cx);
         cx.notify();
     }
+    /// Throw away the current page picture and texture without touching the Device screen's
+    /// state: used when switching between a served page and the embedded Layer (D225).
+    pub(super) fn drop_page(&mut self) {
+        self.page = None;
+        self.page_frame = None;
+        self.page_popup = None;
+        self.page_error = None;
+        self.page_stopped = None;
+        self.page_loading = false;
+        self.page_placed = None;
+        self.page_resize = None;
+        *self.page_texture.borrow_mut() = None;
+    }
+
+    /// Drop whatever page is open and open the one the config now selects.
+    pub(super) fn restart_page(&mut self, cx: &mut Context<Self>) {
+        self.drop_page();
+        self.start_page(cx);
+    }
+
     /// Ask the page to load its address again — Qt's "Try again" in the page-failure panel, which
     /// presses the *page*, not the printer (D162). The error clears when the engine starts loading.
     pub fn retry_page(&mut self, cx: &mut Context<Self>) {
+        if Config::load().page_layer {
+            // Layer has no address to reload; Reload / Try again restart its host.
+            self.restart_page(cx);
+            cx.notify();
+            return;
+        }
         match self.page.as_mut() {
             // A page that never opened has no surface to reload: open one again, so closing the
             // other window and pressing Try again recovers without leaving Device (D223).
             Some(page) if page.failure().is_none() => page.reload(),
-            _ => self.start_page(cx),
+            _ => self.restart_page(cx),
         }
         cx.notify();
     }
@@ -1255,11 +1287,7 @@ impl Shell {
         self.device_open = false;
         // The panel is the wheel's while it is up: the camera behind it must not zoom (D151).
         self.legend_hover.set(false);
-        self.page = None;
-        self.page_frame = None;
-        self.page_error = None;
-        self.page_stopped = None;
-        self.page_loading = false;
+        self.drop_page();
         self.page_focused = false;
         self.device_focused = false;
         self.device.loading = false;
@@ -1293,7 +1321,9 @@ impl Shell {
             return;
         };
         let mut config = Config::load();
+        let was_layer = config.page_layer;
         let host_changed = config.host.trim() != host.trim();
+        config.page_layer = false;
         config.host = host.clone();
         config.port = port.clone();
         if config.kind.trim().is_empty() {
@@ -1319,10 +1349,17 @@ impl Shell {
         }
         self.device.field.set(config.host.clone());
         // The page follows the address: a new host means a new page, not the old printer's. A
-        // page that never opened has no surface to navigate, so reopen it instead (D224).
-        match self.page.as_mut() {
-            Some(page) if page.failure().is_none() => page.navigate(&config.page_url()),
-            _ => self.start_page(cx),
+        // page that never opened has no surface to navigate, so reopen it instead (D224), and
+        // leaving the embedded Layer for a typed address needs a new engine too (D225).
+        if was_layer
+            || self
+                .page
+                .as_ref()
+                .is_none_or(|page| page.failure().is_some())
+        {
+            self.restart_page(cx);
+        } else if let Some(page) = self.page.as_mut() {
+            page.navigate(&config.page_url());
         }
         self.device.files.clear();
         self.device.files_error = None;
@@ -1411,7 +1448,7 @@ impl Shell {
     /// page has painted something new.
     pub(super) fn start_page(&mut self, cx: &mut Context<Self>) {
         let config = Config::load();
-        if !config.configured() {
+        if !config.page_layer && !config.configured() {
             self.page = None;
             self.page_frame = None;
             self.page_error = None;
@@ -1419,7 +1456,6 @@ impl Shell {
             self.page_loading = false;
             return;
         }
-        let url = config.page_url();
         // The page is laid out at the panel's own size, which is only known once the canvas has
         // drawn once; until then the measured panel (D152) stands in.
         let panel = match self.page_bounds.get() {
@@ -1429,9 +1465,17 @@ impl Shell {
             ),
             None => nextlayer_page::PANEL,
         };
-        // The stored zoom, read once here rather than every tick (D168).
-        self.page_zoom = config.page_zoom();
-        let (mut page, placed) = crate::page::Page::open(&url, self.window_x11, panel);
+        let (mut page, placed) = if config.page_layer {
+            // Layer has no URL of its own: its host runs the checkout in an offscreen compositor
+            // and streams frames through the same bridge as the WebKit fallback (D225).
+            self.page_zoom = 1.0;
+            crate::page::Page::open_layer(&config.layer_embed_command(), panel)
+        } else {
+            let url = config.page_url();
+            // The stored zoom, read once here rather than every tick (D168).
+            self.page_zoom = config.page_zoom();
+            crate::page::Page::open(&url, self.window_x11, panel)
+        };
         // An embedded page (the WebKit helper on X11) is placed over the panel rather than drawn.
         self.page_placed = placed;
         // The first frame arrives a moment later; the screen shows the native panel until then,
@@ -1596,6 +1640,11 @@ impl Shell {
                                 (width, height),
                                 &pixels,
                             );
+                            cx.notify();
+                        } else if let Some(frame) = page.poll() {
+                            // The frame bridge (WebKit fallback and the embedded Layer host):
+                            // its frames arrive as pictures, not as the texture CEF writes (D225).
+                            shell.page_frame = Some(frame);
                             cx.notify();
                         }
                         // The page's own state, every tick: the loading word, the sentence for a

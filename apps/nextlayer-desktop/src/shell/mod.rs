@@ -2010,30 +2010,9 @@ impl Render for Shell {
             .child(self.preset_dialog(window, cx))
             .child(self.preset_combo_popup(cx))
             .child(self.preset_diff_dialog(window, cx))
-            // While a popup is being dragged or resized its pointer events are taken by a
-            // shield over the whole window: a menu is a small target and a drag that leaves it
-            // must keep working (D196).
-            .when(self.floating.dragging(), |root| {
-                root.child(
-                    div()
-                        .id("popup-drag-shield")
-                        .absolute()
-                        .inset_0()
-                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                            if this.floating.pointer_moved(event.position) {
-                                cx.notify();
-                            }
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseUpEvent, _window, cx| {
-                                if this.floating.release() {
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                )
-            })
+            // (The popup drag shield sits above the popups below — see the end of this tree —
+            // because the panels occlude the pointer, which is what stopped a menu click going
+            // through to the button under it (D225).)
             // Qt's object settings popup is a window-level layer: centred over the window, with
             // no dim behind it (`dim: false`). Below the questions, above the workspace (D99).
             .child(self.machine_catalogue(cx))
@@ -2046,6 +2025,36 @@ impl Render for Shell {
             .child(self.file_popup(cx))
             .child(self.page_popup(cx))
             .child(self.split_popup(cx))
+            // While a popup is being dragged or resized its pointer events are taken by a shield
+            // over the whole window: a menu is a small target and a drag that leaves it must keep
+            // working (D196). Above the menus because they occlude the pointer (D225).
+            .when(self.floating.dragging(), |root| {
+                root.child(
+                    gpui::deferred(
+                        div()
+                            .id("popup-drag-shield")
+                            .occlude()
+                            .absolute()
+                            .inset_0()
+                            .on_mouse_move(cx.listener(
+                                |this, event: &MouseMoveEvent, _window, cx| {
+                                    if this.floating.pointer_moved(event.position) {
+                                        cx.notify();
+                                    }
+                                },
+                            ))
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _: &MouseUpEvent, _window, cx| {
+                                    if this.floating.release() {
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                    )
+                    .priority(1),
+                )
+            })
             // A window-level modal, as Qt's `ShortcutMapDialog` is: centred over the whole
             // window rather than over the viewport, which at a narrow size it would not fit.
             .child(self.shortcuts_window(cx))

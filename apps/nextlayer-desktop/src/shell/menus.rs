@@ -294,6 +294,7 @@ impl Shell {
     ) -> gpui::Stateful<gpui::Div> {
         let mut popup = list
             .id(POPUP_IDS[0] + id as usize)
+            .occlude()
             .relative()
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -646,7 +647,8 @@ impl Shell {
                 crate::printer::FrontEnd::Page { label, path } => {
                     // The tick follows the page actually shown, not just the last stored row:
                     // a typed address with its own path must not tick Mainsail by default.
-                    let active = config.page_url() == config.url_for_page(path);
+                    let active =
+                        !config.page_layer && config.page_url() == config.url_for_page(path);
                     let hint = if config.configured() {
                         format!("{}{path}", config.host.trim())
                     } else {
@@ -662,6 +664,29 @@ impl Shell {
                         format!("page-front-{}", path.trim_matches('/')),
                         hint,
                         config.configured(),
+                    )
+                }
+                crate::printer::FrontEnd::Embedded {
+                    label,
+                    command,
+                    installed,
+                } => {
+                    let active = config.page_layer;
+                    let hint = if *installed {
+                        "opens in this tab".to_owned()
+                    } else {
+                        format!("not installed: {command}")
+                    };
+                    let label = if active {
+                        format!("\u{2713} {label}")
+                    } else {
+                        format!("   {label}")
+                    };
+                    (
+                        label.clone(),
+                        format!("page-front-embedded-{label}"),
+                        hint,
+                        *installed,
                     )
                 }
                 crate::printer::FrontEnd::App {
@@ -693,6 +718,7 @@ impl Shell {
                                 crate::printer::FrontEnd::Page { path, .. } => {
                                     this.show_front_end(path, cx)
                                 }
+                                crate::printer::FrontEnd::Embedded { .. } => this.show_layer(cx),
                                 crate::printer::FrontEnd::App { command, .. } => {
                                     this.launch_program(command, cx)
                                 }
@@ -781,8 +807,10 @@ impl Shell {
             cx.notify();
             return;
         }
+        let was_layer = config.page_layer;
         // A row the person picked is an explicit front-end change: drop any one-off typed URL so
         // page_path is what page_url() builds from here on (D224).
+        config.page_layer = false;
         config.device_url.clear();
         config.page_path = path.to_owned();
         let url = config.page_url();
@@ -797,13 +825,36 @@ impl Shell {
                 _ => None,
             })
             .unwrap_or("the printer's page");
-        match self.page.as_mut() {
-            // A page that never opened (another window held the profile) has no surface to
-            // navigate: reopening is what shows the chosen page.
-            Some(page) if page.failure().is_none() => page.navigate(url.as_str()),
-            _ => self.start_page(cx),
+        if was_layer
+            || self
+                .page
+                .as_ref()
+                .is_none_or(|page| page.failure().is_some())
+        {
+            // Coming back from Layer is an engine change (the frame bridge is not a browser):
+            // rebuild the page rather than sending navigate to the Layer host.
+            self.restart_page(cx);
+        } else if let Some(page) = self.page.as_mut() {
+            page.navigate(url.as_str());
         }
         self.say(format!("{label}: {url}"), cx);
+        cx.notify();
+    }
+
+    /// Show Layer inside the Device tab through its frame/input host (D225).
+    pub(super) fn show_layer(&mut self, cx: &mut Context<Self>) {
+        let mut config = crate::printer::Config::load();
+        let command = config.layer_embed_command();
+        if !crate::printer::command_on_path(&command) {
+            self.say(format!("{command} is not installed"), cx);
+            cx.notify();
+            return;
+        }
+        config.page_layer = true;
+        config.device_url.clear();
+        let _ = config.save();
+        self.restart_page(cx);
+        self.say("Layer".to_owned(), cx);
         cx.notify();
     }
 }
@@ -816,7 +867,8 @@ mod tests {
     fn the_front_end_list_offers_mainsail_fluid_and_layer() {
         let config = Config {
             host: "10.0.0.22".to_owned(),
-            layer_command: "/bin/sh".to_owned(),
+            layer_embed_command: "/bin/sh".to_owned(),
+            layer_command: "/no/such/layer".to_owned(),
             ..Config::default()
         };
         let fronts = front_ends(&config);
@@ -828,6 +880,27 @@ mod tests {
         assert_eq!(page(0), ("Mainsail", "/"));
         assert_eq!(page(1), ("Fluid", "/?_fl=fluid"));
         match &fronts[2] {
+            FrontEnd::Embedded {
+                label,
+                installed,
+                command,
+            } => {
+                assert_eq!(*label, "Layer");
+                assert_eq!(command, "/bin/sh");
+                assert!(*installed, "a host on PATH embeds Layer in the tab");
+            }
+            other => panic!("Layer is not an embedded row: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn layer_falls_back_to_its_own_window_only_when_the_host_is_missing() {
+        let config = Config {
+            layer_embed_command: "/no/such/layer-embed".to_owned(),
+            layer_command: "/bin/sh".to_owned(),
+            ..Config::default()
+        };
+        match &front_ends(&config)[2] {
             FrontEnd::App {
                 label,
                 installed,
@@ -837,7 +910,24 @@ mod tests {
                 assert_eq!(command, "/bin/sh");
                 assert!(*installed);
             }
-            other => panic!("Layer is not an app row: {other:?}"),
+            other => panic!("expected the app fallback, got {other:?}"),
+        }
+        let config = Config {
+            layer_embed_command: "/no/such/layer-embed".to_owned(),
+            layer_command: "/no/such/layer".to_owned(),
+            ..Config::default()
+        };
+        match &front_ends(&config)[2] {
+            FrontEnd::Embedded {
+                label,
+                installed,
+                command,
+            } => {
+                assert_eq!(*label, "Layer");
+                assert_eq!(command, "/no/such/layer-embed");
+                assert!(!*installed, "neither host nor app is installed");
+            }
+            other => panic!("expected a disabled embedded row, got {other:?}"),
         }
     }
 

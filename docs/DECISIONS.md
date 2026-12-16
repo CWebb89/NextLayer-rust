@@ -8927,3 +8927,64 @@ page` list with `Mainsail`, `✓ Fluid` and `Layer — opens the app`; `/tmp/dev
 shows the no-printer status row, placeholder, sentence and disabled Mainsail/Fluid buttons. The
 local `printer.json` was temporarily set to an invalid host or an empty host for those captures
 and restored afterwards; no network or loopback probe ran.
+
+## D225 — Layer opens inside the Device tab through its own offscreen compositor host
+
+**What the owner asked.** Layer must open **in NextLayer-Rust like Mainsail does**, not in a
+separate window, and adding what Layer needs for that was allowed. The previous App row (D173)
+launched `layer` as its own Quickshell window; selecting it also showed menu clicks going through
+to the control behind the popup.
+
+**How Layer is embedded.** The Layer repo gains `embed/main.cpp` (built by `embed/build.sh` into
+`embed/build/layer-host`, launched by `tools/layer-embed.sh`). It is a small Qt 6
+`WaylandCompositor` + `XdgShell` + `WaylandOutput` + `ShellSurfaceItem` running
+`QT_QPA_PLATFORM=offscreen`, spawning `quickshell -n -p <layer>` with a private
+`XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` so it never touches the desktop's own Quickshell
+instances. It grabs the compositor item at ~12 fps, writes the same 16-byte-header RGBA frame
+file `nextlayer-webview` writes, and reads the same socket verbs (`click`, `scroll`, `type`,
+`key`, `resize`, `quit`), forwarding pointer and keyboard through `QWaylandSeat`. A failure
+writes `<frame>.error` so the Device failure panel says why instead of showing a void.
+
+**NextLayer-Rust changes.** `Config` gains `page_layer` and `layer_embed_command`
+(`layer-embed` by default); `printer::FrontEnd` gains `Embedded { label, command, installed }`
+and `front_ends` prefers it when the host is installed, keeping the old `App` row only as a
+fallback when the host is missing. `WebView::open_program` / `WebView::open_layer` and
+`Page::open_layer` reuse the frame/input bridge for Layer. `Shell` gains
+`drop_page`/`restart_page`; `start_page` opens Layer when `page_layer` is set, `show_layer`
+selects it, `show_front_end`/`device_connect` rebuild the page when leaving Layer, `retry_page`
+restarts Layer, and the page ticker calls `page.poll()` for frame-bridge pages so WebKit and
+Layer frames reach `page_frame` (CEF's texture path had skipped that call). `device_screen`'s
+`Printer's page` control is enabled when either a printer or a Layer host is available.
+
+**Click-through fixed.** Menu surfaces now carry `.occlude()` (`menu_panel` and
+`floating_popup`), so a press on a row no longer also reaches the control behind the menu; the
+popup drag shield was moved to a priority-1 deferred layer above the menus so dragging a menu
+still works after that change (`a_menu_can_be_dragged_off_its_button` stays green).
+
+**Tests.** `shell::menus::tests::the_front_end_list_offers_mainsail_fluid_and_layer` now expects
+the Embedded row when the host is installed, and
+`shell::menus::tests::layer_falls_back_to_its_own_window_only_when_the_host_is_missing` pins the
+fallback and the disabled state.
+
+**Still differs.** `layer-host` lives in the Layer repo and needs a one-time Qt 6 build
+(`embed/build.sh`); `layer-embed` is not on PATH until installed, so this machine's local
+`printer.json` points `layer_embed_command` at `~/dev/layer/tools/layer-embed.sh`.
+If the host is absent the row still falls back to launching Layer in its own window (D173). The
+capture rate is the helper's ~12 fps grab loop, and Layer's own child keeps its own Moonraker
+polling; Layer's popups are created as compositor popup items but only the main window capture
+was photographed. The existing Device differences stand (software OSR, occluded-window present
+stall).
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy`, filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **572 passed, 47 skipped**, doc tests
+clean, and the CEF clippy line clean. Layer repo commit `f8609a0` adds only
+`embed/main.cpp`, `embed/build.sh`, `embed/README.md`, `tools/layer-embed.sh` and the
+`/embed/build/` ignore; the owner's existing Layer working-tree changes were left untouched.
+Captured at 1902 × 1058 with a copy of Layer at `/tmp/layer-copy` whose `printers.json` is
+empty so no printer request could run: `/tmp/device-layer.png` shows the Device tab with the
+Layer dashboard inside the page area below the status row; `/tmp/device-layer-console.png`
+after `cmd "page click 50 78"` shows CONSOLE selected, proving the click bridge; and
+`/tmp/device-layer-menu.png` shows the `Printer's page` list with `✓ Layer`. Local
+`printer.json` was restored (with `layer_embed_command` pointing at this machine's Layer
+checkout) after the capture; no network or loopback probe ran.

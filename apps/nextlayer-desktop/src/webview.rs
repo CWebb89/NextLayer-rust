@@ -73,6 +73,26 @@ impl WebView {
         Self::open_with(url, None)
     }
 
+    /// Run an embedded app through the same frame/input bridge: the Layer host (D225) speaks
+    /// the nextlayer-webview protocol but renders Layer inside a private offscreen Wayland
+    /// compositor. The command is the configured executable (a wrapper script that passes the
+    /// Layer checkout path and any helper flags).
+    pub fn open_layer(program: &str, size: (u32, u32)) -> Self {
+        let size = if size.0 > 0 && size.1 > 0 {
+            size
+        } else {
+            (PAGE_WIDTH, PAGE_HEIGHT)
+        };
+        Self::open_program(
+            Some(PathBuf::from(program)),
+            "nextlayer-layer",
+            "layer",
+            None,
+            "the Layer host",
+            size,
+        )
+    }
+
     /// Start a page inside this application's own X11 window: WebKit paints those pixels and
     /// takes input from the X server, so there is no frame to copy and nothing to synthesise
     /// (D153).
@@ -88,23 +108,44 @@ impl WebView {
     }
 
     fn open_with(url: &str, embed: Option<(u32, i32, i32, u32, u32)>) -> Self {
+        Self::open_program(
+            None,
+            "nextlayer-page",
+            url,
+            embed,
+            "the page helper",
+            (PAGE_WIDTH, PAGE_HEIGHT),
+        )
+    }
+
+    fn open_program(
+        program: Option<PathBuf>,
+        prefix: &str,
+        url: &str,
+        embed: Option<(u32, i32, i32, u32, u32)>,
+        label: &str,
+        initial_size: (u32, u32),
+    ) -> Self {
         let id = std::process::id();
-        let frame_path = PathBuf::from(format!("/dev/shm/nextlayer-page-{id}.frame"));
-        let socket_path = PathBuf::from(format!("/dev/shm/nextlayer-page-{id}.sock"));
+        let frame_path = PathBuf::from(format!("/dev/shm/{prefix}-{id}.frame"));
+        let socket_path = PathBuf::from(format!("/dev/shm/{prefix}-{id}.sock"));
         let mut view = Self {
             child: None,
             socket: None,
             frame_path,
-            size: (PAGE_WIDTH, PAGE_HEIGHT),
+            size: initial_size,
             page: None,
             last_stamp: None,
             url: url.to_owned(),
             failure: None,
             embedded: false,
         };
-        let helper = helper_path();
+        let helper = match program {
+            Some(program) => Some(program),
+            None => helper_path(),
+        };
         let Some(helper) = helper else {
-            view.failure = Some("the page helper is not built (nextlayer-webview)".to_owned());
+            view.failure = Some(format!("{label} is not built (nextlayer-webview)"));
             return view;
         };
         let mut command = Command::new(&helper);
@@ -133,9 +174,9 @@ impl WebView {
             None => {
                 command
                     .arg("--width")
-                    .arg(PAGE_WIDTH.to_string())
+                    .arg(initial_size.0.to_string())
                     .arg("--height")
-                    .arg(PAGE_HEIGHT.to_string());
+                    .arg(initial_size.1.to_string());
             }
         }
         let spawned = command
@@ -146,7 +187,7 @@ impl WebView {
         match spawned {
             Ok(child) => view.child = Some(child),
             Err(error) => {
-                view.failure = Some(format!("the page helper did not start: {error}"));
+                view.failure = Some(format!("{label} did not start: {error}"));
                 return view;
             }
         }
@@ -159,7 +200,7 @@ impl WebView {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         if view.socket.is_none() {
-            view.failure = Some("the page helper never opened its socket".to_owned());
+            view.failure = Some(format!("{label} never opened its socket"));
         }
         view
     }

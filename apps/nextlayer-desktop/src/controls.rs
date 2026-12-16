@@ -177,6 +177,7 @@ pub fn scrollbar(
 /// outline, radius medium, 6 px top and bottom padding.
 pub fn menu_panel(palette: Palette, width: f32) -> gpui::Div {
     gpui::div()
+        .occlude()
         .flex()
         .flex_col()
         .w(px(width))
