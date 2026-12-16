@@ -51,6 +51,10 @@ pub struct WebView {
     /// True when the helper reparented its window into ours: the page is painted by WebKit onto
     /// this window, so the screen leaves that rectangle empty instead of drawing a frame (D153).
     pub embedded: bool,
+    /// Frames received and when the helper opened, so `page info` reports a frame bridge's own
+    /// rate (CEF's paint stats cover the same question for the other engine).
+    started: std::time::Instant,
+    frames: u64,
 }
 
 impl Drop for WebView {
@@ -139,7 +143,10 @@ impl WebView {
             url: url.to_owned(),
             failure: None,
             embedded: false,
+            started: std::time::Instant::now(),
+            frames: 0,
         };
+        let explicit = program.is_some();
         let helper = match program {
             Some(program) => Some(program),
             None => helper_path(),
@@ -148,6 +155,13 @@ impl WebView {
             view.failure = Some(format!("{label} is not built (nextlayer-webview)"));
             return view;
         };
+        if explicit && !crate::printer::command_on_path(&helper.to_string_lossy()) {
+            view.failure = Some(format!(
+                "{label} is not installed: {} — run Layer's ./install.sh to build and install it",
+                helper.display()
+            ));
+            return view;
+        }
         let mut command = Command::new(&helper);
         command
             .arg("--socket")
@@ -257,6 +271,11 @@ impl WebView {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
+    /// Frames received, and the seconds since the bridge opened.
+    pub fn paint_stats(&self) -> (u64, f64) {
+        (self.frames, self.started.elapsed().as_secs_f64())
+    }
+
     /// The sidecar the helper writes a load failure into (D211).
     fn error_path(&self) -> PathBuf {
         PathBuf::from(format!("{}.error", self.frame_path.display()))
@@ -297,6 +316,7 @@ impl WebView {
                 .expect("the frame is exactly width * height * 4 bytes");
         self.page = Some(Arc::new(RenderImage::new(vec![Frame::new(buffer)])));
         self.last_stamp = Some(stamp);
+        self.frames += 1;
         true
     }
 }

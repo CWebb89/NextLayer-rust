@@ -164,7 +164,9 @@ impl Shell {
         // A page that never opened (no engine, another window holding the profile) is not a host
         // that failed to answer: say so instead of blaming the printer.
         let page_open_failure = self.page.as_ref().and_then(|page| page.failure()).is_some();
-        let page_headline = if page_open_failure {
+        let page_headline = if config.page_layer && page_open_failure {
+            "Layer could not open".to_owned()
+        } else if page_open_failure {
             "the printer's page could not open".to_owned()
         } else {
             format!("{} did not answer", display_address(&address_for_panel))
@@ -626,17 +628,24 @@ impl Shell {
                                 this.device_connect(address.clone(), cx);
                             }))
                     })
-                    .child(button("device-reload", "Reload", config.configured()).when(
-                        config.configured(),
-                        |button| {
-                            // Qt's Reload presses the page, not the printer's status timer (D224).
-                            button.cursor_pointer().on_click(cx.listener(
-                                |this, _: &ClickEvent, _window, cx| {
-                                    this.retry_page(cx);
-                                },
-                            ))
-                        },
-                    ))
+                    .child(
+                        button(
+                            "device-reload",
+                            "Reload",
+                            config.configured() || config.page_layer,
+                        )
+                        .when(
+                            config.configured() || config.page_layer,
+                            |button| {
+                                // Qt's Reload presses the page, not the printer's status timer (D224).
+                                button.cursor_pointer().on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        this.retry_page(cx);
+                                    },
+                                ))
+                            },
+                        ),
+                    )
                     // The third button of Qt's row, which there re-points the embedded browser. It
                     // opens the list of front ends and navigates the page that is already in this tab
                     // — no second window, ever (D171).
@@ -647,8 +656,7 @@ impl Shell {
                     // so its press region landed on whatever was behind it (D172).
                     .child({
                         let report = self.page_anchor.clone();
-                        let layer_ready = printer::command_on_path(&config.layer_embed_command())
-                            || printer::command_on_path(&config.layer_command());
+                        let layer_ready = printer::command_on_path(&config.layer_embed_command());
                         let enabled = config.configured() || layer_ready;
                         crate::controls::action_button_with_lead(
                             "device-page",
@@ -678,8 +686,7 @@ impl Shell {
                                     }
                                     let now = Config::load();
                                     let has_layer =
-                                        printer::command_on_path(&now.layer_embed_command())
-                                            || printer::command_on_path(&now.layer_command());
+                                        printer::command_on_path(&now.layer_embed_command());
                                     if !now.configured() && !has_layer {
                                         this.say(
                                             "no printer is configured — type its address first"

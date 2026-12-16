@@ -675,7 +675,7 @@ impl Shell {
                     let hint = if *installed {
                         "opens in this tab".to_owned()
                     } else {
-                        format!("not installed: {command}")
+                        format!("not installed: {command} — run layer's install.sh")
                     };
                     let label = if active {
                         format!("\u{2713} {label}")
@@ -685,23 +685,6 @@ impl Shell {
                     (
                         label.clone(),
                         format!("page-front-embedded-{label}"),
-                        hint,
-                        *installed,
-                    )
-                }
-                crate::printer::FrontEnd::App {
-                    label,
-                    command,
-                    installed,
-                } => {
-                    let hint = if *installed {
-                        "opens the app".to_owned()
-                    } else {
-                        format!("not installed: {command}")
-                    };
-                    (
-                        format!("   {label}"),
-                        format!("page-front-app-{label}"),
                         hint,
                         *installed,
                     )
@@ -719,9 +702,6 @@ impl Shell {
                                     this.show_front_end(path, cx)
                                 }
                                 crate::printer::FrontEnd::Embedded { .. } => this.show_layer(cx),
-                                crate::printer::FrontEnd::App { command, .. } => {
-                                    this.launch_program(command, cx)
-                                }
                             }
                         }))
                     },
@@ -740,58 +720,6 @@ impl Shell {
         popup
     }
 
-    /// Start a program the list names — Layer today — in its own window.
-    ///
-    /// Layer is a Quickshell/QML desktop application, not a page, so this is what "show Layer" can
-    /// honestly mean here: the same printer, the same Moonraker, its own window (D173). The process
-    /// is detached and its output dropped, because a program that writes to a terminal nobody is
-    /// watching would block on a full pipe.
-    ///
-    /// A launcher that is already running exits at once — Layer's `launch.sh` passes `quickshell -n`,
-    /// which means "no duplicate" — so the child is watched for a moment: a child that has already
-    /// gone is reported as running, not as opened.
-    pub(super) fn launch_program(&mut self, command: &str, cx: &mut Context<Self>) {
-        if !crate::printer::command_on_path(command) {
-            self.say(format!("{command} is not installed"), cx);
-            cx.notify();
-            return;
-        }
-        let spawned = std::process::Command::new(command)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-        match spawned {
-            Ok(mut child) => {
-                let command = command.to_owned();
-                self.say(format!("opening {command}"), cx);
-                cx.spawn(async move |shell: gpui::WeakEntity<Self>, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(700))
-                        .await;
-                    let exited = child.try_wait().ok().flatten();
-                    let Some(status) = exited else {
-                        // Still running: it opened, and there is nothing more to say.
-                        return;
-                    };
-                    let message = if status.success() {
-                        format!("{command} is already running")
-                    } else {
-                        format!("{command} exited: {status}")
-                    };
-                    let _ = shell.update(cx, |shell, cx| {
-                        shell.say(message, cx);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-            Err(error) => {
-                self.say(format!("{command} could not start: {error}"), cx);
-            }
-        }
-        cx.notify();
-    }
     /// Show one of the printer's front ends in the Device tab, and remember the choice.
     ///
     /// The page is navigated, not reopened: reopening would throw away the engine's session and
@@ -841,12 +769,15 @@ impl Shell {
         cx.notify();
     }
 
-    /// Show Layer inside the Device tab through its frame/input host (D225).
+    /// Show Layer inside the Device tab through its frame/input host (D225/D226).
     pub(super) fn show_layer(&mut self, cx: &mut Context<Self>) {
         let mut config = crate::printer::Config::load();
         let command = config.layer_embed_command();
         if !crate::printer::command_on_path(&command) {
-            self.say(format!("{command} is not installed"), cx);
+            self.say(
+                format!("{command} is not installed — run layer's install.sh"),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -868,7 +799,6 @@ mod tests {
         let config = Config {
             host: "10.0.0.22".to_owned(),
             layer_embed_command: "/bin/sh".to_owned(),
-            layer_command: "/no/such/layer".to_owned(),
             ..Config::default()
         };
         let fronts = front_ends(&config);
@@ -894,27 +824,11 @@ mod tests {
     }
 
     #[test]
-    fn layer_falls_back_to_its_own_window_only_when_the_host_is_missing() {
+    fn layer_is_always_embedded_and_disabled_when_its_host_is_missing() {
+        // There is no separate-window fallback any more (D226): a missing host is a
+        // disabled embedded row that says why, not another window.
         let config = Config {
             layer_embed_command: "/no/such/layer-embed".to_owned(),
-            layer_command: "/bin/sh".to_owned(),
-            ..Config::default()
-        };
-        match &front_ends(&config)[2] {
-            FrontEnd::App {
-                label,
-                installed,
-                command,
-            } => {
-                assert_eq!(*label, "Layer");
-                assert_eq!(command, "/bin/sh");
-                assert!(*installed);
-            }
-            other => panic!("expected the app fallback, got {other:?}"),
-        }
-        let config = Config {
-            layer_embed_command: "/no/such/layer-embed".to_owned(),
-            layer_command: "/no/such/layer".to_owned(),
             ..Config::default()
         };
         match &front_ends(&config)[2] {
@@ -925,7 +839,7 @@ mod tests {
             } => {
                 assert_eq!(*label, "Layer");
                 assert_eq!(command, "/no/such/layer-embed");
-                assert!(!*installed, "neither host nor app is installed");
+                assert!(!*installed, "the host is missing, so the row is disabled");
             }
             other => panic!("expected a disabled embedded row, got {other:?}"),
         }

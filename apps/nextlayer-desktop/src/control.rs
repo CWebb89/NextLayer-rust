@@ -847,7 +847,7 @@ impl Command {
             "device [open|close]                 the Device screen",
             "mode home|model|preview|device      which screen the window shows",
             "send [print]                       send the slice to the printer, optionally starting it",
-            "page                              the printer's own front end, in its own window",
+            "page                              the printer's front-end list for the Device tab",
             "page click X Y | scroll N | type TEXT | key NAME   drive the embedded page",
             "page info                         the page's own size and where it is drawn",
             "device connect HOST[:PORT]          the address field's Connect, without a pointer",

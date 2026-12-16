@@ -36,26 +36,19 @@ const PAUSED: &str = "paused";
 /// zooming out on purpose, and that value is a decision, so it is this constant and not a guess.
 pub const DEFAULT_PAGE_ZOOM: f32 = 1.0;
 
-/// The program that draws the owner's own control surface, unless he names another.
-///
-/// Layer is `~/dev/layer`: **a Quickshell/QML desktop application**, not a page. Its README says
-/// so, its `launch.sh` is `quickshell -n -p "$REPO"`, and there is no HTTP server anywhere in it —
-/// the only `.js` in the tree parses QML logic in unit tests. The printer tracks no Layer web UI
-/// either: Moonraker's update manager lists `mainsail` as the one `web` component. So Layer cannot
-/// be a row that loads a page the way Mainsail is; it can be a row that starts it (D173) or, since
-/// D225, one that embeds it through layer-host's offscreen frame bridge.
-pub const LAYER_COMMAND: &str = "layer";
-
 /// The Layer host executable: the offscreen Wayland compositor that streams Layer's own window
-/// through the frame/input bridge, so Layer opens inside the Device tab (D225).
+/// through the frame/input bridge, so Layer opens inside the Device tab (D225/D226).
+///
+/// Layer is `~/dev/layer`: a **Quickshell/QML desktop application**, not a page, with no HTTP
+/// server. It is embedded through `layer-host`; there is no separate-window fallback any more
+/// (D226). If the host is missing the row is disabled and the Device screen says so.
 pub const LAYER_EMBED_COMMAND: &str = "layer-embed";
 
 /// One front end this panel can show.
 ///
-/// Three kinds: a **page** something serves (Mainsail at the printer's root, Fluid at
-/// `/?_fl=fluid`), an **embedded** program drawn in the tab through the frame bridge (Layer via
-/// layer-host, D225), and a plain **app** launched in its own window as the fallback when the
-/// embedded host is not installed (D173).
+/// Two kinds: a **page** something serves (Mainsail at the printer's root, Fluid at
+/// `/?_fl=fluid`), and an **embedded** program drawn in the tab through the frame bridge (Layer
+/// via layer-host, D225).
 #[derive(Clone, Debug)]
 pub enum FrontEnd {
     /// Something a host serves: the path is appended to the printer's address.
@@ -66,37 +59,16 @@ pub enum FrontEnd {
         command: String,
         installed: bool,
     },
-    /// A program on this machine, started in a window of its own.
-    App {
-        label: &'static str,
-        command: String,
-        installed: bool,
-    },
 }
 
 /// The front ends this panel offers: Mainsail, Fluid, and Layer.
 ///
-/// Qt's two chips are both here — Mainsail at `/`, Fluid at `/?_fl=fluid` — and Layer is embedded
-/// when `layer_embed_command` is installed; without it, the old standalone launch stays as the
-/// fallback rather than a dead row.
+/// Qt's two chips are both here — Mainsail at `/`, Fluid at `/?_fl=fluid` — and Layer is always
+/// the embedded host row. When `layer_embed_command` is not installed the row is disabled with
+/// the reason, never a second window (D226).
 pub fn front_ends(config: &Config) -> Vec<FrontEnd> {
-    let embed = config.layer_embed_command();
-    let embed_installed = command_on_path(&embed);
-    let app = config.layer_command();
-    let app_installed = command_on_path(&app);
-    let layer = if embed_installed || !app_installed {
-        FrontEnd::Embedded {
-            label: "Layer",
-            installed: embed_installed,
-            command: embed,
-        }
-    } else {
-        FrontEnd::App {
-            label: "Layer",
-            installed: app_installed,
-            command: app,
-        }
-    };
+    let command = config.layer_embed_command();
+    let installed = command_on_path(&command);
     vec![
         FrontEnd::Page {
             label: "Mainsail",
@@ -106,7 +78,11 @@ pub fn front_ends(config: &Config) -> Vec<FrontEnd> {
             label: "Fluid",
             path: "/?_fl=fluid".to_owned(),
         },
-        layer,
+        FrontEnd::Embedded {
+            label: "Layer",
+            installed,
+            command,
+        },
     ]
 }
 
@@ -151,8 +127,6 @@ pub struct Config {
     /// Which of the printer's own front ends the Device tab shows, as a path under its address:
     /// `/` for Mainsail, `/layer/` for Layer. Chosen from the `Printer's page` list (D171).
     pub page_path: String,
-    /// The program that draws Layer: `layer` on PATH unless the owner names a path (D173).
-    pub layer_command: String,
     /// Whether the Device tab is showing the embedded Layer rather than a served page (D225).
     pub page_layer: bool,
     /// The Layer host (offscreen compositor + frame bridge); `layer-embed` on PATH by default.
@@ -171,16 +145,6 @@ impl Config {
             self.page_zoom
         } else {
             DEFAULT_PAGE_ZOOM
-        }
-    }
-
-    /// Layer's command with a floor: an empty stored value means `layer` on PATH.
-    pub fn layer_command(&self) -> String {
-        let stored = self.layer_command.trim();
-        if stored.is_empty() {
-            LAYER_COMMAND.to_owned()
-        } else {
-            stored.to_owned()
         }
     }
 
@@ -894,7 +858,6 @@ mod tests {
             device_url: "http://voron.local/".to_owned(),
             page_zoom: 0.8,
             page_path: "/?_fl=fluid".to_owned(),
-            layer_command: "layer".to_owned(),
             page_layer: false,
             layer_embed_command: "layer-embed".to_owned(),
         };

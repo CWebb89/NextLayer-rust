@@ -316,7 +316,7 @@ impl Page {
     /// Frames the engine painted, and the seconds they span: its rate, not this window's.
     pub fn paint_stats(&self) -> (u64, f64) {
         match self {
-            Page::Bridge(_) => (0, 0.0),
+            Page::Bridge(view) => view.paint_stats(),
             #[cfg(feature = "cef")]
             Page::Chromium(chromium) => chromium
                 .surface

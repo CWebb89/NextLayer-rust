@@ -8988,3 +8988,67 @@ after `cmd "page click 50 78"` shows CONSOLE selected, proving the click bridge;
 `/tmp/device-layer-menu.png` shows the `Printer's page` list with `✓ Layer`. Local
 `printer.json` was restored (with `layer_embed_command` pointing at this machine's Layer
 checkout) after the capture; no network or loopback probe ran.
+
+## D226 — Layer's host installs with Layer, never opens a second window, and streams on frame changes
+
+**What changed in the Layer repo.**
+
+- `install.sh` now builds `embed/layer-host` (via `embed/build.sh` when the source or build
+  script is newer than the binary) and installs the binary to `${PREFIX:-$HOME/.local}/lib/layer/`
+  plus a generated `layer-embed` launcher in `${PREFIX:-$HOME/.local}/bin/`. The launcher records
+  the checkout path at install time; nothing machine-specific is tracked. If `g++`, `pkg-config`
+  or the Qt 6 development packages are missing, `install.sh` says so and skips the host instead of
+  failing the standalone install. `tools/layer-embed.sh` still runs a checkout-configured build;
+  both launchers honour `LAYER_HOST_BIN` and `LAYER_DIR` overrides. `embed/README.md` and the
+  README install section now describe this.
+- `embed/main.cpp` captures change-driven from `QQuickWindow::frameSwapped` with
+  `QQuickWindow::grabWindow()` into RGBA, coalescing queued frames and writing only changed pixels,
+  instead of a fixed 80 ms `grabToImage()` timer. It waits for the client surface before the first
+  capture (no white first frame). Measured under forced view switches at 1200x700 (5 s, views every
+  50 ms): 80 ms `grabToImage` **9.8 fps**, 16 ms `grabToImage` **25.8 fps**, 16 ms
+  `grabWindow` **28.2 fps**, `frameSwapped` + `grabWindow` **31.0–35.6 fps** across runs. At the
+  Device tab's 1856x907 with the populated demo fixtures a G-code Files scroll loop ran at
+  **6.5 fps through the Device tab** (41 new frames in 6.3 s) against **7.6–8.6 fps** at the host's
+  frame file; that workload is bounded by Layer's own full-window repaint and the Device ticker's
+  40 ms poll (25 fps ceiling), not by the old grab timer.
+- `type` now sends each character as the keycode + Shift a US layout uses via
+  `QWaylandSeat::sendFullKeyEvent` (press and release). The previous
+  `sendUnicodeKeyPressEvent` writes through Wayland's text-input protocol, which quickshell does
+  not implement, so `page type` produced no `QKeyEvent::text` at all; `key` special keys
+  (Backspace, Enter, Escape, Tab, arrows) already worked through `sendKeyEvent`. Scroll already
+  matched the bridge sign (`page scroll -3` scrolls down/right; verified on Layer's G-code Files
+  table).
+
+**What changed in NextLayer-Rust.** `printer::FrontEnd::App` and `Config.layer_command` are
+gone; `front_ends` always returns the `Embedded` Layer row, disabled when `layer-embed` is not
+on PATH, and `menus.rs` no longer has `launch_program`. `device.rs` counts only the embedded
+host for the `Printer's page` button, enables `Reload` while Layer is selected, and a missing
+host produces the `Layer could not open` failure panel with `Try again` (the reason comes from
+`WebView::open_program` and names `layer`'s `install.sh`). `webview.rs` now counts bridge
+frames and `page.rs` passes them to `page info`, which reports frame-bridge rate alongside CEF's.
+Tests renamed to `layer_is_always_embedded_and_disabled_when_its_host_is_missing`; the
+front-end list test still expects Mainsail, Fluid and an embedded Layer.
+
+**Verified.** Installed the host with Layer's `install.sh` into a temporary prefix and then the
+real `~/.local/bin/layer-embed`; with `layer_embed_command` left empty, NextLayer found
+`layer-embed` on PATH and embedded Layer in the Device tab. Offline captures at 1902x1058 used a
+Layer copy at `/tmp/layer-demo` whose built-in demo fixtures were seeded with network probes
+disabled (no network, loopback or listener ran) and local `printer.json` had an empty host; it was
+restored afterwards. Captured: `/tmp/nl-device-layer-demo.png` (Device tab + Layer dashboard),
+`/tmp/nl-layer-console.png` (page click selecting CONSOLE), `/tmp/nl-layer-typed.png` (`page
+type G28 X`), `/tmp/nl-layer-backspace.png`, `/tmp/nl-layer-enter.png` (transcript took G28),
+`/tmp/nl-layer-escape.png` (Dashboard), `/tmp/nl-layer-arrowdown.png`, `/tmp/nl-layer-files.png`
+and `/tmp/nl-layer-scrolled.png` (`page scroll -3` shifted G-code Files' columns),
+`/tmp/nl-layer-missing-host.png` and `/tmp/nl-layer-missing-menu.png` (missing host: failure
+panel and disabled Layer row). `page info` reported the bridge's frames: 17 frames in 4.6 s on
+open, and the scroll loop above measured 6.5 fps.
+
+**Still differs / untested.** Layer's own modal SettingsPopup uses bare Flickables without a
+`WheelHandler`, so it does not wheel-scroll under `page scroll` (the G-code Files, G-code Viewer
+and Heightmap views have explicit handlers and do). Layer's popups are still compositor popup items
+rather than captured into the main frame, and the existing Device differences stand (software OSR,
+occluded-window present stall). The embedded Device ticker still polls at 40 ms, so displayed
+updates cap at 25 fps even when the host writes faster. Layer's `tools/verify.sh` was run:
+qmllint, shell syntax, gcode parser, settings logic and transport passed; the icon-glyph check
+failed because the Nerd Font file at `~/.local/share/fonts/JetBrainsMonoNerdFont-Regular.ttf` is
+absent on this machine (pre-existing, unrelated to these edits).

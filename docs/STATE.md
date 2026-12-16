@@ -57,7 +57,7 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **572 passed, 47 skipped**, doc tests clean (D225; D224
+with `CARGO_NET_OFFLINE=true` → **572 passed, 47 skipped**, doc tests clean (D226 and D225; D224
 recorded 571 before the host-fallback test). This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
@@ -292,19 +292,29 @@ e. **The printer's own page inside this window — in progress, and it is what t
    `printer.json`. Choosing a page clears a one-off typed `device_url`, so a path/query typed
    earlier does not keep winning, and the tick follows the page actually shown. `Layer` cannot be
    a web page (D173), so since D225 it is an **Embedded** row: `layer_embed_command`
-   (`layer-embed` on PATH by default; this machine's config points at
-   `~/dev/layer/tools/layer-embed.sh`) runs `layer-host`, a small offscreen Qt Wayland
+   (`layer-embed` on PATH by default) runs `layer-host`, a small offscreen Qt Wayland
    compositor added to the Layer repo that renders Layer's own window through the same frame/input
-   bridge as the WebKit fallback, so Layer opens inside the Device tab like Mainsail. If the host
-   is missing, `layer_command` remains the `App` fallback in its own window; if neither is
-   installed the row is disabled. Clicking a front-end row no longer reaches the button behind the
-   menu: menu panels occlude the pointer and the drag shield is a priority-1 deferred layer above
+   bridge as the WebKit fallback, so Layer opens inside the Device tab like Mainsail. Layer's
+   `install.sh` now builds the host and installs the binary plus a generated `layer-embed`
+   launcher on PATH (D226), so a fresh clone needs no machine-specific config path. There is no
+   separate-window fallback: when the host is missing the Layer row is disabled with the reason,
+   and a Device tab set to Layer shows the `Layer could not open` panel with `Try again` (D226).
+   Clicking a front-end row no longer reaches the button behind the menu: menu panels occlude the
+   pointer and the drag shield is a priority-1 deferred layer above
    them (D225). The status row of Qt's Device tab is drawn again (D224): a dot, the printer's
    sentence and the page's `loading` word, standing down while the page's own failure panel is up;
    the empty screen also carries Qt's disabled Mainsail/Fluid buttons, and `Reload` reloads the
    page (or restarts Layer) rather than only the status refresh. Frame-bridge pages (WebKit
    fallback and Layer) now actually poll their frames into `page_frame` (D225), which the CEF
-   texture path had bypassed. The page's scale is the reference's:
+   texture path had bypassed; `page info` reports their frame count/rate too. `layer-host`
+   captures change-driven on Qt Quick's `frameSwapped` with `grabWindow()` instead of an 80 ms
+   `grabToImage()` timer: under forced view switches at 1200x700 that took the capture path from
+   **9.8 fps to 35.6 fps** (D226). Text injection goes through keycodes plus Shift so the client's
+   xkb keymap produces `QKeyEvent::text`; the old `sendUnicodeKeyPressEvent` path did nothing
+   because quickshell implements no Wayland text-input protocol. Verified through the Device tab's
+   `page click/scroll/type/key`: Console selection and typing/Backspace/Enter, Escape back to
+   Dashboard, ArrowDown switching views, and G-code Files horizontal scroll all changed the
+   photographed page (/tmp/nl-layer-*.png; D226). The page's scale is the reference's:
    `window.innerWidth` answers **1856** in a 1856-pixel panel at zoom 1.0, which is what Qt's
    `WebEngineView` (no `zoomFactor`) and Chromium at that width both do. Orca's device tab is native
    widgets, not a page, so it is not the same measurement. **Open:** a window that is hidden behind
