@@ -314,7 +314,7 @@ resolution was refused in D218.
 
 Qt's colour brush paints a facet to another tool of the changer (`PaintKind::Tool`, state =
 tool index 1..n; the brush bar labels it `Colour`, and the object panel draws one swatch per
-tool). HFW's `hfw_mesh::Paint` at pin `cab7f1f` carries only `support` and `seam`; its own
+tool). HFW's `hfw_mesh::Paint` at pin `a8d314b` carries only `support` and `seam`; its own
 comment says the tool channel is added when something consumes it. Multi-tool slicing is already
 HR-7 (tool list, per-tool filament, tool changes); without a per-triangle tool state and a
 planner/writer that prints each painted region with its tool, a colour brush would be a panel

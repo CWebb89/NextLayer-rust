@@ -31,15 +31,15 @@ nextlayer-core = { path = "../nextlayer-core" }
 # - hfw-engine: settings, layer planning types, print order
 # - hfw-config: preset bundles, PrinterConfig, the settings surface
 # - hfw-gcode:  the G-code writer and its independent verifier
-hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-mesh" }
-hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-plate" }
-hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-engine" }
-hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-config" }
-hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-gcode" }
+hfw-mesh = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-mesh" }
+hfw-plate = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-plate" }
+hfw-engine = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-engine" }
+hfw-config = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-config" }
+hfw-gcode = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-gcode" }
 # - hfw-font:   a TrueType/OpenType face, read as glyph outlines in millimetres
 # - hfw-text:   those outlines capped and extruded into a prism the slicer can take
-hfw-font = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-font" }
-hfw-text = { git = "https://github.com/CWebb89/HFW", rev = "cab7f1f", package = "hfw-text" }
+hfw-font = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-font" }
+hfw-text = { git = "https://github.com/CWebb89/HFW", rev = "a8d314b", package = "hfw-text" }
 # Which fonts this machine has, and where their files are. fontconfig answers that here for
 # the same reason it does in Qt's `textFonts()`: the engine's own enumeration is a no-op off
 # Windows (D200).

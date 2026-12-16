@@ -228,17 +228,18 @@ D224 | The Device screen switches between Mainsail, Fluid and Layer, and matches
 D225 | Layer opens inside the Device tab through its own offscreen compositor host | 8931
 D226 | Layer's host installs with Layer, never opens a second window, and streams on frame changes | 8992
 D227 | Menu rows click again, popups close on a screen switch, and a plate mesh must match its bed | 9056
+D228 | The pin moves to HFW `a8d314b`, where solid skin keeps the groove overlap and the thin class is measured | 9106
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
-STATE:43 | Run it, gate it, look at it
-STATE:84 | What works, and what proves it
-STATE:124 | What is broken, or differs and is not yet closed
-STATE:204 | The Device screen: landed, and what it cost to get right
-STATE:360 | Then, in order (biggest visible difference per hour)
-STATE:383 | Rules for the next session
-STATE:394 | Where the history went
+STATE:45 | Run it, gate it, look at it
+STATE:86 | What works, and what proves it
+STATE:127 | What is broken, or differs and is not yet closed
+STATE:207 | The Device screen: landed, and what it cost to get right
+STATE:363 | Then, in order (biggest visible difference per hour)
+STATE:386 | Rules for the next session
+STATE:397 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

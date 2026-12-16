@@ -21,9 +21,11 @@ quote three different counts.
 
 ## Two layers
 
-NextLayer-Rust uses HFW **pinned at `cab7f1f`** (D203; verify with
-`git grep 'rev =' -- crates/nextlayer-hfw/Cargo.toml`). That pin includes the wall-width
-model and skin overlap changes, as well as the
+NextLayer-Rust uses HFW **pinned at `a8d314b`** (D228; verify with
+`git grep 'rev =' -- crates/nextlayer-hfw/Cargo.toml`). That pin adds the solid-skin groove
+overlap kept by HFW (`8ae8134`), withdraws the seam pin, and records the Benchy thin class moved
+into wall beads in the width model; no API moves. It also carries the wall-width model and skin
+overlap changes from `cab7f1f`, as well as the
 sub-bead shell band (a wall narrower than one bead is laid while it still is one), a volumetric-rate
 cap solved on the move it is written on, a crossing counter that no longer counts a wipe as one, and everything
 the pins before it carried: HFW's skin-anchor fix (HR-3), B-11 (the solid band inside the
@@ -62,8 +64,8 @@ popup-click and plate-match tests; D226 and D225 had 572; D224 recorded 571 befo
 host-fallback test). This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
-Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
-**fmt ok, clippy ok, 572 passed, 17 skipped** (the
+Last unfiltered run (2026-12-16, on HFW `a8d314b`): `tools/nl-build gate` →
+**fmt ok, clippy ok, 604 passed, 17 skipped** (the
 five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
@@ -88,10 +90,11 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
 - **Model workspace.** STL/3MF/OBJ import through HFW, click selection, move gizmo with snapping,
   body drag, numeric transform cards, undo/redo, the object drawer with visibility and rename,
   per-object settings and layer heights, multi-plate, arrange, orient, bed-boundary warnings.
-- **Slicing** the Benchy: **240 layers, 3.91 m, 10.34 g, 110 533 moves, 12 roles** on the
+- **Slicing** the Benchy: **240 layers, 3.92 m, 10.37 g, 112 551 moves, 12 roles** on the
   `Voron 2.4 350 · 0.20 mm` / `2.4 ABS` presets, read from the window's own legend and footer
-  after `cmd slice` + `cmd "wait 900"` on HFW `cab7f1f` (2026-12-14; 3.69 m and 9.75 g on
-  `e488ff5` before the width model and zero skin overlap). Background slicing with progress, cancel
+  after `cmd slice` + `cmd "wait 900"` on HFW `a8d314b` (2026-12-16; 3.91 m, 10.34 g and
+  110 533 moves on `cab7f1f`, and 3.69 m and 9.75 g on `e488ff5` before the width model and
+  zero skin overlap). Background slicing with progress, cancel
   and a stale-by-revision guard; `--slice --save-gcode` writes a file HFW's own verifier accepts.
 - **Preview.** Beads drawn as the reference draws them — a diamond section one layer tall with
   normals radial from its centre line, every bead however short, lights carried into view space

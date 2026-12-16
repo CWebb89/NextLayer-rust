@@ -9102,3 +9102,24 @@ JetBrains Nerd Font was missing from the path Layer's checker reads.
 offline run **574 passed, 47 skipped**, doc tests clean, CEF clippy line clean, Layer
 `tools/verify.sh` OK, `tools/docs-index --check` up to date. Captures use the restored
 Voron 2.4 350 default and a separate Voron 1.8 check; no network or loopback probe ran.
+
+## D228 — The pin moves to HFW `a8d314b`, where solid skin keeps the groove overlap and the thin class is measured
+
+**What changed under the app.** The pin moves `cab7f1f -> a8d314b` (through `8ae8134`,
+`d12925f`, `ca7110a` and `a8d314b`, all pushed to HFW `origin/master`; the owner's uncommitted
+HFW work was left untouched). **No application source changes**: seven `rev =` lines in
+`crates/nextlayer-hfw/Cargo.toml` (the five original crates plus `hfw-font` and `hfw-text`)
+and `Cargo.lock`. HFW keeps the solid-skin groove overlap, withdraws the seam pin, and records
+that the Benchy thin class moved into wall beads in the width model. There are no API moves.
+
+**Measured in the window** against `~/downloads/3DBenchy.stl` with the
+`Voron 2.4 350` / `voron 2.4` (0.20 mm) / `2.4 ABS` presets (`cmd slice` + `cmd "wait 900"`):
+**240 layers, 3.92 m, 10.37 g, 112 551 moves, 12 roles**, top 48.00 mm, prepare **10 047 ms**.
+On `cab7f1f` the same presets read 240 layers, 3.91 m, 10.34 g, 110 533 moves, 12 roles and
+prepare 12 407 ms. Captures: `/tmp/pin-a8d314b-benchy-020.png` (0.20 mm presets) and
+`/tmp/pin-a8d314b-benchy.png` (the owner's saved `2.4` / 0.30 mm process: 161 layers, 10.69 g,
+76 486 moves, prepare 8 110 ms).
+
+**Gate.** `tools/nl-build gate` → fmt ok, clippy ok, **604 passed, 17 skipped**, doc tests clean;
+the filtered offline run still reads **574 passed, 47 skipped**, and the CEF clippy line is clean.
+`docs/HFW-REQUESTS.md` now names the pin for the open `Paint` request.
