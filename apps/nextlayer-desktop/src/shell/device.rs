@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The Device screen (D148): Qt's `DeviceView.qml` chrome over a native Moonraker panel.
 //!
-//! Qt's screen is an embedded web view of the printer's own front end. This application has no
-//! web engine and will not grow one, so what sits inside the frame is the same four facts Qt's
-//! status line reads — state, progress, bed, nozzle — plus the printer's file list, which is what
-//! a person opens that page for. The chrome around it is Qt's, control for control:
+//! Qt's screen is an embedded web view of the printer's own front end. This application renders
+//! that page itself (Chromium through CEF, or the WebKit frame bridge as fallback), with the same
+//! four facts Qt's status line reads — state, progress, bed, nozzle — plus the printer's file list
+//! when there is no page to draw. The chrome around it is Qt's, control for control:
 //!
 //! | Qt (`DeviceView.qml`) | here |
 //! | --- | --- |
 //! | address field, `10.0.0.22` accepted | same, and Enter connects |
-//! | `Connect` / `Reload` / `Printer's page` | `Connect` / `Reload`; the third is what the panel is |
+//! | `Connect` / `Reload` / `Printer's page` | `Connect` stores and opens; `Reload` reloads the page; `Printer's page` lists Mainsail, Fluid and Layer |
 //! | dot + status line + `loading` | same, urgent when the line is a failure |
 //! | `cloud_off`, the reason, `Try again` | same, in this application's colours |
-//! | `Mainsail` / `Fluid` on the empty page | not drawn: they open a page this window cannot show |
-//!
-//! The empty state says what to do instead of naming two front ends it cannot open.
+//! | `Mainsail` / `Fluid` on the empty page | same two buttons, disabled until a printer is configured |
 
 use super::*;
 use crate::printer::{self, Config, FileEntry, Reach, Status};
@@ -420,9 +418,31 @@ impl Shell {
                             .text_color(rgb(palette.text_muted))
                             .child(
                                 "No printer is connected yet. Type its address above and press Connect: \
-                                 the printer's state, temperatures and files appear here."
+                                 Mainsail, Fluid or any page the host serves loads here, with the \
+                                 printer's state, temperatures and files."
                                     .to_owned(),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(Metrics::SPACING))
+                            .child(crate::controls::action_button(
+                                "device-empty-mainsail",
+                                "Mainsail",
+                                false,
+                                false,
+                                palette,
+                            ))
+                            .child(crate::controls::action_button(
+                                "device-empty-fluid",
+                                "Fluid",
+                                false,
+                                false,
+                                palette,
+                            )),
                     ),
             );
         } else if let Some(reason) = &failure {
@@ -591,7 +611,8 @@ impl Shell {
                                 this.device_key(event, cx);
                             }))
                             .child(if field_text.is_empty() {
-                                "10.0.0.22  ·  printer hostname".to_owned()
+                                "10.0.0.22  ·  printer hostname, Mainsail, Fluid, or any page"
+                                    .to_owned()
                             } else {
                                 field_text.clone()
                             })
@@ -608,9 +629,10 @@ impl Shell {
                     .child(button("device-reload", "Reload", config.configured()).when(
                         config.configured(),
                         |button| {
+                            // Qt's Reload presses the page, not the printer's status timer (D224).
                             button.cursor_pointer().on_click(cx.listener(
                                 |this, _: &ClickEvent, _window, cx| {
-                                    this.device_refresh(cx);
+                                    this.retry_page(cx);
                                 },
                             ))
                         },
@@ -672,10 +694,55 @@ impl Shell {
                         })
                     }),
             )
-            // No status row above the page. Qt's Device tab has none: the printer's own page
-            // says what the printer is doing, in its own words and its own place, and a dot, a
-            // sentence and a `loading` word over it are this application saying it twice (D172).
-            // The panel below still carries the state for a screen with no page to show.
+            // The status row of Qt's Device tab (`DeviceView.qml:143-179`): a 4 px dot, the
+            // printer's sentence and the page's `loading` word. It stands down while the page's
+            // own failure panel is up, as Qt's does.
+            .when(page_error.is_none(), |screen| {
+                let line = device.line.clone();
+                let failed = line.contains("did not answer")
+                    || line.contains("unreachable")
+                    || line.contains("no printer")
+                    || device.failure.is_some();
+                screen.child(
+                    div()
+                        .id("device-status-row")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(Metrics::SPACING))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(4.0))
+                                .h(px(4.0))
+                                .rounded(px(2.0))
+                                .bg(rgb(if failed {
+                                    palette.error
+                                } else {
+                                    palette.success
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .text_size(px(TypeScale::CAPTION))
+                                .text_color(rgb(palette.text_dim))
+                                .child(line),
+                        )
+                        .when(self.page_loading, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(TypeScale::CAPTION))
+                                    .text_color(rgb(palette.text_tertiary))
+                                    .child("loading"),
+                            )
+                        }),
+                )
+            })
             //
             // 2. The page, or the panel while there is no page to show (D152).
             // The page is drawn from this screen's own texture (D169); a `RenderImage` is only the
@@ -1251,11 +1318,11 @@ impl Shell {
             return;
         }
         self.device.field.set(config.host.clone());
-        // The page follows the address: a new host means a new page, not the old printer's.
-        if let Some(page) = self.page.as_mut() {
-            page.navigate(&config.page_url());
-        } else {
-            self.start_page(cx);
+        // The page follows the address: a new host means a new page, not the old printer's. A
+        // page that never opened has no surface to navigate, so reopen it instead (D224).
+        match self.page.as_mut() {
+            Some(page) if page.failure().is_none() => page.navigate(&config.page_url()),
+            _ => self.start_page(cx),
         }
         self.device.files.clear();
         self.device.files_error = None;

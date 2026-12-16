@@ -8878,3 +8878,52 @@ failed at URL parsing without any network call or loopback probe, then restored 
   `cmd device`: `/tmp/webkit-page-failure.png` shows `bad[host did not answer`, `The URL can't
   be shown` and `Try again` over the page rectangle, with `page info` reporting the sidecar
   error.
+
+## D224 — The Device screen switches between Mainsail, Fluid and Layer, and matches Qt's chrome
+
+**Changed.**
+
+- **Three front ends.** `printer::front_ends` now returns `Mainsail` (`/`), `Fluid`
+  (`/?_fl=fluid`) and `Layer` (the App row from D173). D172 removed Fluid because the owner had
+  not used it; the owner asked for whichever front end a printer serves, plus Layer.
+- **Switching works after a typed address.** `Config::url_for_page(path)` builds the address a
+  row opens while ignoring a one-off `device_url`; `show_front_end` clears `device_url` before
+  saving and navigating, so a path/query typed earlier no longer overrides the row. The menu tick
+  follows `page_url() == url_for_page(path)`, so a typed address does not tick Mainsail by
+  default. Selecting a row while the page has no surface (a profile conflict) reopens it through
+  `start_page` instead of navigating nothing.
+- **Qt's status row is back.** D172 removed it saying Qt had none, but `DeviceView.qml:143-179`
+  draws it: a 4 px dot (urgent on failure), the printer's sentence and the page's `loading`
+  word, hidden while `pageError` is non-empty. It is drawn between the address row and the page
+  again, using the shell's `device.line` and `page_loading`.
+- **Reload reloads the page.** The button called `device_refresh` (the Moonraker state GET)
+  instead of pressing the page; it now calls `retry_page`, which reloads a live surface and
+  reopens one that never opened.
+- **Empty state and placeholder.** The no-printer state says Mainsail, Fluid or any host page
+  loads here and carries Qt's disabled `Mainsail` / `Fluid` buttons; the address placeholder
+  is Qt's `10.0.0.22  ·  printer hostname, Mainsail, Fluid, or any page`. `device_connect`
+  also reopens a page that has no surface.
+- **Layer stays an App row, not an embedded view.** It is Quickshell/QML with no HTTP surface
+  (D173), so choosing `Layer` starts it in its own window; the row's hint is now the short
+  `opens the app` rather than a long command path.
+
+**Tests.** `shell::menus::tests::the_front_end_list_offers_mainsail_fluid_and_layer` and
+`shell::menus::tests::choosing_a_front_end_ignores_a_typed_address`.
+
+**Still differs.** Layer is launched in its own window rather than drawn in the tab (D173: it is
+not a page and Quickshell cannot render offscreen); a Layer already running reports itself
+rather than being focused. The existing Device differences stand: software OSR copies frames
+through memory and an occluded X11 window stalls presents (D172).
+
+**Checked.** `cargo fmt --check`, `CARGO_NET_OFFLINE=true tools/nl-build clippy`, the filtered
+run `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or
+test(moonraker) or test(webview) or test(loopback))'` → **571 passed, 47 skipped**, doc tests
+clean, and the CEF line
+`CARGO_NET_OFFLINE=true systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- cargo
+clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` clean. Captured at 1902
+× 1058 after `tools/nl-cockpit start --file ~/downloads/3DBenchy.stl --features cef`:
+`/tmp/device-front-ends.png` shows the restored status row, the address row and the `Printer's
+page` list with `Mainsail`, `✓ Fluid` and `Layer — opens the app`; `/tmp/device-empty.png`
+shows the no-printer status row, placeholder, sentence and disabled Mainsail/Fluid buttons. The
+local `printer.json` was temporarily set to an invalid host or an empty host for those captures
+and restored afterwards; no network or loopback probe ran.

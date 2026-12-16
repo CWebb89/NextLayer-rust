@@ -57,8 +57,8 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **569 passed, 47 skipped**, doc tests clean (D223; D222
-recorded 567 before the two profile-lock tests). This is a filtered run, not a full gate. Do not run
+with `CARGO_NET_OFFLINE=true` → **571 passed, 47 skipped**, doc tests clean (D224; D223
+recorded 569 before the two front-end tests). This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-15, before D212–D215 added seven tests): `tools/nl-build gate` →
@@ -287,15 +287,19 @@ e. **The printer's own page inside this window — in progress, and it is what t
    frame (D169), so with Mainsail at **11.5 fps** in a 1856x493 panel a `state` command answers in a
    **median of 53 ms** (worst 98) where it used to take 700-1000 (ten commands over the control
    socket, window in front). `Printer's page ▾` is **one control** — label and arrow in one box, one hit
-   area — that lists `Mainsail` and `Layer` and navigates the page in the tab (D172): no Chromium
-   window exists at all, and the choice is kept as `page_path` in `printer.json`. The second row
-   is **Layer**, which is not a page and cannot be one (D173): it is a Quickshell/QML desktop
-   application with no HTTP server, Quickshell cannot render offscreen, and the printer's own update
-   manager lists `mainsail` as its single web component. So that row is an **App** row: it starts
-   Layer (`layer_command` in `printer.json`, `layer` on PATH by default), is disabled with
-   `not installed` when the command is absent, and says so when the launcher exits because Layer is
-   already running. There is **no status row** above the page (D172): the page says
-   its own state, and the row cost 31 pixels of page. The page's scale is the reference's:
+   area — that lists `Mainsail`, `Fluid` and `Layer` (D224) and navigates the page in the tab
+   (D172): no Chromium window exists at all, and the choice is kept as `page_path` in
+   `printer.json`. Choosing a page clears a one-off typed `device_url`, so a path/query typed
+   earlier does not keep winning, and the tick follows the page actually shown. `Layer` is not a
+   page and cannot be one (D173): it is a Quickshell/QML desktop application with no HTTP server,
+   Quickshell cannot render offscreen, and the printer's own update manager lists `mainsail` as
+   its single web component. So that row is an **App** row: it starts Layer (`layer_command` in
+   `printer.json`, `layer` on PATH by default), is disabled with `not installed` when the
+   command is absent, and says so when the launcher exits because Layer is already running. The
+   status row of Qt's Device tab is drawn again (D224): a dot, the printer's sentence and the
+   page's `loading` word, standing down while the page's own failure panel is up; the empty
+   screen also carries Qt's disabled Mainsail/Fluid buttons, and `Reload` reloads the page rather
+   than only the status refresh. The page's scale is the reference's:
    `window.innerWidth` answers **1856** in a 1856-pixel panel at zoom 1.0, which is what Qt's
    `WebEngineView` (no `zoomFactor`) and Chromium at that width both do. Orca's device tab is native
    widgets, not a page, so it is not the same measurement. **Open:** a window that is hidden behind
@@ -315,8 +319,8 @@ e. **The printer's own page inside this window — in progress, and it is what t
    at the window's own scale (D165: 928 CSS pixels in a 1856-pixel panel at 2x, measured by forcing
    `NEXTLAYER_PAGE_SCALE=2`), so a HiDPI seat fits the same amount of page, only finer. Still
    differing: `devicePixelRatio` answers 1 at 2x. `Printer's page` is not a second view any more: it
-   is a list of front ends that navigates the page in the tab (D171, D172), and its second row is
-   Layer, which is a desktop application and cannot be a page (D173). X11 is
+   is a list of front ends that navigates the page in the tab (D171, D172, D224), and its last row
+   is Layer, which is a desktop application and cannot be a page (D173). X11 is
    still the window's backend because Wayland measured **38.6 %** of one
    core against **9.8 %** for the same page (D159). Accelerated OSR was measured and is **not the
    lever** (D160): CEF 158 does hand over DMA-BUF frames on Linux, but they need

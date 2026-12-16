@@ -48,8 +48,9 @@ pub const LAYER_COMMAND: &str = "layer";
 /// One front end this panel can show.
 ///
 /// Two kinds, because there genuinely are two: a **page** something serves (Mainsail at the
-/// printer's root) and a **program** on this machine that talks to the same printer (Layer). Folding
-/// them into one row would be the lie — a row that looks like a page and starts a process (D173).
+/// printer's root, Fluid at `/?_fl=fluid`) and a **program** on this machine that talks to the same
+/// printer (Layer). Folding them into one row would be the lie — a row that looks like a page and
+/// starts a process (D173).
 #[derive(Clone, Debug)]
 pub enum FrontEnd {
     /// Something a host serves: the path is appended to the printer's address.
@@ -62,16 +63,21 @@ pub enum FrontEnd {
     },
 }
 
-/// The front ends this panel offers: Mainsail, and the owner's Layer.
+/// The front ends this panel offers: Mainsail, Fluid, and the owner's Layer.
 ///
-/// Fluid is deliberately absent — the owner has never used it, and a row nobody wants is a row in
-/// the way (D172). Mainsail is the printer's own page; Layer is a program, and its row says so.
+/// Qt's two chips are both here — Mainsail at `/`, Fluid at `/?_fl=fluid` — so whichever one a
+/// printer actually serves can be chosen from the list. Layer is a program rather than a page, and
+/// its row says so (D173).
 pub fn front_ends(config: &Config) -> Vec<FrontEnd> {
     let command = config.layer_command();
     vec![
         FrontEnd::Page {
             label: "Mainsail",
             path: "/".to_owned(),
+        },
+        FrontEnd::Page {
+            label: "Fluid",
+            path: "/?_fl=fluid".to_owned(),
         },
         FrontEnd::App {
             label: "Layer",
@@ -160,6 +166,17 @@ impl Config {
     pub fn api_port(&self) -> &str {
         let port = self.port.trim();
         if port.is_empty() { DEFAULT_PORT } else { port }
+    }
+
+    /// The address one front-end row opens, ignoring a one-off typed `device_url`.
+    ///
+    /// Choosing Mainsail or Fluid from the list is an explicit front-end change: a path or query
+    /// the person typed earlier must not keep winning over the row they just picked (D224).
+    pub fn url_for_page(&self, path: &str) -> String {
+        let mut config = self.clone();
+        config.device_url.clear();
+        config.page_path = path.to_owned();
+        config.page_url()
     }
 
     /// The printer's own front end: what Mainsail or Fluid serve on port 80. A typed port that is

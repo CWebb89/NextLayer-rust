@@ -637,7 +637,6 @@ impl Shell {
             return popup;
         };
         let config = crate::printer::Config::load();
-        let chosen = config.page_path.trim().trim_matches('/').to_owned();
         let mut list = crate::controls::menu_panel(palette, 320.0);
         for front in crate::printer::front_ends(&config) {
             // One row shape for both kinds: label left, where it goes on the right. A page is
@@ -645,7 +644,9 @@ impl Shell {
             // because a row that cannot do anything says so instead of looking live (D173).
             let (label, id, hint, enabled) = match &front {
                 crate::printer::FrontEnd::Page { label, path } => {
-                    let active = chosen == path.trim_matches('/');
+                    // The tick follows the page actually shown, not just the last stored row:
+                    // a typed address with its own path must not tick Mainsail by default.
+                    let active = config.page_url() == config.url_for_page(path);
                     let hint = if config.configured() {
                         format!("{}{path}", config.host.trim())
                     } else {
@@ -669,7 +670,7 @@ impl Shell {
                     installed,
                 } => {
                     let hint = if *installed {
-                        format!("opens the app ({command})")
+                        "opens the app".to_owned()
                     } else {
                         format!("not installed: {command}")
                     };
@@ -780,6 +781,9 @@ impl Shell {
             cx.notify();
             return;
         }
+        // A row the person picked is an explicit front-end change: drop any one-off typed URL so
+        // page_path is what page_url() builds from here on (D224).
+        config.device_url.clear();
         config.page_path = path.to_owned();
         let url = config.page_url();
         let _ = config.save();
@@ -794,10 +798,68 @@ impl Shell {
             })
             .unwrap_or("the printer's page");
         match self.page.as_mut() {
-            Some(page) => page.navigate(url.as_str()),
-            None => self.start_page(cx),
+            // A page that never opened (another window held the profile) has no surface to
+            // navigate: reopening is what shows the chosen page.
+            Some(page) if page.failure().is_none() => page.navigate(url.as_str()),
+            _ => self.start_page(cx),
         }
         self.say(format!("{label}: {url}"), cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::printer::{Config, FrontEnd, front_ends};
+
+    #[test]
+    fn the_front_end_list_offers_mainsail_fluid_and_layer() {
+        let config = Config {
+            host: "10.0.0.22".to_owned(),
+            layer_command: "/bin/sh".to_owned(),
+            ..Config::default()
+        };
+        let fronts = front_ends(&config);
+        assert_eq!(fronts.len(), 3, "Mainsail, Fluid and Layer");
+        let page = |index: usize| match &fronts[index] {
+            FrontEnd::Page { label, path } => (*label, path.as_str()),
+            other => panic!("row {index} is not a page: {other:?}"),
+        };
+        assert_eq!(page(0), ("Mainsail", "/"));
+        assert_eq!(page(1), ("Fluid", "/?_fl=fluid"));
+        match &fronts[2] {
+            FrontEnd::App {
+                label,
+                installed,
+                command,
+            } => {
+                assert_eq!(*label, "Layer");
+                assert_eq!(command, "/bin/sh");
+                assert!(*installed);
+            }
+            other => panic!("Layer is not an app row: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn choosing_a_front_end_ignores_a_typed_address() {
+        let mut config = Config {
+            host: "10.0.0.22".to_owned(),
+            device_url: "http://10.0.0.22/camera/".to_owned(),
+            ..Config::default()
+        };
+        // The old typed page would otherwise win in page_url(), making the list's rows do nothing.
+        assert_eq!(config.page_url(), "http://10.0.0.22/camera/");
+        assert_eq!(
+            config.url_for_page("/?_fl=fluid"),
+            "http://10.0.0.22/?_fl=fluid"
+        );
+        assert_eq!(config.url_for_page("/"), "http://10.0.0.22/");
+        // Only the derived url is asked for; the stored config is unchanged.
+        assert_eq!(config.device_url, "http://10.0.0.22/camera/");
+        // A bare page address with a path is still kept whole when typed, as Qt does.
+        config.device_url.clear();
+        config.page_path = "/?_fl=fluid".to_owned();
+        assert_eq!(config.page_url(), "http://10.0.0.22/?_fl=fluid");
     }
 }
