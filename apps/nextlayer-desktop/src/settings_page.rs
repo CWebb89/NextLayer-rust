@@ -32,7 +32,7 @@ use nextlayer_hfw::settings::{self, Kind, SettingRow};
 
 use crate::slice_panel::SlicePanel;
 use crate::text_field::{self, TextField, Typed};
-use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
+use crate::theme::{FONT_FAMILY, LengthUnit, Metrics, Theme, TypeScale};
 
 /// Width of the row's control cell, measured in the reference frame: 227 × 38.
 const EDITOR_WIDTH: f32 = 227.0;
@@ -44,7 +44,7 @@ const FIELD_HEIGHT: f32 = 38.0;
 /// Material Design's magnifier, from the Nerd Font glyph set the UI font carries.
 /// Checked with `fc-list ":charset=f0349"`: the plain `U+26B2` a first draft used is not
 /// in JetBrainsMono Nerd Font Mono and drew as an empty box.
-const ICON_SEARCH: &str = "\u{f0349}";
+pub(crate) const ICON_SEARCH: &str = "\u{f0349}";
 
 /// What the keyboard is talking to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +227,7 @@ impl SettingsPage {
             return;
         };
         // A boolean row's whole editor is its checkbox: there is nothing to type into.
-        if !row.is_applied() || row.kind == Kind::Boolean {
+        if !row.is_editable() || row.kind == Kind::Boolean {
             return;
         }
         // Clicking inside the field being edited keeps the typing, as Qt keeps focus.
@@ -240,9 +240,10 @@ impl SettingsPage {
             let slice = self.slice.read(cx);
             slice.effective_value(name, &row.default).to_owned()
         };
+        let unit = crate::theme::units();
         self.editing = Some(Editing {
             name: name.to_owned(),
-            field: TextField::starting_from(current),
+            field: TextField::starting_from(display_text_in(row, &current, unit)),
         });
         self.focus = Focus::Row;
         self.error = None;
@@ -287,9 +288,12 @@ impl SettingsPage {
             cx.notify();
             return;
         }
+        let stored = settings::row(&name)
+            .map(|row| stored_text(row, &text, crate::theme::units()))
+            .unwrap_or_else(|| text.clone());
         let result = self
             .slice
-            .update(cx, |panel, cx| panel.set_override(&name, &text, cx));
+            .update(cx, |panel, cx| panel.set_override(&name, &stored, cx));
         match result {
             Ok(()) => {
                 self.editing = None;
@@ -323,9 +327,12 @@ impl SettingsPage {
             cx.notify();
             return;
         }
+        let stored = settings::row(&name)
+            .map(|row| stored_text(row, &text, crate::theme::units()))
+            .unwrap_or(text);
         let result = self
             .slice
-            .update(cx, |panel, cx| panel.set_override(&name, &text, cx));
+            .update(cx, |panel, cx| panel.set_override(&name, &stored, cx));
         self.editing = None;
         self.focus = Focus::Rows;
         match result {
@@ -358,7 +365,8 @@ impl SettingsPage {
             .read(cx)
             .effective_value(name, &row.default)
             .to_owned();
-        let Some(next) = stepped(&current, row.kind, direction) else {
+        let unit = crate::theme::units();
+        let Some(next) = stepped_in(row, &current, direction, unit) else {
             return;
         };
         match self
@@ -375,7 +383,7 @@ impl SettingsPage {
                     .is_some_and(|editing| editing.name == name)
                     && let Some(editing) = self.editing.as_mut()
                 {
-                    editing.field.set(display_text(row, &next));
+                    editing.field.set(display_text_in(row, &next, unit));
                 }
             }
             Err(reason) => self.error = Some((name.to_owned(), reason)),
@@ -391,7 +399,7 @@ impl SettingsPage {
         let Some(row) = settings::row(name) else {
             return;
         };
-        if !row.is_applied() {
+        if !row.is_editable() {
             return;
         }
         let current = self
@@ -552,7 +560,7 @@ impl SettingsPage {
     }
 
     /// The layout tab this page is drawing: `process` for the docked sidebar, the scope
-    /// itself for a gear window.
+    /// itself for a Printer or Filament settings window.
     fn tab(&self) -> &'static str {
         layout::tab_for_location(&self.location).unwrap_or("process")
     }
@@ -565,6 +573,18 @@ impl SettingsPage {
             .iter()
             .find(|page| page.key == self.page)
             .or_else(|| pages.first())
+    }
+
+    /// Selects a page by its layout key (`quality`, `support`, …), for the control channel.
+    pub fn show_page(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(page) = layout::pages(self.tab())
+            .iter()
+            .find(|page| page.key == key)
+        else {
+            return false;
+        };
+        self.select_page(page.key, cx);
+        true
     }
 
     /// Switches page, ending any edit and starting the new page at its top.
@@ -609,8 +629,10 @@ impl SettingsPage {
         }
         let mut heading = String::new();
         for row in settings::rows() {
-            if !(row.name.to_lowercase().contains(&query)
-                || row.label().to_lowercase().contains(&query))
+            let label = layout::label_of(&row.name)
+                .map(str::to_owned)
+                .unwrap_or_else(|| row.label());
+            if !(row.name.to_lowercase().contains(&query) || label.to_lowercase().contains(&query))
             {
                 continue;
             }
@@ -640,7 +662,7 @@ impl SettingsPage {
 
     /// The pages of this scope, as the strip over the rows: Qt's page row.
     ///
-    /// The entries are the layout's pages — `Surface`, `Structure`, `Motion`, … — and a
+    /// The entries are the layout's pages — `Quality`, `Strength`, `Speed`, … — and a
     /// press switches page, which is what Qt's `TabStrip` does. D67 drew HFW's categories
     /// here and made a press scroll instead, because there were no pages to switch to yet;
     /// the layout file is what changed that.
@@ -715,89 +737,6 @@ impl SettingsPage {
                 )));
         }
         let changed = self.changed_count(cx);
-        let glyph = |id: &'static str,
-                     text: &'static str,
-                     enabled: bool,
-                     palette: crate::theme::Palette| {
-            div()
-                .id(id)
-                .w(px(22.0))
-                .h(px(22.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.0))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(if enabled {
-                    palette.text_dim
-                } else {
-                    palette.text_muted
-                }))
-                .when(enabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
-                })
-                .child(text)
-        };
-        let tail = div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .when(changed > 0, |tail| {
-                // The count is Qt's `"N changed"`: the same set the revert glyph puts back.
-                tail.child(
-                    div()
-                        .id("settings-changes")
-                        .pr(px(4.0))
-                        .text_size(px(TypeScale::CAPTION))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(palette.primary))
-                        .cursor_pointer()
-                        .child(format!("{changed} changed"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowChanges))),
-                )
-            })
-            // Qt keeps the revert glyph on screen and dims it at zero changes, so the
-            // affordance does not appear and vanish with the count.
-            .child(
-                glyph("settings-revert", "⟲", changed > 0, palette).on_click(cx.listener(
-                    |this, _: &ClickEvent, _window, cx| {
-                        if this.changed_count(cx) > 0 {
-                            this.revert_tab(cx);
-                        }
-                    },
-                )),
-            )
-            .child(
-                glyph("settings-search-toggle", ICON_SEARCH, true, palette).on_click(cx.listener(
-                    |this, _: &ClickEvent, _window, cx| {
-                        this.toggle_search(cx);
-                    },
-                )),
-            )
-            // Qt's third tail button opens the object drawer (`list`). The panel comment here
-            // used to say the drawer was unbuilt; it exists now, so the button does too (D211).
-            .child(
-                div()
-                    .id("settings-objects-toggle")
-                    .w(px(22.0))
-                    .h(px(22.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
-                    .child(crate::icons::icon("list", 16.0, palette.text_dim))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _window, cx| {
-                        cx.emit(ShowObjects);
-                    })),
-            );
         div()
             .id("settings-top-row")
             .flex_none()
@@ -815,7 +754,20 @@ impl SettingsPage {
             } else {
                 self.page_strip(cx, palette).into_any_element()
             })
-            .child(tail)
+            .when(changed > 0, |row| {
+                row.child(
+                    div()
+                        .id("settings-changes")
+                        .flex_none()
+                        .text_size(px(TypeScale::CAPTION))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(palette.primary))
+                        .cursor_pointer()
+                        .hover(move |style| style.text_color(rgb(palette.text)))
+                        .child(format!("{changed} changed"))
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ShowChanges))),
+                )
+            })
     }
 
     /// The search field, in the page row while searching — or always in the preset dialog's
@@ -918,12 +870,16 @@ impl SettingsPage {
                 } else {
                     palette.edge
                 }));
-            if !row.is_applied() {
-                cell = cell.child(
-                    div()
-                        .text_color(rgb(palette.text_muted))
-                        .child(unavailable_text(&row.status)),
-                );
+            if !row.is_editable() {
+                cell = cell
+                    .bg(rgb(palette.surface_container))
+                    .pl(px(10.0))
+                    .pr(px(10.0))
+                    .child(
+                        div()
+                            .text_color(rgb(palette.text_muted))
+                            .child(unavailable_text(&row.status)),
+                    );
                 return row_frame(
                     row,
                     overrides_changed,
@@ -945,7 +901,7 @@ impl SettingsPage {
                         .or_else(|| slice.preset_value(&row.name))
                         .map(str::to_owned)
                         .unwrap_or_else(|| default_text(&row.default));
-                    display_text(row, &raw)
+                    display_text_in(row, &raw, crate::theme::units())
                 }
             };
             // Qt's tone for a value: the accent once it differs from the preset, otherwise
@@ -1022,10 +978,28 @@ impl SettingsPage {
                 .text_color(rgb(colour));
             if steppable {
                 value = value.text_align(gpui::TextAlign::Right);
+            } else {
+                value = value.pl(px(8.0)).pr(px(8.0));
             }
+            if row.name == "filament_colour"
+                && let Some(colour_value) = hex_colour(&text)
+            {
+                value = value.flex().flex_row().items_center().gap(px(8.0)).child(
+                    div()
+                        .flex_none()
+                        .w(px(14.0))
+                        .h(px(14.0))
+                        .rounded(px(4.0))
+                        .bg(rgb(colour_value))
+                        .border_1()
+                        .border_color(rgb(palette.edge_strong)),
+                );
+            }
+            let value_is_percent = text.ends_with('%');
             let mut cell = cell.child(value.child(text));
-            let unit = unit_suffix(row);
-            if !unit.is_empty() {
+            let unit = unit_suffix_in(row, crate::theme::units());
+            let duplicate_percent = unit == "%" && value_is_percent;
+            if !unit.is_empty() && !duplicate_percent {
                 cell = cell.child(
                     div()
                         .flex_none()
@@ -1097,24 +1071,41 @@ impl SettingsPage {
 /// the reference's `0.30 mm` and `0.00 mm` (D211). Values that are not numbers are left as
 /// the store spells them.
 pub fn display_text(row: &SettingRow, raw: &str) -> String {
+    display_text_in(row, raw, LengthUnit::Millimetres)
+}
+
+/// A millimetre-valued setting, which the Preferences units switch converts; speeds,
+/// percentages, angles and temperatures pass through untouched.
+pub fn is_length(row: &SettingRow) -> bool {
+    row.unit == "mm"
+}
+
+/// What to show as a row's value in the chosen display unit (Qt's `Units.system`).
+pub fn display_text_in(row: &SettingRow, raw: &str, unit: LengthUnit) -> String {
     let text = raw.trim();
     if !matches!(
         row.kind,
         Kind::Integer | Kind::Number | Kind::NumberOrPercent
     ) {
-        return text.to_owned();
+        // Preset files quote string values; Orca's fields show the value itself.
+        return text
+            .strip_prefix('"')
+            .and_then(|inner| inner.strip_suffix('"'))
+            .unwrap_or(text)
+            .to_owned();
     }
     let (number, percent_sign) = match text.strip_suffix('%') {
         Some(number) => (number.trim(), true),
         None => (text, false),
     };
-    let Ok(value) = number.parse::<f64>() else {
-        return text.to_owned();
+    let Ok(mut value) = number.parse::<f64>() else {
+        // Debug-shaped defaults such as `optional<int>()` are not a value.
+        return default_text(text);
     };
     if !value.is_finite() {
         return text.to_owned();
     }
-    if row.kind == Kind::Integer && !percent_sign {
+    if row.kind == Kind::Integer && !percent_sign && !is_length(row) {
         return format!("{value:.0}");
     }
     if percent_sign || row.unit == "%" {
@@ -1122,7 +1113,55 @@ pub fn display_text(row: &SettingRow, raw: &str) -> String {
         let body = body.trim_end_matches('0').trim_end_matches('.');
         return format!("{body}%");
     }
+    if is_length(row) && unit != LengthUnit::Millimetres {
+        value = unit.to_display(value);
+        return format!("{value:.decimals$}", decimals = unit.decimals());
+    }
     format!("{value:.2}")
+}
+
+/// A typed display value written back to the engine: inches become millimetres; a share
+/// keeps its `%`; everything else is the text already.
+pub fn stored_text(row: &SettingRow, text: &str, unit: LengthUnit) -> String {
+    let trimmed = text.trim();
+    if !is_length(row) || unit == LengthUnit::Millimetres || trimmed.ends_with('%') {
+        return trimmed.to_owned();
+    }
+    let Ok(value) = trimmed.parse::<f64>() else {
+        return trimmed.to_owned();
+    };
+    let millimetres = unit.to_millimetres(value);
+    let formatted = format!("{millimetres:.6}");
+    formatted
+        .trim_end_matches('0')
+        .trim_end_matches('.')
+        .to_owned()
+}
+
+/// One stepper press in the chosen unit: inches step by the precision they show
+/// (10^-4 in) and quantise there before the engine sees millimetres.
+fn stepped_in(row: &SettingRow, current: &str, direction: i32, unit: LengthUnit) -> Option<String> {
+    if !is_length(row) || unit == LengthUnit::Millimetres || current.trim().ends_with('%') {
+        return stepped(current, row.kind, direction);
+    }
+    let value: f64 = current.trim().replace(',', ".").parse().ok()?;
+    if !value.is_finite() {
+        return None;
+    }
+    let shown = unit.to_display(value);
+    let decimals = unit.decimals();
+    let increment = 10f64.powi(-(decimals as i32));
+    let next = shown + f64::from(direction) * increment;
+    let scale = 10f64.powi(decimals as i32);
+    let next = (next * scale).round() / scale;
+    let millimetres = unit.to_millimetres(next);
+    let formatted = format!("{millimetres:.6}");
+    Some(
+        formatted
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned(),
+    )
 }
 
 /// What to show as a row's value when nothing has set it.
@@ -1200,6 +1239,14 @@ pub fn unavailable_text(status: &str) -> &'static str {
     }
 }
 
+/// A `#RRGGBB` value as a packed colour, for the filament swatch.
+fn hex_colour(text: &str) -> Option<u32> {
+    let hex = text.trim().trim_start_matches('#');
+    (hex.len() == 6)
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
+}
+
 /// One press-target of a numeric row: the `−` or `+` at the edge of its field.
 ///
 /// Width and colour follow `NumberField.qml`: `Metrics.xxl` (20 px) wide, the secondary text
@@ -1226,7 +1273,11 @@ fn step_button(
         // Qt's `NumberField`: `textSecondary`, accent under the pointer.
         .text_color(rgb(palette.text_dim))
         .cursor_pointer()
-        .hover(move |style| style.text_color(rgb(palette.primary)))
+        .hover(move |style| {
+            style
+                .text_color(rgb(palette.primary))
+                .bg(crate::controls::hover_fill(palette))
+        })
         .child(glyph)
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             // The field's own click starts a text edit; a stepper press must not do both.
@@ -1252,15 +1303,28 @@ const _: () = assert!(FIELD_HEIGHT < LINE_HEIGHT);
 /// way `NumberField.qml` prints its `unitPair` — because typing `120%` is how the reference
 /// slicers switch units. Everything else names its one unit, and a row with none says nothing.
 pub fn unit_suffix(row: &SettingRow) -> String {
+    unit_suffix_in(row, LengthUnit::Millimetres)
+}
+
+/// The unit column's word in the chosen display unit: a length becomes `in`, and a
+/// length-or-percentage row `in or %`; other units keep the engine's own spelling.
+pub fn unit_suffix_in(row: &SettingRow, unit: LengthUnit) -> String {
+    let length_unit = |raw: &str| -> String {
+        if raw == "mm" {
+            unit.suffix().to_owned()
+        } else {
+            raw.to_owned()
+        }
+    };
     match row.kind {
         Kind::NumberOrPercent => {
             if row.unit.is_empty() {
-                "mm or %".to_string()
+                format!("{} or %", unit.suffix())
             } else {
-                format!("{} or %", row.unit)
+                format!("{} or %", length_unit(&row.unit))
             }
         }
-        _ => row.unit.clone(),
+        _ => length_unit(&row.unit),
     }
 }
 
@@ -1381,12 +1445,16 @@ fn row_frame(
                 .line_clamp(2)
                 .text_color(rgb(if overridden {
                     palette.primary
-                } else if row.is_applied() {
+                } else if row.is_editable() {
                     palette.text
                 } else {
                     palette.text_dim
                 }))
-                .child(row.label()),
+                .child(
+                    layout::label_of(&row.name)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| row.label()),
+                ),
         );
     // A quiet word after the label rather than a colour of its own: the theme has no warning
     // tone, and inventing one would make this mean something the rest of the interface does
@@ -1436,6 +1504,14 @@ fn row_frame(
     line.into_any_element()
 }
 
+/// The slice of the page's lines a viewport of `height` shows once scrolled `offset`
+/// pixels down. Two extra lines are built so a half-visible line at either edge is drawn.
+fn visible_window(total: usize, offset: f32, height: f32) -> (usize, usize) {
+    let first = ((offset / LINE_HEIGHT).floor() as usize).min(total);
+    let count = (height / LINE_HEIGHT).ceil() as usize + 2;
+    (first, (first + count).min(total))
+}
+
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Qt's `NumberField` commits when the focused field loses `activeFocus` (D220):
@@ -1462,10 +1538,10 @@ impl Render for SettingsPage {
 
         let height = self.list_height.get().max(600.0);
         let line_height = LINE_HEIGHT;
-        let offset = f32::from(self.scroll.offset().y).max(0.0);
-        let first = ((offset / line_height).floor() as usize).min(lines.len());
-        let count = (height / line_height).ceil() as usize + 2;
-        let last = (first + count).min(lines.len());
+        // GPUI's scroll offset is negative as the list moves down; the windowed list needs
+        // how many pixels are hidden *above* the viewport, which is the positive value.
+        let offset = (-f32::from(self.scroll.offset().y)).max(0.0);
+        let (first, last) = visible_window(lines.len(), offset, height);
         let mut list = div()
             .id("settings-rows")
             .relative()
@@ -1675,20 +1751,14 @@ mod tests {
 
     #[test]
     fn nothing_the_engine_publishes_is_missing_from_the_layout_by_accident() {
-        // The layout is the Qt application's own data file, keyed by HFW's names. HFW can add a
-        // setting the layout has never heard of, and then the panel simply does not draw it -
-        // which is fine and is what the Delta panel search is for, but it must not be a silent
-        // accident: this prints the ones it knows about so a bump of the engine's pin can be
-        // checked against them.
+        // Every editable row — engine or Orca-only — is drawn by a page.
         let unplaced: Vec<&str> = nextlayer_hfw::settings::rows()
             .iter()
-            .filter(|row| row.is_applied() && !layout::places(&row.name))
+            .filter(|row| row.is_editable() && !layout::places(&row.name))
             .map(|row| row.name.as_str())
             .collect();
-        // The count is a fact about two files, not a target: when HFW's surface grows, this
-        // number moves and the test says which settings moved it.
         assert!(
-            unplaced.len() <= 40,
+            unplaced.is_empty(),
             "{} applied settings are drawn nowhere: {unplaced:?}",
             unplaced.len()
         );
@@ -1696,8 +1766,7 @@ mod tests {
 
     #[test]
     fn the_strip_is_the_layout_s_pages_and_the_page_opens_on_the_first() {
-        // Qt's strip lists pages named after the print, not HFW's categories: eight of them
-        // for the process, `Surface` first (D72).
+        // The strip is OrcaSlicer's process tabs: Quality first, then Strength through Others.
         let mut app = TestAppContext::single();
         let (page, _slice) = page(&mut app);
         app.update(|cx| {
@@ -1705,7 +1774,7 @@ mod tests {
             assert_eq!(page.location(), "Print", "the sidebar is the process page");
             assert_eq!(page.tab(), "process");
             let current = page.page().expect("a page");
-            assert_eq!((current.key, current.title), ("surface", "Surface"));
+            assert_eq!((current.key, current.title), ("quality", "Quality"));
 
             let titles: Vec<&str> = layout::pages("process")
                 .iter()
@@ -1714,14 +1783,12 @@ mod tests {
             assert_eq!(
                 titles,
                 vec![
-                    "Surface",
-                    "Structure",
-                    "Motion",
+                    "Quality",
+                    "Strength",
+                    "Speed",
                     "Support",
-                    "Adhesion",
-                    "Multi-tool",
-                    "Output",
-                    "Advanced"
+                    "Multimaterial",
+                    "Others"
                 ]
             );
         });
@@ -1752,7 +1819,7 @@ mod tests {
             assert!(
                 matches!(
                     row.status.as_str(),
-                    "applied" | "partial" | "missing" | "n/a"
+                    "applied" | "partial" | "missing" | "orca" | "n/a"
                 ),
                 "{} has status '{}', which this page has no words for",
                 row.name,
@@ -1810,6 +1877,39 @@ mod tests {
         assert_eq!(display_text(row("fill_density"), "15"), "15%");
         assert_eq!(display_text(row("fill_density"), "15.5"), "15.5%");
         assert_eq!(display_text(row("brim_width"), "5"), "5.00");
+    }
+
+    #[test]
+    fn inches_convert_lengths_and_leave_other_units_alone() {
+        let row = |name: &str| settings::row(name).expect("a setting");
+        assert!(is_length(row("layer_height")));
+        assert!(!is_length(row("perimeter_speed")));
+        assert_eq!(
+            display_text_in(row("layer_height"), "0.24", LengthUnit::Inches),
+            "0.0094",
+            "0.24 mm is 0.0094 in at four places"
+        );
+        let stored = stored_text(row("layer_height"), "0.0094", LengthUnit::Inches);
+        let stored: f64 = stored.parse().expect("a number");
+        assert!(
+            (stored - 0.23876).abs() < 1e-5,
+            "0.0094 in is written back in millimetres, got {stored}"
+        );
+        assert_eq!(
+            stored_text(row("fill_density"), "15%", LengthUnit::Inches),
+            "15%",
+            "a share is not a length"
+        );
+        assert_eq!(unit_suffix_in(row("brim_width"), LengthUnit::Inches), "in");
+        assert_eq!(
+            unit_suffix_in(row("first_layer_extrusion_width"), LengthUnit::Inches),
+            "in or %"
+        );
+        assert_eq!(
+            unit_suffix_in(row("perimeter_speed"), LengthUnit::Inches),
+            "mm/s",
+            "speeds keep their own unit"
+        );
     }
 
     #[test]
@@ -1979,7 +2079,7 @@ G1 X0",
             assert_eq!(
                 headings.first().map(String::as_str),
                 Some("Layer height"),
-                "the Surface page opens on the layer-height section"
+                "the Quality page opens on the layer-height section"
             );
             let rows = page.visible();
             assert_eq!(
@@ -1990,8 +2090,24 @@ G1 X0",
                 layout::pages("process")[0].len()
             );
             // The layout orders the section's settings itself; the page follows it.
-            assert_eq!(rows[0].name, "first_layer_height");
+            assert_eq!(rows[0].name, "layer_height");
         });
+    }
+
+    #[test]
+    fn scrolling_down_builds_the_lines_that_have_scrolled_into_view() {
+        // GPUI reports the scroll offset as a negative y once the list has moved down
+        // (`switch_page`'s own -400 below). Reading it as-is kept `first` at 0 on every
+        // frame, so the page only ever built its first screenful and the rest of the
+        // scroll was blank: the 121-row Quality page looked like 17 rows.
+        let total = layout::pages("process")[0].len();
+        assert_eq!(total, 121, "the Quality page is the 121-row page");
+        assert_eq!(visible_window(total, 0.0, 600.0), (0, 17));
+        assert_eq!(visible_window(total, 400.0, 600.0), (10, 27));
+        let (first, last) = visible_window(total, 4_300.0, 600.0);
+        assert_eq!((first, last), (107, total), "the end of the list is built");
+        let (first, last) = visible_window(total, 10_000.0, 600.0);
+        assert_eq!((first, last), (total, total), "past the end builds nothing");
     }
 
     #[test]
@@ -2000,12 +2116,12 @@ G1 X0",
         let (page, _slice) = page(&mut app);
         page.update(&mut app, |page, cx| {
             page.scroll.set_offset(gpui::point(px(0.0), px(-400.0)));
-            page.select_page("structure", cx);
-            assert_eq!(page.page().map(|page| page.title), Some("Structure"));
+            page.select_page("strength", cx);
+            assert_eq!(page.page().map(|page| page.title), Some("Strength"));
             assert_eq!(
                 page.visible()[0].name,
-                "only_one_perimeter_first_layer",
-                "Structure opens on its Walls section"
+                "perimeters",
+                "Strength opens on its Walls section"
             );
             assert_eq!(
                 f32::from(page.scroll.offset().y),
@@ -2091,21 +2207,42 @@ G1 X0",
     }
 
     #[test]
-    fn a_setting_the_engine_does_not_implement_cannot_be_edited() {
+    fn a_setting_that_is_not_applicable_here_cannot_be_edited() {
+        let mut app = TestAppContext::single();
+        let (page, _slice) = page(&mut app);
+        let na = settings::rows()
+            .iter()
+            .find(|row| row.status == "n/a")
+            .expect("the surface reports an n/a setting")
+            .name
+            .clone();
+        page.update(&mut app, |page, cx| {
+            page.begin_edit(&na, cx);
+            assert!(page.editing.is_none(), "'{na}' is n/a but opened an editor");
+        });
+    }
+
+    #[test]
+    fn missing_and_orca_only_rows_open_an_editor() {
         let mut app = TestAppContext::single();
         let (page, _slice) = page(&mut app);
         let missing = settings::rows()
             .iter()
-            .find(|row| row.status == "missing")
-            .expect("the surface reports no unimplemented setting")
+            .find(|row| row.status == "missing" && row.kind != Kind::Boolean)
+            .expect("a missing non-boolean row")
+            .name
+            .clone();
+        let orca = settings::rows()
+            .iter()
+            .find(|row| row.status == "orca" && row.kind != Kind::Boolean)
+            .expect("an Orca-only non-boolean row")
             .name
             .clone();
         page.update(&mut app, |page, cx| {
             page.begin_edit(&missing, cx);
-            assert!(
-                page.editing.is_none(),
-                "'{missing}' is reported missing but opened an editor"
-            );
+            assert!(page.editing.is_some(), "'{missing}' did not open an editor");
+            page.begin_edit(&orca, cx);
+            assert!(page.editing.is_some(), "'{orca}' did not open an editor");
         });
     }
 }

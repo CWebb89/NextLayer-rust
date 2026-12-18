@@ -31,7 +31,7 @@ use gpui::{
 use nextlayer_core::{Axis, Document, Placement};
 
 use crate::text_field::{self, TextField};
-use crate::theme::{FONT_FAMILY, Metrics, Theme, TypeScale};
+use crate::theme::{FONT_FAMILY, LengthUnit, Metrics, Theme, TypeScale};
 
 /// The tool whose numbers the card is showing.
 ///
@@ -237,6 +237,11 @@ impl Field {
         placement
     }
 
+    /// Whether the field is a length in millimetres (Qt's NumberField `isLength`).
+    pub fn is_length(self) -> bool {
+        matches!(self, Field::Position(_) | Field::CutHeight)
+    }
+
     /// How the value is written in the field and in the edit buffer.
     pub fn format(self, value: f32) -> String {
         // A zero that arrived from a subtraction prints as `-0.0`, which reads as a bug in
@@ -248,6 +253,30 @@ impl Field {
             Field::Scale(_) => format!("{value:.2}"),
             Field::CutHeight => format!("{value:.1}"),
         }
+    }
+
+    /// The field's text in the chosen display unit: lengths convert to inches and show
+    /// Qt's four places; angles and factors are unchanged.
+    pub fn format_in(self, value: f32, unit: LengthUnit) -> String {
+        if !self.is_length() || unit == LengthUnit::Millimetres {
+            return self.format(value);
+        }
+        let shown = unit.to_display(value as f64);
+        let shown = if shown == 0.0 { 0.0 } else { shown };
+        format!("{shown:.4}")
+    }
+
+    /// The edit buffer's starting text in the chosen display unit.
+    pub fn edit_in(self, value: f32, unit: LengthUnit) -> String {
+        if !self.is_length() || unit == LengthUnit::Millimetres {
+            return format_edit(value);
+        }
+        let shown = unit.to_display(value as f64);
+        let rounded = (shown * 10_000.0).round() / 10_000.0;
+        format!("{rounded}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 }
 
@@ -341,11 +370,12 @@ impl TransformPanel {
             return;
         };
         let value = field.value(&placement);
+        let unit = crate::theme::units();
         self.editing = Some(Editing {
             field,
             // The raw number, not the rounded display: typing "12.5" after "12.4"
             // means 12.5, not 12.45.
-            buffer: TextField::starting_from(format_edit(value)),
+            buffer: TextField::starting_from(field.edit_in(value, unit)),
         });
         self.error = None;
         cx.notify();
@@ -368,6 +398,12 @@ impl TransformPanel {
         let text = editing.buffer.text().trim().to_owned();
         match text.parse::<f32>() {
             Ok(value) if value.is_finite() => {
+                let unit = crate::theme::units();
+                let value = if editing.field.is_length() && unit != LengthUnit::Millimetres {
+                    unit.to_millimetres(value as f64) as f32
+                } else {
+                    value
+                };
                 // `apply` sets its own message when the value cannot be used (a zero
                 // scale), so it decides whether the error stays cleared.
                 if self.apply(editing.field, value, cx) {
@@ -386,7 +422,18 @@ impl TransformPanel {
         let Some(placement) = self.selected_placement(cx) else {
             return;
         };
-        let value = field.value(&placement) + field.step() * steps;
+        let unit = crate::theme::units();
+        let value = if field.is_length() && unit != LengthUnit::Millimetres {
+            let shown = unit.to_display(field.value(&placement) as f64);
+            let decimals = unit.decimals();
+            let increment = 10f64.powi(-(decimals as i32));
+            let next = shown + f64::from(steps) * increment;
+            let scale = 10f64.powi(decimals as i32);
+            let next = (next * scale).round() / scale;
+            unit.to_millimetres(next) as f32
+        } else {
+            field.value(&placement) + field.step() * steps
+        };
         if self.apply(field, value, cx) {
             self.error = None;
         }
@@ -554,13 +601,14 @@ impl TransformPanel {
             .editing
             .as_ref()
             .filter(|editing| editing.field == field);
+        let length_unit = crate::theme::units();
         let display = match editing {
             Some(editing) => format!("{}▏", editing.buffer.text()),
             // The cut height lives in the card, not in the placement.
-            None if field == Field::CutHeight => field.format(self.cut_height),
+            None if field == Field::CutHeight => field.format_in(self.cut_height, length_unit),
             None => self
                 .selected_placement(cx)
-                .map(|placement| field.format(field.value(&placement)))
+                .map(|placement| field.format_in(field.value(&placement), length_unit))
                 .unwrap_or_else(|| "—".to_string()),
         };
         let is_editing = editing.is_some();
@@ -878,6 +926,31 @@ fn format_edit(value: f32) -> String {
 mod tests {
     use super::*;
     use gpui::TestApp;
+
+    #[test]
+    fn transform_lengths_show_and_accept_inches_in_the_chosen_unit() {
+        assert_eq!(
+            Field::Position(Axis::X).format_in(25.4, LengthUnit::Inches),
+            "1.0000"
+        );
+        assert_eq!(
+            Field::Position(Axis::X).edit_in(25.4, LengthUnit::Inches),
+            "1"
+        );
+        assert_eq!(
+            Field::Rotation(Axis::X).format_in(90.0, LengthUnit::Inches),
+            "90.0",
+            "angles do not convert"
+        );
+        assert_eq!(
+            Field::CutHeight.format_in(12.7, LengthUnit::Inches),
+            "0.5000"
+        );
+        assert_eq!(
+            Field::Position(Axis::X).format_in(25.4, LengthUnit::Millimetres),
+            "25.4"
+        );
+    }
 
     fn cube_mesh() -> nextlayer_core::ModelMesh {
         nextlayer_core::ModelMesh {

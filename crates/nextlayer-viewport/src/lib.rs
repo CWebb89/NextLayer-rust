@@ -349,6 +349,18 @@ impl Camera {
         self.projection
     }
 
+    /// The configured field of view, in degrees (Qt's `fieldOfView`, 20–80).
+    pub fn fov_y_deg(&self) -> f32 {
+        self.fov_y_deg
+    }
+
+    /// Changes the field of view within the Preferences slider's range.
+    pub fn set_fov_y_deg(&mut self, degrees: f32) {
+        if degrees.is_finite() {
+            self.fov_y_deg = degrees.clamp(20.0, 80.0);
+        }
+    }
+
     pub fn set_projection(&mut self, projection: Projection) {
         self.projection = projection;
     }

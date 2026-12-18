@@ -499,7 +499,14 @@ impl Profile {
                 config.name, config.layer_height
             )));
         }
-        let mut settings = Settings::new(config.wall_width.max(0.1), 2);
+        // apply_printer sets the nominal width but leaves the bead limits and brim
+        // pitch from Settings::new. A zero wall width inherits the line width.
+        let width = if config.wall_width > 0.0 {
+            config.wall_width
+        } else {
+            config.line_width
+        };
+        let mut settings = Settings::new(width.max(0.1), 2);
         settings.apply_printer(&config);
         // Measure overhang on every slice, whatever the profile says about dynamic speeds and fans.
         // apply_printer only asks for it when the profile would act on the number, and then the plan
@@ -1282,6 +1289,51 @@ mod tests {
             "wall width was not applied"
         );
         assert!(!profile.config().name.is_empty());
+    }
+
+    #[test]
+    fn wall_limits_and_brim_pitch_follow_the_resolved_width() {
+        for (line_width, wall_width, resolved) in
+            [(0.4, 0.0, 0.4), (0.5, 0.0, 0.5), (0.5, 0.42, 0.42)]
+        {
+            let profile = Profile::from_config(PrinterConfig {
+                line_width,
+                wall_width,
+                ..Default::default()
+            })
+            .expect("valid widths");
+            let wall = &profile.settings().wall;
+            let expected = Settings::new(resolved, 2).wall;
+            assert_eq!(wall.w, expected.w);
+            assert_eq!(wall.w_min, expected.w_min);
+            assert_eq!(wall.w_max, expected.w_max);
+            assert_eq!(wall.h, expected.h);
+            assert_eq!(profile.config().wall_width, wall_width);
+        }
+    }
+
+    #[test]
+    fn inheriting_the_line_width_prints_the_same_cube_as_naming_it() {
+        let (document, _) = document_with(short_cube(), on_demo_bed());
+        let mut config = demo_profile().config().clone();
+        config.line_width = 0.4;
+        let slice = |wall_width| {
+            let profile = Profile::from_config(PrinterConfig {
+                wall_width,
+                ..config.clone()
+            })
+            .expect("valid profile");
+            let result = slice_document(&document, &profile).expect("cube slices");
+            assert!(result.is_verified());
+            result
+        };
+        let inherited = slice(0.0);
+        let explicit = slice(config.line_width);
+        assert!(inherited.gcode == explicit.gcode, "different cube exports");
+        assert!(
+            inherited.toolpath == explicit.toolpath,
+            "different previews"
+        );
     }
 
     #[test]

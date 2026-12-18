@@ -462,6 +462,10 @@ pub struct Scene {
     /// made every transparent pixel black and the whole plate read as unlit charcoal.
     #[allow(dead_code)]
     printed: bool,
+    /// Whether the plate itself (mesh/slab and its picture) is drawn — Qt's `showBedPlate`.
+    show_bed: bool,
+    /// Whether the bed grid is drawn — Qt's `showGrid`.
+    show_grid: bool,
 }
 
 /// The colours of the stage under the model.
@@ -546,6 +550,8 @@ impl Default for Scene {
             grid: Vec::new(),
             colors: StageColors::DARK,
             printed: false,
+            show_bed: true,
+            show_grid: true,
         }
     }
 }
@@ -591,9 +597,29 @@ impl Scene {
         printed: bool,
         plate: Option<&ModelMesh>,
     ) -> Self {
+        Self::stage_full_showing(
+            origin_mm, width_mm, depth_mm, colors, printed, plate, true, true,
+        )
+    }
+
+    /// The whole stage with the Preferences visibility switches (Qt's `showBedPlate` and
+    /// `showGrid`). The origin axes belong to the viewport, not the plate, and stay drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_full_showing(
+        origin_mm: [f32; 2],
+        width_mm: f32,
+        depth_mm: f32,
+        colors: StageColors,
+        printed: bool,
+        plate: Option<&ModelMesh>,
+        show_bed: bool,
+        show_grid: bool,
+    ) -> Self {
         let mut scene = Scene {
             colors,
             printed,
+            show_bed,
+            show_grid,
             ..Scene::default()
         };
         scene.push_plate_at(origin_mm, width_mm, depth_mm, printed, plate);
@@ -622,31 +648,39 @@ impl Scene {
                     PLATE_TOP_MM,
                 ));
                 let colour = self.colors.plate;
-                self.push_bed_mesh(mesh, model, colour);
+                if self.show_bed {
+                    self.push_bed_mesh(mesh, model, colour);
+                }
                 // Both the picture and the grid lie on the plate's own top face rather than on
                 // its bounding box: the Voron plate's handle tab and rounded corners are part of
                 // its shape, and a grid laid over the box hangs in the air either side of the
                 // tab (D208).
                 let top = plate_top_triangles(mesh, model);
-                if printed {
+                if printed && self.show_bed {
                     self.push_plate_artwork_triangles(&top, origin_mm, width_mm, depth_mm);
                 }
-                self.push_grid_triangles(&top);
+                if self.show_grid {
+                    self.push_grid_triangles(&top);
+                }
             }
             None => {
-                self.push_bed_at(origin_mm, width_mm, depth_mm);
-                if printed {
-                    // The picture keeps the bed's own rectangle for its `uv` - that is where Qt
-                    // puts it, and moving it would move the logo - but it is clipped to the
-                    // plate's outline so no corner of it hangs over the canvas (D194).
-                    self.push_plate_artwork_over(
-                        width_mm, depth_mm, origin_mm, origin_mm, width_mm, depth_mm,
-                    );
+                if self.show_bed {
+                    self.push_bed_at(origin_mm, width_mm, depth_mm);
+                    if printed {
+                        // The picture keeps the bed's own rectangle for its `uv` - that is where Qt
+                        // puts it, and moving it would move the logo - but it is clipped to the
+                        // plate's outline so no corner of it hangs over the canvas (D194).
+                        self.push_plate_artwork_over(
+                            width_mm, depth_mm, origin_mm, origin_mm, width_mm, depth_mm,
+                        );
+                    }
                 }
                 // Qt draws its grid whether or not the plate carries a printed picture
                 // (`Viewport.qml:944-967`: `visible: root.showGrid`, with no branch on the
                 // artwork).
-                self.push_grid_rect(origin_mm, width_mm, depth_mm, GRID_MM, PLATE_CORNER_MM);
+                if self.show_grid {
+                    self.push_grid_rect(origin_mm, width_mm, depth_mm, GRID_MM, PLATE_CORNER_MM);
+                }
             }
         }
     }
@@ -673,18 +707,22 @@ impl Scene {
         self.colors.plate = dim(saved.plate);
         self.colors.plate_side = dim(saved.plate_side);
         self.colors.bed = dim(saved.bed);
-        self.push_bed_at(origin_mm, width_mm, depth_mm);
+        if self.show_bed {
+            self.push_bed_at(origin_mm, width_mm, depth_mm);
+        }
         self.colors = saved;
         // 0.16 / 0.55 and 0.30 / 1.0 are both about 0.29: the shader multiplies its minor and
         // major coverage by this vertex alpha.
-        self.push_grid_rect_alpha(
-            origin_mm,
-            width_mm,
-            depth_mm,
-            GRID_MM,
-            PLATE_CORNER_MM,
-            0.29,
-        );
+        if self.show_grid {
+            self.push_grid_rect_alpha(
+                origin_mm,
+                width_mm,
+                depth_mm,
+                GRID_MM,
+                PLATE_CORNER_MM,
+                0.29,
+            );
+        }
     }
 
     /// Bed outline, grid, world axes and the test cube (shown until a model loads).

@@ -603,7 +603,7 @@ pub fn tab_button(
         .relative()
         .flex_none()
         .h(px(28.0))
-        .px(px(2.0))
+        .px(px(0.0))
         .flex()
         .flex_row()
         .items_center()

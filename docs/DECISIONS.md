@@ -9123,3 +9123,199 @@ prepare 12 407 ms. Captures: `/tmp/pin-a8d314b-benchy-020.png` (0.20 mm presets)
 **Gate.** `tools/nl-build gate` → fmt ok, clippy ok, **604 passed, 17 skipped**, doc tests clean;
 the filtered offline run still reads **574 passed, 47 skipped**, and the CEF clippy line is clean.
 `docs/HFW-REQUESTS.md` now names the pin for the open `Paint` request.
+
+## D229 — Resolve inherited wall width before building the planner
+
+**The mismatch.** With HFW's bundled Voron profile, a zero wall width means
+use the line width. The adapter instead seeded the planner at its fallback
+minimum. Applying the profile corrected the nominal width but not the bead
+limits or brim pitch. On the cube, changing just the upper limit in a diagnostic
+restored the CLI export. Both files had passed verification: a valid file is
+not necessarily the requested job.
+
+**Decision.** Start `Settings::new` with the explicit wall width when set,
+otherwise the line width. Keep the existing minimum guard and the original
+profile, including its inheritance marker. No pin, preset or overhang-preview
+change. Test both kinds of width and compare the cube export and preview with
+the equivalent explicit setting.
+
+**Offline comparison.** From the application root with a local HFW checkout,
+cached Cargo dependencies and Python 3.11 or newer, run:
+
+```sh
+systemd-run --user --scope -q -p MemoryMax=6G -p MemorySwapMax=2G -- \
+    tools/compare-hfw ../HFW "$BENCHY_STL"
+```
+
+Set `BENCHY_STL` to the local model or omit that argument for the built-in
+fixtures. The developer tool builds the adapter in a scratch workspace against
+the same sources as the CLI. The application still links HFW directly. Retain
+the output directory and the console log, including both working trees and
+input hashes. The checked-in pin alone does not include HFW's local R9 fixes.
+
+The comparison uses `profiles/voron_klipper.cfg` unchanged. It checks the
+export and preview across a native save/reopen, CLI replay of the inner
+`plate-1.3mf`, loose STL determinism and standalone verification. A mismatch
+with the saved plate fails the comparison. The cube, thin wall, tapered wall,
+sphere, bridge and island in a hole must also match the loose STL. Extra
+models report the loose comparison separately: the CLI arranges the STL
+before slicing and recentres its output; a document preserves its pose.
+The profile is reapplied, not restored from a preset selection. This does
+not test the desktop, rendered preview or print quality.
+
+**Result on the R9 working tree.** The command above with 3DBenchy gave
+identical app, reopened and CLI plate exports on all models. The cube used
+1158.4 mm of filament. Only Benchy differed as a loose STL: `app.check` and
+`loose.check` in its result directory report 4257.7 and 4254.9 mm respectively.
+
+**Placement control.** In a copy of Benchy's inner `plate.3mf`, change only
+the X translation in `Metadata/hfw_project.xml` from the document's
+`174.17550659179688` to `174.1755` (bed centre minus the midpoint of the
+STL's nanometre-rounded X bounds). From the HFW root with `$case` set to the
+Benchy result directory, run:
+
+```sh
+target/release/hfw-cli --plate "$case/exact.3mf" --place \
+    --profile profiles/voron_klipper.cfg --gcode "$case/exact-place.gcode"
+cmp "$case/exact-place.gcode" "$case/loose.gcode"
+```
+
+That matched byte for byte. Using `--place` alone on the unmodified plate
+did not. This isolates a sensitivity to placement, not another width
+override. Keep document placement authoritative; do not snap user positions
+to force a loose-file match.
+## D230 — Settings are OrcaSlicer's tabs, and Process has no popup
+
+**The mismatch.** The settings layout was Qt NextLayer's own eight-page grouping
+(`Surface`, `Structure`, `Motion`, …). OrcaSlicer 2.5's process sidebar instead has six
+tabs — `Quality`, `Strength`, `Speed`, `Support`, `Multimaterial`, `Others` — and its
+Printer Settings and Filament Settings dialogs have their own page and section sets. The
+Printer and Filament gears opened a generic Qt-style editor, and the Process gear opened a
+popup too, where Orca has none because its side panel *is* the process page.
+
+**Decision.** `crates/nextlayer-hfw/assets/settings-layout.json` now carries OrcaSlicer 2.5's
+pages, sections, setting order and short row labels: 6 process pages holding 202 settings,
+5 Filament Settings pages holding 68, and 6 Printer Settings pages holding 86. A `labels` map
+overrides HFW's longer surface titles where Orca uses short ones under a section heading
+(`Default` under `Line width`). The sidebar keeps only the Process row's preset combo and no
+gear; `PanelEvent::EditScope("Print")` keeps the sidebar open instead of opening a dialog.
+Printer and Filament keep their gear and open their settings dialogs with the new pages.
+The 18 HFW settings Orca 2.5 does not expose are listed in `layout.rs`'s `NOT_PLACED` test
+rather than silently dropped; they remain reachable through search. Extracted from the
+installed OrcaSlicer 2.5.3 binary's `TabPrint`, `TabFilament` and `TabPrinter` build
+functions.
+
+**Checked.** `cargo test -p nextlayer-hfw layout`, the settings-page and shell suites, and
+captures of the process sidebar and both settings dialogs (`tools/nl-cockpit`).
+
+## D231 — OrcaSlicer's full process row set, with unimplemented rows disabled
+
+**The gap.** D230 gave the process sidebar Orca's page titles but only the 202 rows that
+mapped to an HFW surface setting. OrcaSlicer 2.5's Quality, Strength, Speed, Support,
+Multimaterial and Others pages hold 380 rows, and the Support tab was visibly a different
+shape: Orca has sections for Support, Raft, Filament for Supports, Support ironing, Advanced
+and Tree supports, with rows this engine does not implement (support_ironing,
+support_critical_regions_only, max_bridge_length, tree_support_wall_count, …).
+The profile summary line above the tabs did not exist in Orca either.
+
+**Decision.** The process layout is now the complete OrcaSlicer 2.5.3 row list extracted from
+TabPrint::build in the installed binary: 6 pages, 380 rows, Orca's row order and labels.
+169 rows map to HFW surface settings (editable). The other 211 have no HFW setting and live
+in crates/nextlayer-hfw/assets/orca-extra.json; settings::rows() appends them with location
+Orca, status missing and label from the layout, and the panel draws them in their Orca
+section and position as disabled "not in this engine" rows. HFW's 51 settings Orca 2.5 does
+not expose are listed in layout.rs's NOT_PLACED test and stay searchable rather than
+padding the Orca pages. The Support tab now has all 49 Orca rows in Orca's six sections. The
+profile summary line is removed from the sidebar; the N changed count sits at the right of
+the page-tab row, and the Process row keeps only the preset combo plus the revert/search/
+objects action column.
+
+**Checked.** cargo test -p nextlayer-hfw, the desktop settings-page/shell suites, the
+filtered offline test run, clippy, fmt, and a capture of the process sidebar showing the
+Orca row density and disabled rows.
+
+## D232 — Every applied setting is on a side-panel page, and Preferences is Qt's dialog
+
+**Side-panel coverage.** D231 left 51 engine settings in `layout.rs`'s `NOT_PLACED` list
+and 43 applied ones reachable only through search. The process layout now places all 45
+Print/Engine settings Orca 2.5 has no row for — the 43 applied and the two `missing` Print
+rows — on their nearest Orca pages and sections (first-layer speeds under First layer speed,
+scarf settings under Seam, combine-infill rows under Strength ▸ Advanced, support rows
+under Support, wipe-tower acceleration under Prime tower, `print_sequence` and
+`gantry_height` under Special mode, and so on). Process pages now hold 425 rows: 214
+engine settings (169 from Orca's own row list plus 45 placed here) and the 211 disabled
+Orca-only rows. Only the six `n/a` rows (per-object, project and engine bookkeeping) stay
+unplaced; the layout test names those six one by one and the settings-page test now requires
+zero applied settings unplaced instead of allowing 50.
+
+**Preferences against NextLayer-Qt.** The old Preferences card was the settings this
+application happened to have (seven themes, five status buttons) rather than Qt's dialog.
+`PreferencesDialog.qml` has Viewport (build plate, grid, panel side, field of view),
+Behaviour (re-slice on edit, status message, units), Presets from another slicer and
+Updates, inside a 620-px modal with a scroll area, Done and a resize grip. The card now
+follows it: a dim modal layer, header at sizeTitle 19 bold, the same groups and row copy,
+Qt's 220/200 px sliders with 5 px track and 19 px knob, the `mm`/`inch` combo box, Done,
+Escape to close and `ResizeGrip.qml`'s 16 px triangle over the floating-popup bounds.
+Every control writes a real preference the moment it changes: `show_bed`, `show_grid`,
+`field_of_view` (20–80°, default 45) reach `ViewportView`; `autoslice` makes
+`SlicePanel` re-slice 900 ms after an edit once a plate has been sliced once, as Qt's
+`autosliceDelay` does; `status_seconds` keeps its 2–20 s slider range; `units` converts
+millimetre-valued settings rows and the transform card's move/cut fields at the editor
+boundary while the engine, presets and projects stay millimetres; `panel_left` still
+docks the panel live. "From a file…" and "From an install…" use the existing dialect
+reader (`nextlayer_hfw::import::read` and the new `read_folder`, which walks a
+configuration directory and reports each file it refuses) and report counts in the
+dialog's own status line. The theme list and "Saved in …" footer are gone because Qt's
+dialog has neither (File ▸ Theme remains). **Not built:** the Updates section — this build
+has no updater and no update channel, and the machine is offline, so no button that cannot
+work is drawn.
+
+**Checked.** `cargo test -p nextlayer-hfw --lib`, `cargo test -p nextlayer-desktop`
+(including the new inches, transform-unit, preferences-open/Escape and viewport-preference
+tests), the filtered offline run, clippy, fmt; captures `/tmp/sidebar-support.png` (the
+Support page with its added engine rows) and `/tmp/preferences-open3.png` (the reworked
+dialog). The Qt dialog itself was compared against `PreferencesDialog.qml` and its
+components, not a live Qt frame (no pointer can open it on this machine).
+
+## D233 — OrcaSlicer's process panel: full editable row set and collapsible preset sections
+
+**The correction.** D231 listed the 211 Orca-only rows but drew them as disabled
+`not in this engine` placeholders, and D232 added 45 engine settings the same way: on
+screen every page still read as a fraction of OrcaSlicer's panel. The owner asked for the
+process sections to be Orca's and for every Orca setting to be present and usable. The
+preset block was also still the Qt NextLayer order (Printer, Process, Filament) with flat
+rows, where OrcaSlicer puts Printer, Filament, Process as three separate collapsible
+sections.
+
+**Settings coverage.** `assets/settings-layout.json` now places 32 more OrcaSlicer 2.5.3
+rows found in the installed binary and its exported settings (`first_layer_print_sequence`,
+`other_layers_print_sequence`, `has_scarf_joint_seam`, `start_end_points`,
+`preferred_orientation`, `scan_first_layer`, the new prime-tower/wipe-tower switches,
+support flush/bed/filter rows, G-code remap rows), on the pages Orca draws them. The process
+layout is **457 rows**: 214 HFW surface rows (181 applied, 3 partial, 25 missing, 5 n/a) and
+243 Orca-only rows (`assets/orca-extra.json`, now carrying each row's label, default, kind
+and unit from the installed OrcaSlicer export). `SettingRow::is_editable` treats `missing`
+and the new `orca` status as editable, so every row except the five `n/a` rows has the
+panel's normal `− value unit +` / checkbox editor, shows Orca's default, and can be changed,
+reverted and saved with its preset (`layout::tab_of` files Orca-only rows under Print /
+Filament / Printer so `scope_values` includes them). HFW still ignores keys its own surface
+does not know — its 374-setting surface is unchanged — so these are stored preset values
+until HFW grows the corresponding behaviour; the panel no longer hides them behind
+`not in this engine`.
+
+**Sidebar.** `preset_block` now draws OrcaSlicer's three sections in Orca's order:
+**Printer**, **Filament**, **Process**. Each has an icon-and-title header with a chevron and
+its own action glyphs; pressing the header collapses or expands its body
+(`Shell::preset_sections_open`). The bodies follow Orca: Printer is the printer combo with
+a `Variant` cell for the nozzle diameter; Filament is the colour swatch, filament combo and
+edit button; Process is the process combo with revert, search and object-list actions. The
+three section headers are separate rounded cards over the sidebar's `surfaceContainer`,
+matching the measured Orca capture `/tmp/orca-left.png`.
+
+**Checked.** `cargo test -p nextlayer-hfw --lib` (layout counts, statuses, overrides),
+`cargo test -p nextlayer-desktop --bin nextlayer-desktop` (316 passed, 3 ignored: settings
+row editors for missing/orca rows, sidebar collapse click, stepper coordinates moved down
+by the taller preset block), the filtered offline run, clippy and fmt; captures
+`/tmp/nl-quality-v3.png`, `/tmp/nl-multi-v3.png`. Orca was inspected from its installed
+binary, the exported settings and the existing sidebar capture; it was not opened again on
+the owner's workspace.

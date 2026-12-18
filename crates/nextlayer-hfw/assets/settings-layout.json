@@ -3,16 +3,15 @@
   "tabs": {
     "process": [
       {
-        "key": "surface",
-        "title": "Surface",
+        "key": "quality",
+        "title": "Quality",
         "sections": [
           {
             "title": "Layer height",
             "settings": [
-              "first_layer_height",
               "layer_height",
-              "max_layer_height",
-              "min_layer_height"
+              "first_layer_height",
+              "orca_enable_mixed_color_sublayer"
             ]
           },
           {
@@ -21,12 +20,13 @@
               "automatic_extrusion_widths",
               "extrusion_width",
               "first_layer_extrusion_width",
-              "perimeter_extrusion_width",
               "external_perimeter_extrusion_width",
+              "perimeter_extrusion_width",
+              "top_infill_extrusion_width",
               "infill_extrusion_width",
               "solid_infill_extrusion_width",
-              "top_infill_extrusion_width",
-              "support_material_extrusion_width"
+              "support_material_extrusion_width",
+              "orca_bridge_line_width"
             ]
           },
           {
@@ -35,13 +35,48 @@
               "seam_position",
               "staggered_inner_seams",
               "seam_gap_distance",
-              "scarf_seam_placement",
-              "scarf_seam_only_on_smooth",
+              "orca_seam_slope_type",
+              "orca_seam_slope_conditional",
+              "orca_scarf_angle_threshold",
+              "orca_scarf_overhang_threshold",
+              "orca_scarf_joint_speed",
               "scarf_seam_start_height",
               "scarf_seam_entire_loop",
               "scarf_seam_length",
+              "orca_seam_slope_steps",
+              "orca_scarf_joint_flow_ratio",
+              "scarf_seam_on_inner_perimeters",
+              "orca_has_scarf_joint_seam",
+              "orca_start_end_points",
+              "scarf_seam_placement",
+              "scarf_seam_only_on_smooth",
               "scarf_seam_max_segment_length",
-              "scarf_seam_on_inner_perimeters"
+              "orca_role_based_wipe_speed",
+              "orca_wipe_speed",
+              "orca_wipe_on_loops",
+              "orca_wipe_inward",
+              "wipe_distance",
+              "orca_wipe_before_external_loop"
+            ]
+          },
+          {
+            "title": "Precision",
+            "settings": [
+              "slice_closing_radius",
+              "resolution",
+              "arc_fitting",
+              "gcode_resolution",
+              "xy_size_compensation",
+              "orca_xy_contour_compensation",
+              "elefant_foot_compensation",
+              "orca_elefant_foot_layers_density",
+              "orca_elefant_foot_compensation_layers",
+              "orca_precise_outer_wall",
+              "orca_precise_z_height",
+              "orca_hole_to_polyhole",
+              "orca_hole_to_polyhole_threshold",
+              "orca_hole_to_polyhole_twisted",
+              "orca_hole_to_polyhole_max_edges"
             ]
           },
           {
@@ -49,149 +84,240 @@
             "settings": [
               "ironing",
               "ironing_type",
+              "orca_ironing_pattern",
               "ironing_flowrate",
               "ironing_spacing",
-              "ironing_speed"
+              "orca_ironing_inset",
+              "orca_ironing_angle",
+              "orca_ironing_angle_fixed"
             ]
           },
           {
-            "title": "Surface finish",
+            "title": "Z contouring",
             "settings": [
-              "fuzzy_skin",
-              "fuzzy_skin_point_dist",
-              "fuzzy_skin_thickness"
-            ]
-          },
-          {
-            "title": "Precision",
-            "settings": [
-              "xy_size_compensation",
-              "elefant_foot_compensation",
-              "slice_closing_radius",
-              "resolution",
-              "gcode_resolution",
-              "arc_fitting"
+              "orca_zaa_enabled",
+              "orca_zaa_minimize_perimeter_height",
+              "orca_zaa_min_z",
+              "orca_zaa_dont_alternate_fill_direction"
             ]
           },
           {
             "title": "Wall generator",
             "settings": [
               "perimeter_generator",
-              "min_bead_width",
-              "min_feature_size",
-              "wall_distribution_count",
               "wall_transition_angle",
               "wall_transition_filter_deviation",
-              "wall_transition_length"
+              "wall_transition_length",
+              "wall_distribution_count",
+              "orca_initial_layer_min_bead_width",
+              "min_bead_width",
+              "min_feature_size",
+              "orca_min_length_factor",
+              "orca_wall_maximum_resolution",
+              "orca_wall_maximum_deviation"
+            ]
+          },
+          {
+            "title": "Walls and surfaces",
+            "settings": [
+              "orca_wall_sequence",
+              "infill_first",
+              "orca_wall_direction",
+              "orca_print_flow_ratio",
+              "orca_top_solid_infill_flow_ratio",
+              "orca_bottom_solid_infill_flow_ratio",
+              "orca_set_other_flow_ratios",
+              "orca_first_layer_flow_ratio",
+              "orca_outer_wall_flow_ratio",
+              "orca_inner_wall_flow_ratio",
+              "orca_overhang_flow_ratio",
+              "orca_sparse_infill_flow_ratio",
+              "orca_internal_solid_infill_flow_ratio",
+              "orca_gap_fill_flow_ratio",
+              "orca_support_flow_ratio",
+              "orca_support_interface_flow_ratio",
+              "only_one_perimeter_first_layer",
+              "top_one_perimeter_type",
+              "external_perimeters_first",
+              "extra_perimeters",
+              "orca_only_one_wall_top",
+              "orca_min_width_top_surface",
+              "avoid_crossing_perimeters",
+              "avoid_crossing_perimeters_max_detour",
+              "orca_small_area_infill_flow_compensation",
+              "orca_small_area_infill_flow_compensation_model"
+            ]
+          },
+          {
+            "title": "Bridging",
+            "settings": [
+              "bridge_flow_ratio",
+              "orca_internal_bridge_flow",
+              "orca_bridge_density",
+              "orca_internal_bridge_density",
+              "thick_bridges",
+              "orca_thick_internal_bridges",
+              "orca_enable_extra_bridge_layer",
+              "orca_dont_filter_internal_bridges",
+              "orca_counterbore_hole_bridging"
+            ]
+          },
+          {
+            "title": "Overhangs",
+            "settings": [
+              "overhangs",
+              "orca_unsupported_wall_last",
+              "orca_make_overhang_printable",
+              "orca_make_overhang_printable_angle",
+              "orca_make_overhang_printable_hole_size",
+              "extra_perimeters_on_overhangs",
+              "avoid_crossing_curled_overhangs",
+              "orca_overhang_reverse",
+              "orca_overhang_reverse_internal_only",
+              "orca_overhang_reverse_threshold"
             ]
           }
         ]
       },
       {
-        "key": "structure",
-        "title": "Structure",
+        "key": "strength",
+        "title": "Strength",
         "sections": [
           {
             "title": "Walls",
             "settings": [
-              "only_one_perimeter_first_layer",
               "perimeters",
-              "external_perimeters_first",
-              "extra_perimeters",
-              "thin_walls",
-              "gap_fill_enabled"
+              "orca_alternate_extra_wall",
+              "thin_walls"
             ]
           },
           {
-            "title": "Top & bottom shells",
+            "title": "Top/bottom shells",
             "settings": [
               "top_solid_layers",
               "top_solid_min_thickness",
+              "orca_top_color_penetration_layers",
+              "orca_top_surface_density",
+              "top_fill_pattern",
+              "orca_top_surface_fill_order",
+              "orca_top_layer_direction",
+              "orca_top_surface_expansion",
+              "orca_top_surface_expansion_margin",
+              "orca_top_surface_expansion_direction",
               "bottom_solid_layers",
               "bottom_solid_min_thickness",
-              "top_fill_pattern",
+              "orca_bottom_color_penetration_layers",
+              "orca_bottom_surface_density",
               "bottom_fill_pattern",
-              "top_one_perimeter_type",
-              "ensure_vertical_shell_thickness"
+              "orca_bottom_surface_fill_order",
+              "orca_bottom_layer_direction",
+              "orca_center_of_surface_pattern",
+              "orca_top_bottom_infill_wall_overlap"
             ]
           },
           {
             "title": "Infill",
             "settings": [
               "fill_density",
+              "orca_fill_multiline",
               "fill_pattern",
+              "orca_adaptive_infill_mode",
+              "orca_adaptive_infill_interior_density",
+              "orca_adaptive_infill_gradient",
+              "orca_gyroid_optimized",
+              "orca_sparse_infill_smooth_factor",
+              "fill_angle",
+              "orca_sparse_infill_rotate_template",
+              "orca_skin_infill_density",
+              "orca_skeleton_infill_density",
+              "orca_infill_lock_depth",
+              "orca_skin_infill_depth",
+              "orca_skin_infill_line_width",
+              "orca_skeleton_infill_line_width",
+              "orca_symmetric_infill_y_axis",
+              "orca_infill_complete_top",
+              "orca_infill_shift_step",
+              "orca_lateral_lattice_angle_1",
+              "orca_lateral_lattice_angle_2",
+              "orca_infill_overhang_angle",
+              "orca_lightning_overhang_angle",
+              "orca_lightning_prune_angle",
+              "orca_lightning_straightening_angle",
+              "infill_anchor_max",
+              "infill_anchor",
+              "orca_internal_solid_infill_pattern",
+              "orca_solid_infill_direction",
+              "orca_solid_infill_rotate_template",
+              "gap_fill_enabled",
+              "orca_filter_out_gap_fill",
+              "orca_separated_infills",
+              "infill_overlap"
+            ]
+          },
+          {
+            "title": "Advanced",
+            "settings": [
+              "orca_align_infill_direction_to_model",
+              "orca_extra_solid_infills",
+              "bridge_angle",
+              "orca_internal_bridge_angle",
+              "orca_relative_bridge_angle",
+              "solid_infill_below_area",
               "automatic_infill_combination",
               "automatic_infill_combination_max_layer_height",
+              "infill_combination_max_layer_height",
               "infill_every_layers",
-              "infill_overlap",
-              "infill_anchor",
-              "infill_anchor_max",
-              "infill_first",
               "solid_infill_every_layers",
-              "fill_angle",
-              "solid_infill_below_area"
-            ]
-          },
-          {
-            "title": "Bridging & overhangs",
-            "settings": [
-              "extra_perimeters_on_overhangs",
-              "overhangs",
-              "thick_bridges",
-              "bridge_angle",
-              "bridge_flow_ratio"
-            ]
-          },
-          {
-            "title": "Retraction",
-            "settings": [
-              "only_retract_when_crossing_perimeters",
-              "retract_length",
-              "retract_speed",
-              "deretract_speed",
-              "retract_restart_extra",
-              "retract_before_travel",
-              "retract_layer_change",
-              "wipe",
-              "retract_before_wipe",
-              "retract_length_toolchange",
-              "retract_restart_extra_toolchange"
+              "orca_detect_narrow_internal_solid_infill",
+              "ensure_vertical_shell_thickness"
             ]
           }
         ]
       },
       {
-        "key": "motion",
-        "title": "Motion",
+        "key": "speed",
+        "title": "Speed",
         "sections": [
           {
-            "title": "First layer",
+            "title": "First layer speed",
             "settings": [
               "first_layer_speed",
+              "first_layer_infill_speed",
+              "first_layer_perimeter_speed",
+              "first_layer_external_perimeter_speed",
               "first_layer_solid_infill_speed",
-              "first_layer_speed_over_raft"
+              "first_layer_top_solid_infill_speed",
+              "first_layer_gap_fill_speed",
+              "first_layer_support_material_speed",
+              "first_layer_speed_over_raft",
+              "orca_initial_layer_travel_speed",
+              "orca_slow_down_layers"
             ]
           },
           {
-            "title": "Other layers",
+            "title": "Other layers speed",
             "settings": [
               "external_perimeter_speed",
               "perimeter_speed",
               "small_perimeter_speed",
+              "orca_small_perimeter_threshold",
               "infill_speed",
               "solid_infill_speed",
               "top_solid_infill_speed",
               "gap_fill_speed",
+              "ironing_speed",
               "support_material_speed",
-              "support_material_interface_speed"
+              "support_material_interface_speed",
+              "max_print_speed",
+              "orca_small_support_perimeter_speed",
+              "orca_small_support_perimeter_threshold"
             ]
           },
           {
-            "title": "Overhangs",
+            "title": "Overhang speed",
             "settings": [
-              "bridge_speed",
-              "over_bridge_speed",
               "enable_dynamic_overhang_speeds",
+              "orca_slowdown_for_curled_perimeters",
               "overhang_speed_0",
               "overhang_speed_1",
               "overhang_speed_2",
@@ -199,51 +325,70 @@
             ]
           },
           {
-            "title": "Travel",
+            "title": "Bridge",
             "settings": [
-              "travel_speed",
-              "travel_speed_z",
-              "avoid_crossing_curled_overhangs",
-              "avoid_crossing_perimeters",
-              "avoid_crossing_perimeters_max_detour"
+              "bridge_speed",
+              "internal_bridge_speed",
+              "over_bridge_speed"
             ]
           },
           {
-            "title": "Z hop",
+            "title": "Travel speed",
             "settings": [
-              "retract_lift",
-              "retract_lift_above",
-              "retract_lift_below",
-              "travel_lift_before_obstacle",
-              "travel_max_lift",
-              "travel_ramping_lift",
-              "travel_slope"
+              "travel_speed",
+              "travel_speed_z"
             ]
           },
           {
             "title": "Acceleration",
             "settings": [
-              "bridge_acceleration",
               "default_acceleration",
               "external_perimeter_acceleration",
-              "infill_acceleration",
               "perimeter_acceleration",
+              "bridge_acceleration",
+              "internal_bridge_acceleration",
+              "infill_acceleration",
               "solid_infill_acceleration",
-              "top_solid_infill_acceleration",
               "first_layer_acceleration",
               "first_layer_acceleration_over_raft",
+              "orca_initial_layer_travel_acceleration",
+              "top_solid_infill_acceleration",
               "travel_acceleration",
               "travel_short_distance_acceleration",
-              "wipe_tower_acceleration"
+              "orca_accel_to_decel_enable",
+              "orca_accel_to_decel_factor"
             ]
           },
           {
-            "title": "Flow limits",
+            "title": "Junction Deviation",
             "settings": [
-              "max_print_speed",
+              "orca_default_junction_deviation"
+            ]
+          },
+          {
+            "title": "Jerk(XY)",
+            "settings": [
+              "orca_default_jerk",
+              "orca_outer_wall_jerk",
+              "orca_inner_wall_jerk",
+              "orca_infill_jerk",
+              "orca_top_surface_jerk",
+              "orca_initial_layer_jerk",
+              "orca_initial_layer_travel_jerk",
+              "orca_travel_jerk"
+            ]
+          },
+          {
+            "title": "Advanced",
+            "settings": [
               "max_volumetric_speed",
               "max_volumetric_extrusion_rate_slope_negative",
-              "max_volumetric_extrusion_rate_slope_positive"
+              "max_volumetric_extrusion_rate_slope_positive",
+              "slow_down_layer_time",
+              "slow_down_min_speed",
+              "orca_max_volumetric_extrusion_rate_slope",
+              "orca_max_volumetric_extrusion_rate_slope_segment_length",
+              "orca_extrusion_rate_smoothing_external_perimeter_only"
             ]
           }
         ]
@@ -257,108 +402,152 @@
             "settings": [
               "support_material",
               "support_material_style",
+              "orca_support_style",
               "support_material_threshold",
-              "support_material_buildplate_only",
-              "support_material_enforce_layers",
-              "dont_support_bridges",
+              "support_threshold_angle",
+              "orca_support_threshold_overlap",
               "support_material_first_layer_density",
               "support_material_first_layer_expansion",
-              "support_material_closing_radius",
-              "support_material_synchronize_layers",
-              "support_material_with_sheath",
-              "support_material_pattern",
-              "support_material_spacing",
-              "support_material_angle"
-            ]
-          },
-          {
-            "title": "Support interface",
-            "settings": [
-              "support_material_bottom_contact_distance",
-              "support_material_bottom_interface_layers",
-              "support_material_contact_distance",
-              "support_material_xy_spacing",
-              "support_material_interface_contact_loops",
-              "support_material_interface_layers",
-              "support_material_interface_pattern",
-              "support_material_interface_spacing"
-            ]
-          },
-          {
-            "title": "Tree supports",
-            "settings": [
-              "support_tree_angle",
-              "support_tree_angle_slow",
-              "support_tree_branch_diameter",
-              "support_tree_branch_diameter_angle",
-              "support_tree_branch_diameter_double_wall",
-              "support_tree_branch_distance",
-              "support_tree_tip_diameter",
-              "support_tree_top_rate"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "adhesion",
-        "title": "Adhesion",
-        "sections": [
-          {
-            "title": "Skirt",
-            "settings": [
-              "skirts",
-              "skirt_distance",
-              "skirt_height",
-              "min_skirt_length",
-              "draft_shield"
-            ]
-          },
-          {
-            "title": "Brim",
-            "settings": [
-              "brim_type",
-              "brim_width",
-              "brim_separation"
+              "support_material_buildplate_only",
+              "orca_support_parallel_printheads",
+              "orca_support_multi_bed_types",
+              "orca_support_object_skip_flush",
+              "orca_support_fast_purge_mode",
+              "support_material_enforce_layers",
+              "orca_support_critical_regions_only",
+              "orca_support_remove_small_overhang"
             ]
           },
           {
             "title": "Raft",
             "settings": [
+              "raft_layers",
               "raft_contact_distance",
               "raft_expansion",
-              "raft_layers",
               "raft_first_layer_density",
               "raft_first_layer_expansion"
+            ]
+          },
+          {
+            "title": "Filament for Supports",
+            "settings": [
+              "support_material_extruder",
+              "support_material_interface_extruder",
+              "orca_support_interface_not_for_body"
+            ]
+          },
+          {
+            "title": "Support ironing",
+            "settings": [
+              "orca_support_ironing",
+              "orca_support_ironing_pattern",
+              "orca_support_ironing_flow",
+              "orca_support_ironing_spacing"
+            ]
+          },
+          {
+            "title": "Advanced",
+            "settings": [
+              "support_material_contact_distance",
+              "support_material_bottom_contact_distance",
+              "support_material_closing_radius",
+              "orca_tree_support_wall_count",
+              "support_material_pattern",
+              "support_material_spacing",
+              "support_material_angle",
+              "support_material_interface_layers",
+              "support_material_bottom_interface_layers",
+              "support_material_interface_pattern",
+              "support_material_interface_contact_loops",
+              "support_material_interface_spacing",
+              "orca_support_bottom_interface_spacing",
+              "orca_support_expansion",
+              "support_material_xy_spacing",
+              "orca_support_object_first_layer_gap",
+              "dont_support_bridges",
+              "orca_max_bridge_length",
+              "support_material_synchronize_layers",
+              "orca_support_chamber_temp_control",
+              "orca_support_cooling_filter",
+              "orca_support_air_filtration",
+              "support_material_with_sheath"
+            ]
+          },
+          {
+            "title": "Tree supports",
+            "settings": [
+              "support_tree_tip_diameter",
+              "support_tree_branch_distance",
+              "orca_tree_support_branch_distance_organic",
+              "support_tree_top_rate",
+              "support_tree_branch_diameter",
+              "support_tree_branch_diameter_double_wall",
+              "orca_tree_support_branch_diameter_organic",
+              "support_tree_branch_diameter_angle",
+              "support_tree_angle",
+              "orca_tree_support_branch_angle_organic",
+              "support_tree_angle_slow",
+              "orca_tree_support_auto_brim",
+              "orca_tree_support_brim_width"
             ]
           }
         ]
       },
       {
-        "key": "multi",
-        "title": "Multi-tool",
+        "key": "multimaterial",
+        "title": "Multimaterial",
         "sections": [
           {
             "title": "Prime tower",
             "settings": [
               "wipe_tower",
+              "orca_prime_tower_skip_points",
+              "orca_enable_tower_interface_features",
+              "orca_enable_tower_interface_cooldown_during_tower",
+              "orca_prime_tower_enable_framework",
               "wipe_tower_width",
+              "orca_belt_purge_tower_width",
+              "orca_prime_volume",
               "wipe_tower_brim_width",
+              "orca_prime_tower_infill_gap",
+              "orca_wipe_tower_rotation_angle",
               "wipe_tower_bridging",
               "wipe_tower_extra_spacing",
-              "wipe_tower_cone_angle",
               "wipe_tower_extra_flow",
-              "wipe_tower_no_sparse_layers"
+              "wipe_tower_acceleration",
+              "orca_wipe_tower_max_purge_speed",
+              "orca_wipe_tower_wall_type",
+              "wipe_tower_cone_angle",
+              "orca_wipe_tower_extra_rib_length",
+              "orca_wipe_tower_rib_width",
+              "orca_wipe_tower_fillet_wall",
+              "wipe_tower_no_sparse_layers",
+              "orca_wipe_tower_sparse_layers_combination",
+              "single_extruder_multi_material_priming",
+              "orca_belt_purge_tower_object",
+              "orca_enable_belt_purge_tower",
+              "orca_wipe_tower_y",
+              "orca_wipe_tower_x",
+              "orca_wipe_tower_type",
+              "orca_wait_for_temp_on_wipe_tower",
+              "orca_tool_change_on_wipe_tower",
+              "orca_prime_volume_mode",
+              "orca_purge_in_prime_tower",
+              "orca_prime_tower_flat_ironing"
             ]
           },
           {
-            "title": "Filament assignment",
+            "title": "Filament for Features",
             "settings": [
               "perimeter_extruder",
+              "orca_inner_wall_filament_id",
               "infill_extruder",
               "solid_infill_extruder",
-              "support_material_extruder",
-              "support_material_interface_extruder",
+              "orca_top_surface_filament_id",
+              "orca_bottom_surface_filament_id",
               "wipe_tower_extruder",
+              "default_material",
+              "default_tool_print",
               "bed_temperature_extruder"
             ]
           },
@@ -366,59 +555,156 @@
             "title": "Ooze prevention",
             "settings": [
               "ooze_prevention",
-              "standby_temperature_delta"
+              "standby_temperature_delta",
+              "orca_preheat_time",
+              "orca_preheat_steps"
             ]
           },
           {
-            "title": "Tool changes",
+            "title": "Flush options",
             "settings": [
-              "toolchange_ordering"
+              "wipe_into_infill",
+              "wipe_into_objects",
+              "orca_flush_into_support"
             ]
           },
           {
-            "title": "Interlocking",
+            "title": "Advanced",
             "settings": [
-              "interface_shells",
               "interlocking_beam",
-              "interlocking_beam_layer_count",
+              "toolchange_ordering",
+              "orca_toolchange_cyclic_order",
+              "orca_toolchange_cyclic_first_layer",
+              "interface_shells",
+              "mmu_segmented_region_max_width",
+              "mmu_segmented_region_interlocking_depth",
               "interlocking_beam_width",
-              "interlocking_boundary_avoidance",
+              "interlocking_orientation",
+              "interlocking_beam_layer_count",
               "interlocking_depth",
-              "interlocking_orientation"
+              "interlocking_boundary_avoidance",
+              "orca_parallel_printheads_bed_exclude_areas",
+              "orca_parallel_printheads_count"
             ]
           }
         ]
       },
       {
-        "key": "output",
-        "title": "Output",
+        "key": "others",
+        "title": "Others",
         "sections": [
           {
-            "title": "Special modes",
+            "title": "Skirt",
+            "settings": [
+              "skirts",
+              "orca_skirt_type",
+              "min_skirt_length",
+              "skirt_distance",
+              "orca_skirt_start_angle",
+              "orca_skirt_speed",
+              "skirt_height",
+              "draft_shield",
+              "orca_single_loop_draft_shield"
+            ]
+          },
+          {
+            "title": "Brim",
+            "settings": [
+              "brim_type",
+              "brim_width",
+              "orca_leading_brim_length",
+              "orca_extra_brim_width",
+              "brim_separation",
+              "orca_brim_flow_ratio",
+              "orca_brim_use_efc_outline",
+              "orca_combine_brims",
+              "orca_brim_ears_max_angle",
+              "orca_brim_ears_detection_length",
+              "orca_brim_ears_outer_only"
+            ]
+          },
+          {
+            "title": "Special mode",
             "settings": [
               "slicing_mode",
+              "complete_objects",
+              "print_sequence",
+              "gantry_height",
+              "orca_calib_flowrate_topinfill_special_order",
+              "orca_scan_first_layer",
+              "orca_best_object_pos",
+              "orca_preferred_orientation",
+              "orca_other_layers_print_sequence_nums",
+              "orca_other_layers_print_sequence",
+              "orca_first_layer_print_sequence",
+              "orca_print_order",
               "spiral_vase",
-              "complete_objects"
+              "orca_spiral_mode_smooth",
+              "orca_spiral_mode_max_xy_smoothing",
+              "orca_spiral_starting_flow_ratio",
+              "orca_spiral_finishing_flow_ratio",
+              "orca_timelapse_type",
+              "orca_enable_wrapping_detection"
+            ]
+          },
+          {
+            "title": "Fuzzy skin",
+            "settings": [
+              "fuzzy_skin",
+              "orca_fuzzy_skin_mode",
+              "orca_fuzzy_skin_noise_type",
+              "fuzzy_skin_point_dist",
+              "fuzzy_skin_thickness",
+              "orca_fuzzy_skin_scale",
+              "orca_fuzzy_skin_octaves",
+              "orca_fuzzy_skin_persistence",
+              "orca_fuzzy_skin_ripples_per_layer",
+              "orca_fuzzy_skin_ripple_offset",
+              "orca_fuzzy_skin_layers_between_ripple_offset",
+              "orca_fuzzy_skin_first_layer"
             ]
           },
           {
             "title": "G-code output",
             "settings": [
+              "output_filename_format",
+              "orca_reduce_infill_retraction",
+              "orca_gcode_add_line_number",
               "gcode_comments",
+              "orca_high_precision_gcode",
               "gcode_label_objects",
-              "output_filename_format"
+              "exclude_object",
+              "gcode_substitutions",
+              "orca_gcode_skip_config_block",
+              "orca_gcode_remap_z",
+              "orca_gcode_remap_y",
+              "orca_gcode_remap_x",
+              "orca_exclude_object_tolerance"
             ]
           },
           {
-            "title": "Post-processing",
+            "title": "Change extrusion role G-code",
             "settings": [
-              "gcode_substitutions"
+              "orca_process_change_extrusion_role_gcode"
             ]
           },
           {
-            "title": "Custom G-code",
+            "title": "Post-processing Scripts",
             "settings": [
-              "custom_parameters_print"
+              "post_process"
+            ]
+          },
+          {
+            "title": "Slicing Pipeline Plugin",
+            "settings": [
+              "orca_slicing_pipeline_plugin"
+            ]
+          },
+          {
+            "title": "Plugin Configuration",
+            "settings": [
+              "custom_parameters_print",
+              "orca_print_plugin_config_overrides"
             ]
           },
           {
@@ -428,99 +714,64 @@
             ]
           }
         ]
-      },
-      {
-        "key": "advanced",
-        "title": "Advanced",
-        "sections": [
-          {
-            "title": "Expert",
-            "settings": [
-              "default_material",
-              "default_tool_print",
-              "first_layer_external_perimeter_speed",
-              "first_layer_gap_fill_speed",
-              "first_layer_infill_speed",
-              "first_layer_perimeter_speed",
-              "first_layer_support_material_speed",
-              "first_layer_top_solid_infill_speed",
-              "post_process"
-            ]
-          }
-        ]
       }
     ],
     "filament": [
       {
-        "key": "material",
-        "title": "Material",
+        "key": "filament",
+        "title": "Filament",
         "sections": [
           {
-            "title": "Filament",
+            "title": "Basic information",
             "settings": [
               "filament_type",
-              "filament_abrasive",
+              "filament_vendor",
+              "filament_colour",
               "filament_soluble",
-              "filament_cost",
+              "filament_abrasive",
+              "filament_diameter",
               "filament_density",
-              "filament_spool_weight",
-              "filament_diameter"
-            ]
-          },
-          {
-            "title": "Shrinkage",
-            "settings": [
               "filament_shrinkage_compensation_xy",
-              "filament_shrinkage_compensation_z"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "temperatures",
-        "title": "Temperatures",
-        "sections": [
-          {
-            "title": "Nozzle",
-            "settings": [
-              "first_layer_temperature",
-              "idle_temperature",
-              "temperature"
+              "filament_shrinkage_compensation_z",
+              "filament_cost",
+              "filament_spool_weight",
+              "idle_temperature"
             ]
           },
           {
-            "title": "Bed & chamber",
+            "title": "Flow ratio and Pressure Advance",
             "settings": [
-              "first_layer_bed_temperature",
-              "bed_temperature",
-              "chamber_minimal_temperature",
-              "chamber_temperature"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "flow",
-        "title": "Flow",
-        "sections": [
-          {
-            "title": "Flow ratio",
-            "settings": [
-              "extrusion_multiplier"
-            ]
-          },
-          {
-            "title": "Pressure advance",
-            "settings": [
+              "extrusion_multiplier",
               "pressure_advance",
               "pressure_advance_value"
             ]
           },
           {
-            "title": "Volumetric limits",
+            "title": "Print chamber temperature",
             "settings": [
-              "filament_infill_max_crossing_speed",
+              "chamber_temperature",
+              "chamber_minimal_temperature"
+            ]
+          },
+          {
+            "title": "Print temperature",
+            "settings": [
+              "first_layer_temperature",
+              "temperature"
+            ]
+          },
+          {
+            "title": "Bed temperature",
+            "settings": [
+              "first_layer_bed_temperature",
+              "bed_temperature"
+            ]
+          },
+          {
+            "title": "Volumetric speed limitation",
+            "settings": [
               "filament_max_volumetric_speed",
+              "filament_infill_max_crossing_speed",
               "filament_infill_max_speed"
             ]
           }
@@ -531,113 +782,98 @@
         "title": "Cooling",
         "sections": [
           {
-            "title": "First layers",
+            "title": "Cooling for specific layer",
             "settings": [
               "disable_fan_first_layers",
-              "full_fan_speed_layer",
-              "initial_layer_fan_speed"
+              "initial_layer_fan_speed",
+              "full_fan_speed_layer"
             ]
           },
           {
-            "title": "Fan control",
+            "title": "Part cooling fan",
             "settings": [
               "fan_always_on",
               "min_fan_speed",
               "max_fan_speed",
-              "bridge_fan_speed"
-            ]
-          },
-          {
-            "title": "Cooling logic",
-            "settings": [
-              "cooling",
-              "cooling_slowdown_logic",
-              "cooling_perimeter_transition_distance"
-            ]
-          },
-          {
-            "title": "Cooling thresholds",
-            "settings": [
               "fan_below_layer_time",
+              "slowdown_below_layer_time",
               "min_print_speed",
-              "slowdown_below_layer_time"
-            ]
-          },
-          {
-            "title": "Dynamic fan",
-            "settings": [
+              "bridge_fan_speed",
               "enable_dynamic_fan_speeds",
               "overhang_fan_speed_0",
               "overhang_fan_speed_1",
               "overhang_fan_speed_2",
               "overhang_fan_speed_3",
-              "enable_overhang_bridge_fan"
-            ]
-          },
-          {
-            "title": "Per-role fans",
-            "settings": [
+              "enable_overhang_bridge_fan",
+              "internal_bridge_fan_speed",
               "support_material_interface_fan_speed",
               "ironing_fan_speed",
-              "internal_bridge_fan_speed"
+              "cooling",
+              "cooling_slowdown_logic",
+              "cooling_perimeter_transition_distance"
             ]
           }
         ]
       },
       {
-        "key": "toolchange",
-        "title": "Tool change",
+        "key": "advanced",
+        "title": "Advanced",
         "sections": [
           {
-            "title": "Ramming",
+            "title": "Filament start G-code",
             "settings": [
-              "filament_multitool_ramming",
-              "filament_ramming_initial_delay",
-              "filament_ramming_temperature_delta",
-              "filament_multitool_ramming_volume",
-              "filament_multitool_ramming_flow"
+              "start_filament_gcode"
             ]
           },
           {
-            "title": "Tip shaping",
+            "title": "Filament end G-code",
             "settings": [
-              "filament_ramming_parameters",
+              "end_filament_gcode"
+            ]
+          },
+          {
+            "title": "Plugin Configuration",
+            "settings": [
+              "custom_parameters_filament"
+            ]
+          }
+        ]
+      },
+      {
+        "key": "multimaterial",
+        "title": "Multimaterial",
+        "sections": [
+          {
+            "title": "Wipe tower parameters",
+            "settings": [
+              "filament_minimal_purge_on_wipe_tower"
+            ]
+          },
+          {
+            "title": "Prime volume",
+            "settings": [
+              "filament_purge_multiplier"
+            ]
+          },
+          {
+            "title": "Tool change parameters with single extruder MM printers",
+            "settings": [
+              "filament_loading_speed_start",
+              "filament_loading_speed",
+              "filament_unloading_speed_start",
+              "filament_unloading_speed",
+              "filament_toolchange_delay",
               "filament_cooling_moves",
               "filament_cooling_initial_speed",
               "filament_cooling_final_speed",
-              "filament_stamping_distance",
               "filament_stamping_loading_speed",
-              "filament_toolchange_delay"
-            ]
-          },
-          {
-            "title": "Loading & unloading",
-            "settings": [
-              "filament_loading_speed_start",
-              "filament_unloading_speed",
-              "filament_unloading_speed_start",
-              "filament_loading_speed"
-            ]
-          },
-          {
-            "title": "Purge volumes",
-            "settings": [
-              "filament_purge_multiplier",
-              "filament_minimal_purge_on_wipe_tower"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "gcode",
-        "title": "G-code",
-        "sections": [
-          {
-            "title": "Custom G-code",
-            "settings": [
-              "start_filament_gcode",
-              "end_filament_gcode",
-              "custom_parameters_filament"
+              "filament_stamping_distance",
+              "filament_ramming_parameters",
+              "filament_multitool_ramming",
+              "filament_multitool_ramming_volume",
+              "filament_multitool_ramming_flow",
+              "filament_ramming_initial_delay",
+              "filament_ramming_temperature_delta"
             ]
           }
         ]
@@ -653,19 +889,6 @@
             ]
           }
         ]
-      },
-      {
-        "key": "advanced",
-        "title": "Advanced",
-        "sections": [
-          {
-            "title": "Expert",
-            "settings": [
-              "filament_vendor",
-              "filament_colour"
-            ]
-          }
-        ]
       }
     ],
     "printer": [
@@ -674,7 +897,21 @@
         "title": "Basic information",
         "sections": [
           {
-            "title": "Firmware & G-code",
+            "title": "Printable space",
+            "settings": [
+              "bed_shape",
+              "bed_custom_model",
+              "bed_custom_texture",
+              "max_print_height",
+              "z_offset",
+              "printer_model",
+              "printer_variant",
+              "printer_vendor",
+              "printer_technology"
+            ]
+          },
+          {
+            "title": "Advanced",
             "settings": [
               "gcode_flavor",
               "binary_gcode",
@@ -682,78 +919,22 @@
               "stuck_filament_detection",
               "use_relative_e_distances",
               "use_volumetric_e",
-              "thumbnails"
-            ]
-          },
-          {
-            "title": "Capabilities",
-            "settings": [
+              "thumbnails",
               "single_extruder_multi_material",
               "use_firmware_retraction",
               "silent_mode",
               "variable_layer_height",
               "prefer_clockwise_movements",
-              "filament_change_time"
+              "filament_change_time",
+              "thumbnails_format",
+              "default_print"
             ]
           },
           {
-            "title": "Size & clearances",
-            "settings": [
-              "z_offset",
-              "max_print_height"
-            ]
-          },
-          {
-            "title": "Sequential printing",
+            "title": "Extruder Clearance",
             "settings": [
               "extruder_clearance_height",
               "extruder_clearance_radius"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "gcode",
-        "title": "Machine G-code",
-        "sections": [
-          {
-            "title": "Custom G-code",
-            "settings": [
-              "start_gcode",
-              "autoemit_temperature_commands",
-              "end_gcode",
-              "before_layer_gcode",
-              "layer_gcode",
-              "toolchange_gcode",
-              "between_objects_gcode",
-              "color_change_gcode",
-              "pause_print_gcode",
-              "template_custom_gcode",
-              "custom_parameters_printer"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "extruders",
-        "title": "Extruder",
-        "sections": [
-          {
-            "title": "Extruder offsets",
-            "settings": [
-              "extruder_offset"
-            ]
-          },
-          {
-            "title": "Single extruder MM",
-            "settings": [
-              "cooling_tube_length",
-              "cooling_tube_retraction",
-              "enable_pressure_advance_during_ramming",
-              "extra_loading_move",
-              "high_current_on_filament_swap",
-              "multimaterial_purging",
-              "parking_pos_retraction"
             ]
           }
         ]
@@ -763,56 +944,174 @@
         "title": "Motion ability",
         "sections": [
           {
-            "title": "Limits",
+            "title": "Speed limitation",
             "settings": [
-              "machine_limits_usage"
+              "machine_max_feedrate_x",
+              "machine_max_feedrate_y",
+              "machine_max_feedrate_z",
+              "machine_max_feedrate_e"
             ]
           },
           {
-            "title": "Accelerations",
+            "title": "Acceleration limitation",
             "settings": [
+              "machine_max_acceleration_x",
+              "machine_max_acceleration_y",
+              "machine_max_acceleration_z",
               "machine_max_acceleration_e",
               "machine_max_acceleration_extruding",
               "machine_max_acceleration_retracting",
               "machine_max_acceleration_travel",
-              "machine_max_acceleration_x",
-              "machine_max_acceleration_y",
-              "machine_max_acceleration_z"
+              "machine_limits_usage"
             ]
           },
           {
-            "title": "Feedrates",
+            "title": "Jerk limitation",
             "settings": [
-              "machine_max_feedrate_e",
-              "machine_max_feedrate_x",
-              "machine_max_feedrate_y",
-              "machine_max_feedrate_z",
-              "machine_min_extruding_rate",
-              "machine_min_travel_rate"
-            ]
-          },
-          {
-            "title": "Jerk & junction deviation",
-            "settings": [
-              "machine_max_jerk_e",
               "machine_max_jerk_x",
               "machine_max_jerk_y",
               "machine_max_jerk_z",
-              "machine_max_junction_deviation"
+              "machine_max_jerk_e",
+              "machine_max_junction_deviation",
+              "machine_min_extruding_rate",
+              "machine_min_travel_rate"
             ]
           }
         ]
       },
       {
-        "key": "bed",
-        "title": "Bed & probe",
+        "key": "extruder",
+        "title": "Extruder",
         "sections": [
           {
-            "title": "Build plate",
+            "title": "Basic information",
             "settings": [
-              "bed_custom_model",
-              "bed_custom_texture",
-              "bed_shape"
+              "nozzle_diameter"
+            ]
+          },
+          {
+            "title": "Layer height limits",
+            "settings": [
+              "min_layer_height",
+              "max_layer_height"
+            ]
+          },
+          {
+            "title": "Position",
+            "settings": [
+              "extruder_offset"
+            ]
+          },
+          {
+            "title": "Retraction",
+            "settings": [
+              "retract_length",
+              "retract_speed",
+              "deretract_speed",
+              "retract_restart_extra",
+              "retract_before_travel",
+              "retract_layer_change",
+              "retract_before_wipe",
+              "wipe",
+              "only_retract_when_crossing_perimeters"
+            ]
+          },
+          {
+            "title": "Z-Hop",
+            "settings": [
+              "retract_lift",
+              "retract_lift_above",
+              "retract_lift_below",
+              "travel_ramping_lift",
+              "travel_slope",
+              "travel_max_lift",
+              "travel_lift_before_obstacle"
+            ]
+          },
+          {
+            "title": "Retraction when switching material",
+            "settings": [
+              "retract_length_toolchange",
+              "retract_restart_extra_toolchange"
+            ]
+          }
+        ]
+      },
+      {
+        "key": "multimaterial",
+        "title": "Multimaterial",
+        "sections": [
+          {
+            "title": "Single extruder multi-material setup",
+            "settings": [
+              "cooling_tube_length",
+              "cooling_tube_retraction",
+              "parking_pos_retraction",
+              "extra_loading_move",
+              "high_current_on_filament_swap",
+              "multimaterial_purging",
+              "enable_pressure_advance_during_ramming"
+            ]
+          }
+        ]
+      },
+      {
+        "key": "gcode",
+        "title": "Machine G-code",
+        "sections": [
+          {
+            "title": "Machine start G-code",
+            "settings": [
+              "start_gcode",
+              "autoemit_temperature_commands"
+            ]
+          },
+          {
+            "title": "Machine end G-code",
+            "settings": [
+              "end_gcode"
+            ]
+          },
+          {
+            "title": "Printing by object G-code",
+            "settings": [
+              "between_objects_gcode"
+            ]
+          },
+          {
+            "title": "Before layer change G-code",
+            "settings": [
+              "before_layer_gcode"
+            ]
+          },
+          {
+            "title": "Layer change G-code",
+            "settings": [
+              "layer_gcode"
+            ]
+          },
+          {
+            "title": "Change filament G-code",
+            "settings": [
+              "color_change_gcode"
+            ]
+          },
+          {
+            "title": "Change extrusion role G-code",
+            "settings": [
+              "toolchange_gcode"
+            ]
+          },
+          {
+            "title": "Pause G-code",
+            "settings": [
+              "pause_print_gcode"
+            ]
+          },
+          {
+            "title": "Template Custom G-code",
+            "settings": [
+              "template_custom_gcode"
             ]
           }
         ]
@@ -824,28 +1123,524 @@
           {
             "title": "Notes",
             "settings": [
-              "printer_notes"
-            ]
-          }
-        ]
-      },
-      {
-        "key": "advanced",
-        "title": "Advanced",
-        "sections": [
-          {
-            "title": "Expert",
-            "settings": [
-              "default_print",
-              "printer_model",
-              "printer_technology",
-              "printer_variant",
-              "printer_vendor",
-              "thumbnails_format"
+              "printer_notes",
+              "custom_parameters_printer"
             ]
           }
         ]
       }
     ]
+  },
+  "labels": {
+    "extrusion_width": "Default",
+    "first_layer_extrusion_width": "First layer",
+    "external_perimeter_extrusion_width": "Outer wall",
+    "perimeter_extrusion_width": "Inner wall",
+    "top_infill_extrusion_width": "Top surface",
+    "infill_extrusion_width": "Sparse infill",
+    "solid_infill_extrusion_width": "Internal solid infill",
+    "support_material_extrusion_width": "Support",
+    "top_fill_pattern": "Top surface",
+    "bottom_fill_pattern": "Bottom surface",
+    "top_solid_layers": "Top shell layers",
+    "top_solid_min_thickness": "Top shell thickness",
+    "bottom_solid_layers": "Bottom shell layers",
+    "bottom_solid_min_thickness": "Bottom shell thickness",
+    "perimeters": "Wall loops",
+    "seam_gap_distance": "Seam gap",
+    "ironing_type": "Ironing type",
+    "ironing_flowrate": "Ironing flow",
+    "ironing_spacing": "Ironing line spacing",
+    "ironing_speed": "Ironing speed",
+    "external_perimeter_speed": "Outer wall speed",
+    "perimeter_speed": "Inner wall speed",
+    "small_perimeter_speed": "Small perimeters",
+    "top_solid_infill_speed": "Top surface speed",
+    "support_material_speed": "Support speed",
+    "support_material_interface_speed": "Support interface speed",
+    "solid_infill_speed": "Internal solid infill speed",
+    "gap_fill_speed": "Gap infill",
+    "bridge_speed": "Bridge",
+    "internal_bridge_speed": "Internal bridge speed",
+    "external_perimeter_acceleration": "Outer wall",
+    "perimeter_acceleration": "Inner wall",
+    "infill_acceleration": "Sparse infill",
+    "solid_infill_acceleration": "Internal solid infill",
+    "top_solid_infill_acceleration": "Top surface",
+    "default_acceleration": "Default",
+    "bridge_acceleration": "Bridge",
+    "first_layer_acceleration": "First layer",
+    "travel_acceleration": "Travel",
+    "first_layer_acceleration_over_raft": "First layer over raft",
+    "wipe_tower_acceleration": "Wipe tower",
+    "travel_short_distance_acceleration": "Short travel acceleration",
+    "enable_dynamic_overhang_speeds": "Dynamic overhang speeds",
+    "overhang_speed_0": "10%-25%",
+    "overhang_speed_1": "25%-50%",
+    "overhang_speed_2": "50%-75%",
+    "overhang_speed_3": "75%-100%",
+    "support_material": "Enable support",
+    "support_material_style": "Type",
+    "support_material_threshold": "Threshold angle",
+    "support_material_first_layer_density": "First layer density",
+    "support_material_first_layer_expansion": "First layer expansion",
+    "support_material_contact_distance": "Top Z distance",
+    "support_material_bottom_contact_distance": "Bottom Z distance",
+    "support_material_interface_layers": "Top interface layers",
+    "support_material_bottom_interface_layers": "Bottom interface layers",
+    "support_material_pattern": "Base pattern",
+    "support_material_spacing": "Base pattern spacing",
+    "support_material_angle": "Pattern angle",
+    "support_material_xy_spacing": "Support/object XY distance",
+    "support_material_interface_pattern": "Interface pattern",
+    "support_material_interface_spacing": "Interface spacing",
+    "skirts": "Skirt loops",
+    "min_skirt_length": "Minimum skirt length",
+    "skirt_distance": "Skirt distance",
+    "skirt_height": "Skirt height",
+    "brim_separation": "Brim-object gap",
+    "brim_type": "Brim type",
+    "brim_width": "Brim width",
+    "gcode_label_objects": "Label objects",
+    "gcode_comments": "Verbose G-code",
+    "exclude_object": "Exclude objects",
+    "filament_type": "Filament type",
+    "filament_vendor": "Vendor",
+    "filament_colour": "Color",
+    "filament_soluble": "Soluble material",
+    "filament_abrasive": "Abrasive material",
+    "filament_spool_weight": "Spool weight",
+    "idle_temperature": "Idle temperature",
+    "extrusion_multiplier": "Flow ratio",
+    "pressure_advance": "Enable pressure advance",
+    "pressure_advance_value": "Pressure advance",
+    "chamber_temperature": "Chamber temperature",
+    "chamber_minimal_temperature": "Minimal chamber temperature",
+    "first_layer_temperature": "First layer nozzle temperature",
+    "temperature": "Nozzle temperature",
+    "first_layer_bed_temperature": "First layer bed temperature",
+    "bed_temperature": "Bed temperature",
+    "filament_max_volumetric_speed": "Max volumetric speed",
+    "filament_infill_max_crossing_speed": "Max crossing infill speed",
+    "filament_infill_max_speed": "Max non-crossing infill speed",
+    "disable_fan_first_layers": "Disable fan for the first",
+    "initial_layer_fan_speed": "First layer fan speed",
+    "full_fan_speed_layer": "Full fan speed at layer",
+    "fan_always_on": "Keep fan always on",
+    "min_fan_speed": "Min fan speed",
+    "max_fan_speed": "Max fan speed",
+    "fan_below_layer_time": "Fan speed-up time",
+    "slowdown_below_layer_time": "Slow down if layer time is below",
+    "min_print_speed": "Min print speed",
+    "bridge_fan_speed": "Bridge fan speed",
+    "enable_dynamic_fan_speeds": "Dynamic fan speeds",
+    "overhang_fan_speed_0": "Overhang fan 0",
+    "overhang_fan_speed_1": "Overhang fan 1",
+    "overhang_fan_speed_2": "Overhang fan 2",
+    "overhang_fan_speed_3": "Overhang fan 3",
+    "enable_overhang_bridge_fan": "Overhang/bridge fan",
+    "internal_bridge_fan_speed": "Internal bridge fan speed",
+    "support_material_interface_fan_speed": "Support interface fan speed",
+    "ironing_fan_speed": "Ironing fan speed",
+    "cooling": "Enable cooling",
+    "cooling_slowdown_logic": "Slow down logic",
+    "cooling_perimeter_transition_distance": "Perimeter transition distance",
+    "start_filament_gcode": "Filament start G-code",
+    "end_filament_gcode": "Filament end G-code",
+    "filament_minimal_purge_on_wipe_tower": "Minimal purge on wipe tower",
+    "filament_purge_multiplier": "Purge volume multiplier",
+    "filament_loading_speed_start": "Loading speed at start",
+    "filament_loading_speed": "Loading speed",
+    "filament_unloading_speed_start": "Unloading speed at start",
+    "filament_unloading_speed": "Unloading speed",
+    "filament_toolchange_delay": "Tool change delay",
+    "filament_cooling_moves": "Cooling moves",
+    "filament_cooling_initial_speed": "Cooling initial speed",
+    "filament_cooling_final_speed": "Cooling final speed",
+    "filament_stamping_loading_speed": "Stamping loading speed",
+    "filament_stamping_distance": "Stamping distance",
+    "filament_ramming_parameters": "Ramming parameters",
+    "filament_multitool_ramming": "Multitool ramming",
+    "filament_multitool_ramming_volume": "Multitool ramming volume",
+    "filament_multitool_ramming_flow": "Multitool ramming flow",
+    "filament_ramming_initial_delay": "Ramming initial delay",
+    "filament_ramming_temperature_delta": "Ramming temperature delta",
+    "bed_shape": "Bed shape",
+    "bed_custom_model": "Bed custom model",
+    "bed_custom_texture": "Bed custom texture",
+    "max_print_height": "Printable height",
+    "z_offset": "Z offset",
+    "printer_model": "Printer model",
+    "printer_variant": "Printer variant",
+    "printer_vendor": "Printer vendor",
+    "printer_technology": "Printer technology",
+    "use_relative_e_distances": "Use relative E distances",
+    "use_volumetric_e": "Use volumetric E",
+    "single_extruder_multi_material": "Single extruder multi-material",
+    "filament_change_time": "Filament change time",
+    "remaining_times": "Remaining times",
+    "stuck_filament_detection": "Stuck filament detection",
+    "machine_max_feedrate_x": "Max speed X",
+    "machine_max_feedrate_y": "Max speed Y",
+    "machine_max_feedrate_z": "Max speed Z",
+    "machine_max_feedrate_e": "Max speed E",
+    "machine_max_acceleration_x": "Max acceleration X",
+    "machine_max_acceleration_y": "Max acceleration Y",
+    "machine_max_acceleration_z": "Max acceleration Z",
+    "machine_max_acceleration_e": "Max acceleration E",
+    "machine_max_acceleration_extruding": "Max acceleration extruding",
+    "machine_max_acceleration_retracting": "Max acceleration retracting",
+    "machine_max_acceleration_travel": "Max acceleration travel",
+    "machine_max_jerk_x": "Max jerk X",
+    "machine_max_jerk_y": "Max jerk Y",
+    "machine_max_jerk_z": "Max jerk Z",
+    "machine_max_jerk_e": "Max jerk E",
+    "machine_max_junction_deviation": "Max junction deviation",
+    "machine_limits_usage": "Machine limits usage",
+    "nozzle_diameter": "Nozzle diameter",
+    "min_layer_height": "Min layer height",
+    "max_layer_height": "Max layer height",
+    "extruder_offset": "Extruder offset",
+    "retract_length": "Retraction length",
+    "retract_speed": "Retraction speed",
+    "deretract_speed": "Deretraction speed",
+    "retract_restart_extra": "Deretraction extra length",
+    "retract_before_travel": "Minimum travel after retraction",
+    "retract_layer_change": "Retract on layer change",
+    "retract_before_wipe": "Retract amount before wipe",
+    "wipe": "Wipe while retracting",
+    "only_retract_when_crossing_perimeters": "Only retract when crossing perimeters",
+    "retract_lift": "Z hop when retracting",
+    "retract_lift_above": "Only lift above Z",
+    "retract_lift_below": "Only lift below Z",
+    "travel_ramping_lift": "Ramping lift",
+    "travel_slope": "Ramping slope angle",
+    "travel_max_lift": "Maximum ramping lift",
+    "travel_lift_before_obstacle": "Steeper ramp before obstacles",
+    "retract_length_toolchange": "Length toolchange",
+    "retract_restart_extra_toolchange": "Extra length on restart toolchange",
+    "cooling_tube_length": "Cooling tube length",
+    "cooling_tube_retraction": "Cooling tube retraction",
+    "parking_pos_retraction": "Parking position retraction",
+    "extra_loading_move": "Extra loading move",
+    "high_current_on_filament_swap": "High current on filament swap",
+    "multimaterial_purging": "Multimaterial purging",
+    "enable_pressure_advance_during_ramming": "Pressure advance during ramming",
+    "start_gcode": "Machine start G-code",
+    "end_gcode": "Machine end G-code",
+    "autoemit_temperature_commands": "Emit temperature commands automatically",
+    "between_objects_gcode": "Printing by object G-code",
+    "before_layer_gcode": "Before layer change G-code",
+    "layer_gcode": "Layer change G-code",
+    "color_change_gcode": "Change filament G-code",
+    "toolchange_gcode": "Change extrusion role G-code",
+    "pause_print_gcode": "Pause G-code",
+    "template_custom_gcode": "Template custom G-code",
+    "printer_notes": "Printer notes",
+    "custom_parameters_printer": "Custom printer parameters",
+    "toolchange_ordering": "Tool change ordering",
+    "interface_shells": "Interface shells",
+    "interlocking_beam": "Interlocking beam",
+    "interlocking_beam_layer_count": "Interlocking beam layers",
+    "interlocking_beam_width": "Interlocking beam width",
+    "interlocking_boundary_avoidance": "Interlocking boundary avoidance",
+    "interlocking_depth": "Interlocking depth",
+    "interlocking_orientation": "Interlocking orientation",
+    "print_sequence": "Print sequence",
+    "first_layer_height": "First layer height",
+    "orca_enable_mixed_color_sublayer": "Mixed color sublayer",
+    "orca_bridge_line_width": "Bridge",
+    "seam_position": "Seam position",
+    "staggered_inner_seams": "Staggered inner seams",
+    "orca_seam_slope_type": "Scarf joint seam (beta)",
+    "orca_seam_slope_conditional": "Conditional scarf joint",
+    "orca_scarf_angle_threshold": "Conditional angle threshold",
+    "orca_scarf_overhang_threshold": "Conditional overhang threshold",
+    "orca_scarf_joint_speed": "Scarf joint speed",
+    "scarf_seam_start_height": "Scarf start height",
+    "scarf_seam_entire_loop": "Scarf around entire wall",
+    "scarf_seam_length": "Scarf length",
+    "orca_seam_slope_steps": "Scarf steps",
+    "orca_scarf_joint_flow_ratio": "Scarf joint flow ratio",
+    "scarf_seam_on_inner_perimeters": "Scarf joint for inner walls",
+    "orca_role_based_wipe_speed": "Role based wipe speed",
+    "orca_wipe_speed": "Wipe speed",
+    "orca_wipe_on_loops": "Wipe on loops",
+    "orca_wipe_inward": "Wipe inward",
+    "wipe_distance": "Wipe inward distance",
+    "orca_wipe_before_external_loop": "Wipe before external loop",
+    "slice_closing_radius": "Slice gap closing radius",
+    "resolution": "Resolution",
+    "arc_fitting": "Arc fitting",
+    "xy_size_compensation": "X-Y hole compensation",
+    "orca_xy_contour_compensation": "X-Y contour compensation",
+    "elefant_foot_compensation": "Elephant foot compensation",
+    "orca_elefant_foot_layers_density": "Elephant foot compensation density",
+    "orca_elefant_foot_compensation_layers": "Elephant foot compensation layers",
+    "orca_precise_outer_wall": "Precise wall",
+    "orca_precise_z_height": "Precise Z height",
+    "orca_hole_to_polyhole": "Convert holes to polyholes",
+    "orca_hole_to_polyhole_threshold": "Polyhole detection margin",
+    "orca_hole_to_polyhole_twisted": "Polyhole twist",
+    "orca_hole_to_polyhole_max_edges": "Maximum Polyhole edge count",
+    "orca_ironing_pattern": "Ironing pattern",
+    "orca_ironing_inset": "Ironing inset",
+    "orca_ironing_angle": "Ironing angle offset",
+    "orca_ironing_angle_fixed": "Fixed ironing angle",
+    "orca_zaa_enabled": "Z contouring",
+    "orca_zaa_minimize_perimeter_height": "Minimize wall height angle",
+    "orca_zaa_min_z": "Minimum Z height",
+    "orca_zaa_dont_alternate_fill_direction": "Don't alternate fill direction",
+    "perimeter_generator": "Wall generator",
+    "wall_transition_angle": "Wall transitioning threshold angle",
+    "wall_transition_filter_deviation": "Wall transitioning filter margin",
+    "wall_transition_length": "Wall transition length",
+    "wall_distribution_count": "Wall distribution count",
+    "orca_initial_layer_min_bead_width": "First layer minimum wall width",
+    "min_bead_width": "Minimum wall width",
+    "min_feature_size": "Minimum feature size",
+    "orca_min_length_factor": "Minimum wall length",
+    "orca_wall_maximum_resolution": "Maximum wall resolution",
+    "orca_wall_maximum_deviation": "Maximum wall deviation",
+    "orca_wall_sequence": "Walls printing order",
+    "infill_first": "Infill before walls",
+    "orca_wall_direction": "Wall loop direction",
+    "orca_print_flow_ratio": "Flow ratio",
+    "orca_top_solid_infill_flow_ratio": "Top surface flow ratio",
+    "orca_bottom_solid_infill_flow_ratio": "Bottom surface flow ratio",
+    "orca_set_other_flow_ratios": "Set other flow ratios",
+    "orca_first_layer_flow_ratio": "First layer flow ratio",
+    "orca_outer_wall_flow_ratio": "Outer wall flow ratio",
+    "orca_inner_wall_flow_ratio": "Inner wall flow ratio",
+    "orca_overhang_flow_ratio": "Overhang flow ratio",
+    "orca_sparse_infill_flow_ratio": "Sparse infill flow ratio",
+    "orca_internal_solid_infill_flow_ratio": "Internal solid infill flow ratio",
+    "orca_gap_fill_flow_ratio": "Gap fill flow ratio",
+    "orca_support_flow_ratio": "Support flow ratio",
+    "orca_support_interface_flow_ratio": "Support interface flow ratio",
+    "only_one_perimeter_first_layer": "Only one wall on first layer",
+    "orca_only_one_wall_top": "Only one wall on top surfaces",
+    "orca_min_width_top_surface": "One wall threshold",
+    "avoid_crossing_perimeters": "Avoid crossing walls",
+    "avoid_crossing_perimeters_max_detour": "Avoid crossing walls - Max detour length",
+    "orca_small_area_infill_flow_compensation": "Small area flow compensation (beta)",
+    "orca_small_area_infill_flow_compensation_model": "Flow Compensation Model",
+    "orca_internal_bridge_flow": "Internal bridge flow ratio",
+    "orca_bridge_density": "Bridge density",
+    "orca_internal_bridge_density": "Internal bridge density",
+    "thick_bridges": "Thick bridges",
+    "orca_thick_internal_bridges": "Thick internal bridges",
+    "orca_enable_extra_bridge_layer": "Extra bridge layers (beta)",
+    "orca_dont_filter_internal_bridges": "Filter out small internal bridges",
+    "orca_counterbore_hole_bridging": "Bridge counterbore holes",
+    "overhangs": "Detect overhang walls",
+    "orca_unsupported_wall_last": "Print unsupported walls last",
+    "orca_make_overhang_printable": "Make overhangs printable",
+    "orca_make_overhang_printable_angle": "Make overhangs printable - Maximum angle",
+    "orca_make_overhang_printable_hole_size": "Make overhangs printable - Hole area",
+    "extra_perimeters_on_overhangs": "Extra perimeters on overhangs",
+    "orca_overhang_reverse": "Reverse on even",
+    "orca_overhang_reverse_internal_only": "Reverse only internal perimeters",
+    "orca_overhang_reverse_threshold": "Reverse threshold",
+    "orca_alternate_extra_wall": "Alternate extra wall",
+    "thin_walls": "Detect thin walls",
+    "orca_top_color_penetration_layers": "Top paint penetration layers",
+    "orca_top_surface_density": "Top surface density",
+    "orca_top_surface_fill_order": "Top surface fill order",
+    "orca_top_layer_direction": "Top layer direction",
+    "orca_top_surface_expansion": "Top surface expansion",
+    "orca_top_surface_expansion_margin": "Top expansion wall margin",
+    "orca_top_surface_expansion_direction": "Top expansion direction",
+    "orca_bottom_color_penetration_layers": "Bottom paint penetration layers",
+    "orca_bottom_surface_density": "Bottom surface density",
+    "orca_bottom_surface_fill_order": "Bottom surface fill order",
+    "orca_bottom_layer_direction": "Bottom layer direction",
+    "orca_center_of_surface_pattern": "Center surface pattern on",
+    "orca_top_bottom_infill_wall_overlap": "Top/Bottom solid infill/wall overlap",
+    "fill_density": "Sparse infill density",
+    "orca_fill_multiline": "Multiline infill",
+    "fill_pattern": "Sparse infill pattern",
+    "orca_adaptive_infill_mode": "Adaptive density (experimental)",
+    "orca_adaptive_infill_interior_density": "Interior density",
+    "orca_adaptive_infill_gradient": "Adaptive gradient",
+    "orca_gyroid_optimized": "Z-buckling bias optimization (experimental)",
+    "orca_sparse_infill_smooth_factor": "Sparse infill smooth factor",
+    "orca_sparse_infill_rotate_template": "Sparse infill rotation template",
+    "orca_skin_infill_density": "Skin infill density",
+    "orca_skeleton_infill_density": "Skeleton infill density",
+    "orca_infill_lock_depth": "Infill lock depth",
+    "orca_skin_infill_depth": "Skin infill depth",
+    "orca_skin_infill_line_width": "Skin line width",
+    "orca_skeleton_infill_line_width": "Skeleton line width",
+    "orca_symmetric_infill_y_axis": "Symmetric infill Y axis",
+    "orca_infill_complete_top": "Fill pattern tops",
+    "orca_infill_shift_step": "Infill shift step",
+    "orca_lateral_lattice_angle_1": "Lateral lattice angle 1",
+    "orca_lateral_lattice_angle_2": "Lateral lattice angle 2",
+    "orca_infill_overhang_angle": "Infill overhang angle",
+    "orca_lightning_overhang_angle": "Lightning overhang angle",
+    "orca_lightning_prune_angle": "Prune angle",
+    "orca_lightning_straightening_angle": "Straightening angle",
+    "infill_anchor_max": "Maximum length of the infill anchor",
+    "infill_anchor": "Infill anchor",
+    "orca_internal_solid_infill_pattern": "Internal solid infill pattern",
+    "orca_solid_infill_direction": "Solid infill direction",
+    "orca_solid_infill_rotate_template": "Solid infill rotation template",
+    "gap_fill_enabled": "Gap fill",
+    "orca_filter_out_gap_fill": "Filter out tiny gaps",
+    "orca_separated_infills": "Separated infills",
+    "orca_align_infill_direction_to_model": "Align directions to model",
+    "orca_extra_solid_infills": "Insert solid layers",
+    "orca_internal_bridge_angle": "Internal bridge infill direction",
+    "orca_relative_bridge_angle": "Relative bridge angle",
+    "solid_infill_below_area": "Minimum sparse infill threshold",
+    "automatic_infill_combination": "Infill combination",
+    "automatic_infill_combination_max_layer_height": "Infill combination - Max layer height",
+    "orca_detect_narrow_internal_solid_infill": "Detect narrow internal solid infills",
+    "ensure_vertical_shell_thickness": "Ensure vertical shell thickness",
+    "first_layer_speed": "First layer",
+    "first_layer_infill_speed": "First layer infill",
+    "orca_initial_layer_travel_speed": "First layer travel speed",
+    "orca_slow_down_layers": "Number of slow layers",
+    "orca_small_perimeter_threshold": "Small perimeters threshold",
+    "infill_speed": "Sparse infill",
+    "orca_small_support_perimeter_speed": "Small support perimeters",
+    "orca_small_support_perimeter_threshold": "Small support perimeters threshold",
+    "orca_slowdown_for_curled_perimeters": "Slow down for curled perimeters",
+    "orca_initial_layer_travel_acceleration": "First layer travel",
+    "orca_accel_to_decel_enable": "Enable accel_to_decel",
+    "orca_accel_to_decel_factor": "accel_to_decel",
+    "orca_default_junction_deviation": "Junction Deviation",
+    "orca_default_jerk": "Default",
+    "orca_outer_wall_jerk": "Outer wall",
+    "orca_inner_wall_jerk": "Inner wall",
+    "orca_infill_jerk": "Infill",
+    "orca_top_surface_jerk": "Top surface",
+    "orca_initial_layer_jerk": "First layer",
+    "orca_initial_layer_travel_jerk": "First layer travel",
+    "orca_travel_jerk": "Travel Jerk",
+    "orca_max_volumetric_extrusion_rate_slope": "Extrusion rate smoothing",
+    "orca_max_volumetric_extrusion_rate_slope_segment_length": "Smoothing segment length",
+    "orca_extrusion_rate_smoothing_external_perimeter_only": "Apply only on external features",
+    "orca_support_style": "Style",
+    "orca_support_threshold_overlap": "Threshold overlap",
+    "support_material_buildplate_only": "On build plate only",
+    "orca_support_critical_regions_only": "Support critical regions only",
+    "orca_support_remove_small_overhang": "Ignore small overhangs",
+    "raft_layers": "Raft layers",
+    "raft_contact_distance": "Raft contact Z distance",
+    "raft_expansion": "Raft expansion",
+    "support_material_extruder": "Support/raft base",
+    "support_material_interface_extruder": "Support/raft interface",
+    "orca_support_interface_not_for_body": "Avoid interface filament for base",
+    "orca_support_ironing": "Support ironing",
+    "orca_support_ironing_pattern": "Support ironing pattern",
+    "orca_support_ironing_flow": "Support ironing flow",
+    "orca_support_ironing_spacing": "Support ironing line spacing",
+    "orca_tree_support_wall_count": "Support wall loops",
+    "orca_support_bottom_interface_spacing": "Bottom interface spacing",
+    "orca_support_expansion": "Normal support expansion",
+    "orca_support_object_first_layer_gap": "Support/object first layer gap",
+    "dont_support_bridges": "Don't support bridges",
+    "orca_max_bridge_length": "Max bridge length",
+    "support_material_synchronize_layers": "Independent support layer height",
+    "support_tree_tip_diameter": "Tip diameter",
+    "support_tree_branch_distance": "Branch distance",
+    "orca_tree_support_branch_distance_organic": "Tree support branch distance",
+    "support_tree_top_rate": "Branch density",
+    "support_tree_branch_diameter": "Branch diameter",
+    "orca_tree_support_branch_diameter_organic": "Tree support branch diameter",
+    "support_tree_branch_diameter_angle": "Branch diameter angle",
+    "support_tree_angle": "Branch angle",
+    "orca_tree_support_branch_angle_organic": "Tree support branch angle",
+    "support_tree_angle_slow": "Preferred branch angle",
+    "orca_tree_support_auto_brim": "Auto brim width",
+    "orca_tree_support_brim_width": "Tree support brim width",
+    "wipe_tower": "Enable",
+    "orca_prime_tower_skip_points": "Skip points",
+    "orca_enable_tower_interface_features": "Enable tower interface features",
+    "orca_enable_tower_interface_cooldown_during_tower": "Cool down from interface boost during prime tower",
+    "orca_prime_tower_enable_framework": "Internal ribs",
+    "wipe_tower_width": "Width",
+    "orca_belt_purge_tower_width": "Belt purge tower width",
+    "orca_prime_volume": "Prime volume",
+    "wipe_tower_brim_width": "Brim width",
+    "orca_prime_tower_infill_gap": "Infill gap",
+    "orca_wipe_tower_rotation_angle": "Wipe tower rotation angle",
+    "wipe_tower_bridging": "Maximal bridging distance",
+    "wipe_tower_extra_spacing": "Wipe tower purge lines spacing",
+    "wipe_tower_extra_flow": "Extra flow for purging",
+    "orca_wipe_tower_max_purge_speed": "Maximum wipe tower print speed",
+    "orca_wipe_tower_wall_type": "Wall type",
+    "wipe_tower_cone_angle": "Stabilization cone apex angle",
+    "orca_wipe_tower_extra_rib_length": "Extra rib length",
+    "orca_wipe_tower_rib_width": "Rib width",
+    "orca_wipe_tower_fillet_wall": "Fillet wall",
+    "wipe_tower_no_sparse_layers": "No sparse layers (beta)",
+    "orca_wipe_tower_sparse_layers_combination": "Combine sparse layers",
+    "single_extruder_multi_material_priming": "Prime all printing extruders",
+    "perimeter_extruder": "Outer walls",
+    "orca_inner_wall_filament_id": "Inner walls",
+    "infill_extruder": "Infill",
+    "solid_infill_extruder": "Internal solid infill",
+    "orca_top_surface_filament_id": "Top surface",
+    "orca_bottom_surface_filament_id": "Bottom surface",
+    "wipe_tower_extruder": "Wipe tower",
+    "standby_temperature_delta": "Temperature variation",
+    "orca_preheat_time": "Preheat time",
+    "orca_preheat_steps": "Preheat steps",
+    "wipe_into_infill": "Flush into objects' infill",
+    "wipe_into_objects": "Flush into this object",
+    "orca_flush_into_support": "Flush into objects' support",
+    "orca_toolchange_cyclic_order": "Cyclic order",
+    "orca_toolchange_cyclic_first_layer": "Apply cyclic order to first layer",
+    "mmu_segmented_region_max_width": "Maximum width of a segmented region",
+    "mmu_segmented_region_interlocking_depth": "Interlocking depth of a segmented region",
+    "orca_skirt_type": "Skirt type",
+    "orca_skirt_start_angle": "Skirt start point",
+    "orca_skirt_speed": "Skirt speed",
+    "orca_single_loop_draft_shield": "Single loop after first layer",
+    "orca_leading_brim_length": "Leading brim length",
+    "orca_extra_brim_width": "Extra brim width",
+    "orca_brim_flow_ratio": "Brim flow ratio",
+    "orca_brim_use_efc_outline": "Brim follows compensated outline",
+    "orca_combine_brims": "Combine brims",
+    "orca_brim_ears_max_angle": "Brim ear max angle",
+    "orca_brim_ears_detection_length": "Brim ear detection radius",
+    "orca_brim_ears_outer_only": "Brim ears outer only",
+    "slicing_mode": "Slicing mode",
+    "complete_objects": "Print sequence",
+    "orca_print_order": "Print order",
+    "spiral_vase": "Spiral vase",
+    "orca_spiral_mode_smooth": "Smooth Spiral",
+    "orca_spiral_mode_max_xy_smoothing": "Max XY Smoothing",
+    "orca_spiral_starting_flow_ratio": "Spiral starting flow ratio",
+    "orca_spiral_finishing_flow_ratio": "Spiral finishing flow ratio",
+    "orca_timelapse_type": "Timelapse type",
+    "orca_enable_wrapping_detection": "Enable clumping detection",
+    "fuzzy_skin": "Fuzzy skin",
+    "orca_fuzzy_skin_mode": "Fuzzy skin mode",
+    "orca_fuzzy_skin_noise_type": "Fuzzy skin noise type",
+    "fuzzy_skin_point_dist": "Fuzzy skin point distance",
+    "fuzzy_skin_thickness": "Fuzzy skin thickness",
+    "orca_fuzzy_skin_scale": "Fuzzy skin feature size",
+    "orca_fuzzy_skin_octaves": "Fuzzy Skin Noise Octaves",
+    "orca_fuzzy_skin_persistence": "Fuzzy skin noise persistence",
+    "orca_fuzzy_skin_ripples_per_layer": "Number of ripples per layer",
+    "orca_fuzzy_skin_ripple_offset": "Ripple offset",
+    "orca_fuzzy_skin_layers_between_ripple_offset": "Layers between ripple offset",
+    "orca_fuzzy_skin_first_layer": "Apply fuzzy skin to first layer",
+    "output_filename_format": "Filename format",
+    "orca_reduce_infill_retraction": "Reduce infill retraction",
+    "orca_gcode_add_line_number": "Add line number",
+    "orca_high_precision_gcode": "High precision G-code (experimental)",
+    "gcode_substitutions": "G-code substitutions",
+    "orca_exclude_object_tolerance": "Outline tolerance",
+    "orca_process_change_extrusion_role_gcode": "Change extrusion role G-code (process)",
+    "post_process": "Post-processing script",
+    "orca_slicing_pipeline_plugin": "Slicing Pipeline Plugin",
+    "custom_parameters_print": "Custom print parameters",
+    "orca_print_plugin_config_overrides": "Print plugin config overrides",
+    "notes": "Configuration notes"
   }
 }

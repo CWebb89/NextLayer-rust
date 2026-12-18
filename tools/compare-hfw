@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Compare the Rust adapter and CLI against one local HFW tree, offline."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import tomllib
+import zipfile
+
+
+APP = Path(__file__).resolve().parents[1]
+FIXTURES = "cube thin_wall taper_wall sphere bridge island_in_hole".split()
+
+
+def build_adapter(hfw, run):
+    # Patch only this throwaway package. Neither the application pin nor its
+    # lockfile should change when testing a working tree ahead of that pin.
+    adapter = APP / "crates/nextlayer-hfw"
+    deps = tomllib.loads((adapter / "Cargo.toml").read_text())["dependencies"]
+    source = deps["hfw-config"]["git"]
+    manifest = f"""[workspace]
+[profile.release]
+opt-level = 2
+[package]
+name = "compare-plate"
+version = "0.0.0"
+edition = "2024"
+[[bin]]
+name = "compare-plate"
+path = {json.dumps(str(adapter / "examples/compare_plate.rs"))}
+[dependencies]
+nextlayer-core = {{ path = {json.dumps(str(APP / "crates/nextlayer-core"))} }}
+nextlayer-hfw = {{ path = {json.dumps(str(adapter))} }}
+hfw-config = {{ path = {json.dumps(str(hfw / "crates/config"))} }}
+[patch.{json.dumps(source)}]
+"""
+    for name in deps:
+        if name.startswith("hfw-"):
+            path = hfw / "crates" / name.removeprefix("hfw-")
+            manifest += f'{name} = {{ path = {json.dumps(str(path))} }}\n'
+    (run / "Cargo.toml").write_text(manifest)
+    shutil.copyfile(APP / "Cargo.lock", run / "Cargo.lock")
+    target = APP / "target/compare-hfw"
+    subprocess.run(["cargo", "build", "--offline", "--release", "--target-dir", target],
+                   cwd=run, check=True)
+    if source in (run / "Cargo.lock").read_text():
+        raise SystemExit("scratch build still references the pinned HFW")
+    return target / "release/compare-plate"
+
+
+def compare(cli, adapter, profile, model, out, *, fixture):
+    print(model.name, hashlib.sha256(model.read_bytes()).hexdigest(), flush=True)
+    subprocess.run([adapter, profile, model, out], check=True)
+    with zipfile.ZipFile(out / "native.3mf") as project:
+        (out / "plate.3mf").write_bytes(project.read("plate-1.3mf"))
+
+    def control(label, threads, *args):
+        path = out / (label + ".gcode")
+        with (out / (label + ".log")).open("w") as log:
+            subprocess.run([cli, *args, "--profile", profile, "--gcode", path],
+                           env=dict(os.environ, HFW_THREADS=str(threads)),
+                           stdout=log, stderr=subprocess.STDOUT, check=True)
+        return path.read_bytes()
+
+    placed = control("plate", 1, "--plate", out / "plate.3mf")
+    loose = control("loose", 1, model)
+    repeat = control("repeat", 4, model)
+    for path in sorted(out.glob("*.gcode")):
+        check = subprocess.run([cli, "--check-gcode", path, "--profile", profile],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        path.with_suffix(".check").write_text(check.stdout)
+        if check.returncode or "verify RESULT PASS" not in check.stdout:
+            raise SystemExit(f"verification failed for {path}")
+    if loose != repeat:
+        raise SystemExit(f"{model.name}: CLI output changed with thread count")
+    if placed != (out / "app.gcode").read_bytes():
+        raise SystemExit(f"{model.name}: app differs from CLI replay of the same plate")
+    # The CLI arranges a loose STL and centres the result again in the writer.
+    if fixture and loose != placed:
+        raise SystemExit(f"{model.name}: fixture differs from loose CLI export")
+    print("  plate and reopen identical; loose STL:",
+          "identical" if loose == placed else "DIFFERS (compare loose.gcode and plate.gcode)")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("hfw", type=Path, help="local HFW checkout")
+    parser.add_argument("extra", nargs="*", type=Path, help="additional trusted STL files")
+    args = parser.parse_args()
+    hfw = args.hfw.resolve()
+    (APP / "target").mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="plate-check.", dir=APP / "target"))
+    print("Evidence:", run, flush=True)
+    for repo in (APP, hfw):
+        subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True)
+        subprocess.run(["git", "status", "--short"], cwd=repo, check=True)
+    subprocess.run(["cargo", "build", "--frozen", "--release", "-p", "hfw-cli",
+                    "--target-dir", hfw / "target"], cwd=hfw, check=True)
+    cli = hfw / "target/release/hfw-cli"
+    adapter = build_adapter(hfw, run)
+    profile = hfw / "profiles/voron_klipper.cfg"
+    for path in (cli, adapter, profile):
+        print(path.name, hashlib.sha256(path.read_bytes()).hexdigest())
+    models = [hfw / "fixtures" / (name + ".stl") for name in FIXTURES]
+    for model in models + args.extra:
+        compare(cli, adapter, profile, model.resolve(), run / model.stem, fixture=model in models)
+
+
+if __name__ == "__main__":
+    main()

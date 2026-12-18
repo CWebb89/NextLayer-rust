@@ -64,6 +64,7 @@ impl TypeScale {
     pub const CAPTION: f32 = 14.0;
     pub const SMALL: f32 = 16.0;
     pub const BODY: f32 = 18.0;
+    pub const TITLE: f32 = 19.0;
     pub const HEADING: f32 = 22.0;
 }
 
@@ -506,20 +507,6 @@ pub fn config_set(key: &str, value: &str) {
     let _ = std::fs::write(&path, lines.join("\n") + "\n");
 }
 
-/// Where the preferences file lives, as the card prints it.
-///
-/// A home-relative path: a screenshot of the card should not carry a username, and the file is
-/// the reader's own.
-pub fn config_display() -> String {
-    let path = config_path();
-    match std::env::var_os("HOME").map(std::path::PathBuf::from) {
-        Some(home) => path
-            .strip_prefix(&home)
-            .map(|rest| format!("~/{}", rest.to_string_lossy()))
-            .unwrap_or_else(|_| path.to_string_lossy().into_owned()),
-        None => path.to_string_lossy().into_owned(),
-    }
-}
 /// Qt's `minPanelWidth` / `maxPanelWidth`: how narrow and how wide the docked sidebar may be
 /// dragged (`main.qml:25-26`).
 pub const PANEL_MIN_WIDTH: f32 = 320.0;
@@ -561,22 +548,144 @@ pub fn set_panel_width(width: f32) {
 }
 /// How long a said sentence stays in the viewport's toast, in seconds.
 ///
-/// Qt's `statusTimer` interval is 6 000 ms (`main.qml:1035`) and its Preferences has a slider for
-/// it; this reads the same setting, defaulting to Qt's number. Stored in the same
-/// `ui.conf` as the theme, because a window has one set of preferences and not two (D184).
+/// Qt's `statusTimer` interval is 6 000 ms (`main.qml:1035`) and its Preferences has a slider
+/// from 2 to 20 seconds; this reads the same setting, defaulting to Qt's number.
 pub fn status_seconds() -> f64 {
     config_get("status_seconds")
         .and_then(|value| value.trim().parse::<f64>().ok())
-        .filter(|value| (1.0..=30.0).contains(value))
+        .filter(|value| (2.0..=20.0).contains(value))
         .unwrap_or(6.0)
 }
 
-/// Stores that setting, clamped to the range the Preferences card draws.
+/// Stores that setting, clamped to the range Qt's Preferences slider draws.
 pub fn set_status_seconds(seconds: f64) {
     config_set(
         "status_seconds",
-        &format!("{:.0}", seconds.clamp(1.0, 30.0)),
+        &format!("{:.0}", seconds.clamp(2.0, 20.0)),
     );
+}
+
+/// Whether the build plate is drawn in the viewport (Qt's `showBedPlate`, default true).
+pub fn show_bed_plate() -> bool {
+    config_get("show_bed")
+        .map(|value| value.trim() != "0")
+        .unwrap_or(true)
+}
+
+pub fn set_show_bed_plate(show: bool) {
+    config_set("show_bed", if show { "1" } else { "0" });
+}
+
+/// Whether the bed's grid is drawn (Qt's `showGrid`, default true).
+pub fn show_grid() -> bool {
+    config_get("show_grid")
+        .map(|value| value.trim() != "0")
+        .unwrap_or(true)
+}
+
+pub fn set_show_grid(show: bool) {
+    config_set("show_grid", if show { "1" } else { "0" });
+}
+
+/// Whether the camera's vertical field of view, in degrees (Qt's `fieldOfView`,
+/// default 45, slider 20–80 in 1° steps).
+pub fn field_of_view_deg() -> f32 {
+    config_get("field_of_view")
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .map(|value| value.clamp(20.0, 80.0))
+        .unwrap_or(45.0)
+}
+
+pub fn set_field_of_view_deg(degrees: f32) {
+    config_set(
+        "field_of_view",
+        &format!("{:.0}", degrees.clamp(20.0, 80.0)),
+    );
+}
+
+/// Whether a setting change re-slices once a plate has been sliced once (Qt's `autoslice`).
+pub fn autoslice() -> bool {
+    config_get("autoslice")
+        .map(|value| value.trim() == "1")
+        .unwrap_or(false)
+}
+
+pub fn set_autoslice(enabled: bool) {
+    config_set("autoslice", if enabled { "1" } else { "0" });
+}
+
+/// The unit lengths are shown in. The engine, presets and project files stay in
+/// millimetres; this is the editor boundary's display unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthUnit {
+    Millimetres,
+    Inches,
+}
+
+impl LengthUnit {
+    pub const ALL: [LengthUnit; 2] = [LengthUnit::Millimetres, LengthUnit::Inches];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LengthUnit::Millimetres => "mm",
+            LengthUnit::Inches => "inch",
+        }
+    }
+
+    pub fn suffix(self) -> &'static str {
+        match self {
+            LengthUnit::Millimetres => "mm",
+            LengthUnit::Inches => "in",
+        }
+    }
+
+    pub fn decimals(self) -> usize {
+        match self {
+            LengthUnit::Millimetres => 2,
+            LengthUnit::Inches => 4,
+        }
+    }
+
+    pub fn to_display(self, millimetres: f64) -> f64 {
+        match self {
+            LengthUnit::Millimetres => millimetres,
+            LengthUnit::Inches => millimetres / 25.4,
+        }
+    }
+
+    pub fn to_millimetres(self, value: f64) -> f64 {
+        match self {
+            LengthUnit::Millimetres => value,
+            LengthUnit::Inches => value * 25.4,
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug.trim().to_ascii_lowercase().as_str() {
+            "mm" => Some(LengthUnit::Millimetres),
+            "in" | "inch" => Some(LengthUnit::Inches),
+            _ => None,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            LengthUnit::Millimetres => "mm",
+            LengthUnit::Inches => "inch",
+        }
+    }
+}
+
+/// The saved display unit (Qt's `Units.system`, default mm).
+pub fn units() -> LengthUnit {
+    config_get("units")
+        .and_then(|value| LengthUnit::from_slug(&value))
+        .unwrap_or(LengthUnit::Millimetres)
+}
+
+pub fn set_units(unit: LengthUnit) {
+    config_set("units", unit.slug());
 }
 
 /// `theme=<slug>` out of a config file's text, for the tests that check the format.
@@ -679,6 +788,26 @@ mod tests {
         assert!(
             backgrounds.len() >= 5,
             "the schemes should not all share one background"
+        );
+    }
+
+    #[test]
+    fn length_units_convert_as_qt_does() {
+        assert_eq!(LengthUnit::Millimetres.suffix(), "mm");
+        assert_eq!(LengthUnit::Millimetres.decimals(), 2);
+        assert_eq!(LengthUnit::Inches.suffix(), "in");
+        assert_eq!(LengthUnit::Inches.decimals(), 4);
+        assert_eq!(LengthUnit::from_slug("inch"), Some(LengthUnit::Inches));
+        assert_eq!(LengthUnit::from_slug(" in "), Some(LengthUnit::Inches));
+        assert_eq!(LengthUnit::from_slug("mm"), Some(LengthUnit::Millimetres));
+        assert_eq!(LengthUnit::from_slug("cm"), None);
+        let inches = LengthUnit::Inches.to_display(25.4);
+        assert!((inches - 1.0).abs() < 1e-9);
+        assert!((LengthUnit::Inches.to_millimetres(1.0) - 25.4).abs() < 1e-9);
+        assert_eq!(
+            LengthUnit::Millimetres.to_display(25.4),
+            25.4,
+            "millimetres stay untouched"
         );
     }
 

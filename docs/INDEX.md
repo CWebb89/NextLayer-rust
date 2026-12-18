@@ -229,17 +229,22 @@ D225 | Layer opens inside the Device tab through its own offscreen compositor ho
 D226 | Layer's host installs with Layer, never opens a second window, and streams on frame changes | 8992
 D227 | Menu rows click again, popups close on a screen switch, and a plate mesh must match its bed | 9056
 D228 | The pin moves to HFW `a8d314b`, where solid skin keeps the groove overlap and the thin class is measured | 9106
+D229 | Resolve inherited wall width before building the planner | 9127
+D230 | Settings are OrcaSlicer's tabs, and Process has no popup | 9187
+D231 | OrcaSlicer's full process row set, with unimplemented rows disabled | 9211
+D232 | Every applied setting is on a side-panel page, and Preferences is Qt's dialog | 9237
+D233 | OrcaSlicer's process panel: full editable row set and collapsible preset sections | 9280
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
 STATE:45 | Run it, gate it, look at it
-STATE:86 | What works, and what proves it
-STATE:127 | What is broken, or differs and is not yet closed
-STATE:207 | The Device screen: landed, and what it cost to get right
-STATE:363 | Then, in order (biggest visible difference per hour)
-STATE:386 | Rules for the next session
-STATE:397 | Where the history went
+STATE:87 | What works, and what proves it
+STATE:149 | What is broken, or differs and is not yet closed
+STATE:229 | The Device screen: landed, and what it cost to get right
+STATE:385 | Then, in order (biggest visible difference per hour)
+STATE:408 | Rules for the next session
+STATE:419 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

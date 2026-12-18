@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The panel's topology: pages named after the print, sections inside them.
+//! The panel's topology: OrcaSlicer's pages, sections inside them.
 //!
-//! `assets/settings-layout.json` is the Qt application's own data file (23 KB): three
-//! scopes → 8 / 8 / 7 pages → sections → 352 settings, keyed by HFW's setting names. It is
-//! data rather than QML, so it is copied rather than re-derived (`docs/HARVEST.md`), and it
-//! is what turns this panel from 370 rows in the engine's vocabulary into eight pages named
-//! after the part being printed (D72).
+//! `assets/settings-layout.json` follows OrcaSlicer 2.5's UI: three scopes — the process
+//! sidebar (Quality, Strength, Speed, Support, Multimaterial, Others) and the Printer
+//! Settings / Filament Settings dialogs — with Orca's section headings and setting order.
+//! Keys are HFW's setting names; a `labels` map carries Orca's short row titles where they
+//! differ from HFW's longer surface titles.
 //!
 //! Parsed once at first use and leaked: the file is compiled into this binary, the parse is
 //! a single pass, and every caller wants a `&'static` slice of it.
@@ -52,6 +52,12 @@ impl Page {
     }
 }
 
+/// A row's display label, when the layout overrides the engine's own title (Orca's short
+/// titles under a section heading: `Default` under `Line width`).
+pub fn label_of(name: &str) -> Option<&'static str> {
+    parse().labels.get(name).copied()
+}
+
 /// The three scopes, named the way the layout file names them.
 pub const TABS: [&str; 3] = ["process", "filament", "printer"];
 
@@ -89,9 +95,26 @@ pub fn places(name: &str) -> bool {
     place_of(name).is_some()
 }
 
+/// The layout tab a setting is drawn on: `process`, `filament` or `printer`.
+pub fn tab_of(name: &str) -> Option<&'static str> {
+    parse().tabs.get(name).copied()
+}
+
+/// The preset location an Orca-only row belongs to, for saving it with that preset.
+pub fn location_of(name: &str) -> Option<&'static str> {
+    match tab_of(name)? {
+        "process" => Some("Print"),
+        "filament" => Some("Filament"),
+        "printer" => Some("Printer"),
+        _ => None,
+    }
+}
+
 struct Layout {
     pages: BTreeMap<&'static str, Vec<Page>>,
     places: BTreeMap<&'static str, (&'static Page, &'static Section)>,
+    tabs: BTreeMap<&'static str, &'static str>,
+    labels: BTreeMap<&'static str, &'static str>,
 }
 
 fn parse() -> &'static Layout {
@@ -107,6 +130,16 @@ fn build() -> Layout {
     let document: Value = serde_json::from_str(JSON).expect("the layout file is JSON");
     let mut pages: BTreeMap<&'static str, Vec<Page>> = BTreeMap::new();
     let mut places: BTreeMap<&'static str, (&'static Page, &'static Section)> = BTreeMap::new();
+    let mut tabs: BTreeMap<&'static str, &'static str> = BTreeMap::new();
+    let labels: BTreeMap<&'static str, &'static str> = document
+        .get("labels")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .filter_map(|(key, value)| value.as_str().map(|label| (leak(key), leak(label))))
+                .collect()
+        })
+        .unwrap_or_default();
 
     for tab in TABS {
         let listed = document
@@ -145,13 +178,19 @@ fn build() -> Layout {
                     // Two pages holding one setting would draw it twice and let the strip
                     // claim it is on both; the gate pins that instead of guessing.
                     places.insert(name, (page, section));
+                    tabs.insert(name, tab);
                 }
             }
         }
         pages.insert(tab, built.to_vec());
     }
 
-    Layout { pages, places }
+    Layout {
+        pages,
+        places,
+        tabs,
+        labels,
+    }
 }
 
 #[cfg(test)]
@@ -162,9 +201,9 @@ mod tests {
 
     #[test]
     fn the_layout_is_the_reference_frame_s_topology() {
-        // The numbers in `docs/HARVEST.md` and the Qt panel: 8 / 8 / 7 pages holding
-        // 219 / 68 / 65 settings. A regenerated layout moves these; that is a decision,
-        // not a surprise.
+        // OrcaSlicer's tabs: six process tabs, five Filament Settings tabs and six
+        // Printer Settings tabs. The process panel carries Orca's 380 rows plus the 45
+        // engine settings Orca 2.5 has no row for, all drawn on their nearest Orca page.
         let counts: Vec<(&str, usize, usize)> = TABS
             .iter()
             .map(|tab| {
@@ -177,9 +216,37 @@ mod tests {
             .collect();
         assert_eq!(
             counts,
-            vec![("process", 8, 219), ("filament", 8, 68), ("printer", 7, 65)]
+            vec![("process", 6, 457), ("filament", 5, 68), ("printer", 6, 86)]
         );
-        assert_eq!(pages("process")[0].title, "Surface");
+        let process: Vec<&str> = pages("process").iter().map(|page| page.title).collect();
+        assert_eq!(
+            process,
+            vec![
+                "Quality",
+                "Strength",
+                "Speed",
+                "Support",
+                "Multimaterial",
+                "Others"
+            ]
+        );
+        let filament: Vec<&str> = pages("filament").iter().map(|page| page.title).collect();
+        assert_eq!(
+            filament,
+            vec!["Filament", "Cooling", "Advanced", "Multimaterial", "Notes"]
+        );
+        let printer: Vec<&str> = pages("printer").iter().map(|page| page.title).collect();
+        assert_eq!(
+            printer,
+            vec![
+                "Basic information",
+                "Motion ability",
+                "Extruder",
+                "Multimaterial",
+                "Machine G-code",
+                "Notes",
+            ]
+        );
     }
 
     #[test]
@@ -198,15 +265,6 @@ mod tests {
                 }
             }
         }
-        // The layout is the Qt application own data file and cannot be edited here, so the
-        // names it carries that this engine has retired or renamed are listed: the row is
-        // dropped rather than drawn empty. Each is a setting HFW no longer publishes.
-        const GONE_FROM_THE_ENGINE: [&str; 3] = [
-            "small_perimeter_speed",
-            "support_material_threshold",
-            "pressure_advance_value",
-        ];
-        unknown.retain(|name| !GONE_FROM_THE_ENGINE.contains(name));
         assert!(unknown.is_empty(), "unknown settings: {unknown:?}");
     }
 
@@ -222,38 +280,14 @@ mod tests {
 
     /// The engine settings the layout places nowhere, named one by one.
     ///
-    /// Three are `n/a` multi-material rows the engine does not implement; the rest are the
-    /// surface's `Engine only` group, per-object and per-volume rows (Qt edits those in its
-    /// object dialog), and `nozzle_diameter`, which Qt carries on the machine preset.
-    /// `internal_bridge_speed` and `internal_bridge_acceleration` are here because **Qt's panel
-    /// has no such control**: the keys are new in the engine (HFW DECISION-22) and the reference
-    /// application predates them, so putting them on a page would draw a control the app this
-    /// project is measured against does not have. The list is explicit so that a setting added to
-    /// the engine cannot silently vanish from every page: it fails this test instead.
-    ///
-    /// Kept in step with the engine: the HFW pin this application builds against decides which
-    /// of these exist at all, so a bump that renames or retires one shows up here first.
-    const NOT_PLACED: [&str; 22] = [
-        "exclude_object",
+    /// The only ones left are the `n/a` rows: per-object, project-wide and engine
+    /// bookkeeping entries the side panel cannot edit. Every applied setting in scope is on
+    /// a page, so the sidebar covers the engine's whole surface without a search.
+    const NOT_PLACED: [&str; 6] = [
         "extruder",
         "extruder_colour",
         "filament_flush_speed",
         "filament_flush_volume",
-        "gantry_height",
-        "infill_combination_max_layer_height",
-        "internal_bridge_acceleration",
-        "internal_bridge_speed",
-        "mmu_segmented_region_interlocking_depth",
-        "mmu_segmented_region_max_width",
-        "nozzle_diameter",
-        "print_sequence",
-        "single_extruder_multi_material_priming",
-        "slow_down_layer_time",
-        "slow_down_min_speed",
-        "support_threshold_angle",
-        "wipe_distance",
-        "wipe_into_infill",
-        "wipe_into_objects",
         "wiping_volumes_matrix",
         "wiping_volumes_use_custom_matrix",
     ];
@@ -275,19 +309,45 @@ mod tests {
     }
 
     #[test]
+    fn the_support_page_is_orcas_and_keeps_unimplemented_rows_disabled() {
+        let (page, _) = place_of("support_material").expect("support_material is placed");
+        assert_eq!(page.title, "Support");
+        let titles: Vec<&str> = page.sections.iter().map(|section| section.title).collect();
+        assert_eq!(
+            titles,
+            vec![
+                "Support",
+                "Raft",
+                "Filament for Supports",
+                "Support ironing",
+                "Advanced",
+                "Tree supports",
+            ]
+        );
+        assert_eq!(page.len(), 64);
+        let row = settings::row("orca_support_ironing").expect("the Orca row exists");
+        assert!(row.is_editable());
+        assert_eq!(row.status, "orca");
+        assert_eq!(label_of("orca_support_ironing"), Some("Support ironing"));
+    }
+
+    #[test]
     fn a_setting_knows_which_page_and_section_draws_it() {
         let (page, section) = place_of("layer_height").expect("layer_height is on a page");
-        assert_eq!((page.key, page.title), ("surface", "Surface"));
+        assert_eq!((page.key, page.title), ("quality", "Quality"));
         assert_eq!(section.title, "Layer height");
         let (page, section) = place_of("fill_density").expect("fill_density is on a page");
-        assert_eq!(page.title, "Structure");
+        assert_eq!(page.title, "Strength");
         assert_eq!(section.title, "Infill");
         assert_eq!(place_of("not_a_setting"), None);
         // The layout files settings by what they mean, not by HFW's location: this one's
-        // surface location is Printer and Qt draws it on a process page.
+        // surface location is Printer and Orca draws it on a process page.
         assert_eq!(
             place_of("elefant_foot_compensation").map(|(page, section)| (page.key, section.title)),
-            Some(("surface", "Precision"))
+            Some(("quality", "Precision"))
         );
+        // Orca's short titles replace HFW's long surface titles.
+        assert_eq!(label_of("extrusion_width"), Some("Default"));
+        assert_eq!(label_of("layer_height"), None);
     }
 }

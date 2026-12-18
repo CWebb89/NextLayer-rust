@@ -96,6 +96,8 @@ pub enum Command {
     PresetCompare,
     PresetAddPrinter,
     PresetChanges,
+    /// Show the settings sidebar on one layout page (`quality`, `support`, …).
+    SettingsPage(String),
     /// Change one setting, as the settings page does.
     Set {
         name: String,
@@ -524,6 +526,7 @@ impl Command {
             } else {
                 Some(rest.to_owned())
             }),
+            "settings-page" => Command::SettingsPage(need("settings-page")?),
             "search" => Command::Search(need("search")?),
             "orient" => Command::Orient,
             "arrange" => Command::Arrange,

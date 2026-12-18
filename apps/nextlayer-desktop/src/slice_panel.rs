@@ -67,13 +67,12 @@ impl PresetKind {
         }
     }
 
-    /// The preset dialog's title, as Qt's `PresetEditorDialog.title()` prints it: the two
-    /// gear windows say Print and Filament settings, while the machine's says Printer settings.
+    /// The preset dialog's title, in OrcaSlicer's title case.
     pub fn settings_title(self) -> &'static str {
         match self {
-            PresetKind::Process => "Print settings",
-            PresetKind::Filament => "Filament settings",
-            PresetKind::Machine => "Printer settings",
+            PresetKind::Process => "Process Settings",
+            PresetKind::Filament => "Filament Settings",
+            PresetKind::Machine => "Printer Settings",
         }
     }
 
@@ -163,6 +162,8 @@ pub struct SlicePanel {
     /// printed.
     overrides: Overrides,
     state: State,
+    /// Which autoslice timer is current: a later edit supersedes an earlier one's timer.
+    autoslice_serial: u64,
     /// Where the last result was written, if it was saved.
     saved_path: Option<PathBuf>,
     /// Where the plate was last saved as a project, if it was.
@@ -391,6 +392,7 @@ impl SlicePanel {
             values,
             overrides,
             state: State::Idle,
+            autoslice_serial: 0,
             saved_path: None,
             saved_project: None,
             auto_gcode: None,
@@ -1060,6 +1062,9 @@ impl SlicePanel {
     }
 
     fn apply_overrides(&mut self, next: Overrides, cx: &mut Context<Self>) {
+        // Qt's autoslice preference: once a plate has been sliced, changing a setting
+        // slices it again (after a short delay, so a run of edits is one job).
+        let was_sliced = matches!(self.state, State::Done(_));
         // A job already running is a job of the *old* settings: stop it rather than let it
         // finish into a result nobody will keep. It was slicing numbers that are no longer
         // on screen.
@@ -1087,6 +1092,23 @@ impl SlicePanel {
             preview.clear();
             cx.notify();
         });
+        if was_sliced && crate::theme::autoslice() {
+            self.autoslice_serial = self.autoslice_serial.wrapping_add(1);
+            let serial = self.autoslice_serial;
+            // Qt's autosliceDelay is 900 ms; a burst of edits is one slice.
+            cx.spawn(async move |panel: gpui::WeakEntity<SlicePanel>, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(900))
+                    .await;
+                let _ = panel.update(cx, |panel, cx| {
+                    if panel.autoslice_serial == serial && crate::theme::autoslice() {
+                        panel.start(cx);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
     }
 

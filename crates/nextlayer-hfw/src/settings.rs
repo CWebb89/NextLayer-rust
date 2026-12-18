@@ -176,6 +176,17 @@ impl SettingRow {
         matches!(self.status.as_str(), "applied" | "partial")
     }
 
+    /// Whether the panel draws an editor for the row.
+    ///
+    /// The owner asked for the full OrcaSlicer settings surface: engine-`missing` rows and
+    /// Orca-only rows are editable so presets carry them; only `n/a` stays a read-only note.
+    pub fn is_editable(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "applied" | "partial" | "missing" | "orca"
+        )
+    }
+
     /// The row's title: the reference's own, else the key split into words.
     ///
     /// HR-1. The reference publishes two titles per setting and draws the short one
@@ -220,7 +231,69 @@ impl SettingRow {
 /// `hfw_config`, so this is a 40 KB read of a string that is already in the binary.
 pub fn rows() -> &'static [SettingRow] {
     static ROWS: OnceLock<Vec<SettingRow>> = OnceLock::new();
-    ROWS.get_or_init(|| parse_surface(hfw_config::surface::json()))
+    ROWS.get_or_init(|| {
+        let mut rows = parse_surface(hfw_config::surface::json());
+        rows.extend(parse_orca_extra());
+        sort_rows(&mut rows);
+        rows
+    })
+}
+
+/// The OrcaSlicer rows this engine does not implement.
+///
+/// `assets/orca-extra.json` names the OrcaSlicer settings that have no HFW surface row,
+/// with Orca's label, default, kind and unit. They carry status `orca` and are editable so
+/// the panel shows the full Orca surface and presets carry the values; HFW ignores keys it
+/// does not implement until its surface gains them.
+const ORCA_EXTRA: &str = include_str!("../assets/orca-extra.json");
+
+fn parse_orca_extra() -> Vec<SettingRow> {
+    let Ok(document) = serde_json::from_str::<serde_json::Value>(ORCA_EXTRA) else {
+        return Vec::new();
+    };
+    let Some(map) = document.as_object() else {
+        return Vec::new();
+    };
+    let mut rows: Vec<SettingRow> = map
+        .iter()
+        .map(|(name, entry)| {
+            let field = |key: &str| {
+                entry
+                    .get(key)
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            let label = field("label");
+            SettingRow {
+                name: name.clone(),
+                hfw: String::new(),
+                location: crate::layout::location_of(name)
+                    .unwrap_or("Orca")
+                    .to_owned(),
+                category: "Hidden".to_owned(),
+                default: field("default"),
+                unit: field("unit"),
+                status: "orca".to_owned(),
+                kind: Kind::parse(&field("kind")),
+                per_object: false,
+                label: label.clone(),
+                full_label: label,
+            }
+        })
+        .collect();
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    rows
+}
+
+fn sort_rows(rows: &mut [SettingRow]) {
+    rows.sort_by(|a, b| {
+        order_of(&a.location)
+            .cmp(&order_of(&b.location))
+            .then_with(|| category_order(&a.category).cmp(&category_order(&b.category)))
+            .then_with(|| a.category.cmp(&b.category))
+            .then_with(|| a.name.cmp(&b.name))
+    });
 }
 
 /// One setting by name.
@@ -329,13 +402,7 @@ fn parse_surface(text: &str) -> Vec<SettingRow> {
             })
         })
         .collect();
-    rows.sort_by(|a, b| {
-        order_of(&a.location)
-            .cmp(&order_of(&b.location))
-            .then_with(|| category_order(&a.category).cmp(&category_order(&b.category)))
-            .then_with(|| a.category.cmp(&b.category))
-            .then_with(|| a.name.cmp(&b.name))
-    });
+    sort_rows(&mut rows);
     rows
 }
 
@@ -429,15 +496,21 @@ impl Overrides {
     /// Returns the reason a value was refused, so the row that owns the editor can say
     /// what is wrong where the person is looking rather than in a banner elsewhere.
     pub fn set(&mut self, name: &str, text: &str) -> Result<(), String> {
-        let Some(canonical) = surface_name(name) else {
+        let canonical = surface_name(name).or_else(|| {
+            rows()
+                .iter()
+                .find(|row| row.name == name)
+                .map(|row| row.name.as_str())
+        });
+        let Some(canonical) = canonical else {
             return Err(format!("'{name}' is not a setting this engine knows"));
         };
         let Some(row) = rows().iter().find(|row| row.name == canonical) else {
             return Err(format!("'{name}' is not a setting this engine knows"));
         };
-        if !row.is_applied() {
+        if !row.is_editable() {
             return Err(format!(
-                "this engine does not implement '{name}' ({})",
+                "this setting cannot be edited here '{name}' ({})",
                 row.status
             ));
         }
@@ -660,12 +733,11 @@ mod tests {
         let published = parsed["counts"]["settings"]
             .as_u64()
             .expect("the surface counts its own settings") as usize;
+        let engine_rows = rows().iter().filter(|row| row.status != "orca").count();
         assert_eq!(
-            rows().len(),
-            published,
-            "the panel parsed {} of the {published} settings the engine publishes — one is being \
-             dropped, which hides it from every preset",
-            rows().len()
+            engine_rows, published,
+            "the panel parsed {engine_rows} of the {published} settings the engine publishes — \
+             one is being dropped, which hides it from every preset"
         );
         assert_eq!(
             published, 374,
@@ -703,7 +775,7 @@ mod tests {
             assert!(
                 matches!(
                     row.status.as_str(),
-                    "applied" | "partial" | "missing" | "n/a"
+                    "applied" | "partial" | "missing" | "orca" | "n/a"
                 ),
                 "{} has status '{}'",
                 row.name,
@@ -838,16 +910,36 @@ mod tests {
         // A name this engine does not know is refused rather than passed to HFW.
         assert!(overrides.set("not_a_setting", "1").is_err());
 
-        // A setting HFW reports as unimplemented is refused too: offering it would be
-        // a control that changes nothing.
+        // D233: engine-missing and Orca-only rows are editable so presets carry the full
+        // Orca surface; only n/a stays read-only.
         let missing = rows()
             .iter()
             .find(|row| row.status == "missing")
             .expect("the surface reports no unimplemented setting");
         assert!(
-            overrides.set(&missing.name, "1").is_err(),
-            "{} is reported missing but was accepted",
+            overrides.set(&missing.name, "1").is_ok(),
+            "{} is reported missing but was refused",
             missing.name
+        );
+        overrides.reset(&missing.name);
+        let orca = rows()
+            .iter()
+            .find(|row| row.status == "orca")
+            .expect("there are Orca-only rows");
+        assert!(
+            overrides.set(&orca.name, &orca.default).is_ok(),
+            "{} is Orca-only but was refused",
+            orca.name
+        );
+        overrides.reset(&orca.name);
+        let na = rows()
+            .iter()
+            .find(|row| row.status == "n/a")
+            .expect("the surface reports n/a rows");
+        assert!(
+            overrides.set(&na.name, "1").is_err(),
+            "{} is n/a but was accepted",
+            na.name
         );
 
         assert!(overrides.reset("layer_height"));

@@ -141,6 +141,22 @@ pub struct Shell {
     shortcuts_open: bool,
     /// Whether the Preferences card is up (File ▸ Preferences…, D184).
     preferences_open: bool,
+    preferences_needs_focus: bool,
+    preferences_release_focus: bool,
+    preferences_focus: gpui::FocusHandle,
+    preferences_scroll: gpui::ScrollHandle,
+    preferences_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    preferences_grip_hover: bool,
+    /// The last import result shown in the dialog's status line.
+    preferences_import: Option<String>,
+    /// Which Preferences slider is being dragged.
+    preference_drag: Option<preferences::SliderId>,
+    preference_fov_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    preference_status_track: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    preference_units_combo: crate::controls::ComboBox,
+    preference_units_focus: gpui::FocusHandle,
+    preference_units_needs_focus: bool,
+    preference_units_release_focus: bool,
     /// Whether the About card is up (File ▸ About NextLayer).
     about_open: bool,
     /// Whether the close guard is up — Qt's `closeGuardOpen`, the "Save this plate before
@@ -277,6 +293,8 @@ pub struct Shell {
     /// Whether the Device screen is over the plate instead (D148), what it is showing, and the
     /// keyboard when the address field has it.
     device_open: bool,
+    /// Whether each Orca preset section (Printer, Filament, Process) is expanded.
+    preset_sections_open: [bool; 3],
     /// Whether the settings sidebar is docked on the left (Qt's panelOnLeft).
     panel_on_left: bool,
     /// Its width in pixels, dragged and remembered (Qt's panelWidth).
@@ -509,12 +527,13 @@ impl Shell {
                     return;
                 }
             };
-            // The gear opens that scope's preset window - Qt's openPresetEditor(scope)
-            // from all three rows of its preset bar (SettingsPanel.qml:371, 410, 459). It
-            // used to re-point the docked page instead, and the docked page is process-only
-            // (SettingsPage forces Print), so the Process gear changed nothing at all
-            // while the other two at least switched the column (D178).
+            // Printer and Filament open their settings dialogs; Process has no dialog
+            // because its settings are the sidebar itself.
             match PresetKind::from_location(&scope) {
+                Some(PresetKind::Process) => {
+                    // Process settings live in the side panel; there is no process popup.
+                    shell.settings_open = true;
+                }
                 Some(kind) => {
                     shell
                         .settings
@@ -654,6 +673,7 @@ impl Shell {
             catalogue_open: false,
             home_open: false,
             device_open: false,
+            preset_sections_open: [true; 3],
             panel_on_left: crate::theme::panel_on_left(),
             panel_width: crate::theme::panel_width(),
             panel_drag: None,
@@ -705,6 +725,20 @@ impl Shell {
             close_guard_hooked: false,
             shortcuts_open: false,
             preferences_open: false,
+            preferences_needs_focus: false,
+            preferences_release_focus: false,
+            preferences_focus: cx.focus_handle(),
+            preferences_scroll: gpui::ScrollHandle::new(),
+            preferences_bounds: Default::default(),
+            preferences_grip_hover: false,
+            preferences_import: None,
+            preference_drag: None,
+            preference_fov_track: Default::default(),
+            preference_status_track: Default::default(),
+            preference_units_combo: crate::controls::ComboBox::default(),
+            preference_units_focus: cx.focus_handle(),
+            preference_units_needs_focus: false,
+            preference_units_release_focus: false,
             about_open: false,
             shortcuts_needs_focus: false,
             shortcuts_release_focus: false,
@@ -1796,6 +1830,25 @@ impl Render for Shell {
             self.shortcuts_needs_focus = false;
             window.focus(&self.shortcuts_focus, cx);
         }
+        if self.preferences_open && self.preferences_needs_focus {
+            self.preferences_needs_focus = false;
+            window.focus(&self.preferences_focus, cx);
+        }
+        if self.preference_units_needs_focus {
+            self.preference_units_needs_focus = false;
+            window.focus(&self.preference_units_focus, cx);
+        }
+        if self.preference_units_release_focus {
+            self.preference_units_release_focus = false;
+            if self.preferences_open {
+                window.focus(&self.preferences_focus, cx);
+            }
+        }
+        if self.preferences_release_focus {
+            self.preferences_release_focus = false;
+            self.viewport
+                .update(cx, |viewport, cx| viewport.take_focus(window, cx));
+        }
         if self.object_settings_needs_focus {
             self.object_settings_needs_focus = false;
             window.focus(&self.object_settings_focus, cx);
@@ -2084,9 +2137,9 @@ impl Render for Shell {
             // A window-level modal, as Qt's `ShortcutMapDialog` is: centred over the whole
             // window rather than over the viewport, which at a narrow size it would not fit.
             .child(self.shortcuts_window(cx))
-            // Preferences and About are the same kind of card: centred, no dim, closed by their
-            // own close button or by the File menu entry that opened them (D184).
-            .child(self.modal_card(self.preferences_card(cx)))
+            // Preferences is Qt's modal PreferencesDialog: centred, dim scrim, Done and a
+            // resize grip (D232). About is the smaller centred card it always was.
+            .child(self.preferences_card(window, cx))
             .child(self.modal_card(self.about_card(cx)))
             // Qt's close guard is a modal over everything, and the last thing in the tree for
             // the same reason the shortcut list is: nothing may paint over a question about
@@ -2573,6 +2626,18 @@ impl Shell {
                 }
                 cx.notify();
                 "ok settings open".to_owned()
+            }
+            Command::SettingsPage(key) => {
+                self.settings_open = true;
+                let shown = self
+                    .settings
+                    .update(cx, |page, cx| page.show_page(&key, cx));
+                cx.notify();
+                if shown {
+                    format!("ok settings page {key}")
+                } else {
+                    format!("error no settings page {key}")
+                }
             }
             Command::Rotate { x, y, z } => {
                 let id = self.document.read(cx).selection();
@@ -3256,13 +3321,14 @@ impl Shell {
                 match word.trim().to_lowercase().as_str() {
                     "" | "open" => {
                         self.preferences_open = true;
+                        self.preferences_needs_focus = true;
+                        self.preferences_import = None;
                         self.about_open = false;
                         cx.notify();
                         "ok preferences open".to_owned()
                     }
                     "close" | "shut" => {
-                        self.preferences_open = false;
-                        cx.notify();
+                        self.close_preferences(cx);
                         "ok preferences closed".to_owned()
                     }
                     other => format!("error preferences wants open or close, not '{other}'"),
@@ -3271,7 +3337,9 @@ impl Shell {
             Command::About(word) => match word.trim().to_lowercase().as_str() {
                 "" | "open" => {
                     self.about_open = true;
-                    self.preferences_open = false;
+                    if self.preferences_open {
+                        self.close_preferences(cx);
+                    }
                     cx.notify();
                     "ok about open".to_owned()
                 }
@@ -3837,7 +3905,8 @@ impl Shell {
         self.tool == Tool::Move
     }
 
-    /// Opens the preset dialog on one scope: the Qt application's gear behaviour.
+    /// Opens a scope's settings dialog. Printer and Filament show it from their sidebar
+    /// gear; Process does not, because in OrcaSlicer the side panel *is* the process page.
     pub fn open_preset_editor(&mut self, kind: PresetKind, cx: &mut Context<Self>) {
         let location = kind.location().to_owned();
         // A confirm is about the preset that was on screen when it was pressed.
@@ -4026,6 +4095,86 @@ mod tests {
             app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
         window.draw();
         (app, window)
+    }
+
+    #[test]
+    fn the_orca_preset_sections_collapse_from_their_headers() {
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.panel_on_left = true;
+            shell.panel_width = crate::theme::DEFAULT_PANEL_WIDTH;
+            shell.settings_open = true;
+            cx.notify();
+        });
+        window.draw();
+        window.read(|shell, _| {
+            assert_eq!(shell.preset_sections_open, [true; 3]);
+        });
+        // The first section header (Printer) sits below the 56 px header and 22 px padding.
+        let header = gpui::point(px(100.), px(95.));
+        window.simulate_click(header, MouseButton::Left);
+        window.draw();
+        window.read(|shell, _| {
+            assert!(
+                !shell.preset_sections_open[0],
+                "a press on the Printer header did not collapse it"
+            );
+            assert!(shell.preset_sections_open[1], "Filament collapsed too");
+            assert!(shell.preset_sections_open[2], "Process collapsed too");
+        });
+        window.simulate_click(header, MouseButton::Left);
+        window.draw();
+        window.read(|shell, _| {
+            assert!(
+                shell.preset_sections_open[0],
+                "a second press did not expand it"
+            );
+        });
+    }
+
+    #[test]
+    fn preferences_opens_as_qt_s_modal_and_escape_shuts_it() {
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            assert_eq!(
+                shell.execute(Command::Preferences("open".to_owned()), cx),
+                "ok preferences open"
+            );
+        });
+        window.draw();
+        window.draw();
+        window.read(|shell, _| assert!(shell.preferences_open));
+        window.simulate_keystroke("escape");
+        window.draw();
+        window.read(|shell, _| {
+            assert!(
+                !shell.preferences_open,
+                "Escape did not close the Preferences dialog"
+            );
+        });
+    }
+
+    #[test]
+    fn the_viewport_honours_the_bed_grid_and_field_of_view_preferences() {
+        let (_app, mut window) = open_shell();
+        window.update(|shell, _window, cx| {
+            shell.viewport.update(cx, |viewport, cx| {
+                viewport.set_show_bed(false, cx);
+                viewport.set_show_grid(false, cx);
+                viewport.set_field_of_view_deg(72.0, cx);
+            });
+        });
+        window.read(|shell, cx| {
+            let viewport = shell.viewport.read(cx);
+            assert!(!viewport.shows_bed());
+            assert!(!viewport.shows_grid());
+            assert!((viewport.camera().fov_y_deg() - 72.0).abs() < 1e-4);
+            let scene = viewport.scene_for_test(800.0, 600.0, cx);
+            assert!(
+                scene.grid.is_empty(),
+                "the grid preference did not reach the scene"
+            );
+        });
     }
 
     #[test]
@@ -5154,8 +5303,8 @@ mod tests {
 
     #[test]
     fn the_wheel_over_a_settings_field_steps_it_without_opening_an_editor() {
-        // A fresh page (no changed count yet) puts Surface's second row, layer_height, at
-        // y 408.5..448.5 inside the 514 px sidebar. A mouse move makes the field the
+        // A fresh page (no changed count yet) puts Quality's first row, layer_height, at
+        // y 478.5..518.5 inside the 514 px sidebar. A mouse move makes the field the
         // hovered target, as the pointer is when a person scrolls over it (D220).
         let (_app, mut window) = open_shell();
         window.update(|shell, _window, cx| {
@@ -5165,7 +5314,7 @@ mod tests {
             cx.notify();
         });
         window.draw();
-        let field = gpui::point(px(370.), px(428.));
+        let field = gpui::point(px(370.), px(498.));
         window.simulate_mouse_move(field);
         window.simulate_scroll(field, gpui::point(px(0.), px(40.)));
         window.draw();
@@ -5234,7 +5383,7 @@ mod tests {
             cx.notify();
         });
         window.draw();
-        window.simulate_click(gpui::point(px(370.), px(428.)), MouseButton::Left);
+        window.simulate_click(gpui::point(px(370.), px(498.)), MouseButton::Left);
         window.draw();
         window.read(|shell, cx| {
             assert!(
@@ -5639,6 +5788,74 @@ mod tests {
     }
 
     #[test]
+    fn saved_presets_are_restored_at_launch_and_on_interactive_open() {
+        use nextlayer_hfw::library::{Kind, write_preset};
+        use nextlayer_hfw::project::{PrintSetup, save_document};
+        use nextlayer_hfw::slice::PresetLibrary;
+
+        let dir = crate::slice_panel::scratch_store("shell-restore");
+        for (kind, name, key, value) in [
+            (Kind::Machine, "A printer", "nozzle_diameter", "0.4"),
+            (Kind::Process, "A process", "layer_height", "0.3"),
+            (Kind::Filament, "A filament", "filament_type", "PLA"),
+        ] {
+            write_preset(&dir, kind, name, None, &[(key.into(), value.into())].into()).unwrap();
+        }
+        let profile = PresetLibrary::discover(&dir)
+            .unwrap()
+            .resolve("Test 150", "Test 0.2", "Test PLA")
+            .unwrap();
+        let cube = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/models/cube_20mm_binary.stl");
+        let mut document = Document::new();
+        document.add("cube", nextlayer_hfw::load_model(cube).unwrap());
+
+        for filament in ["Test PLA", "Missing PLA"] {
+            let path = dir.join(format!("{filament}.3mf"));
+            let setup = PrintSetup {
+                printer: "Test 150".into(),
+                process: "Test 0.2".into(),
+                filament: filament.into(),
+            };
+            save_document(&document, profile.settings(), &path, Some(&setup)).unwrap();
+            for launch in [false, true] {
+                let mut app = TestApp::new();
+                let library = dir.clone();
+                let model = launch.then(|| path.clone());
+                let mut window = app
+                    .open_window(move |_, cx| Shell::with_library(Some(library), cx, model, false));
+                window.update(|shell, _, cx| {
+                    if !launch {
+                        assert_eq!(shell.slice.read(cx).print_setup().process, "A process");
+                        shell.open_path(path.clone(), cx).unwrap();
+                    }
+                    let slice = shell.slice.read(cx);
+                    let restored = slice.print_setup();
+                    assert_eq!(restored.process, setup.process, "launch={launch}");
+                    assert_eq!(restored.printer, setup.printer);
+                    assert_eq!(slice.effective_value("layer_height", ""), "0.2");
+                    let notice = shell.notice.as_deref().unwrap();
+                    if filament == "Missing PLA" {
+                        assert_eq!(restored.filament, "A filament");
+                        assert!(
+                            notice.contains("this library has no Missing PLA"),
+                            "{notice}"
+                        );
+                    } else {
+                        assert_eq!(restored.filament, setup.filament);
+                        assert!(notice.contains("set up for Test 150"), "{notice}");
+                    }
+                    assert_eq!(slice.saved_project(), Some(path.as_path()));
+                    assert!(!shell.document.read(cx).modified());
+                    shell.document.update(cx, |doc, _| doc.add_plate());
+                    assert!(shell.document.read(cx).modified());
+                });
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn an_imported_model_is_unsaved_work_from_the_first_frame() {
         // The other half of `note_opened`: a project that was opened *is* on disk and closes
         // quietly, but a model dropped onto the plate is not a project at all.
@@ -5765,22 +5982,16 @@ mod tests {
     }
 
     #[test]
-    fn every_preset_gear_opens_that_scope_s_preset_window() {
-        // The reported defect: the Process gear did nothing, because the gear re-pointed the
-        // docked page and the docked page is process-only, so its own scope was a no-op. Qt
-        // opens the same window from all three rows (SettingsPanel.qml:371 printer, :410
-        // process, :459 filament), so all three get the same answer here (D178).
+    fn printer_and_filament_open_a_preset_window_and_process_does_not() {
+        // OrcaSlicer has Printer Settings and Filament Settings dialogs, while its process
+        // settings live in the side panel itself: no Process popup exists.
         let dir = crate::slice_panel::scratch_store("shell-gear");
         let mut app = TestApp::new();
         let library = dir.clone();
         let mut window =
             app.open_window(move |_, cx| Shell::with_library(Some(library), cx, None, false));
         window.draw();
-        for (scope, label) in [
-            ("Printer", "printer"),
-            ("Print", "process"),
-            ("Filament", "filament"),
-        ] {
+        for (scope, label) in [("Printer", "printer"), ("Filament", "filament")] {
             window.update(|shell, _window, cx| {
                 shell.slice.update(cx, |slice, cx| {
                     cx.emit(crate::slice_panel::PanelEvent::EditScope(scope.to_owned()));
@@ -5804,6 +6015,22 @@ mod tests {
             });
             window.draw();
         }
+        window.update(|shell, _window, cx| {
+            shell.slice.update(cx, |slice, cx| {
+                cx.emit(crate::slice_panel::PanelEvent::EditScope(
+                    "Print".to_owned(),
+                ));
+                let _ = slice;
+            });
+            cx.notify();
+        });
+        window.draw();
+        window.update(|shell, _window, _cx| {
+            assert!(
+                !shell.preset_editor_open(),
+                "Process settings must stay in the side panel, not a popup"
+            );
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

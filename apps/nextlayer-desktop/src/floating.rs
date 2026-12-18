@@ -22,9 +22,10 @@ pub enum PopupId {
     ObjectSettings,
     PresetDiff,
     PresetDialog,
+    Preferences,
 }
 
-const COUNT: usize = 8;
+const COUNT: usize = 9;
 
 impl PopupId {
     fn index(self) -> usize {
@@ -37,6 +38,7 @@ impl PopupId {
             PopupId::ObjectSettings => 5,
             PopupId::PresetDiff => 6,
             PopupId::PresetDialog => 7,
+            PopupId::Preferences => 8,
         }
     }
 }
@@ -81,7 +83,7 @@ const DIALOG_MAX_SIZE: (f32, f32) = (4096.0, 4096.0);
 
 fn limits(id: PopupId) -> ((f32, f32), (f32, f32)) {
     match id {
-        PopupId::PresetDialog => (DIALOG_MIN_SIZE, DIALOG_MAX_SIZE),
+        PopupId::PresetDialog | PopupId::Preferences => (DIALOG_MIN_SIZE, DIALOG_MAX_SIZE),
         _ => (MIN_SIZE, MAX_SIZE),
     }
 }

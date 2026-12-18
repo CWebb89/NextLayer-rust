@@ -543,6 +543,9 @@ pub struct ViewportView {
     preview: Entity<ToolpathState>,
     _preview_subscription: Subscription,
     camera: Camera,
+    /// Whether the plate and its grid are drawn (Qt's Preferences `showBedPlate`/`showGrid`).
+    show_bed: bool,
+    show_grid: bool,
     /// The preset the camera currently sits at, if the user has not orbited away.
     preset: Option<ViewPreset>,
     drag: Option<CameraDrag>,
@@ -686,13 +689,17 @@ impl ViewportView {
             cx.notify();
         });
         let bed = document.read(cx).bed();
+        let mut camera = Camera::isometric_over_bed(bed.width_mm, bed.depth_mm);
+        camera.set_fov_y_deg(crate::theme::field_of_view_deg());
         Self {
             document,
             chrome_wheel: std::rc::Rc::new(std::cell::Cell::new(false)),
             _document_subscription: subscription,
             preview,
             _preview_subscription: preview_subscription,
-            camera: Camera::isometric_over_bed(bed.width_mm, bed.depth_mm),
+            camera,
+            show_bed: crate::theme::show_bed_plate(),
+            show_grid: crate::theme::show_grid(),
             move_tool: false,
             face_tool: false,
             measure_tool: false,
@@ -736,6 +743,40 @@ impl ViewportView {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn camera(&self) -> Camera {
         self.camera
+    }
+
+    /// Applies the Preferences field-of-view slider to the live camera.
+    pub fn set_field_of_view_deg(&mut self, degrees: f32, cx: &mut Context<Self>) {
+        self.camera.set_fov_y_deg(degrees);
+        cx.notify();
+    }
+
+    /// Shows or hides the bed plate, as the Preferences switch does.
+    pub fn set_show_bed(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_bed != show {
+            self.show_bed = show;
+            self.scene_dirty = true;
+            cx.notify();
+        }
+    }
+
+    /// Shows or hides the bed grid, as the Preferences switch does.
+    pub fn set_show_grid(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_grid != show {
+            self.show_grid = show;
+            self.scene_dirty = true;
+            cx.notify();
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn shows_bed(&self) -> bool {
+        self.show_bed
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn shows_grid(&self) -> bool {
+        self.show_grid
     }
 
     /// The preset the camera is sitting at, or `None` after a free orbit.
@@ -961,13 +1002,15 @@ impl ViewportView {
         // The grid's fade is the shader's business now: it measures millimetres per pixel with
         // `fwidth` at every fragment, so no zoom has to be passed down (D190).
         let _ = (width_px, height_px);
-        let mut scene = Scene::stage_full(
+        let mut scene = Scene::stage_full_showing(
             [0.0, 0.0],
             bed.width_mm,
             bed.depth_mm,
             stage,
             printed,
             plate_mesh,
+            self.show_bed,
+            self.show_grid,
         );
         for plate in document.plates() {
             if plate.id() == document.plate_id() {

@@ -196,140 +196,129 @@ impl Shell {
 }
 
 impl Shell {
-    /// The three preset rows, with the gear that opens the settings behind each one.
+    /// The three Orca preset sections: Printer, Filament, Process.
     ///
-    /// Drawn by the window rather than by a panel because the sidebar is the window's: the
-    /// list that opens under a row is a popup, and popups belong to the window (D48).
+    /// OrcaSlicer draws each preset scope as its own collapsible section with a header row
+    /// (icon, title, scope actions) and a card body (the preset combo and its controls).
+    /// Process comes last, under Filament, because that is the order Orca puts them in; the
+    /// process combo is the side panel's process settings, so it opens with the panel.
     pub(super) fn preset_block(&self, cx: &Context<Self>) -> impl IntoElement {
         let palette = Theme::current(cx).palette;
         let slice = self.slice.read(cx);
+        let changed = self.settings.read(cx).changed_count(cx);
+        let glyph_button = |id: &'static str,
+                            text: &'static str,
+                            enabled: bool,
+                            palette: crate::theme::Palette| {
+            div()
+                .id(id)
+                .flex_none()
+                .w(px(24.0))
+                .h(px(24.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.0))
+                .text_size(px(TypeScale::CAPTION))
+                .text_color(rgb(if enabled {
+                    palette.text_dim
+                } else {
+                    palette.text_muted
+                }))
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
+                })
+                .child(text)
+        };
         let mut block = div()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(10.0))
             .px(px(Metrics::PANEL_PADDING))
             .pt(px(Metrics::PANEL_PADDING))
             .pb(px(Metrics::SPACING));
         for kind in [
             PresetKind::Machine,
-            PresetKind::Process,
             PresetKind::Filament,
+            PresetKind::Process,
         ] {
+            let index = match kind {
+                PresetKind::Machine => 0,
+                PresetKind::Filament => 1,
+                PresetKind::Process => 2,
+            };
+            let open = self.preset_sections_open[index];
             let name = slice.preset_name(kind).to_owned();
             let available = slice.preset_names_for(kind).contains(&name);
             let anchor = slice.row_anchor(kind);
             let report = anchor.clone();
-            let open = slice.open_menu().is_some_and(|menu| menu.kind == kind);
-            block = block.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(Metrics::SPACING))
+            let menu_open = slice.open_menu().is_some_and(|menu| menu.kind == kind);
+            let icon_name = match kind {
+                PresetKind::Machine => "print",
+                PresetKind::Filament => "inventory_2",
+                PresetKind::Process => "layers",
+            };
+            // Orca's section header: icon, title, collapse chevron, then the section's own
+            // actions on the right. The whole header toggles the section.
+            let mut header = div()
+                .id(("preset-section", index))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(34.0))
+                .px(px(6.0))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(move |style| style.bg(crate::controls::hover_fill(palette)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.preset_sections_open[index] = !this.preset_sections_open[index];
+                    cx.notify();
+                }))
+                .child(icons::icon(icon_name, 18.0, palette.text_dim))
+                .child(
+                    div()
+                        .text_size(px(TypeScale::SMALL))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(palette.text))
+                        .child(kind.label()),
+                )
+                .child(
+                    div()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(palette.text_muted))
+                        .child(if open { "▾" } else { "▸" }),
+                )
+                .child(div().flex_1());
+            header = match kind {
+                PresetKind::Machine => header
                     .child(
-                        // Qt's preset label: 66 px wide, caption bold, `textSecondary`.
-                        div()
-                            .flex_none()
-                            .w(px(66.0))
-                            .text_size(px(TypeScale::CAPTION))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(palette.text_dim))
-                            .child(kind.label()),
-                    )
-                    .child(
-                        // Qt's `ComboBox`: `surfaceContainerHigh` fill, `edge` outline (stronger
-                        // while its list is open), 16 px label and a caption chevron.
-                        div()
-                            .id(("sidebar-preset", kind as usize))
-                            .relative()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h(px(Metrics::CONTROL_HEIGHT))
-                            .px(px(Metrics::SPACING))
-                            .rounded(px(Metrics::RADIUS_SMALL))
-                            .bg(rgb(palette.surface_high))
-                            .border_1()
-                            .border_color(rgb(if open {
-                                palette.edge_strong
-                            } else {
-                                palette.edge
-                            }))
-                            .cursor_pointer()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .text_size(px(TypeScale::SMALL))
-                                    .text_color(rgb(if available {
-                                        palette.text
-                                    } else {
-                                        palette.error
-                                    }))
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_size(px(TypeScale::CAPTION))
-                                    .text_color(rgb(if open {
-                                        palette.primary
-                                    } else {
-                                        palette.text_tertiary
-                                    }))
-                                    .child("▾"),
-                            )
-                            .child(
-                                gpui::canvas(
-                                    move |bounds, _window, _cx| report.set(Some(bounds)),
-                                    |_bounds, _prepared, _window, _cx| {},
-                                )
-                                .absolute()
-                                .size_full(),
-                            )
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                let anchor = anchor.clone();
-                                this.slice
-                                    .update(cx, |slice, cx| slice.open_menu_for(kind, anchor, cx));
-                            })),
-                    )
-                    // Qt's printer row carries a **second** button before the gear: grid_view,
-                    // hint "All machines (the catalogue and your own)" (SettingsPanel.qml:356-372),
-                    // and it opens the machine catalogue rather than the combo's short list (D143).
-                    // The other two rows have one button each, which is what Qt draws.
-                    .when(kind == PresetKind::Machine, |row| {
-                        row.child(
-                            crate::controls::tool_button(
-                                "sidebar-machines",
-                                "grid_view",
-                                Metrics::CONTROL_HEIGHT,
-                                18.0,
-                                false,
-                                false,
-                                true,
-                                palette,
-                            )
-                            .on_click(cx.listener(
-                                |this, _: &ClickEvent, _window, cx| {
-                                    this.open_catalogue(cx);
-                                },
-                            )),
-                        )
-                    })
-                    .child(
-                        // The gear beside a row opens the settings *behind that preset*: the
-                        // Qt application's behaviour, and the reason a location is showing at
-                        // all.
                         crate::controls::tool_button(
-                            gpui::SharedString::from(format!("sidebar-gear-{}", kind.label())),
+                            "sidebar-machines",
+                            "grid_view",
+                            26.0,
+                            16.0,
+                            false,
+                            false,
+                            true,
+                            palette,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
+                                this.open_catalogue(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        crate::controls::tool_button(
+                            "sidebar-gear-Printer",
                             "settings",
-                            Metrics::CONTROL_HEIGHT,
-                            18.0,
+                            26.0,
+                            16.0,
                             false,
                             false,
                             true,
@@ -337,19 +326,263 @@ impl Shell {
                         )
                         .on_click(cx.listener(
                             move |this, _: &ClickEvent, _window, cx| {
+                                cx.stop_propagation();
                                 this.open_preset_editor(kind, cx);
                             },
                         )),
                     ),
+                PresetKind::Filament => header.child(
+                    crate::controls::tool_button(
+                        "sidebar-gear-Filament",
+                        "settings",
+                        26.0,
+                        16.0,
+                        false,
+                        false,
+                        true,
+                        palette,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _window, cx| {
+                            cx.stop_propagation();
+                            this.open_preset_editor(kind, cx);
+                        },
+                    )),
+                ),
+                PresetKind::Process => header,
+            };
+            // The preset combo: Orca's rounded selector with a chevron, inside the section body.
+            let combo = div()
+                .id(("sidebar-preset", kind as usize))
+                .relative()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .flex_1()
+                .min_w(px(0.0))
+                .h(px(Metrics::CONTROL_HEIGHT))
+                .px(px(Metrics::SPACING))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(palette.surface_high))
+                .border_1()
+                .border_color(rgb(if menu_open {
+                    palette.edge_strong
+                } else {
+                    palette.edge
+                }))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_size(px(TypeScale::SMALL))
+                        .text_color(rgb(if available {
+                            palette.text
+                        } else {
+                            palette.error
+                        }))
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(TypeScale::CAPTION))
+                        .text_color(rgb(if menu_open {
+                            palette.primary
+                        } else {
+                            palette.text_tertiary
+                        }))
+                        .child("▾"),
+                )
+                .child(
+                    gpui::canvas(
+                        move |bounds, _window, _cx| report.set(Some(bounds)),
+                        |_bounds, _prepared, _window, _cx| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    cx.stop_propagation();
+                    let anchor = anchor.clone();
+                    this.slice
+                        .update(cx, |slice, cx| slice.open_menu_for(kind, anchor, cx));
+                }));
+            let mut body = div()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .p(px(8.0))
+                .rounded(px(Metrics::RADIUS_SMALL))
+                .bg(rgb(palette.surface_container))
+                .border_1()
+                .border_color(rgb(palette.edge));
+            match kind {
+                PresetKind::Machine => {
+                    let mut row = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(combo);
+                    let mut variant = slice
+                        .effective_value("nozzle_diameter", "")
+                        .trim()
+                        .trim_matches('"')
+                        .to_owned();
+                    if variant.is_empty() || variant == "0" || variant == "0.0" {
+                        variant = nextlayer_hfw::settings::row("nozzle_diameter")
+                            .map(|row| row.default.trim().trim_matches('"').to_owned())
+                            .unwrap_or_default();
+                    }
+                    if !variant.is_empty() && variant != "0" && variant != "0.0" {
+                        row = row.child(
+                            div()
+                                .flex_none()
+                                .w(px(78.0))
+                                .h(px(Metrics::CONTROL_HEIGHT))
+                                .px(px(8.0))
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .rounded(px(Metrics::RADIUS_SMALL))
+                                .bg(rgb(palette.surface_high))
+                                .border_1()
+                                .border_color(rgb(palette.edge))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(palette.text_muted))
+                                        .child("Variant"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(TypeScale::CAPTION))
+                                        .text_color(rgb(palette.text))
+                                        .child(format!("{variant} mm")),
+                                ),
+                        );
+                    }
+                    body = body.child(row);
+                }
+                PresetKind::Filament => {
+                    let colour_text = slice
+                        .effective_value("filament_colour", "#808080")
+                        .trim()
+                        .trim_matches('"')
+                        .to_owned();
+                    let colour = {
+                        let hex = colour_text.trim_start_matches('#');
+                        (hex.len() == 6)
+                            .then(|| u32::from_str_radix(hex, 16).ok())
+                            .flatten()
+                            .unwrap_or(0x808080)
+                    };
+                    body = body.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .rounded(px(4.0))
+                                    .bg(rgb(colour))
+                                    .border_1()
+                                    .border_color(rgb(palette.edge_strong)),
+                            )
+                            .child(combo)
+                            .child(
+                                crate::controls::tool_button(
+                                    "sidebar-filament-edit",
+                                    "edit",
+                                    28.0,
+                                    16.0,
+                                    false,
+                                    false,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_preset_editor(kind, cx);
+                                    },
+                                )),
+                            ),
+                    );
+                }
+                PresetKind::Process => {
+                    body = body.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(combo)
+                            .child(
+                                glyph_button("sidebar-process-revert", "⟲", changed > 0, palette)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        cx.stop_propagation();
+                                        if this.settings.read(cx).changed_count(cx) > 0 {
+                                            this.settings
+                                                .update(cx, |page, cx| page.revert_tab(cx));
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                glyph_button(
+                                    "sidebar-process-search",
+                                    crate::settings_page::ICON_SEARCH,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        cx.stop_propagation();
+                                        this.settings.update(cx, |page, cx| page.toggle_search(cx));
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                crate::controls::tool_button(
+                                    "sidebar-process-objects",
+                                    "list",
+                                    24.0,
+                                    16.0,
+                                    false,
+                                    false,
+                                    true,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _window, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_object_list(cx);
+                                    },
+                                )),
+                            ),
+                    );
+                }
+            }
+            block = block.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(header)
+                    .when(open, |section| section.child(body)),
             );
         }
-        block.child(
-            div()
-                .pt(px(2.0))
-                .text_size(px(TypeScale::CAPTION))
-                .text_color(rgb(palette.text_muted))
-                .child(slice.profile_label()),
-        )
+        block
     }
 }
 
@@ -894,7 +1127,7 @@ impl Shell {
                             .items_center()
                             .gap(px(Metrics::SPACING))
                             .px(px(Metrics::PANEL_PADDING))
-                            .py(px(6.0))
+                            .py(px(8.0))
                             .child(div().flex_1())
                             .child(
                                 div()
@@ -934,7 +1167,7 @@ impl Shell {
                                     "preset-dialog-save-as",
                                     if own { "Save as" } else { "Save as my preset" },
                                     !own,
-                                    own || changed > 0,
+                                    true,
                                     palette,
                                 )
                                 .cursor_pointer()
@@ -954,9 +1187,12 @@ impl Shell {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(6.0))
-                            .px(px(12.0))
-                            .py(px(6.0))
+                            .gap(px(8.0))
+                            .px(px(Metrics::PANEL_PADDING))
+                            .pt(px(0.0))
+                            .pb(px(10.0))
+                            .border_b_1()
+                            .border_color(rgb(palette.edge))
                             .child(
                                 div()
                                     .flex_none()

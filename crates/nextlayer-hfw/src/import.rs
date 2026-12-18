@@ -180,6 +180,65 @@ pub fn read(path: &Path) -> Result<Imported, String> {
     })
 }
 
+/// Reads every preset-looking file in a configuration directory (OrcaSlicer, Bambu,
+/// PrusaSlicer or SuperSlicer), returning the presets this engine can use and one line
+/// for each file it refused. A whole directory is how the reference slicers hand their
+/// presets over; each file is read by the same dialect reader as a single import.
+pub fn read_folder(dir: &Path) -> (Vec<Imported>, Vec<String>) {
+    let mut files = Vec::new();
+    collect_preset_files(dir, &mut files);
+    files.sort();
+    let mut imported = Vec::new();
+    let mut refused = Vec::new();
+    for path in files {
+        match read(&path) {
+            Ok(preset) if preset.values.is_empty() => {
+                refused.push(format!(
+                    "{}: nothing in it this engine can express",
+                    file_name(&path)
+                ));
+            }
+            Ok(preset) if preset.name.trim().is_empty() => {
+                refused.push(format!("{}: the preset has no name", file_name(&path)));
+            }
+            Ok(preset) => imported.push(preset),
+            Err(error) => refused.push(format!("{}: {error}", file_name(&path))),
+        }
+    }
+    (imported, refused)
+}
+
+fn collect_preset_files(dir: &Path, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            collect_preset_files(&path, files);
+            continue;
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        let preset_file = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension.to_ascii_lowercase().as_str(),
+                    "json" | "ini" | "yaml" | "yml"
+                )
+            });
+        if preset_file {
+            files.push(path);
+        }
+    }
+}
+
 /// Writes an imported preset into a store directory and returns the file it wrote.
 pub fn save(dir: &Path, imported: &Imported) -> Result<PathBuf, String> {
     library::write_preset(
@@ -358,6 +417,35 @@ wall_loops = 2
             .find(|(key, _)| key == "nozzle_temperature")
             .map(|(_, value)| value.as_str());
         assert_eq!(nozzle, Some("215,220"));
+    }
+
+    #[test]
+    fn a_configuration_directory_reads_its_presets_and_names_what_it_refused() {
+        let dir = scratch("folder");
+        let nested = dir.join("user").join("process");
+        std::fs::create_dir_all(&nested).expect("nested dir");
+        std::fs::write(nested.join("pla.json"), ORCA_FILAMENT).expect("write");
+        std::fs::write(
+            dir.join("resolved.ini"),
+            "layer_height = 0.2
+wall_loops = 2
+",
+        )
+        .expect("write");
+        std::fs::write(dir.join("broken.json"), "{ not json").expect("write");
+        std::fs::write(dir.join("notes.txt"), "ignored").expect("write");
+        let (imported, refused) = read_folder(&dir);
+        assert_eq!(imported.len(), 2, "two presets in the folder, one nested");
+        assert!(
+            imported.iter().any(|preset| preset.kind == Kind::Filament),
+            "the nested filament file was read"
+        );
+        assert!(
+            imported.iter().any(|preset| preset.kind == Kind::Process),
+            "the resolved profile was read"
+        );
+        assert_eq!(refused.len(), 1, "broken.json is refused: {refused:?}");
+        assert!(refused[0].contains("broken.json"));
     }
 
     #[test]

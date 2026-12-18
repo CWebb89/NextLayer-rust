@@ -240,6 +240,8 @@ impl Shell {
                             }
                             "file-preferences" => {
                                 this.preferences_open = true;
+                                this.preferences_needs_focus = true;
+                                this.preferences_import = None;
                                 this.about_open = false;
                             }
                             "file-about" => {

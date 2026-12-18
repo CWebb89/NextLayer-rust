@@ -59,9 +59,10 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **574 passed, 47 skipped**, doc tests clean (D227 added the
-popup-click and plate-match tests; D226 and D225 had 572; D224 recorded 571 before the
-host-fallback test). This is a filtered run, not a full gate. Do not run
+with `CARGO_NET_OFFLINE=true` → **585 passed, 47 skipped**, doc tests clean (D233 added the
+missing/orca row-editor test and the sidebar-section collapse test; D232 the inches,
+transform-unit, preferences and viewport tests).
+This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
 Last unfiltered run (2026-12-16, on HFW `a8d314b`): `tools/nl-build gate` →
@@ -90,7 +91,13 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
 - **Model workspace.** STL/3MF/OBJ import through HFW, click selection, move gizmo with snapping,
   body drag, numeric transform cards, undo/redo, the object drawer with visibility and rename,
   per-object settings and layer heights, multi-plate, arrange, orient, bed-boundary warnings.
-- **Slicing** the Benchy: **240 layers, 3.92 m, 10.37 g, 112 551 moves, 12 roles** on the
+- **Offline plate comparison (D229).** `tools/compare-hfw ../HFW` builds the adapter and CLI
+  against one local HFW checkout, separate from the pin. It uses the bundled Voron profile,
+  not desktop presets. Inherited wall widths now seed the planner from the line width.
+  The fixtures matched the CLI. Benchy matched replay of the saved plate, but not
+  automatic placement of the loose STL; see D229 for the placement control.
+- **Slicing** the Benchy (desktop measurement before D229):
+  **240 layers, 3.92 m, 10.37 g, 112 551 moves, 12 roles** on the
   `Voron 2.4 350 · 0.20 mm` / `2.4 ABS` presets, read from the window's own legend and footer
   after `cmd slice` + `cmd "wait 900"` on HFW `a8d314b` (2026-12-16; 3.91 m, 10.34 g and
   110 533 moves on `cab7f1f`, and 3.69 m and 9.75 g on `e488ff5` before the width model and
@@ -113,9 +120,24 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   left is `Actual speed` and `Actual flow` (**HR-6**: the plan holds what the file asks for, not what
   the machine reaches after acceleration) and `Tool`/`Filament`, which are 0 for every move in a
   single-extruder engine.
-- **Settings.** 383 of HFW's settings in Qt's 8/8/7 pages, `− value unit +` cells stepped by
-  the wheel and Up/Down, typed values committed on Return and focus loss (D220), per-row revert,
-  overrides that reach the G-code.
+- **Settings.** OrcaSlicer's pages: the process sidebar (`Quality`, `Strength`, `Speed`,
+  `Support`, `Multimaterial`, `Others`) holds 457 rows — 214 HFW surface rows (181
+  applied, 3 partial, 25 missing, 5 n/a) plus 243 Orca-only rows, 32 of them added in D233 —
+  and the Printer Settings and Filament Settings dialogs hold 86 and 68 rows (D230-D233).
+  Every row except the five `n/a` rows is editable with Orca's default, kind and unit; Orca-only
+  and engine-`missing` values are stored with their preset but HFW still ignores keys outside
+  its 374-row surface. `− value unit +` cells stepped by the wheel and Up/Down, typed values
+  committed on Return and focus loss (D220), per-row revert, overrides that reach the G-code
+  where the engine knows the key.
+- **Preset sidebar (D233).** OrcaSlicer's separate collapsible sections in Orca's order —
+  Printer (combo + Variant), Filament (colour swatch, combo, edit), Process (combo + revert,
+  search, object list). Each header has an icon, title, chevron and its own actions; a press
+  collapses or expands its card.
+- **Preferences (D232).** Qt's `PreferencesDialog` card: Viewport (build plate, grid, panel
+  side, field of view), Behaviour (re-slice after an edit once sliced, status message 2–20 s,
+  units mm/inch), Presets from another slicer (From an install… and From a file…, reporting
+  into the dialog), Done, Escape and a resize grip; stored in `ui.conf`. The Updates section
+  is not drawn: this build has no update channel.
 - **Files.** Project save/open (HFW 3MF, manifest v3, plate beds, print setup), G-code export, the
   unsaved-changes guard.
 - **Home** (D144, D145, D222). Hero copy, `Start` (New project / Open project / Open model),

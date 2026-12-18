@@ -1,0 +1,1460 @@
+{
+  "orca_enable_mixed_color_sublayer": {
+    "label": "Mixed color sublayer",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_bridge_line_width": {
+    "label": "Bridge",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_seam_slope_type": {
+    "label": "Scarf joint seam (beta)",
+    "default": "none",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_seam_slope_conditional": {
+    "label": "Conditional scarf joint",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_scarf_angle_threshold": {
+    "label": "Conditional angle threshold",
+    "default": "155",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_scarf_overhang_threshold": {
+    "label": "Conditional overhang threshold",
+    "default": "40%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_scarf_joint_speed": {
+    "label": "Scarf joint speed",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": "mm/s"
+  },
+  "orca_seam_slope_steps": {
+    "label": "Scarf steps",
+    "default": "10",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_scarf_joint_flow_ratio": {
+    "label": "Scarf joint flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_role_based_wipe_speed": {
+    "label": "Role based wipe speed",
+    "default": "1",
+    "kind": "int",
+    "unit": "mm/s"
+  },
+  "orca_wipe_speed": {
+    "label": "Wipe speed",
+    "default": "80%",
+    "kind": "FloatOrPercentage",
+    "unit": "mm/s"
+  },
+  "orca_wipe_on_loops": {
+    "label": "Wipe on loops",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_wipe_inward": {
+    "label": "Wipe inward",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_wipe_before_external_loop": {
+    "label": "Wipe before external loop",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_xy_contour_compensation": {
+    "label": "X-Y contour compensation",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_elefant_foot_layers_density": {
+    "label": "Elephant foot compensation density",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_elefant_foot_compensation_layers": {
+    "label": "Elephant foot compensation layers",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_precise_outer_wall": {
+    "label": "Precise wall",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_precise_z_height": {
+    "label": "Precise Z height",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_hole_to_polyhole": {
+    "label": "Convert holes to polyholes",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_hole_to_polyhole_threshold": {
+    "label": "Polyhole detection margin",
+    "default": "0.01",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_hole_to_polyhole_twisted": {
+    "label": "Polyhole twist",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_hole_to_polyhole_max_edges": {
+    "label": "Maximum Polyhole edge count",
+    "default": "50",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_ironing_pattern": {
+    "label": "Ironing pattern",
+    "default": "rectilinear",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_ironing_inset": {
+    "label": "Ironing inset",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_ironing_angle": {
+    "label": "Ironing angle offset",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_ironing_angle_fixed": {
+    "label": "Fixed ironing angle",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_zaa_enabled": {
+    "label": "Z contouring",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_zaa_minimize_perimeter_height": {
+    "label": "Minimize wall height angle",
+    "default": "35",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_zaa_min_z": {
+    "label": "Minimum Z height",
+    "default": "0.05",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_zaa_dont_alternate_fill_direction": {
+    "label": "Don't alternate fill direction",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_initial_layer_min_bead_width": {
+    "label": "First layer minimum wall width",
+    "default": "85%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_min_length_factor": {
+    "label": "Minimum wall length",
+    "default": "0.5",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_wall_maximum_resolution": {
+    "label": "Maximum wall resolution",
+    "default": "0.5",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_wall_maximum_deviation": {
+    "label": "Maximum wall deviation",
+    "default": "0.025",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_wall_sequence": {
+    "label": "Walls printing order",
+    "default": "inner wall/outer wall",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_wall_direction": {
+    "label": "Wall loop direction",
+    "default": "ccw",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_print_flow_ratio": {
+    "label": "Flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_top_solid_infill_flow_ratio": {
+    "label": "Top surface flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_bottom_solid_infill_flow_ratio": {
+    "label": "Bottom surface flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_set_other_flow_ratios": {
+    "label": "Set other flow ratios",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_first_layer_flow_ratio": {
+    "label": "First layer flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_outer_wall_flow_ratio": {
+    "label": "Outer wall flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_inner_wall_flow_ratio": {
+    "label": "Inner wall flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_overhang_flow_ratio": {
+    "label": "Overhang flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_sparse_infill_flow_ratio": {
+    "label": "Sparse infill flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_internal_solid_infill_flow_ratio": {
+    "label": "Internal solid infill flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_gap_fill_flow_ratio": {
+    "label": "Gap fill flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_support_flow_ratio": {
+    "label": "Support flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_support_interface_flow_ratio": {
+    "label": "Support interface flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_only_one_wall_top": {
+    "label": "Only one wall on top surfaces",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_min_width_top_surface": {
+    "label": "One wall threshold",
+    "default": "300%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_small_area_infill_flow_compensation": {
+    "label": "Small area flow compensation (beta)",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_small_area_infill_flow_compensation_model": {
+    "label": "Flow Compensation Model",
+    "default": "0,0, \n0.2,0.4444, \n0.4,0.6145, \n0.6,0.7059, \n0.8,0.7619, \n1.5,0.8571, \n2,0.8889, \n3,0.9231, \n5,0.9520, \n10,1",
+    "kind": "str",
+    "unit": ""
+  },
+  "orca_internal_bridge_flow": {
+    "label": "Internal bridge flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_bridge_density": {
+    "label": "Bridge density",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_internal_bridge_density": {
+    "label": "Internal bridge density",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_thick_internal_bridges": {
+    "label": "Thick internal bridges",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_enable_extra_bridge_layer": {
+    "label": "Extra bridge layers (beta)",
+    "default": "disabled",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_dont_filter_internal_bridges": {
+    "label": "Filter out small internal bridges",
+    "default": "disabled",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_counterbore_hole_bridging": {
+    "label": "Bridge counterbore holes",
+    "default": "none",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_unsupported_wall_last": {
+    "label": "Print unsupported walls last",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_make_overhang_printable": {
+    "label": "Make overhangs printable",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_make_overhang_printable_angle": {
+    "label": "Make overhangs printable - Maximum angle",
+    "default": "55",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_make_overhang_printable_hole_size": {
+    "label": "Make overhangs printable - Hole area",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_overhang_reverse": {
+    "label": "Reverse on even",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_overhang_reverse_internal_only": {
+    "label": "Reverse only internal perimeters",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_overhang_reverse_threshold": {
+    "label": "Reverse threshold",
+    "default": "50%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_alternate_extra_wall": {
+    "label": "Alternate extra wall",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_top_color_penetration_layers": {
+    "label": "Top paint penetration layers",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_top_surface_density": {
+    "label": "Top surface density",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_top_surface_fill_order": {
+    "label": "Top surface fill order",
+    "default": "default",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_top_layer_direction": {
+    "label": "Top layer direction",
+    "default": "-1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_top_surface_expansion": {
+    "label": "Top surface expansion",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_top_surface_expansion_margin": {
+    "label": "Top expansion wall margin",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_top_surface_expansion_direction": {
+    "label": "Top expansion direction",
+    "default": "inward_and_outward",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_bottom_color_penetration_layers": {
+    "label": "Bottom paint penetration layers",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_bottom_surface_density": {
+    "label": "Bottom surface density",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_bottom_surface_fill_order": {
+    "label": "Bottom surface fill order",
+    "default": "default",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_bottom_layer_direction": {
+    "label": "Bottom layer direction",
+    "default": "-1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_center_of_surface_pattern": {
+    "label": "Center surface pattern on",
+    "default": "each_surface",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_top_bottom_infill_wall_overlap": {
+    "label": "Top/Bottom solid infill/wall overlap",
+    "default": "25%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_fill_multiline": {
+    "label": "Multiline infill",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_adaptive_infill_mode": {
+    "label": "Adaptive density (experimental)",
+    "default": "disabled",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_adaptive_infill_interior_density": {
+    "label": "Interior density",
+    "default": "5%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_adaptive_infill_gradient": {
+    "label": "Adaptive gradient",
+    "default": "linear",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_gyroid_optimized": {
+    "label": "Z-buckling bias optimization (experimental)",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_sparse_infill_smooth_factor": {
+    "label": "Sparse infill smooth factor",
+    "default": "0%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_sparse_infill_rotate_template": {
+    "label": "Sparse infill rotation template",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_skin_infill_density": {
+    "label": "Skin infill density",
+    "default": "25%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_skeleton_infill_density": {
+    "label": "Skeleton infill density",
+    "default": "25%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_infill_lock_depth": {
+    "label": "Infill lock depth",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_skin_infill_depth": {
+    "label": "Skin infill depth",
+    "default": "2",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_skin_infill_line_width": {
+    "label": "Skin line width",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_skeleton_infill_line_width": {
+    "label": "Skeleton line width",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_symmetric_infill_y_axis": {
+    "label": "Symmetric infill Y axis",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_infill_complete_top": {
+    "label": "Fill pattern tops",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_infill_shift_step": {
+    "label": "Infill shift step",
+    "default": "0.4",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_lateral_lattice_angle_1": {
+    "label": "Lateral lattice angle 1",
+    "default": "-45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_lateral_lattice_angle_2": {
+    "label": "Lateral lattice angle 2",
+    "default": "45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_infill_overhang_angle": {
+    "label": "Infill overhang angle",
+    "default": "60",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_lightning_overhang_angle": {
+    "label": "Lightning overhang angle",
+    "default": "45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_lightning_prune_angle": {
+    "label": "Prune angle",
+    "default": "45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_lightning_straightening_angle": {
+    "label": "Straightening angle",
+    "default": "45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_internal_solid_infill_pattern": {
+    "label": "Internal solid infill pattern",
+    "default": "monotonic",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_solid_infill_direction": {
+    "label": "Solid infill direction",
+    "default": "45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_solid_infill_rotate_template": {
+    "label": "Solid infill rotation template",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_filter_out_gap_fill": {
+    "label": "Filter out tiny gaps",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_separated_infills": {
+    "label": "Separated infills",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_align_infill_direction_to_model": {
+    "label": "Align directions to model",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_extra_solid_infills": {
+    "label": "Insert solid layers",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_internal_bridge_angle": {
+    "label": "Internal bridge infill direction",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_relative_bridge_angle": {
+    "label": "Relative bridge angle",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_detect_narrow_internal_solid_infill": {
+    "label": "Detect narrow internal solid infills",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_initial_layer_travel_speed": {
+    "label": "First layer travel speed",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": "mm/s"
+  },
+  "orca_slow_down_layers": {
+    "label": "Number of slow layers",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_small_perimeter_threshold": {
+    "label": "Small perimeters threshold",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_small_support_perimeter_speed": {
+    "label": "Small support perimeters",
+    "default": "50%",
+    "kind": "FloatOrPercentage",
+    "unit": "mm/s"
+  },
+  "orca_small_support_perimeter_threshold": {
+    "label": "Small support perimeters threshold",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_slowdown_for_curled_perimeters": {
+    "label": "Slow down for curled perimeters",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_initial_layer_travel_acceleration": {
+    "label": "First layer travel",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": "mm/s\u00b2"
+  },
+  "orca_accel_to_decel_enable": {
+    "label": "Enable accel_to_decel",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_accel_to_decel_factor": {
+    "label": "accel_to_decel",
+    "default": "50%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_default_junction_deviation": {
+    "label": "Junction Deviation",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_default_jerk": {
+    "label": "Default",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_outer_wall_jerk": {
+    "label": "Outer wall",
+    "default": "9",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_inner_wall_jerk": {
+    "label": "Inner wall",
+    "default": "9",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_infill_jerk": {
+    "label": "Infill",
+    "default": "9",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_top_surface_jerk": {
+    "label": "Top surface",
+    "default": "9",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_initial_layer_jerk": {
+    "label": "First layer",
+    "default": "9",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_initial_layer_travel_jerk": {
+    "label": "First layer travel",
+    "default": "100%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_travel_jerk": {
+    "label": "Travel Jerk",
+    "default": "12",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_max_volumetric_extrusion_rate_slope": {
+    "label": "Extrusion rate smoothing",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_max_volumetric_extrusion_rate_slope_segment_length": {
+    "label": "Smoothing segment length",
+    "default": "3",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_extrusion_rate_smoothing_external_perimeter_only": {
+    "label": "Apply only on external features",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_style": {
+    "label": "Style",
+    "default": "default",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_support_threshold_overlap": {
+    "label": "Threshold overlap",
+    "default": "50%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_support_critical_regions_only": {
+    "label": "Support critical regions only",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_remove_small_overhang": {
+    "label": "Ignore small overhangs",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_interface_not_for_body": {
+    "label": "Avoid interface filament for base",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_ironing": {
+    "label": "Support ironing",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_ironing_pattern": {
+    "label": "Support ironing pattern",
+    "default": "rectilinear",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_support_ironing_flow": {
+    "label": "Support ironing flow",
+    "default": "10%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_support_ironing_spacing": {
+    "label": "Support ironing line spacing",
+    "default": "0.1",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_tree_support_wall_count": {
+    "label": "Support wall loops",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_support_bottom_interface_spacing": {
+    "label": "Bottom interface spacing",
+    "default": "0.5",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_support_expansion": {
+    "label": "Normal support expansion",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_support_object_first_layer_gap": {
+    "label": "Support/object first layer gap",
+    "default": "0.2",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_max_bridge_length": {
+    "label": "Max bridge length",
+    "default": "10",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_tree_support_branch_distance_organic": {
+    "label": "Tree support branch distance",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_tree_support_branch_diameter_organic": {
+    "label": "Tree support branch diameter",
+    "default": "2",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_tree_support_branch_angle_organic": {
+    "label": "Tree support branch angle",
+    "default": "40",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_tree_support_auto_brim": {
+    "label": "Auto brim width",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_tree_support_brim_width": {
+    "label": "Tree support brim width",
+    "default": "3",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_prime_tower_skip_points": {
+    "label": "Skip points",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_enable_tower_interface_features": {
+    "label": "Enable tower interface features",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_enable_tower_interface_cooldown_during_tower": {
+    "label": "Cool down from interface boost during prime tower",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_prime_tower_enable_framework": {
+    "label": "Internal ribs",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_belt_purge_tower_width": {
+    "label": "Belt purge tower width",
+    "default": "35",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_prime_volume": {
+    "label": "Prime volume",
+    "default": "45",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_prime_tower_infill_gap": {
+    "label": "Infill gap",
+    "default": "150%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_wipe_tower_rotation_angle": {
+    "label": "Wipe tower rotation angle",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wipe_tower_max_purge_speed": {
+    "label": "Maximum wipe tower print speed",
+    "default": "90",
+    "kind": "int",
+    "unit": "mm/s"
+  },
+  "orca_wipe_tower_wall_type": {
+    "label": "Wall type",
+    "default": "rib",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_wipe_tower_extra_rib_length": {
+    "label": "Extra rib length",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wipe_tower_rib_width": {
+    "label": "Rib width",
+    "default": "8",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wipe_tower_fillet_wall": {
+    "label": "Fillet wall",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wipe_tower_sparse_layers_combination": {
+    "label": "Combine sparse layers",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_inner_wall_filament_id": {
+    "label": "Inner walls",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_top_surface_filament_id": {
+    "label": "Top surface",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_bottom_surface_filament_id": {
+    "label": "Bottom surface",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_preheat_time": {
+    "label": "Preheat time",
+    "default": "30",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_preheat_steps": {
+    "label": "Preheat steps",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_flush_into_support": {
+    "label": "Flush into objects' support",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_toolchange_cyclic_order": {
+    "label": "Cyclic order",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_toolchange_cyclic_first_layer": {
+    "label": "Apply cyclic order to first layer",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_skirt_type": {
+    "label": "Skirt type",
+    "default": "combined",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_skirt_start_angle": {
+    "label": "Skirt start point",
+    "default": "-135",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_skirt_speed": {
+    "label": "Skirt speed",
+    "default": "50",
+    "kind": "int",
+    "unit": "mm/s"
+  },
+  "orca_single_loop_draft_shield": {
+    "label": "Single loop after first layer",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_leading_brim_length": {
+    "label": "Leading brim length",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_extra_brim_width": {
+    "label": "Extra brim width",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_brim_flow_ratio": {
+    "label": "Brim flow ratio",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_brim_use_efc_outline": {
+    "label": "Brim follows compensated outline",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_combine_brims": {
+    "label": "Combine brims",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_brim_ears_max_angle": {
+    "label": "Brim ear max angle",
+    "default": "125",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_brim_ears_detection_length": {
+    "label": "Brim ear detection radius",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_brim_ears_outer_only": {
+    "label": "Brim ears outer only",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_print_order": {
+    "label": "Print order",
+    "default": "default",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_spiral_mode_smooth": {
+    "label": "Smooth Spiral",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_spiral_mode_max_xy_smoothing": {
+    "label": "Max XY Smoothing",
+    "default": "200%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_spiral_starting_flow_ratio": {
+    "label": "Spiral starting flow ratio",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_spiral_finishing_flow_ratio": {
+    "label": "Spiral finishing flow ratio",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_timelapse_type": {
+    "label": "Timelapse type",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_enable_wrapping_detection": {
+    "label": "Enable clumping detection",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_mode": {
+    "label": "Fuzzy skin mode",
+    "default": "displacement",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_noise_type": {
+    "label": "Fuzzy skin noise type",
+    "default": "classic",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_scale": {
+    "label": "Fuzzy skin feature size",
+    "default": "1",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_octaves": {
+    "label": "Fuzzy Skin Noise Octaves",
+    "default": "4",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_persistence": {
+    "label": "Fuzzy skin noise persistence",
+    "default": "0.5",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_ripples_per_layer": {
+    "label": "Number of ripples per layer",
+    "default": "15",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_ripple_offset": {
+    "label": "Ripple offset",
+    "default": "50%",
+    "kind": "FloatOrPercentage",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_layers_between_ripple_offset": {
+    "label": "Layers between ripple offset",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_fuzzy_skin_first_layer": {
+    "label": "Apply fuzzy skin to first layer",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_reduce_infill_retraction": {
+    "label": "Reduce infill retraction",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_gcode_add_line_number": {
+    "label": "Add line number",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_high_precision_gcode": {
+    "label": "High precision G-code (experimental)",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_exclude_object_tolerance": {
+    "label": "Outline tolerance",
+    "default": "0.1",
+    "kind": "double",
+    "unit": ""
+  },
+  "orca_process_change_extrusion_role_gcode": {
+    "label": "Change extrusion role G-code (process)",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_slicing_pipeline_plugin": {
+    "label": "Slicing Pipeline Plugin",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_print_plugin_config_overrides": {
+    "label": "Print plugin config overrides",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_start_end_points": {
+    "label": "Start/end points",
+    "default": "30x-3, 54x245",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_has_scarf_joint_seam": {
+    "label": "Scarf joint seam",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_fast_purge_mode": {
+    "label": "Fast purge mode",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_support_object_skip_flush": {
+    "label": "Skip flush for support objects",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_multi_bed_types": {
+    "label": "Multi bed types",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_parallel_printheads": {
+    "label": "Parallel printheads",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_air_filtration": {
+    "label": "Support air filtration",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_support_cooling_filter": {
+    "label": "Support cooling filter",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_support_chamber_temp_control": {
+    "label": "Support chamber temp control",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_prime_tower_flat_ironing": {
+    "label": "Flat ironing",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_purge_in_prime_tower": {
+    "label": "Purge in prime tower",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_prime_volume_mode": {
+    "label": "Prime volume mode",
+    "default": "Default",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_tool_change_on_wipe_tower": {
+    "label": "Tool change on wipe tower",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wait_for_temp_on_wipe_tower": {
+    "label": "Wait for temperature on wipe tower",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wipe_tower_type": {
+    "label": "Wipe tower type",
+    "default": "type2",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_wipe_tower_x": {
+    "label": "Wipe tower X",
+    "default": "15",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_wipe_tower_y": {
+    "label": "Wipe tower Y",
+    "default": "220",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_enable_belt_purge_tower": {
+    "label": "Enable belt purge tower",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_belt_purge_tower_object": {
+    "label": "Belt purge tower object",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_parallel_printheads_count": {
+    "label": "Parallel printheads count",
+    "default": "1",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_parallel_printheads_bed_exclude_areas": {
+    "label": "Parallel printheads bed exclude areas",
+    "default": "",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_first_layer_print_sequence": {
+    "label": "First layer print sequence",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_other_layers_print_sequence": {
+    "label": "Other layers print sequence",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_other_layers_print_sequence_nums": {
+    "label": "Other layers print sequence counts",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_preferred_orientation": {
+    "label": "Preferred orientation",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_best_object_pos": {
+    "label": "Best object position",
+    "default": "0.5,0.5",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_scan_first_layer": {
+    "label": "Scan first layer",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  },
+  "orca_calib_flowrate_topinfill_special_order": {
+    "label": "Top surface flow calibration order",
+    "default": "0",
+    "kind": "int",
+    "unit": ""
+  },
+  "orca_gcode_remap_x": {
+    "label": "G-code remap X",
+    "default": "pos_x",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_gcode_remap_y": {
+    "label": "G-code remap Y",
+    "default": "pos_y",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_gcode_remap_z": {
+    "label": "G-code remap Z",
+    "default": "pos_z",
+    "kind": "EnumWrapper",
+    "unit": ""
+  },
+  "orca_gcode_skip_config_block": {
+    "label": "Skip config block",
+    "default": "0",
+    "kind": "bool",
+    "unit": ""
+  }
+}
