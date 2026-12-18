@@ -65,9 +65,9 @@ transform-unit, preferences and viewport tests).
 This is a filtered run, not a full gate. Do not run
 tests that open network connections or listeners.
 
-Last unfiltered run (2026-12-16, on HFW `a8d314b`): `tools/nl-build gate` →
-**fmt ok, clippy ok, 604 passed, 17 skipped** (the
-five loopback printer tests ran in a fresh network namespace; host IPv4 loopback is blocked, D203).
+Last unfiltered run (2026-12-17, on HFW `a8d314b`): `tools/nl-build gate` →
+**fmt ok, clippy ok, 617 passed, 17 skipped**, doc tests clean. The five loopback printer
+tests did not run in a fresh network namespace here; host IPv4 loopback is blocked (D203).
 The CEF code is behind `--features cef` and is not in that sweep; it has its own line —
 `cargo clippy -p nextlayer-desktop --features cef --all-targets -- -D warnings` — which is clean.
 The engine's own gate is `fish scripts/test-hfw.fish` in `~/dev/HFW` (15+ min); its last

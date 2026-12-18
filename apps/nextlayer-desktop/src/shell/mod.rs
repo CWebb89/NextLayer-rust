@@ -602,6 +602,7 @@ impl Shell {
         // The Home screen's list is loaded once, here, and a file opened by the launch argument
         // goes on it exactly as one opened from the dialog does (D144).
         let mut recents = crate::recents::Recents::load();
+        let mut launch_notice: Option<String> = None;
         if let Some(path) = model {
             recents.record(&path);
             let _ = recents.save();
@@ -613,6 +614,20 @@ impl Shell {
                     eprintln!("nextlayer: {message}");
                 }
             });
+            // The project names the printer, process and filament it was laid out for
+            // (D101), so the panel adopts them before `note_project`: choosing a preset
+            // clears the panel's saved path and this file is where the work belongs.
+            let mut opened = format!(
+                "opened {}",
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string())
+            );
+            if let Some(setup) = viewport.update(cx, |viewport, _| viewport.take_opened_setup()) {
+                let said = slice.update(cx, |slice, cx| slice.adopt_print_setup(&setup, cx));
+                opened = format!("{opened} — {said}");
+            }
+            launch_notice = Some(opened);
             // A project opened at launch is what the file on disk holds, and it is the file
             // "save and close" writes back to — the same rule as `open_path` (D96).
             if nextlayer_hfw::project::is_container(&path) {
@@ -624,7 +639,7 @@ impl Shell {
             }
         }
 
-        Self {
+        let mut shell = Self {
             document,
             viewport,
             panel,
@@ -772,7 +787,11 @@ impl Shell {
             pending_saves: (None, None),
             pending_overrides: Vec::new(),
             pending_slice: slice_on_start,
+        };
+        if let Some(text) = launch_notice {
+            shell.say(text, cx);
         }
+        shell
     }
 
     /// `hover <control>`: the pointer's fill and the hint, without a pointer.
