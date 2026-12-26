@@ -1943,6 +1943,31 @@ mod tests {
     }
 
     #[test]
+    fn internal_bridge_flow_keeps_fractional_process_overrides() {
+        let mut app = TestAppContext::single();
+        let (page, slice) = page(&mut app);
+        let name = "orca_internal_bridge_flow";
+        let row = settings::row(name).unwrap();
+        page.update(&mut app, |page, cx| {
+            page.begin_edit(name, cx);
+            page.set_editing_text("0.85");
+            page.commit(cx);
+            assert_eq!(slice.read(cx).overrides().get(name), Some("0.85"));
+            assert_eq!(display_text(row, "0.85"), "0.85");
+            page.bump(name, 1, cx);
+            let values = slice
+                .read(cx)
+                .scope_values(crate::slice_panel::PresetKind::Process);
+            assert_eq!(values.get(name).map(String::as_str), Some("0.86"));
+            page.begin_edit(name, cx);
+            page.set_editing_text("invalid");
+            page.commit(cx);
+            assert!(page.error.is_some());
+            assert_eq!(slice.read(cx).overrides().get(name), Some("0.86"));
+        });
+    }
+
+    #[test]
     fn a_stepper_steps_by_the_increment_the_decimals_allow() {
         // NumberField.qml steps by `10^-decimals`: 0.1 → 0.11, not 1.1. A stepper that
         // jumped a whole unit would make a 0.24 mm layer height unadjustable.

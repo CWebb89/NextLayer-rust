@@ -234,6 +234,7 @@ D230 | Settings are OrcaSlicer's tabs, and Process has no popup | 9187
 D231 | OrcaSlicer's full process row set, with unimplemented rows disabled | 9211
 D232 | Every applied setting is on a side-panel page, and Preferences is Qt's dialog | 9237
 D233 | OrcaSlicer's process panel: full editable row set and collapsible preset sections | 9280
+D234 | Internal bridge flow is a ratio, not a count | 9323
 
 ## `docs/STATE.md`
 

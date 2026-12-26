@@ -9319,3 +9319,14 @@ by the taller preset block), the filtered offline run, clippy and fmt; captures
 `/tmp/nl-quality-v3.png`, `/tmp/nl-multi-v3.png`. Orca was inspected from its installed
 binary, the exported settings and the existing sidebar capture; it was not opened again on
 the owner's workspace.
+
+## D234 — Internal bridge flow is a ratio, not a count
+
+Use the existing decimal editor for `orca_internal_bridge_flow`. The integer
+editor rejected fractional overrides and rounded their display. The row keeps
+its unitless default and Process scope. The regression test types a fraction,
+nudges it, checks the Process save values and rejects invalid text:
+`cargo test --offline -p nextlayer-desktop internal_bridge_flow_keeps_fractional_process_overrides`.
+
+This changes the editor, not the engine pin. A stored override does not prove
+that the pinned engine applies separate internal bridge flow.

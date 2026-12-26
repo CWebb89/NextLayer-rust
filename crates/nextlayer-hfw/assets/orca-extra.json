@@ -326,7 +326,7 @@
   "orca_internal_bridge_flow": {
     "label": "Internal bridge flow ratio",
     "default": "1",
-    "kind": "int",
+    "kind": "double",
     "unit": ""
   },
   "orca_bridge_density": {
