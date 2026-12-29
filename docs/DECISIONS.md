@@ -9330,3 +9330,38 @@ nudges it, checks the Process save values and rejects invalid text:
 
 This changes the editor, not the engine pin. A stored override does not prove
 that the pinned engine applies separate internal bridge flow.
+
+## D235 — Pin HFW f0eba23 and keep one editor per bridge or support setting
+
+All seven direct HFW dependencies move together from `a8d314b` to `f0eba23`. Check the
+resolved revision with `cargo tree --offline --locked -p nextlayer-desktop -i hfw-engine`.
+The engine publishes `support_object_first_layer_gap` as free text under Engine. The existing
+Process row has the numeric editor and the key used by saved presets. Keep that row and
+take capability information from the engine rather than showing two controls.
+
+Use HFW's explicit `native_for` mappings, not a general rule stripping `orca_`. They cover
+bridge width and density, internal angle, flow and thickness, maximum bridge length,
+normal support expansion, first-layer clearance and bottom interface spacing. Internal
+bridge **density** is still preset-only. Expansion and maximum length accept decimals.
+Layer YAML overrides with HFW's `with_base`, as for bundles, so a parent using another
+spelling cannot silently win. The surface test counts distinct editors reached from
+published names, since some applied aliases lack their own surface entry.
+
+Checks: `cargo test --offline -p nextlayer-hfw --lib -- settings:: layout::` checks the
+surface, the placement of each row and the resolved profile, including inherited bottom
+depth. `cargo test --offline -p nextlayer-desktop bridge_and_support_overrides_survive_a_process_save`
+exercises the Process save and reload with native keys, a fractional ratio and explicit zero.
+
+For the offline run, Cargo's Git cache lacked the new revision. A temporary Cargo
+directory source used the crates from `git archive f0eba23`, checked against the commit
+rather than the adjacent working tree. No local source path is in the pin. Clippy also
+required dropping a redundant slice conversion in the desktop frame reader.
+
+A headless adapter check used HFW's `fixtures/overhang_span.stl` and the internal-flow
+and clearance controls from its `scripts/test-hfw.fish`. Compare positive extrusion moves
+under `;TYPE:Bridge` and `;TYPE:Internal bridge` with shared flow 0.9, then internal flow
+0.8: only internal extrusion scaled (0.8/0.9). With XY spacing 1.5 mm and first-layer
+expansion 2 mm, setting the first-layer gap to zero moved the support endpoints between
+the posts outward by 1.5 mm on that layer only. The adapter verifier reported no errors
+or warnings. YAML save/reload, `-1` resets against their controls and `HFW_THREADS=1`
+versus `8` matched byte for byte. These checks did not exercise the live window.

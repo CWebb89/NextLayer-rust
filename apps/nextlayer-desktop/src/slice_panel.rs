@@ -751,7 +751,7 @@ impl SlicePanel {
     /// changes on top, and nothing else.
     ///
     /// A row nobody has set is left out on purpose. It resolves to the engine's default
-    /// either way, and writing 370 defaults into somebody's preset file would freeze today's
+    /// either way, and writing every default into somebody's preset file would freeze today's
     /// defaults into a profile that is meant to inherit them.
     pub fn scope_values(&self, kind: PresetKind) -> BTreeMap<String, String> {
         let location = kind.location();
@@ -2861,6 +2861,42 @@ mod save_tests {
             let panel = panel.read(cx);
             assert!(panel.overrides().is_empty() || !panel.overrides().is_set("layer_height"));
             assert_eq!(layer_height(panel), 0.3);
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bridge_and_support_overrides_survive_a_process_save() {
+        let mut app = TestAppContext::single();
+        let dir = store_root("bridge-support-save");
+        nextlayer_hfw::library::write_preset(
+            &dir,
+            Kind::Process,
+            "Native",
+            None,
+            &BTreeMap::from([
+                ("support_object_first_layer_gap".into(), "0.75".into()),
+                ("internal_bridge_flow".into(), "0.95".into()),
+            ]),
+        )
+        .unwrap();
+        let panel = panel(&mut app, dir.clone());
+        panel.update(&mut app, |panel, cx| {
+            panel.choose_preset(PresetKind::Process, "Native", cx);
+            let gap = "orca_support_object_first_layer_gap";
+            let flow = "orca_internal_bridge_flow";
+            assert_eq!(panel.preset_value(gap), Some("0.75"));
+            assert_eq!(panel.preset_value(flow), Some("0.95"));
+            panel.set_override(gap, "0", cx).unwrap();
+            panel.set_override(flow, "0.85", cx).unwrap();
+            panel
+                .save_preset_as(PresetKind::Process, "Edited", cx)
+                .unwrap();
+            assert!(panel.overrides().is_empty());
+            assert_eq!(panel.preset_value(gap), Some("0"));
+            let config = panel.profile.as_ref().unwrap().config();
+            assert_eq!(config.support_object_first_layer_gap, Some(0.0));
+            assert_eq!(config.internal_bridge_flow, Some(0.85));
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -21,9 +21,11 @@ quote three different counts.
 
 ## Two layers
 
-NextLayer-Rust uses HFW **pinned at `a8d314b`** (D228; verify with
-`git grep 'rev =' -- crates/nextlayer-hfw/Cargo.toml`). That pin adds the solid-skin groove
-overlap kept by HFW (`8ae8134`), withdraws the seam pin, and records the Benchy thin class moved
+NextLayer-Rust uses HFW **pinned at `f0eba23`** (D235; verify with
+`cargo tree --offline --locked -p nextlayer-desktop -i hfw-engine`). It recognizes nine
+bridge and support panel keys and publishes the first-layer support gap.
+The preceding pin `a8d314b` (D228) added the solid-skin groove
+overlap kept by HFW (`8ae8134`), withdrew the seam pin, and recorded the Benchy thin class moved
 into wall beads in the width model; no API moves. It also carries the wall-width model and skin
 overlap changes from `cab7f1f`, as well as the
 sub-bead shell band (a wall narrower than one bead is laid while it still is one), a volumetric-rate
@@ -59,11 +61,11 @@ Do not repeat a completed check just because a new session starts.
 
 Offline preset verification (D207): `cargo fmt --check`, `tools/nl-build clippy` and
 `tools/nl-build test -E 'not (test(printer::) or test(device) or test(upload) or test(moonraker) or test(webview) or test(loopback))'`
-with `CARGO_NET_OFFLINE=true` → **585 passed, 47 skipped**, doc tests clean (D233 added the
-missing/orca row-editor test and the sidebar-section collapse test; D232 the inches,
-transform-unit, preferences and viewport tests).
-This is a filtered run, not a full gate. Do not run
-tests that open network connections or listeners.
+with `CARGO_NET_OFFLINE=true` on `f0eba23` (D235): fmt and Clippy clean. With the default
+left sidebar **588 passed, 2 failed, 47 skipped**. The plate Add and rename click tests
+also failed on the unchanged `a8d314b` baseline. With only `panel_left=0` in an isolated
+`$XDG_CONFIG_HOME/nextlayer-rust/ui.conf`, **590 passed, 47 skipped**, doc tests clean.
+This is a filtered run, not a full gate. Do not run network or listener tests.
 
 Last unfiltered run (2026-12-17, on HFW `a8d314b`): `tools/nl-build gate` →
 **fmt ok, clippy ok, 617 passed, 17 skipped**, doc tests clean. The five loopback printer
@@ -121,12 +123,12 @@ Per feature, with its command: `docs/FEATURES.md`. In one paragraph each:
   the machine reaches after acceleration) and `Tool`/`Filament`, which are 0 for every move in a
   single-extruder engine.
 - **Settings.** OrcaSlicer's pages: the process sidebar (`Quality`, `Strength`, `Speed`,
-  `Support`, `Multimaterial`, `Others`) holds 457 rows — 214 HFW surface rows (181
-  applied, 3 partial, 25 missing, 5 n/a) plus 243 Orca-only rows, 32 of them added in D233 —
-  and the Printer Settings and Filament Settings dialogs hold 86 and 68 rows (D230-D233).
-  Every row except the five `n/a` rows is editable with Orca's default, kind and unit; Orca-only
-  and engine-`missing` values are stored with their preset but HFW still ignores keys outside
-  its 374-row surface. `− value unit +` cells stepped by the wheel and Up/Down, typed values
+  `Support`, `Multimaterial`, `Others`) holds 457 rows: 190 applied, 3 partial,
+  25 missing, 5 n/a and 234 preset-only Orca rows. The Printer Settings and Filament Settings
+  dialogs hold 86 and 68 rows (D230–D233). Only `n/a` is read-only. HFW publishes 375
+  settings across all scopes; it also accepts eight additional bridge and support controls
+  via aliases. First-layer support gap has one editor despite appearing in both sources
+  (D235). `− value unit +` cells stepped by the wheel and Up/Down, typed values
   committed on Return and focus loss (D220), per-row revert, overrides that reach the G-code
   where the engine knows the key.
 - **Preset sidebar (D233).** OrcaSlicer's separate collapsible sections in Orca's order —

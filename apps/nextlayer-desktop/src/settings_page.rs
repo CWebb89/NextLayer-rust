@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The settings page: what will slice the plate, 370 rows of it.
+//! The settings page: the controls and preset values for the plate.
 //!
 //! The shape is the Qt application's, because it is the shape the reference slicers
 //! settled on and a settings page is not where to be original:
@@ -14,10 +14,9 @@
 //!
 //! Two things are deliberate and worth stating:
 //!
-//! 1. **Rows HFW reports as unimplemented are shown, dimmed, and cannot be edited.** This
-//!    engine's surface says `applied`, `partial`, `missing` or `n/a` for every setting;
-//!    hiding the unimplemented ones would make the page look complete, and showing them
-//!    editable would make it lie. `missing` rows say so.
+//! 1. **Only non-applicable rows are read-only.** A preset can also store settings
+//!    HFW does not apply. The adapter checks HFW's aliases before marking an extra
+//!    Orca editor as preset-only.
 //! 2. **The page does not own the values.** `SlicePanel` does, because that is what
 //!    slices: this page reads and writes through it, so a number typed here is the number
 //!    the next G-code is written with. There is no second copy to drift.
@@ -80,7 +79,7 @@ pub struct SettingsPage {
     /// Whether the search field is showing in the page row. Qt's magnifier swaps it in and out
     /// of that row rather than giving the panel a permanent extra line (D74).
     searching: bool,
-    /// Scrolling state of the row list; a scroll of 370 rows is the page's main surface.
+    /// Scrolling state of the settings list.
     scroll: ScrollHandle,
     /// How tall the row list was last frame, so this frame can build only the lines that fit.
     list_height: std::rc::Rc<std::cell::Cell<f32>>,
@@ -1554,7 +1553,7 @@ impl Render for SettingsPage {
             .px(px(Metrics::PANEL_PADDING))
             .pb(px(Metrics::PANEL_PADDING));
         // The spacer above stands in for the lines that are scrolled away, so the scrollbar
-        // describes the whole 370-row page rather than the twenty rows that exist.
+        // describes the whole page rather than just the visible rows.
         if first > 0 {
             list = list.child(div().flex_none().h(px(first as f32 * line_height)));
         }

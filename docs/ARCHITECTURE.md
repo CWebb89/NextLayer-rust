@@ -31,7 +31,7 @@ apps/nextlayer-desktop        GPUI-CE application
 ├── tooltip.rs                the hint card behind a control the pointer rests on
 ├── name_prompt.rs            Qt's one-line textPrompt for a rename
 ├── chrome_atlas.rs           the plate's furniture glyphs, rasterised once
-├── settings_page.rs          the settings page, 383 rows over HFW's surface
+├── settings_page.rs          the settings page over HFW’s surface and extra Orca rows
 ├── preset_card.rs            the "save these settings as a preset" card (entity)
 ├── text_field.rs             the one text field every panel types into
 ├── theme.rs                  palette (matugen + 5 schemes), metrics, type scale

@@ -7,17 +7,11 @@
 //! `surface_table::ROWS` is the same data as Rust constants. This module reads the
 //! **document**, not the constants, because the document also carries the engine's
 //! default value and the sub-category each setting belongs to, and a panel that cannot
-//! show a default or group 370 rows is a panel nobody can use.
+//! show a default or group its rows is a panel nobody can use.
 //!
-//! Two rules from HFW carry straight through and are worth repeating:
-//!
-//! 1. A setting with status `missing` or `n/a` must not be offered as if it worked.
-//!    The panel disables those rows and says why, because a control that changes
-//!    nothing is worse than an absent one.
-//! 2. A name this engine does not implement is never an error for the *preset*: it is
-//!    reported and skipped. Overrides are stricter — the person typed one number and
-//!    deserves to be told it was not understood, rather than silently not slicing with
-//!    it.
+//! Extra Orca editors keep their preset keys. A key HFW recognizes can affect the
+//! slice even without a published row. Missing and unrecognized settings can still
+//! be saved with the preset; only non-applicable rows are read-only.
 
 #![forbid(unsafe_code)]
 
@@ -154,7 +148,7 @@ pub struct SettingRow {
     pub default: String,
     /// The unit the value is in, or `""`.
     pub unit: String,
-    /// `applied`, `partial`, `missing` or `n/a`.
+    /// `applied`, `partial`, `missing`, `orca` (preset only) or `n/a`.
     pub status: String,
     /// The value type.
     pub kind: Kind,
@@ -233,18 +227,27 @@ pub fn rows() -> &'static [SettingRow] {
     static ROWS: OnceLock<Vec<SettingRow>> = OnceLock::new();
     ROWS.get_or_init(|| {
         let mut rows = parse_surface(hfw_config::surface::json());
-        rows.extend(parse_orca_extra());
+        for mut panel in parse_orca_extra() {
+            // A panel alias can acquire a published engine row (first-layer support gap).
+            // Keep the existing preset key, typed editor and Print scope, not a second
+            // free-text row in Engine. HFW owns the capability information.
+            if !panel.hfw.is_empty()
+                && let Some(engine) = rows.iter_mut().find(|row| row.name == panel.hfw)
+            {
+                panel.status.clone_from(&engine.status);
+                panel.per_object = engine.per_object;
+                *engine = panel;
+            } else {
+                rows.push(panel);
+            }
+        }
         sort_rows(&mut rows);
         rows
     })
 }
 
-/// The OrcaSlicer rows this engine does not implement.
-///
-/// `assets/orca-extra.json` names the OrcaSlicer settings that have no HFW surface row,
-/// with Orca's label, default, kind and unit. They carry status `orca` and are editable so
-/// the panel shows the full Orca surface and presets carry the values; HFW ignores keys it
-/// does not implement until its surface gains them.
+/// Extra Orca editors. HFW's applied alias table can recognize a panel key
+/// even when its native setting is absent from the published surface.
 const ORCA_EXTRA: &str = include_str!("../assets/orca-extra.json");
 
 fn parse_orca_extra() -> Vec<SettingRow> {
@@ -265,16 +268,17 @@ fn parse_orca_extra() -> Vec<SettingRow> {
                     .to_owned()
             };
             let label = field("label");
+            let native = hfw_config::native_for(name);
             SettingRow {
                 name: name.clone(),
-                hfw: String::new(),
+                hfw: native.unwrap_or_default().to_owned(),
                 location: crate::layout::location_of(name)
                     .unwrap_or("Orca")
                     .to_owned(),
                 category: "Hidden".to_owned(),
                 default: field("default"),
                 unit: field("unit"),
-                status: "orca".to_owned(),
+                status: if native.is_some() { "applied" } else { "orca" }.to_owned(),
                 kind: Kind::parse(&field("kind")),
                 per_object: false,
                 label: label.clone(),
@@ -299,7 +303,7 @@ fn sort_rows(rows: &mut [SettingRow]) {
 /// One setting by name.
 ///
 /// The panel draws a page from the layout's names, so it looks settings up by name on every
-/// frame; a linear scan of 370 rows per lookup would be 370 × 44 per page.
+/// frame; scanning the entire surface per visible row would repeat work.
 pub fn row(name: &str) -> Option<&'static SettingRow> {
     static BY_NAME: OnceLock<BTreeMap<&'static str, &'static SettingRow>> = OnceLock::new();
     BY_NAME
@@ -617,7 +621,7 @@ pub fn surface_name(name: &str) -> Option<&'static str> {
     let native = hfw_config::native_for(name)?;
     rows()
         .iter()
-        .find(|row| bare_hfw(row) == Some(native))
+        .find(|row| row.name == native || bare_hfw(row) == Some(native))
         .map(|row| row.name.as_str())
 }
 
@@ -733,18 +737,23 @@ mod tests {
         let published = parsed["counts"]["settings"]
             .as_u64()
             .expect("the surface counts its own settings") as usize;
-        let engine_rows = rows().iter().filter(|row| row.status != "orca").count();
+        // Count distinct editors reached from published names, not statuses:
+        // some applied panel aliases have no separate entry in the surface.
+        let engine_rows = parsed["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| surface_name(entry["name"].as_str().unwrap()).expect("unmapped setting"))
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
         assert_eq!(
             engine_rows, published,
             "the panel parsed {engine_rows} of the {published} settings the engine publishes — \
              one is being dropped, which hides it from every preset"
         );
         assert_eq!(
-            published, 374,
-            "the engine publishes {published} settings now. Update the number in README.md, \
-             apps/nextlayer-desktop/src/settings_page.rs, apps/nextlayer-desktop/src/slice_panel.rs, \
-             crates/nextlayer-hfw/src/layout.rs and crates/nextlayer-hfw/src/settings.rs (four \
-             comments), or delete the number from each of them"
+            published, 375,
+            "the engine publishes {published} settings now. Check the layout and docs/STATE.md"
         );
     }
 
@@ -1003,6 +1012,66 @@ mod tests {
     }
 
     #[test]
+    fn bridge_and_support_panel_aliases_reach_the_sliced_profile() {
+        let mut overrides = Overrides::new();
+        for (name, value) in [
+            ("orca_bridge_line_width", "125%"),
+            ("orca_bridge_density", "50%"),
+            ("orca_internal_bridge_angle", "73"),
+            ("orca_internal_bridge_flow", "0.85"),
+            ("orca_thick_internal_bridges", "0"),
+            ("orca_max_bridge_length", "12.5"),
+            ("orca_support_expansion", "-0.25"),
+            ("orca_support_object_first_layer_gap", "0.75"),
+            ("orca_support_bottom_interface_spacing", "1.25"),
+        ] {
+            let native = hfw_config::native_for(name).expect("HFW alias");
+            assert_eq!(surface_name(native), Some(name));
+            let editor = row(name).unwrap();
+            assert!(editor.is_applied() && editor.is_editable(), "{name}");
+            assert_eq!(editor.location, "Print");
+            overrides.set(name, value).unwrap();
+            assert_eq!(overrides.get(native), Some(value));
+        }
+        assert_eq!(overrides.len(), 9);
+        overrides.set("support_material", "1").unwrap();
+        assert!(!row("orca_internal_bridge_density").unwrap().is_applied());
+        overrides.set("support_interface_top_layers", "4").unwrap();
+        overrides
+            .set("support_interface_bottom_layers", "-1")
+            .unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/bundle");
+        let profile = resolve_with(
+            root,
+            "Demo Klipper 220",
+            "0.20mm Demo",
+            "Demo PLA",
+            &overrides,
+        )
+        .unwrap();
+        let config = profile.config();
+        assert_eq!(config.bridge_line_width, config.nozzle_diameter * 1.25);
+        assert_eq!(config.bridge_density, 0.5);
+        assert_eq!(config.internal_bridge_angle, Some(73));
+        assert_eq!(config.internal_bridge_flow, Some(0.85));
+        assert_eq!(config.thick_internal_bridges, Some(false));
+        assert_eq!(config.max_bridge_length, 12.5);
+        assert_eq!(config.support_expansion, -0.25);
+        assert_eq!(config.support_object_first_layer_gap, Some(0.75));
+        assert_eq!(config.support_bottom_interface_spacing, 1.25);
+        assert_eq!(config.support_interface_layers, 4);
+        assert!(config.support_bottom_follows_top);
+        let support = profile
+            .settings()
+            .support
+            .as_ref()
+            .expect("support enabled");
+        assert_eq!(support.bottom_depth(), 4);
+        assert_eq!(support.first_layer_xy_gap, Some(0.75));
+        assert_eq!(support.expansion, -0.25);
+    }
+
+    #[test]
     fn an_override_reaches_the_profile_that_will_be_sliced() {
         // The point of the whole module: a number typed in the panel must be the
         // number HFW slices with, not a copy kept for display.
@@ -1033,10 +1102,10 @@ mod tests {
         let values = resolved_values(root, "Demo Klipper 220", "0.20mm Demo", "Demo PLA")
             .expect("the demo bundle should resolve");
         // The checked-in demo presets are deliberately small (a dozen keys each), so
-        // most of the 370 rows will show the engine's default rather than a preset
+        // most rows will show the engine's default rather than a preset
         // value. That is the honest shape of a demo bundle, and the panel has to look
         // right with it — which is why the value map is the presets' spelling, not a
-        // filled-in 370-row table.
+        // table filled in with defaults.
         assert!(
             values.len() >= 20,
             "only {} values came back from the presets",

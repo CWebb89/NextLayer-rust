@@ -235,17 +235,18 @@ D231 | OrcaSlicer's full process row set, with unimplemented rows disabled | 921
 D232 | Every applied setting is on a side-panel page, and Preferences is Qt's dialog | 9237
 D233 | OrcaSlicer's process panel: full editable row set and collapsible preset sections | 9280
 D234 | Internal bridge flow is a ratio, not a count | 9323
+D235 | Pin HFW f0eba23 and keep one editor per bridge or support setting | 9334
 
 ## `docs/STATE.md`
 
 STATE:22 | Two layers
-STATE:45 | Run it, gate it, look at it
-STATE:87 | What works, and what proves it
-STATE:149 | What is broken, or differs and is not yet closed
-STATE:229 | The Device screen: landed, and what it cost to get right
-STATE:385 | Then, in order (biggest visible difference per hour)
-STATE:408 | Rules for the next session
-STATE:419 | Where the history went
+STATE:47 | Run it, gate it, look at it
+STATE:89 | What works, and what proves it
+STATE:151 | What is broken, or differs and is not yet closed
+STATE:231 | The Device screen: landed, and what it cost to get right
+STATE:387 | Then, in order (biggest visible difference per hour)
+STATE:410 | Rules for the next session
+STATE:421 | Where the history went
 
 ## `docs/ARCHITECTURE.md`
 

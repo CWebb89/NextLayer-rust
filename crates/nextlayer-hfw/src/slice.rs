@@ -350,15 +350,9 @@ impl PresetLibrary {
             }
             Backend::Store(_) => {
                 let values = self.values(machine, process, filament)?;
-                let mut preset = crate::library::Preset {
-                    kind: "printer".to_owned(),
-                    name: machine.to_owned(),
-                    values: values.into_iter().collect(),
-                    path: std::path::PathBuf::new(),
-                    based_on: None,
-                };
-                preset.values.sort();
-                let preset = merge(&preset, overrides);
+                // As for bundles, let HFW resolve aliases across preset layers.
+                let base = hfw_config::Preset::from_pairs(values.into_iter().collect());
+                let preset = overrides.preset().with_base(&base);
                 let (config, _report) = hfw_config::PrinterConfig::from_preset(&preset);
                 let config = hfw_config::PrinterConfig {
                     name: machine.to_owned(),
@@ -433,24 +427,14 @@ fn store_values(
             ))
         })?;
         for (key, value) in crate::library::preset_pairs(preset) {
-            values.insert(key, value);
+            // Native bridge/support values must fill the same editor as the panel
+            // spelling. Leave unrelated store keys in their original dialect.
+            let panel =
+                crate::settings::surface_name(&key).filter(|name| name.starts_with("orca_"));
+            values.insert(panel.map(str::to_owned).unwrap_or(key), value);
         }
     }
     Ok(values)
-}
-
-/// A store preset with the panel's own numbers on top.
-fn merge(
-    preset: &crate::library::Preset,
-    overrides: &crate::settings::Overrides,
-) -> hfw_config::Preset {
-    let mut merged: std::collections::BTreeMap<String, String> =
-        preset.values.iter().cloned().collect();
-    for (name, value) in overrides.entries() {
-        merged.insert(name.to_owned(), value.to_owned());
-    }
-    let pairs: Vec<(String, String)> = merged.into_iter().collect();
-    hfw_config::Preset::from_pairs(pairs)
 }
 
 impl std::fmt::Debug for PresetLibrary {

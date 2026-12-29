@@ -878,7 +878,7 @@
   "orca_support_expansion": {
     "label": "Normal support expansion",
     "default": "0",
-    "kind": "int",
+    "kind": "double",
     "unit": ""
   },
   "orca_support_object_first_layer_gap": {
@@ -890,7 +890,7 @@
   "orca_max_bridge_length": {
     "label": "Max bridge length",
     "default": "10",
-    "kind": "int",
+    "kind": "double",
     "unit": ""
   },
   "orca_tree_support_branch_distance_organic": {

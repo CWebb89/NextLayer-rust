@@ -307,7 +307,7 @@ impl WebView {
         // BGRA with alpha forced opaque: a page is not a cut-out, and premultiplied alpha would
         // darken every antialiased edge against this application's background.
         let mut pixels = bytes[16..16 + length].to_vec();
-        for pixel in pixels.as_mut_slice().chunks_mut(4) {
+        for pixel in pixels.chunks_mut(4) {
             pixel[3] = 255;
         }
         self.size = (width, height);
